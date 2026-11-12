@@ -1,0 +1,6 @@
+{
+  "test": "python -m pytest -q",
+  "lint": "ruff check .",
+  "base": "main",
+  "timeout": 600
+}

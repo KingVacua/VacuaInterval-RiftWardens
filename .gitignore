@@ -1,0 +1,6 @@
+.godot/
+__pycache__/
+.env
+*.key
+.pytest_cache/
+.ruff_cache/

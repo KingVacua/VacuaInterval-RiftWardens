@@ -1,0 +1,13 @@
+{
+  "roles": {
+    "founder": {"title": "Vacua (Owner)", "perms": ["*"]},
+    "architect": {"title": "Systems Architect", "perms": ["repo.merge", "ci.edit", "design.edit", "members.view"]},
+    "developer": {"title": "Developer", "perms": ["repo.branch", "repo.pr", "code.write"]},
+    "artist": {"title": "Visual / Narrative", "perms": ["assets.write", "lore.write", "repo.pr"]},
+    "qa": {"title": "QA Tester", "perms": ["issues.write", "builds.test", "repo.read"]},
+    "guest": {"title": "Observer", "perms": ["repo.read"]}
+  },
+  "members": {
+    "KingVacua": {"role": "founder"}
+  }
+}
