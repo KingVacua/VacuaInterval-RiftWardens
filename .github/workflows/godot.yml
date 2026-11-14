@@ -1,0 +1,42 @@
+name: godot
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  gdscript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install "gdtoolkit==4.*"
+      - name: Syntax check (blocking)
+        run: gdparse $(git ls-files 'game/*.gd')
+      - name: Lint (advisory)
+        continue-on-error: true
+        run: gdlint game
+      - name: Format check (advisory)
+        continue-on-error: true
+        run: gdformat --check game
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate JSON contracts
+        run: python -c "import json; [json.load(open(f)) for f in ('docs/network-contract.json', 'roles.json')]"
+  headless:
+    runs-on: ubuntu-latest
+    container: barichello/godot-ci:4.4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load project headless
+        run: |
+          godot --headless --path game --import 2>&1 | tee import.log || true
+          godot --headless --path game --quit 2>&1 | tee run.log
+          ! grep -E "SCRIPT ERROR|Parse Error" import.log run.log
