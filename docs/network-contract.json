@@ -1,0 +1,17 @@
+{
+  "game": "Rift Wardens",
+  "players": {"min": 2, "max": 4},
+  "topology": "dedicated authoritative server",
+  "authority": {
+    "movement": "server validates client input",
+    "combat": "server",
+    "inventory": "server"
+  },
+  "tick_rate_hz": 30,
+  "send_rate_hz": 20,
+  "transport": {"pc": "ENet", "web": "WebSocket", "console": "TBD (adapter)"},
+  "auth": "platform account behind PlatformServices",
+  "reconnect": "60s grace slot",
+  "host_loss": "server-only; no host migration",
+  "platforms": {"selected": null, "sdk_access": "pending", "cert_requirements": "pending"}
+}

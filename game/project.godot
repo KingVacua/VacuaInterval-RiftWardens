@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+config/name="Rift Wardens"
+config/features=PackedStringArray("4.4")
+
+[autoload]
+NetworkManager="*res://net/network_manager.gd"
+PlatformServices="*res://platform/platform_services.gd"
+Roles="*res://net/roles.gd"
