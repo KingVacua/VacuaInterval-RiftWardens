@@ -17,6 +17,7 @@ signal chapter_finished(state: Dictionary)
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
+const Skills := preload("res://rpg/skills.gd")
 
 ## Empty means "wait for start()"; the chapter list sets that.
 @export var chapter_path := "res://chapters/chapter_01.json"
@@ -35,6 +36,7 @@ var items: Dictionary = {}
 var traits: Dictionary = {}
 var rituals: Dictionary = {}
 var hints: Dictionary = {}
+var skills: Dictionary = {}
 var state := {"beat": "", "log": [], "last": {}, "finished": false}
 
 var _announced := false
@@ -71,6 +73,8 @@ func start(path: String) -> bool:
 		_show_errors()
 		return false
 	state = _new_state()
+	for note: String in loader.notes:
+		Rules.add_log(state["rpg"], note)
 	_announced = false
 	_title.text = String(chapter["title"])
 	_notice.visible = String(chapter["text_status"]) == "placeholder"
@@ -87,6 +91,7 @@ func _new_state() -> Dictionary:
 	traits = Method.load_traits()
 	rituals = Method.load_rituals()
 	hints = Method.load_hints()
+	skills = Skills.load_skills()
 	var party := Rules.new_party(_party_roles(), roles, Rules.read_save(save_path))
 	party["save_path"] = save_path
 	return {"beat": "", "log": [], "last": {}, "finished": false, "rpg": party, "check": {}}
@@ -264,7 +269,16 @@ func _resolve_check(role_id: String) -> void:
 		return
 	var new_state := snapshot()
 	var party: Dictionary = new_state["rpg"]
-	var result := Rules.roll_check(party, role_id, check, fixed_die)
+	var skill_id := String(check.get("skill", ""))
+	var skill_bonus := 0
+	var penalty := 0
+	if not skill_id.is_empty():
+		var character := Method.character(party, role_id)
+		var level := Skills.level_of(character, skill_id, skills)
+		skill_bonus = level - 1
+		if level < int(check.get("skill_level", 1)):
+			penalty = Skills.PENALTY
+	var result := Rules.roll_check(party, role_id, check, fixed_die, skill_bonus, penalty)
 	fixed_die = -1
 	if result.has("error"):
 		_show_errors([String(result["error"])])
@@ -365,29 +379,49 @@ func _show_check_beat(beat: Dictionary, check: Dictionary) -> void:
 	var result: Dictionary = state.get("check", {})
 	var target := str(int(check.get("target", 0)))
 	if result.is_empty():
+		var skill_line := ""
+		var skill_id := String(check.get("skill", ""))
+		if not skill_id.is_empty():
+			skill_line = (
+				"\nSkill: "
+				+ String(skills.get(skill_id, {}).get("name", skill_id))
+				+ ". This check needs level "
+				+ str(int(check.get("skill_level", 1)))
+				+ "."
+			)
 		_text.text = (
 			String(beat["text"])
 			+ "\n\nCheck: "
 			+ String(check.get("stat", ""))
 			+ " plus one six-sided die, against "
 			+ target
-			+ ".\n"
+			+ "."
+			+ skill_line
+			+ "\n"
 			+ _route_line(check)
 		)
 		var party: Dictionary = state.get("rpg", {})
+		var need := int(check.get("skill_level", 1))
 		for role_id: String in Rules.can_roll_with(party):
-			_add_button(
-				(
-					"Roll with "
-					+ role_id
-					+ " ("
-					+ String(check["stat"])
-					+ " "
-					+ str(Rules.stat_of(party, role_id, String(check["stat"])))
-					+ ")"
-				),
-				roll_with.bind(role_id)
+			var label := (
+				"Roll with "
+				+ role_id
+				+ " ("
+				+ String(check["stat"])
+				+ " "
+				+ str(Rules.stat_of(party, role_id, String(check["stat"])))
+				+ ")"
 			)
+			if skill_id.is_empty():
+				_add_button(label, roll_with.bind(role_id))
+				continue
+			var character := Method.character(party, role_id)
+			var level := Skills.level_of(character, skill_id, skills)
+			if level >= need:
+				_add_button(label, roll_with.bind(role_id))
+				continue
+			_add_button(label + " - needs level " + str(need), roll_with.bind(role_id), true)
+			_add_button("Try anyway (" + role_id + ", -2)", roll_with.bind(role_id))
 		_add_item_buttons()
 		return
 	_text.text = (
@@ -441,7 +475,7 @@ func _refresh_sheet() -> void:
 	if _sheet == null:
 		return
 	_sheet.visible = true
-	_sheet.show_party(state.get("rpg", {}), roles, items)
+	_sheet.show_party(state.get("rpg", {}), roles, items, traits, _local_role(), skills)
 
 
 func _finish() -> void:
@@ -492,9 +526,10 @@ func _player_name(peer_id: int) -> String:
 	return "The other player"
 
 
-func _add_button(label: String, on_press: Callable) -> void:
+func _add_button(label: String, on_press: Callable, disabled := false) -> void:
 	var button := Button.new()
 	button.text = label
+	button.disabled = disabled
 	button.custom_minimum_size = Vector2(640, 44)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -670,13 +705,25 @@ func _apply_method(new_state: Dictionary, beat: Dictionary) -> void:
 	new_state["rpg"] = party
 
 
-## One act on one tag: weight, a hint at 3, an offer at 6 or 10.
+## One act on one tag: weight, a hint at 3, an offer at 6 or 10, and one use
+## for every skill the tag names. The weight and the skill count are separate:
+## weight decides offers, skill use decides levels.
 func _note_tag(party: Dictionary, character: Dictionary, tag: String, points: int) -> void:
 	Method.add_weight(character, tag, points)
 	var line := Method.hint(character, hints, tag)
 	if not line.is_empty():
 		Rules.add_log(party, line)
 	Method.behaviour_offer(character, traits, party.get("pool", []), tag)
+	for id: String in Skills.use(character, skills, tag):
+		Rules.add_log(
+			party,
+			(
+				String(skills[id].get("name", id))
+				+ " is now level "
+				+ str(Skills.level_of(character, id, skills))
+				+ "."
+			)
+		)
 
 
 ## The conditions the game can read at this moment.
