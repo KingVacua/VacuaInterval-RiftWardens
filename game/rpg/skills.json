@@ -1,0 +1,101 @@
+{
+  "note": "The twelve skills. A skill rises by use, from the same tags the method counts. Every name and hint is a placeholder until KingVacua/VacuaInterval-Canon supplies the words. body is one of body, hands, head, voice, odd. cap is the use count that ends each level, from level 1 to level 5.",
+  "skills": [
+    {
+      "id": "run",
+      "name": "PLACEHOLDER: Run",
+      "hint": "PLACEHOLDER: Your feet find the ground faster.",
+      "tag": "sneak",
+      "body": "body",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "climb",
+      "name": "PLACEHOLDER: Climb",
+      "hint": "PLACEHOLDER: Your hands trust the hold.",
+      "tag": "carry",
+      "body": "body",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "carry",
+      "name": "PLACEHOLDER: Carry",
+      "hint": "PLACEHOLDER: The weight sits easier on you.",
+      "tag": "carry",
+      "body": "body",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "fight hand to hand",
+      "name": "PLACEHOLDER: Fight Hand to Hand",
+      "hint": "PLACEHOLDER: You stop thinking about where to put your hands.",
+      "tag": "strike",
+      "body": "hands",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "shoot",
+      "name": "PLACEHOLDER: Shoot",
+      "hint": "PLACEHOLDER: You see the line before you loose it.",
+      "tag": "strike",
+      "body": "hands",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "drive",
+      "name": "PLACEHOLDER: Drive",
+      "hint": "PLACEHOLDER: The reins answer before you ask.",
+      "tag": "sneak",
+      "body": "odd",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "repair",
+      "name": "PLACEHOLDER: Repair",
+      "hint": "PLACEHOLDER: You see how the parts want to sit.",
+      "tag": "study",
+      "body": "hands",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "first aid",
+      "name": "PLACEHOLDER: First Aid",
+      "hint": "PLACEHOLDER: Your hands are steady over a wound.",
+      "tag": "tend",
+      "body": "odd",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "study",
+      "name": "PLACEHOLDER: Study",
+      "hint": "PLACEHOLDER: You keep the page in your head.",
+      "tag": "study",
+      "body": "head",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "notice",
+      "name": "PLACEHOLDER: Notice",
+      "hint": "PLACEHOLDER: You see the small thing first.",
+      "tag": "wait",
+      "body": "head",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "talk",
+      "name": "PLACEHOLDER: Talk",
+      "hint": "PLACEHOLDER: The words come out in the right order.",
+      "tag": "talk",
+      "body": "voice",
+      "cap": [4, 10, 20, 35, 60]
+    },
+    {
+      "id": "trade",
+      "name": "PLACEHOLDER: Trade",
+      "hint": "PLACEHOLDER: You hear what a thing is worth.",
+      "tag": "talk",
+      "body": "voice",
+      "cap": [4, 10, 20, 35, 60]
+    }
+  ]
+}
