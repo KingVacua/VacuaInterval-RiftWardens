@@ -100,9 +100,11 @@ func _check_a_locked_chapter_cannot_be_entered() -> void:
 		failures.append("a locked chapter gave a path to play: " + str(answer))
 	if not String(entry["issue_name"]).contains("Issue 1"):
 		failures.append("the locked chapter does not name its issue")
-	if not _ui_has(list, "locked until Issue 1 is released"):
+	if not _ui_has(list, "It opens when Issue 1 is released"):
 		failures.append("the locked row does not say it is locked with its issue")
-	if _ui_has(list, "(play)"):
+	if _ui_has(list, String(entry["title"]) + ". It opens when"):
+		failures.append("the locked row repeats the chapter title in its message")
+	if _count_buttons(list) != 0:
 		failures.append("the locked row still offers a way in")
 
 	list.scan(OPEN_PLAN)
@@ -116,6 +118,8 @@ func _check_a_locked_chapter_cannot_be_entered() -> void:
 		failures.append("the list refuses an open chapter")
 	if not (list.start("chapter-01") is String):
 		failures.append("an open chapter gave no path to play")
+	if _count_buttons(list) != 1:
+		failures.append("the open row does not offer one way in")
 
 
 func _check_an_open_chapter_plays_to_the_end() -> void:
@@ -249,6 +253,13 @@ func _ui_has(node: Node, needle: String) -> bool:
 		if _ui_has(child, needle):
 			return true
 	return false
+
+
+func _count_buttons(node: Node) -> int:
+	var count := 1 if node is Button else 0
+	for child: Node in node.get_children():
+		count += _count_buttons(child)
+	return count
 
 
 func _same(one: Dictionary, other: Dictionary) -> bool:
