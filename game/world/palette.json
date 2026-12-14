@@ -1,5 +1,5 @@
 {
-	"what": "PLACEHOLDER: every colour the town draws. No colour is written in code.",
+	"what": "PLACEHOLDER: every colour the town and the style sheet draw. No colour is written in code.",
 	"colors": {
 		"ground": "#464b41",
 		"road": "#2b2d30",
@@ -28,6 +28,151 @@
 		"cipher": "#c07ae0",
 		"now": "#ffd24a",
 		"dusk": "#0e1226",
-		"day": "#000000"
+		"day": "#000000",
+
+		"ground_hi": "#9a8a6e",
+		"ground_light": "#857659",
+		"ground_mid": "#6f6249",
+		"ground_dark": "#574c39",
+
+		"road_hi": "#5e636b",
+		"road_light": "#4a4e55",
+		"road_mid": "#3a3d43",
+		"road_dark": "#2a2c31",
+
+		"pavement_hi": "#c2baa6",
+		"pavement_light": "#a8a08c",
+		"pavement_mid": "#8e8775",
+		"pavement_dark": "#6f695c",
+
+		"curb_hi": "#d8d0bc",
+		"curb_light": "#bdb5a1",
+		"curb_mid": "#a29a86",
+		"curb_dark": "#7f7867",
+
+		"grass_hi": "#a0c870",
+		"grass_light": "#86b25c",
+		"grass_mid": "#6a9648",
+		"grass_dark": "#4e7634",
+
+		"water_hi": "#7fb0c8",
+		"water_light": "#5a8fa8",
+		"water_mid": "#3f7089",
+		"water_dark": "#2b5066",
+
+		"wall_hi": "#c09a76",
+		"wall_light": "#a8845f",
+		"wall_mid": "#8a6a4c",
+		"wall_dark": "#6a5039",
+
+		"wall_top_hi": "#e0c8a8",
+		"wall_top_light": "#c8ae8c",
+		"wall_top_mid": "#ac9271",
+		"wall_top_dark": "#8a7458",
+
+		"roof_hi": "#9298ac",
+		"roof_light": "#767b92",
+		"roof_mid": "#5c6178",
+		"roof_dark": "#42465c",
+
+		"door_hi": "#b07c46",
+		"door_light": "#966636",
+		"door_mid": "#7a5228",
+		"door_dark": "#5c3d1c",
+
+		"glass_hi": "#d8ecf4",
+		"glass_light": "#a8c8d8",
+		"glass_mid": "#7a9cb0",
+		"glass_dark": "#527386",
+
+		"frame_hi": "#f4efe2",
+		"frame_light": "#e0d9c8",
+		"frame_mid": "#c4bcaa",
+		"frame_dark": "#a09886",
+
+		"lamp_metal_hi": "#6a6a72",
+		"lamp_metal_light": "#52525a",
+		"lamp_metal_mid": "#3c3c44",
+		"lamp_metal_dark": "#26262c",
+
+		"lamp_glass_hi": "#fff6d8",
+		"lamp_glass_light": "#ffe4a8",
+		"lamp_glass_mid": "#ffd27a",
+		"lamp_glass_dark": "#d8a850",
+
+		"lamp_glow_1": "#fff0c0",
+		"lamp_glow_2": "#ffe0a0",
+		"lamp_glow_3": "#ffd27a",
+		"lamp_glow_4": "#e8b060",
+
+		"car_body_hi": "#e07070",
+		"car_body_light": "#c45454",
+		"car_body_mid": "#a03c3c",
+		"car_body_dark": "#782c2c",
+
+		"car_glass_hi": "#a8c4d4",
+		"car_glass_light": "#7a9cb0",
+		"car_glass_mid": "#56748a",
+		"car_glass_dark": "#3a5266",
+
+		"car_tyre_hi": "#4a4a50",
+		"car_tyre_light": "#36363c",
+		"car_tyre_mid": "#26262a",
+		"car_tyre_dark": "#16161a",
+
+		"bench_wood_hi": "#c08a4e",
+		"bench_wood_light": "#a4723c",
+		"bench_wood_mid": "#86592c",
+		"bench_wood_dark": "#64421e",
+
+		"bench_metal_hi": "#6a6a72",
+		"bench_metal_light": "#52525a",
+		"bench_metal_mid": "#3c3c44",
+		"bench_metal_dark": "#26262c",
+
+		"bin_hi": "#7a9a7a",
+		"bin_light": "#5e7e5e",
+		"bin_mid": "#466446",
+		"bin_dark": "#324832",
+
+		"fence_hi": "#e0c48e",
+		"fence_light": "#c4a878",
+		"fence_mid": "#a68a5e",
+		"fence_dark": "#826a46",
+
+		"hedge_hi": "#8ac06a",
+		"hedge_light": "#6a9e50",
+		"hedge_mid": "#44723a",
+		"hedge_dark": "#2c4c24",
+
+		"skin_hi": "#f0c0a0",
+		"skin_light": "#dca684",
+		"skin_mid": "#c48a68",
+		"skin_dark": "#9e6a4e",
+
+		"cloth_hi": "#9ab8e8",
+		"cloth_light": "#7a98d0",
+		"cloth_mid": "#5a78b0",
+		"cloth_dark": "#3e568a",
+
+		"trouser_hi": "#5a5e6e",
+		"trouser_light": "#464a58",
+		"trouser_mid": "#343844",
+		"trouser_dark": "#24262e",
+
+		"hair_hi": "#6a5040",
+		"hair_light": "#4e3a2e",
+		"hair_mid": "#38281e",
+		"hair_dark": "#241812",
+
+		"shadow_hi": "#3a3a48",
+		"shadow_light": "#2a2a36",
+		"shadow_mid": "#1c1c26",
+		"shadow_dark": "#101018",
+
+		"outline_hi": "#4a4038",
+		"outline_light": "#332c26",
+		"outline_mid": "#221d18",
+		"outline_dark": "#100d0a"
 	}
 }

@@ -254,3 +254,21 @@ jobs:
             exit 1
           fi
           echo "The palette loads, the town loads, depth and light hold, a path goes around a wall, a teleport is refused."
+      - name: Art check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/art_check.gd > art.log 2>&1
+          code=$?
+          set -e
+          cat art.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Art check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "ART OK" art.log; then
+            echo "::error title=Art check failed::the log has no ART OK"
+            exit 1
+          fi
+          echo "The sample draws at both sizes, every colour comes from the palette, and the depth order shows."
