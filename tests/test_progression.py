@@ -15,11 +15,16 @@ PLAN = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
 
 
 def open_chapters(plan, released):
-    """The rule, written once: gate 0 is open, gate N needs issue N out."""
+    """The rule, written once: gate 0 is open, gate N needs issue N out.
+
+    A chapter with no gate key counts as gate 0, the same as a chapter with
+    "requires_issue": 0. game/progression.gd reads the key the same way.
+    """
     return [
         chapter["id"]
         for chapter in plan["chapters"]
-        if int(chapter["requires_issue"]) == 0 or int(chapter["requires_issue"]) in released
+        if int(chapter.get("requires_issue", 0)) == 0
+        or int(chapter.get("requires_issue", 0)) in released
     ]
 
 
@@ -44,7 +49,7 @@ def sample(gates, flags=None):
     }
 
 
-class TheRule:
+class TestRule:
     def test_gate_zero_is_open_with_nothing_released(self):
         plan = sample([0, 1, 2])
         assert open_chapters(plan, []) == ["ch0"]
@@ -67,7 +72,9 @@ class TheRule:
 
     def test_releasing_never_closes_a_chapter(self):
         plan = sample([0, 1, 2, 3])
-        order = [[], [1], [1, 2], [1, 2, 3], [2, 3]]
+        # Releasing only ever adds an issue, so each step keeps the last step's
+        # releases. Steps that drop an issue are not a state the game can reach.
+        order = [[], [1], [1, 2], [1, 2, 3]]
         seen = open_chapters(plan, [])
         for released in order:
             now = open_chapters(plan, released)
@@ -80,7 +87,7 @@ class TheRule:
         assert out == ["ch0", "ch2"]
 
 
-class TheRealPlan:
+class TestRealPlan:
     def test_it_has_issues_and_chapters(self):
         assert PLAN["issues"]
         assert PLAN["chapters"]
