@@ -5,8 +5,9 @@ bonus, decides every pass and fail, and keeps health, items, experience, the
 weight table, the trait offers, the skills and the journal. A client draws what
 the server sends and asks for what the player wants.
 
-**This is in memory only: there are no accounts, no passwords and no database
-yet. When the server stops, the world is gone.**
+**A character is saved as plain files under one data folder, and every read and
+write goes through `game/server/store.gd`; a database later replaces that one
+file and nothing else.**
 
 ## Start it
 
@@ -14,18 +15,27 @@ yet. When the server stops, the world is gone.**
 godot --headless --path game res://server/world.tscn --port=7777
 ```
 
-It prints `WORLD READY 7777` when it listens. It starts the chapter when the
-first player joins.
+It prints `WORLD READY 7777` when it listens, and `WORLD DATA <folder>` with the
+folder it writes. It starts the chapter when the first player joins.
+
+The data folder is `--data=path`. By default it is `server_data/` next to the
+`game/` folder, never inside `game/`, and it is in `.gitignore`, so the server
+never writes into a tracked folder.
+
+```sh
+godot --headless --path game res://server/world.tscn --port=7777 --data=/srv/rift
+```
 
 ## Join it
 
 ```sh
-godot --path game -- --connect=127.0.0.1:7777 --name=Jermont
+godot --path game -- --connect=127.0.0.1:7777
 ```
 
-The name is how a player comes back to the same character. Close the client and
-start it again with the same name while the server runs: the same skills,
-weights, traits, items, health and journal come back.
+The client starts on a login page: email, password, then the character list,
+then a new character. A player who drops out logs in again and picks the same
+character: the same skills, weights, traits, items, health and journal come
+back, on the same beat.
 
 ## What a client may send
 
@@ -33,7 +43,10 @@ A client sends only these, each with its own sequence number:
 
 | Action | What it asks for |
 | --- | --- |
-| `hello` | join, or come back with this name |
+| `login` | log in with an email and a password |
+| `create_account` | make an account |
+| `create_character` | make a character on this account |
+| `enter` | play this character |
 | `choose` | pick a way on a choice page |
 | `roll` | roll the check with this role |
 | `advance` | move on from the page |
@@ -48,6 +61,44 @@ A `roll` message may carry a die. The server never reads it: it rolls its own.
 A repeated sequence number changes nothing. A stale one gets the state back. A
 choice from a player whose turn it is not changes nothing.
 
+## Accounts
+
+An account is an email and a password. The password is never stored: the account
+file holds a random 16-byte salt, the round count and a PBKDF2-HMAC-SHA256 hash
+of the password, made with Godot's own `HashingContext` at 100000 rounds. A login
+compares the two hashes in constant time. A wrong password and an unknown email
+give the same line, so a stranger cannot learn which emails have an account.
+
+No log line, error message or test failure line holds a password, a salt or a
+hash. A line names the account and nothing else.
+
+One account holds several characters. A character name is unique across the
+whole server, ignoring case.
+
+## What is saved
+
+Everything the server owns, in one file per character: the role, health, stat
+raises, items, experience, skills with uses, the weight table, talents, traits,
+characteristics, marks, bonds, the journal, the reflection history and the
+chapter position, with the party turn and the sequence number.
+
+A save is written to a temporary file and then renamed over the old one, so a
+crash in the middle of a write cannot leave a half-written character. A save
+happens at the end of every beat, on a clean disconnect and when the server
+stops.
+
+## Choices written down
+
+- A character file holds the whole party, because the party is the unit of play.
+- A live party is never overwritten by a saved one: a character that comes back
+  while others play takes a free seat in the party that is running.
+- A resumed character keeps its sequence number, and the client carries on from
+  the number the server holds, so an old message is still a repeat.
+- If the saved turn points at a role nobody plays, the turn moves to the next
+  role that has a player, so the party can still act.
+- The server does not rest or apply a page tag by itself: the player presses
+  `Rest` or `I act this way`.
+
 ## What the server owns
 
 The die, the skill level bonus, the pass and the fail, health, items,
@@ -59,5 +110,5 @@ function, so a solo run and a server run cannot drift apart.
 ## Solo play
 
 With no server, the game runs as it always has: `game/chapters/chapter_runner.gd`
-holds the state and calls the same rule functions. Nothing about solo play
-needs a server.
+holds the state and calls the same rule functions. Nothing about solo play needs
+a server, an account or a login.

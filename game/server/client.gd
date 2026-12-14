@@ -3,16 +3,19 @@ extends Control
 ## wants. It never rolls a die, never adds a bonus and never decides a pass or a
 ## fail: the server does all of that and sends the result back.
 ##
-##   godot --path game -- --connect=127.0.0.1:7777 --name=Jermont
+##   godot --path game -- --connect=127.0.0.1:7777
 ##
-## The name is how a player comes back to the same character after a drop.
+## It starts on a login page: email, password, then the character list, then a
+## new character. The server keeps the character, so a player comes back to the
+## same one after a drop or a restart.
+##
+## Solo play never loads this scene: game/main.gd opens it only with --connect=.
 
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 
 @export var address := ""
-@export var player_name := "player"
 @export var port := 7777
 
 ## The last view the server sent. Nothing here is computed.
@@ -21,6 +24,10 @@ var view: Dictionary = {}
 var seq := 0
 ## A test sets this to reach a server in the same process. Empty in a real run.
 var link: Callable
+## The last answer to a login, a new account, a new character or a seat.
+var login_result: Dictionary = {}
+## The characters this account holds, as the server sent them.
+var characters: Array = []
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -28,13 +35,25 @@ var traits: Dictionary = {}
 var skills: Dictionary = {}
 
 @onready var _net: Node = $Net
-@onready var _title: Label = $Margin/Rows/Main/Title
-@onready var _text: Label = $Margin/Rows/Main/Text
-@onready var _offer: Label = $Margin/Rows/Main/Offer
-@onready var _buttons: VBoxContainer = $Margin/Rows/Main/Buttons
-@onready var _status: Label = $Margin/Rows/Main/Status
+@onready var _login: VBoxContainer = $Margin/Rows/Main/Login
+@onready var _email: LineEdit = $Margin/Rows/Main/Login/Email
+@onready var _password: LineEdit = $Margin/Rows/Main/Login/Password
+@onready var _log_in: Button = $Margin/Rows/Main/Login/LogIn
+@onready var _make_account: Button = $Margin/Rows/Main/Login/CreateAccount
+@onready var _login_status: Label = $Margin/Rows/Main/Login/LoginStatus
+@onready var _characters: VBoxContainer = $Margin/Rows/Main/Characters
+@onready var _list: VBoxContainer = $Margin/Rows/Main/Characters/List
+@onready var _new_name: LineEdit = $Margin/Rows/Main/Characters/Name
+@onready var _make_character: Button = $Margin/Rows/Main/Characters/CreateCharacter
+@onready var _character_status: Label = $Margin/Rows/Main/Characters/CharacterStatus
+@onready var _game: VBoxContainer = $Margin/Rows/Main/Game
+@onready var _title: Label = $Margin/Rows/Main/Game/Title
+@onready var _text: Label = $Margin/Rows/Main/Game/Text
+@onready var _offer: Label = $Margin/Rows/Main/Game/Offer
+@onready var _buttons: VBoxContainer = $Margin/Rows/Main/Game/Buttons
+@onready var _status: Label = $Margin/Rows/Main/Game/Status
 @onready var _sheet: Control = $Margin/Rows/Sheet
-@onready var _reflection: Control = $Margin/Rows/Main/Reflection
+@onready var _reflection: Control = $Margin/Rows/Main/Game/Reflection
 
 
 func _ready() -> void:
@@ -43,8 +62,12 @@ func _ready() -> void:
 	traits = Method.load_traits()
 	skills = Skills.load_skills()
 	_net.view_received.connect(receive_view)
+	_net.login_received.connect(receive_login)
+	_log_in.pressed.connect(_on_log_in)
+	_make_account.pressed.connect(_on_make_account)
+	_make_character.pressed.connect(_on_make_character)
+	_show_login()
 	address = _arg("--connect=", address)
-	player_name = _arg("--name=", player_name)
 	if address.is_empty():
 		return
 	var parts := address.split(":")
@@ -53,13 +76,13 @@ func _ready() -> void:
 	var peer := ENetMultiplayerPeer.new()
 	var err: Error = peer.create_client(parts[0], port)
 	if err != OK:
-		_status.text = "Cannot reach the server at " + address + "."
+		_login_status.text = "Cannot reach the server at " + address + "."
 		return
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(_on_disconnected)
-	_status.text = "Connecting to " + address + "..."
+	_login_status.text = "Connecting to " + address + "..."
 
 
 ## Sends one request. The server decides what it means.
@@ -72,15 +95,78 @@ func send(action: String, payload: Dictionary) -> void:
 		_net.submit.rpc_id(1, action, payload, seq)
 
 
+## The answer to a login, a new account, a new character or a seat request.
+func receive_login(result: Dictionary) -> void:
+	login_result = result
+	if not bool(result.get("ok", false)):
+		var line := String(result.get("line", "The server said no."))
+		if _characters.visible:
+			_character_status.text = line
+		else:
+			_login_status.text = line
+		return
+	characters = result.get("characters", [])
+	var view_now: Dictionary = result.get("view", {})
+	if not view_now.is_empty():
+		receive_view(view_now)
+		return
+	_show_characters()
+
+
 ## Draws one view. The server sends it after every change.
 func receive_view(data: Dictionary) -> void:
 	view = data
+	# A resumed character keeps its own counter, so this client carries on from
+	# the number the server holds. A repeat is still a repeat.
+	seq = maxi(seq, int(data.get("seq", 0)))
 	if is_inside_tree():
+		_show_game()
 		_show_view()
+
+
+func login_visible() -> bool:
+	return _login.visible
+
+
+func game_visible() -> bool:
+	return _game.visible
 
 
 func reflection_text() -> String:
 	return _reflection.text_now()
+
+
+func _show_login() -> void:
+	_login.show()
+	_characters.hide()
+	_game.hide()
+
+
+func _show_characters() -> void:
+	_login.hide()
+	_characters.show()
+	_game.hide()
+	_character_status.text = "Pick a character, or make one."
+	for child: Node in _list.get_children():
+		_list.remove_child(child)
+		child.queue_free()
+	for entry: Dictionary in characters:
+		var button := Button.new()
+		var role := String(entry.get("role", ""))
+		button.text = String(entry.get("name", ""))
+		if not role.is_empty():
+			button.text += " (" + role + ")"
+		button.custom_minimum_size = Vector2(0, 44)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.add_theme_font_size_override("font_size", 18)
+		button.pressed.connect(send.bind("enter", {"character": String(entry.get("id", ""))}))
+		_list.add_child(button)
+
+
+func _show_game() -> void:
+	_login.hide()
+	_characters.hide()
+	_game.show()
 
 
 func _show_view() -> void:
@@ -141,17 +227,28 @@ func _clear() -> void:
 		child.queue_free()
 
 
+func _on_log_in() -> void:
+	send("login", {"email": _email.text, "password": _password.text})
+
+
+func _on_make_account() -> void:
+	send("create_account", {"email": _email.text, "password": _password.text})
+
+
+func _on_make_character() -> void:
+	send("create_character", {"name": _new_name.text})
+
+
 func _on_connected() -> void:
-	_status.text = "Connected. Waiting for the world."
-	_net.hello.rpc_id(1, player_name)
+	_login_status.text = "Connected. Log in."
 
 
 func _on_failed() -> void:
-	_status.text = "The server did not answer at " + address + "."
+	_login_status.text = "The server did not answer at " + address + "."
 
 
 func _on_disconnected() -> void:
-	_status.text = "The server closed the connection. Start the client again with the same name."
+	_login_status.text = "The server closed the connection. Start the client again."
 
 
 func _arg(prefix: String, fallback: String) -> String:

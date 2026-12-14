@@ -45,6 +45,7 @@ func _fail(line: String) -> void:
 func _world():
 	var world = WorldScene.instantiate()
 	world.listen = false
+	world.store_data = false
 	world.chapter_path = CHAPTER
 	root.add_child(world)
 	if world.rules == null:
