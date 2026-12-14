@@ -35,7 +35,8 @@ how to start a chapter and which lines to replace.
 `chapter_loader.gd` checks a chapter and reports what is wrong, so a broken
 chapter says so instead of crashing. `chapter_list.gd` lists the chapters and
 keeps one locked until `progression.json` releases its issue.
-`chapter_runner.gd` plays it, with one player or two.
+`chapter_runner.gd` plays it, with one player or two. Pictures of both scenes
+are in `game/shots/`, and `sh game/tools/take_shots.sh` re-takes them.
 
 ## Checks
 

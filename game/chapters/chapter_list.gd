@@ -12,6 +12,9 @@ const ChapterRunner := preload("res://chapters/chapter_runner.tscn")
 const Progression := preload("res://progression.gd")
 const CHAPTER_DIR := "res://chapters"
 const DEFAULT_PLAN := "res://progression.json"
+const DIM := Color(0.72, 0.72, 0.72)
+const WARN := Color(1.0, 0.78, 0.25)
+const GOOD := Color(0.55, 0.85, 0.55)
 
 var progression: Progression = Progression.new()
 var plan_path := DEFAULT_PLAN
@@ -36,7 +39,7 @@ func scan(path := "") -> Array:
 	entries = []
 	for file: String in _chapter_files():
 		entries.append(_entry(CHAPTER_DIR.path_join(file)))
-	_plan.text = "Plan: " + plan_path
+	_plan.text = "Release plan: game/" + plan_path.trim_prefix("res://")
 	_build_rows()
 	return entries
 
@@ -72,12 +75,7 @@ func locked_reason(entry: Dictionary) -> String:
 	if not String(entry["gate"]).is_empty():
 		return String(entry["gate"])
 	if not bool(entry["open"]):
-		return (
-			String(entry["title"])
-			+ " is locked until "
-			+ String(entry["issue_name"])
-			+ " is released."
-		)
+		return "Locked. It opens when " + String(entry["issue_name"]) + " is released."
 	return ""
 
 
@@ -151,24 +149,33 @@ func _build_rows() -> void:
 	for entry: Dictionary in entries:
 		var why := locked_reason(entry)
 		if why.is_empty():
-			_add_button(String(entry["title"]) + "  (play)", _play.bind(entry))
-		else:
-			_add_label(String(entry["title"]) + "  -  " + why)
+			_add_button(String(entry["title"]), _play.bind(entry))
+			var open_note := _add_label("Open. " + String(entry["issue_name"]) + " is released.", 15)
+			open_note.add_theme_color_override("font_color", GOOD)
+			continue
+		var title := _add_label(String(entry["title"]))
+		title.add_theme_color_override("font_color", DIM)
+		var note := _add_label(why, 15)
+		note.add_theme_color_override("font_color", WARN)
 
 
 func _add_button(label: String, on_press: Callable) -> void:
 	var button := Button.new()
 	button.text = label
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.custom_minimum_size = Vector2(0, 48)
+	button.add_theme_font_size_override("font_size", 20)
 	button.pressed.connect(on_press)
 	_rows.add_child(button)
 
 
-func _add_label(text: String) -> void:
+func _add_label(text: String, font_size := 20) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", font_size)
 	_rows.add_child(label)
+	return label
 
 
 ## Only the host opens a chapter, so both trees carry it at the same path.
