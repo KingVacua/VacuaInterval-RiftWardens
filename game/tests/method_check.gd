@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_a_refused_offer_returns()
 	_test_a_conflict_stops_the_second_trait()
 	_test_a_full_slot_forces_a_replace()
+	_test_a_second_change_waits_for_the_next_chapter()
 	_test_a_taken_trait_leaves_the_party_pool()
 	_test_weight_decays_by_one()
 	_test_a_full_table_offers_nothing()
@@ -204,6 +205,23 @@ func _test_a_full_slot_forces_a_replace() -> void:
 		_fail("the replaced trait is still held")
 	if not character["lost"].has("t0"):
 		_fail("the replaced trait is not gone for good")
+
+
+func _test_a_second_change_waits_for_the_next_chapter() -> void:
+	var character := Method.new_character()
+	Method.add_weight(character, "wait", 6)
+	character["changes"] = 1
+	if not Method.behaviour_offer(character, traits, [], "wait").is_empty():
+		_fail("a second change was offered in the same chapter")
+	var entry: Dictionary = traits["patient"]
+	Method.open_offer(character, entry)
+	if bool(Method.accept(character, traits, entry).get("ok", false)):
+		_fail("a second change was accepted in the same chapter")
+	Method.decay(character)
+	character["pending"] = {}
+	Method.add_weight(character, "wait", 1)
+	if Method.behaviour_offer(character, traits, [], "wait").is_empty():
+		_fail("the next chapter did not offer again")
 
 
 func _test_a_taken_trait_leaves_the_party_pool() -> void:
