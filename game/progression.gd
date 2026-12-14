@@ -52,6 +52,29 @@ func is_open(chapter: Dictionary, released: Array) -> bool:
 	return need == ALWAYS_OPEN or released.has(need)
 
 
+## True when the plan says the issue is out. Issue 0 is always open.
+func is_issue_released(number: int) -> bool:
+	return number == ALWAYS_OPEN or released_issues().has(number)
+
+
+## The name of an issue, for a locked chapter to show. Never empty.
+func issue_title(number: int) -> String:
+	if number == ALWAYS_OPEN:
+		return "always"
+	for issue: Dictionary in plan.get("issues", []):
+		if int(issue.get("number", 0)) == number:
+			return String(issue.get("title", "Issue %d" % number))
+	return "Issue %d" % number
+
+
+## The plan chapter with this id, or {} when the plan has no such chapter.
+func chapter_by_id(chapter_id: String) -> Dictionary:
+	for chapter: Dictionary in plan.get("chapters", []):
+		if String(chapter.get("id", "")) == chapter_id:
+			return chapter
+	return {}
+
+
 func _refresh() -> void:
 	var released := released_issues()
 	open_chapters = []
