@@ -4,13 +4,13 @@ signal player_joined(id: int)
 signal player_left(id: int)
 signal action_verified(id: int, action: String, payload: Dictionary)
 
+enum Transport { ENET, WEBSOCKET }
+
 const PORT := 7777
 const MAX_PLAYERS := 4
 const ACTION_COOLDOWN_MS := 100
 const MAX_ACTION_LENGTH := 32
 const MAX_PAYLOAD_CHARS := 512
-
-enum Transport { ENET, WEBSOCKET }
 
 var transport := Transport.ENET
 
@@ -23,12 +23,14 @@ var role_queue: Array[String] = []
 
 var _last_action_ms: Dictionary = {}
 
+
 func _make_peer() -> MultiplayerPeer:
 	match transport:
 		Transport.WEBSOCKET:
 			return WebSocketMultiplayerPeer.new()
 		_:
 			return ENetMultiplayerPeer.new()
+
 
 func host() -> Error:
 	var peer := _make_peer()
@@ -41,6 +43,7 @@ func host() -> Error:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	return OK
 
+
 func join(address: String) -> Error:
 	var peer := _make_peer()
 	var err: Error = peer.create_client(address, PORT)
@@ -49,6 +52,7 @@ func join(address: String) -> Error:
 		return err
 	multiplayer.multiplayer_peer = peer
 	return OK
+
 
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server():
@@ -62,15 +66,18 @@ func _on_peer_connected(id: int) -> void:
 		return
 	player_joined.emit(id)
 
+
 func _on_peer_disconnected(id: int) -> void:
 	player_roles.erase(id)
 	_last_action_ms.erase(id)
 	player_left.emit(id)
 
+
 func _next_role() -> String:
 	if role_queue.is_empty():
 		return ""
 	return role_queue.pop_front()
+
 
 ## Server-side role assignment. Rejects unknown roles and non-server callers.
 func assign_role(id: int, role: String) -> bool:
@@ -81,6 +88,7 @@ func assign_role(id: int, role: String) -> bool:
 	player_roles[id] = role
 	return true
 
+
 func _rate_ok(id: int) -> bool:
 	var now := Time.get_ticks_msec()
 	var last := int(_last_action_ms.get(id, -ACTION_COOLDOWN_MS))
@@ -88,6 +96,7 @@ func _rate_ok(id: int) -> bool:
 		return false
 	_last_action_ms[id] = now
 	return true
+
 
 ## Prototype server gate. It checks who may act, how often, and how big the
 ## payload is. It does NOT resolve movement or combat yet; `action_verified`

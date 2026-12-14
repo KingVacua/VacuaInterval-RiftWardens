@@ -7,5 +7,6 @@ const ABILITIES := {
 	"cipher": ["move", "hack", "decoy"],
 }
 
+
 func allowed(role: String, action: String) -> bool:
 	return ABILITIES.has(role) and action in ABILITIES[role]
