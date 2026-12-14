@@ -67,27 +67,25 @@ jobs:
         with:
           persist-credentials: false
       - name: Load project headless
+        shell: bash
         run: |
-          set -o pipefail
+          set -Eeuo pipefail
+          trap 'code=$?; echo "::error title=headless failed::line $LINENO, exit $code. godot says: $(tail -4 run.log import.log 2>/dev/null | tr "\n" " ")"; exit $code' ERR
           godot --headless --path game --import > import.log 2>&1 || true
-          code=0
-          godot --headless --path game --quit > run.log 2>&1 || code=$?
-          echo "--- import.log ---"
-          tail -20 import.log
+          godot --headless --path game --quit > run.log 2>&1 || true
           echo "--- run.log ---"
           tail -20 run.log
-          if [ "$code" -ne 0 ]; then
-            echo "::error title=Godot could not start the game::exit $code: $(tail -3 run.log | tr '\n' ' ')"
-            exit 1
-          fi
           if grep -E "SCRIPT ERROR|Parse Error" import.log run.log; then
-            echo "::error title=Script error::$(grep -E 'SCRIPT ERROR|Parse Error' import.log run.log | head -2 | tr '\n' ' ')"
+            echo "::error title=Script error::$(grep -E "SCRIPT ERROR|Parse Error" import.log run.log | head -2 | tr "\n" " ")"
             exit 1
           fi
-          if ! grep -q "Open chapters" run.log; then
-            echo "::error title=No startup line::$(tail -3 run.log | tr '\n' ' ')"
-            exit 1
-          fi
+          grep -q "Open chapters" run.log
           echo "The game started and read the plan."
       - name: Progression rule
-        run: godot --headless --path game --script res://tests/progression_check.gd
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'code=$?; echo "::error title=progression check failed::exit $code. godot says: $(tail -4 progression.log 2>/dev/null | tr "\n" " ")"; exit $code' ERR
+          godot --headless --path game --script res://tests/progression_check.gd > progression.log 2>&1
+          cat progression.log
+          echo "The rule holds in the engine."
