@@ -1,14 +1,14 @@
 {
 	"what": "PLACEHOLDER: every colour the town draws. No colour is written in code.",
 	"colors": {
-		"ground": "#3b4038",
-		"road": "#26282a",
-		"pavement": "#55564f",
+		"ground": "#464b41",
+		"road": "#2b2d30",
+		"pavement": "#63645b",
 		"curb": "#77786e",
 		"wall": "#7a5c46",
 		"wall_top": "#9a7658",
 		"water": "#2c5a6e",
-		"grass": "#3f6b3a",
+		"grass": "#46743e",
 		"door": "#b07a3a",
 		"window": "#f0c860",
 		"lamp_light": "#ffd27a",

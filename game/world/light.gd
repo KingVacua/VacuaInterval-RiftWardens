@@ -9,7 +9,7 @@ extends RefCounted
 const Palette := preload("res://world/palette.gd")
 
 ## How dark the map sits outside a pool, for each hour.
-const DARKNESS := {"day": 0.16, "dusk": 0.42, "night": 0.55}
+const DARKNESS := {"day": 0.10, "dusk": 0.55, "night": 0.70}
 const LAMP_RADIUS := 3.2
 const WINDOW_RADIUS := 1.2
 
@@ -33,7 +33,7 @@ func darkness() -> float:
 func pools() -> Array:
 	var out: Array = []
 	for tile: Vector2i in lamps:
-		out.append({"tile": tile, "radius": LAMP_RADIUS, "color": "lamp_light", "alpha": 0.22})
+		out.append({"tile": tile, "radius": LAMP_RADIUS, "color": "lamp_light", "alpha": 0.18})
 	for tile: Vector2i in windows:
 		out.append({"tile": tile, "radius": WINDOW_RADIUS, "color": "window", "alpha": 0.16})
 	return out
