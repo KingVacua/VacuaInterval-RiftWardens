@@ -26,6 +26,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install tools
-        run: pip install --disable-pip-version-check --retries 3 --timeout 60 ruff pytest
+        run: pip install --disable-pip-version-check --retries 3 --timeout 60 ruff==0.17.7 pytest==9.2.0
       - name: Run the audit gates
         run: bash hooks/pre-push-audit.sh --check
