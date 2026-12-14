@@ -9,6 +9,7 @@ extends RefCounted
 ## returns an empty chapter; the caller shows the messages.
 
 const Method := preload("res://rpg/method.gd")
+const Skills := preload("res://rpg/skills.gd")
 const PLACEHOLDER := "PLACEHOLDER:"
 const KINDS := ["text", "choice", "combat", "rest"]
 ## The tags a beat or a choice may add weight to. See trait-method.md, 3.1.
@@ -30,6 +31,11 @@ const REQUIRED := ["id", "title", "issue", "text_status", "beats"]
 const STATS := ["might", "wits", "nerve"]
 
 var errors: Array = []
+## Lines the chapter is allowed to carry but the player should know about, such
+## as a tag that no skill names. A note is not an error.
+var notes: Array = []
+var _noted := {}
+var _skills := {}
 
 
 ## Reads `path`. Returns the checked chapter, or {} when it cannot be played.
@@ -52,6 +58,9 @@ func load_file(path: String) -> Dictionary:
 ## Checks a chapter that is already in memory. `name` appears in the messages.
 func check(data: Dictionary, name := "chapter") -> Dictionary:
 	errors = []
+	notes = []
+	_noted = {}
+	_skills = Skills.load_skills()
 	for field: String in REQUIRED:
 		if not data.has(field):
 			_fail(name + ': missing required field "' + field + '"')
@@ -232,6 +241,17 @@ func _check_check(beat: Dictionary, where: String) -> void:
 			_fail(where + ': "check" has no "' + field + '"; use "" to end the chapter')
 		elif typeof(check[field]) != TYPE_STRING:
 			_fail(where + ': check "' + field + '" must be a beat id or ""')
+	if check.has("skill"):
+		var skill := String(check["skill"])
+		if not _skills.has(skill):
+			_fail(where + ': check names skill "' + skill + '", which is not in skills.json')
+	if check.has("skill_level"):
+		if not check.has("skill"):
+			_fail(where + ': check has "skill_level" but no "skill"')
+		elif not _is_number(check["skill_level"]):
+			_fail(where + ': check "skill_level" must be a number')
+		elif int(check["skill_level"]) < 1:
+			_fail(where + ': check "skill_level" must be 1 or more')
 	if not String(beat.get("next", "")).is_empty():
 		_fail(
 			where + ' carries a check, so its own "next" stays empty; the check names pass and fail'
@@ -247,6 +267,17 @@ func _check_tags(value: Variant, where: String) -> void:
 	for tag: Variant in value:
 		if not TAGS.has(String(tag)):
 			_fail(where + ': tag "' + String(tag) + '" is not one of ' + ", ".join(TAGS))
+			continue
+		_note_skill(String(tag))
+
+
+## A tag that no skill names is allowed. It changes no skill, and the loader
+## says so once, so a chapter author can see the gap without a failure.
+func _note_skill(tag: String) -> void:
+	if not Skills.for_tag(_skills, tag).is_empty() or _noted.has(tag):
+		return
+	_noted[tag] = true
+	notes.append('tag "' + tag + '" has no skill, so it changes no skill')
 
 
 ## A discovery grants a characteristic, a bond or a ritual, and leaves the pool.

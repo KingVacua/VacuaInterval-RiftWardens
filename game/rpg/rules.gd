@@ -144,10 +144,12 @@ static func item_bonus(party: Dictionary, stat: String) -> int:
 	return 0
 
 
-## One check: the stat, one six-sided die, the item bonus, against the target.
-## Pass `die` to force a roll; leave it out to roll one.
+## One check: the stat, one six-sided die, the item bonus, the skill bonus and
+## any penalty, against the target. Pass `die` to force a roll; leave it out to
+## roll one. The skill bonus is the skill level minus one. The penalty is 2 when
+## the check asks for a level the player does not have.
 static func roll_check(
-	party: Dictionary, role_id: String, check: Dictionary, die := -1
+	party: Dictionary, role_id: String, check: Dictionary, die := -1, skill_bonus := 0, penalty := 0
 ) -> Dictionary:
 	var stat := String(check.get("stat", ""))
 	if not STATS.has(stat):
@@ -158,13 +160,16 @@ static func roll_check(
 		die = randi_range(1, DIE)
 	var stat_value := stat_of(party, role_id, stat)
 	var bonus := item_bonus(party, stat)
-	var total := stat_value + die + bonus
+	var total := stat_value + die + bonus + skill_bonus - penalty
 	return {
 		"role": role_id,
 		"stat": stat,
 		"die": die,
 		"stat_value": stat_value,
 		"bonus": bonus,
+		"skill": String(check.get("skill", "")),
+		"skill_bonus": skill_bonus,
+		"penalty": penalty,
 		"total": total,
 		"target": int(check.get("target", 0)),
 		"pass": total >= int(check.get("target", 0)),
@@ -186,6 +191,10 @@ static func check_line(result: Dictionary) -> String:
 	)
 	if int(result["bonus"]) != 0:
 		line += " + item %d" % int(result["bonus"])
+	if int(result.get("skill_bonus", 0)) != 0:
+		line += " + skill %d" % int(result["skill_bonus"])
+	if int(result.get("penalty", 0)) != 0:
+		line += " - %d (level too low)" % int(result["penalty"])
 	line += (
 		" = %d against %d. %s."
 		% [int(result["total"]), int(result["target"]), "Pass" if bool(result["pass"]) else "Fail"]

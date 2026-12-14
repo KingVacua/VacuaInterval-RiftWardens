@@ -98,6 +98,25 @@ saved yet.
 So one chapter gives a trait on one way and a characteristic plus a ritual on
 the other. No menu was used. The acts decided it.
 
+## See a skill rise in one chapter
+
+Skills rise by use, from the same tags the method counts. The sheet shows every
+skill with its level and the uses to the next level.
+
+1. Delete the save (see above), then play the first way.
+2. Strike is used on the opening page, the choice page, the costly choice, the
+   fight page and the last page: 6 uses. Fight hand to hand and shoot both
+   reach 4 uses, so both rise to level 2. The log says
+   `PLACEHOLDER: Fight Hand to Hand is now level 2.`
+3. Open the sheet. `SKILLS` lists `PLACEHOLDER: Fight Hand to Hand: level 2, 4
+   to go` and `PLACEHOLDER: Shoot: level 2, 4 to go`. Every other skill is
+   level 1.
+4. At the end, the reflection adds `SKILLS THAT ROSE:` with both names.
+5. The fight page names its skill: `Skill: PLACEHOLDER: Fight Hand to Hand.
+   This check needs level 1.` At level 1 the roll adds nothing. A check that
+   needs a higher level shows a greyed button with the level it needs, and a
+   `Try anyway (-2)` button, so no check is impossible.
+
 ## What it looks like
 
 Chapter list, with issue 1 closed. Chapter 1 is dimmed, says what it waits
@@ -212,6 +231,36 @@ from Canon. The table lists every one.
 | `count_the_stones` | ritual | `hint` |
 | `name_the_wound` | ritual | `name` |
 | `name_the_wound` | ritual | `hint` |
+
+The skill text is a placeholder too. Every `name` and `hint` in
+`game/rpg/skills.json` is a line Jermont must write from Canon.
+
+| Id | Field |
+| --- | --- |
+| `run` | `name` |
+| `run` | `hint` |
+| `climb` | `name` |
+| `climb` | `hint` |
+| `carry` | `name` |
+| `carry` | `hint` |
+| `fight hand to hand` | `name` |
+| `fight hand to hand` | `hint` |
+| `shoot` | `name` |
+| `shoot` | `hint` |
+| `drive` | `name` |
+| `drive` | `hint` |
+| `repair` | `name` |
+| `repair` | `hint` |
+| `first aid` | `name` |
+| `first aid` | `hint` |
+| `study` | `name` |
+| `study` | `hint` |
+| `notice` | `name` |
+| `notice` | `hint` |
+| `talk` | `name` |
+| `talk` | `hint` |
+| `trade` | `name` |
+| `trade` | `hint` |
 
 The tag hints in `game/rpg/traits.json` are placeholders too: `sneak`, `talk`,
 `strike`, `tend`, `study`, `carry`, `wait` and `take`. The two discovery hints

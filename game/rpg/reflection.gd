@@ -17,6 +17,13 @@ func show_journal(journal: Array, traits: Dictionary) -> void:
 			if became.is_empty():
 				became = String(traits.get(String(row.get("id", "")), {}).get("name", ""))
 			lines.append(str(i + 1) + ". " + String(row.get("act", "")) + " -> " + became)
+	var risen := PackedStringArray()
+	for row: Dictionary in journal:
+		if String(row.get("kind", "")) == "skill":
+			risen.append(String(row.get("became", "")))
+	if not risen.is_empty():
+		lines.append("")
+		lines.append("SKILLS THAT ROSE: " + ", ".join(risen))
 	_text.text = "\n".join(lines)
 	show()
 

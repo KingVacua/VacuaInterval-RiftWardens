@@ -106,6 +106,7 @@ static func new_character(saved := {}) -> Dictionary:
 		"lost": [],
 		"refusals": [],
 		"weights": {},
+		"skills": {},
 		"rituals": {},
 		"chance": {},
 		"hinted": {},
@@ -122,7 +123,9 @@ static func new_character(saved := {}) -> Dictionary:
 		character[_list_for(kind)] = _list(saved.get(_list_for(kind), []))
 	for key: String in ["lost", "refusals", "journal"]:
 		character[key] = _list(saved.get(key, []))
-	for key: String in ["weights", "rituals", "chance", "hinted", "offers_by_source", "pending"]:
+	for key: String in [
+		"weights", "skills", "rituals", "chance", "hinted", "offers_by_source", "pending"
+	]:
 		character[key] = _dict(saved.get(key, {}))
 	character["offers"] = int(saved.get("offers", 0))
 	character["changes"] = int(saved.get("changes", 0))
