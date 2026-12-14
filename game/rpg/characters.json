@@ -1,0 +1,30 @@
+{
+  "note": "Placeholder roles. Names and descriptions are placeholders until KingVacua/VacuaInterval-Canon names them. Every role starts at 2, 3, 3 in some order, so no role is best at everything. There are only three orders of 2, 3, 3, so two roles share one order; they differ by their text only.",
+  "stats": ["might", "wits", "nerve"],
+  "roles": [
+    {
+      "id": "vanguard",
+      "name": "PLACEHOLDER: First role name. Replace this line with the role name from Canon.",
+      "description": "PLACEHOLDER: First role, strong in a fight. Replace this line with the role text from Canon.",
+      "stats": { "might": 3, "wits": 2, "nerve": 3 }
+    },
+    {
+      "id": "weaver",
+      "name": "PLACEHOLDER: Second role name. Replace this line with the role name from Canon.",
+      "description": "PLACEHOLDER: Second role, quick in mind. Replace this line with the role text from Canon.",
+      "stats": { "might": 2, "wits": 3, "nerve": 3 }
+    },
+    {
+      "id": "sentinel",
+      "name": "PLACEHOLDER: Third role name. Replace this line with the role name from Canon.",
+      "description": "PLACEHOLDER: Third role, steady under pressure. Replace this line with the role text from Canon.",
+      "stats": { "might": 3, "wits": 3, "nerve": 2 }
+    },
+    {
+      "id": "cipher",
+      "name": "PLACEHOLDER: Fourth role name. Replace this line with the role name from Canon.",
+      "description": "PLACEHOLDER: Fourth role, careful and quiet. Replace this line with the role text from Canon.",
+      "stats": { "might": 2, "wits": 3, "nerve": 3 }
+    }
+  ]
+}
