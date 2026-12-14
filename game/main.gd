@@ -11,7 +11,17 @@ extends Node
 const START_MARKER := "START OK"
 
 
+func _arg(prefix: String) -> String:
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with(prefix):
+			return arg.trim_prefix(prefix)
+	return ""
+
+
 func _ready() -> void:
+	if not _arg("--connect=").is_empty():
+		get_tree().change_scene_to_file("res://server/client.tscn")
+		return
 	var open: Array = Progression.open_chapters
 	print("Rift Wardens starting. Open chapters: " + ", ".join(open))
 	if open.is_empty():
