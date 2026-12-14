@@ -10,6 +10,7 @@ extends Control
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const ChapterRunner := preload("res://chapters/chapter_runner.tscn")
 const Progression := preload("res://progression.gd")
+const Rules := preload("res://rpg/rules.gd")
 const CHAPTER_DIR := "res://chapters"
 const DEFAULT_PLAN := "res://progression.json"
 const DIM := Color(0.72, 0.72, 0.72)
@@ -18,9 +19,11 @@ const GOOD := Color(0.55, 0.85, 0.55)
 
 var progression: Progression = Progression.new()
 var plan_path := DEFAULT_PLAN
+var save_path := "user://rpg_save.json"
 var entries: Array = []
 
 @onready var _plan: Label = $Margin/Rows/Plan
+@onready var _experience: Label = $Margin/Rows/Experience
 @onready var _rows: VBoxContainer = $Margin/Rows/Entries
 
 
@@ -40,8 +43,23 @@ func scan(path := "") -> Array:
 	for file: String in _chapter_files():
 		entries.append(_entry(CHAPTER_DIR.path_join(file)))
 	_plan.text = "Release plan: game/" + plan_path.trim_prefix("res://")
+	_show_experience()
 	_build_rows()
 	return entries
+
+
+## The experience total from the last run, so a player sees it on the list.
+func _show_experience() -> void:
+	var saved := Rules.read_save(save_path)
+	var total := int(saved.get("total", 0))
+	var unspent := int(saved.get("experience", 0))
+	_experience.text = (
+		"Experience: "
+		+ str(total)
+		+ " in total, "
+		+ str(unspent)
+		+ " to spend. Three points raise one stat by one."
+	)
 
 
 func get_entry(chapter_id: String) -> Dictionary:
@@ -60,7 +78,7 @@ func can_enter(chapter_id: String) -> bool:
 func start(chapter_id: String) -> Variant:
 	var entry := get_entry(chapter_id)
 	if entry.is_empty():
-		return {"error": "There is no chapter called \"" + chapter_id + "\"."}
+		return {"error": 'There is no chapter called "' + chapter_id + '".'}
 	var why := locked_reason(entry)
 	if not why.is_empty():
 		return {"error": why}
@@ -123,16 +141,16 @@ func _gate(chapter: Dictionary) -> Dictionary:
 	var issue := int(chapter["issue"])
 	var planned: Dictionary = progression.chapter_by_id(id)
 	if planned.is_empty():
-		return {"open": false, "error": "The release plan has no chapter called \"" + id + "\"."}
+		return {"open": false, "error": 'The release plan has no chapter called "' + id + '".'}
 	var need := int(planned.get("requires_issue", 0))
 	if need != issue:
 		return {
 			"open": false,
 			"error":
 			(
-				"\""
+				'"'
 				+ id
-				+ "\" is gated at issue "
+				+ '" is gated at issue '
 				+ str(need)
 				+ " in the plan, but this chapter file says issue "
 				+ str(issue)
@@ -150,7 +168,9 @@ func _build_rows() -> void:
 		var why := locked_reason(entry)
 		if why.is_empty():
 			_add_button(String(entry["title"]), _play.bind(entry))
-			var open_note := _add_label("Open. " + String(entry["issue_name"]) + " is released.", 15)
+			var open_note := _add_label(
+				"Open. " + String(entry["issue_name"]) + " is released.", 15
+			)
 			open_note.add_theme_color_override("font_color", GOOD)
 			continue
 		var title := _add_label(String(entry["title"]))
