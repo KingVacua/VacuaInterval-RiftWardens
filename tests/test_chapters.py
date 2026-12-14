@@ -21,7 +21,20 @@ SHOT_NAMES = [
     "chapter-list-open.png",
     "chapter-runner-text.png",
     "chapter-runner-choice.png",
+    "offer.png",
+    "reflection.png",
 ]
+TAGS = {"sneak", "talk", "strike", "tend", "study", "carry", "wait", "take"}
+CONDITIONS = {
+    "low_health",
+    "no_items",
+    "three_items",
+    "alone",
+    "first_to_act",
+    "last_to_act",
+    "after_rest",
+    "without_rest",
+}
 PNG = b"\x89PNG\r\n\x1a\n"
 
 MARK = "PLACEHOLDER:"
@@ -128,9 +141,9 @@ class TestGate:
 
 
 class TestPictures:
-    """The four pictures PLAYTEST.md shows. A later change must not delete them."""
+    """The six pictures PLAYTEST.md shows. A later change must not delete them."""
 
-    def test_the_four_pictures_are_there_and_not_empty(self):
+    def test_the_six_pictures_are_there_and_not_empty(self):
         for name in SHOT_NAMES:
             path = SHOTS / name
             assert path.is_file(), name
@@ -146,6 +159,30 @@ class TestPictures:
         text = PLAYTEST.read_text(encoding="utf-8")
         for name in SHOT_NAMES:
             assert "../shots/" + name in text, name
+
+    def test_the_method_fields_are_well_formed(self):
+        data = chapter()
+        traits = load(ROOT / "game" / "rpg" / "traits.json")
+        rituals = load(ROOT / "game" / "rpg" / "rituals.json")
+        known = {entry["id"] for entry in traits["traits"]}
+        known |= {entry["id"] for entry in rituals["rituals"]}
+        for beat in data["beats"]:
+            for tag in beat.get("tags", []):
+                assert tag in TAGS, tag
+            gate = beat.get("condition_offer")
+            if isinstance(gate, str):
+                assert gate in CONDITIONS, gate
+            else:
+                assert gate is None or isinstance(gate, bool), gate
+            for choice in beat.get("choices", []):
+                for tag in choice.get("tags", []):
+                    assert tag in TAGS, tag
+                assert isinstance(choice.get("costly", False), bool)
+            if "discovery" in beat:
+                found = beat["discovery"]
+                assert found["id"], beat["id"]
+                assert found["grants"] in known, found["grants"]
+                assert found["hint"].startswith(MARK), beat["id"]
 
 
 class TestDocs:

@@ -8,8 +8,22 @@ extends RefCounted
 ## Bad data never crashes the game. A load collects its problems in `errors` and
 ## returns an empty chapter; the caller shows the messages.
 
+const Method := preload("res://rpg/method.gd")
 const PLACEHOLDER := "PLACEHOLDER:"
 const KINDS := ["text", "choice", "combat", "rest"]
+## The tags a beat or a choice may add weight to. See trait-method.md, 3.1.
+const TAGS := ["sneak", "talk", "strike", "tend", "study", "carry", "wait", "take"]
+## The conditions the game can read. See trait-method.md, 3.3.
+const CONDITIONS := [
+	"low_health",
+	"no_items",
+	"three_items",
+	"alone",
+	"first_to_act",
+	"last_to_act",
+	"after_rest",
+	"without_rest",
+]
 const TEXT_STATUS := ["placeholder", "canon"]
 const REQUIRED := ["id", "title", "issue", "text_status", "beats"]
 ## The three stats a check may name. game/rpg/characters.json holds the roles.
@@ -135,11 +149,32 @@ func _check_choices(beat: Dictionary, where: String, status: String) -> void:
 		_check_text(String(choice.get("text", "")), spot, status)
 		if not choice.has("next"):
 			_fail(spot + ' has no "next" (use "" to end the chapter)')
+		_check_tags(choice.get("tags"), spot)
+		if choice.has("costly") and typeof(choice["costly"]) != TYPE_BOOL:
+			_fail(spot + ': "costly" must be true or false')
 
 
 ## The role-playing fields: a check, a health cost, a rest, an item, experience.
 ## A bad one is reported with the beat and the field, never as a crash.
 func _check_rpg(beat: Dictionary, where: String) -> void:
+	_check_tags(beat.get("tags"), where)
+	if beat.has("condition_offer"):
+		var value: Variant = beat["condition_offer"]
+		if typeof(value) == TYPE_STRING:
+			if not CONDITIONS.has(String(value)):
+				_fail(
+					(
+						where
+						+ ': condition "'
+						+ String(value)
+						+ '" is not one the game can read: '
+						+ ", ".join(CONDITIONS)
+					)
+				)
+		elif typeof(value) != TYPE_BOOL:
+			_fail(where + ': "condition_offer" must be true, false or a condition name')
+	if beat.has("discovery"):
+		_check_discovery(beat["discovery"], where)
 	if beat.has("check"):
 		_check_check(beat, where)
 	if beat.has("health_cost"):
@@ -201,6 +236,37 @@ func _check_check(beat: Dictionary, where: String) -> void:
 		_fail(
 			where + ' carries a check, so its own "next" stays empty; the check names pass and fail'
 		)
+
+
+func _check_tags(value: Variant, where: String) -> void:
+	if value == null:
+		return
+	if typeof(value) != TYPE_ARRAY:
+		_fail(where + ': "tags" must be a list of tags')
+		return
+	for tag: Variant in value:
+		if not TAGS.has(String(tag)):
+			_fail(where + ': tag "' + String(tag) + '" is not one of ' + ", ".join(TAGS))
+
+
+## A discovery grants a characteristic, a bond or a ritual, and leaves the pool.
+func _check_discovery(value: Variant, where: String) -> void:
+	if typeof(value) != TYPE_DICTIONARY:
+		_fail(where + ': "discovery" must be an object with "id" and "grants"')
+		return
+	if String(value.get("id", "")).is_empty():
+		_fail(where + ': "discovery" has no "id"')
+	var grants := String(value.get("grants", ""))
+	if grants.is_empty():
+		_fail(where + ': "discovery" has no "grants"')
+		return
+	var traits := Method.load_traits()
+	var rituals := Method.load_rituals()
+	if not traits.has(grants) and not rituals.has(grants):
+		_fail(where + ': discovery grants "' + grants + '", which is not a trait or a ritual')
+	var requires := String(value.get("requires", ""))
+	if not requires.is_empty() and not traits.has(requires):
+		_fail(where + ': discovery requires "' + requires + '", which is not a trait')
 
 
 func _check_item(value: Variant, where: String) -> void:

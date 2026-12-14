@@ -46,6 +46,18 @@ The host picks the chapter. Both players then see the same beat.
 7. With two players: each player has a different role. Both see the same roll
    and the same result. On a check, the player whose turn it is rolls, and may
    use a role that has not rolled yet, and the log says which role and stat.
+8. Watch the log. At 3 points on one tag it shows one hint line. At 6 points an
+   offer opens. At 10 points the offer is a talent.
+9. The offer is a scene: one hint line, the cost, and two buttons, take it or
+   let it pass. It covers the page until you answer.
+10. Let it pass. The journal says so, and the offer comes back the next time
+    you act on that tag. The weight stays.
+11. At the end of the chapter, the reflection lists the acts that changed you,
+    in order, and what each became.
+12. With 3 points at the end, a release button drops a talent, a trait or a
+    mark. The weight that made it drops by 3. Once per chapter.
+13. With two players: an offer is private. Only the player whose character it is
+    sees it. The other player sees the same beat and no offer.
 
 ## What to look for
 
@@ -60,6 +72,31 @@ The host picks the chapter. Both players then see the same beat.
 6. With two players: one player picks, and the other player sees the same choice
    and then the same beat. Neither player can get ahead of the other.
 7. Nothing in the game reads an address, a name or any personal data.
+
+## Two different characters from one chapter
+
+The method makes the two ways through chapter 1 give two different characters.
+The save keeps the character, so delete the save file between runs to start a
+fresh one:
+
+```sh
+rm "$HOME/.local/share/godot/app_userdata/RiftWardens/rpg_save.json"
+```
+
+The folder name is the project name. If the file is not there, the game has not
+saved yet.
+
+1. Play the first way. Strike gains 1 on the opening page, 1 on the choice
+   page, 2 for the costly choice, 1 on the fight page and 1 on the last page:
+   6 points. At the last page an offer opens. Take it: the sheet shows
+   `TRAITS: Quick to Anger`, and the reflection lists the act.
+2. Delete the save. Play the second way. Strike gains 3 points, so the log
+   shows a hint and no offer. The rest page gives a characteristic, `Kind`, and
+   the last page gives a ritual, `Count the Stones`. The sheet shows
+   `CHARACTERISTICS: Kind` and no trait.
+
+So one chapter gives a trait on one way and a characteristic plus a ritual on
+the other. No menu was used. The acts decided it.
 
 ## What it looks like
 
@@ -82,7 +119,17 @@ A choice beat. One button for each way on:
 
 ![A choice beat](../shots/chapter-runner-choice.png)
 
-These four are 1280x720. Re-take them with `sh game/tools/take_shots.sh` after
+The offer. One hint line, the cost, and the two buttons. It is private to one
+player's screen:
+
+![An offer](../shots/offer.png)
+
+The reflection at the end. The acts that changed you, in order, and what each
+became:
+
+![The reflection](../shots/reflection.png)
+
+These six are 1280x720. Re-take them with `sh game/tools/take_shots.sh` after
 a change to a chapter scene. It needs a virtual display and Godot 4.4; the
 script says how.
 
@@ -122,6 +169,54 @@ fields:
 | item `item-wits`, description | `game/rpg/items.json`, `items[1].description` |
 | item `item-rest`, name | `game/rpg/items.json`, `items[2].name` |
 | item `item-rest`, description | `game/rpg/items.json`, `items[2].description` |
+
+The method text is a placeholder too. Every `name` and `hint` in
+`game/rpg/traits.json` and `game/rpg/rituals.json` is a line Jermont must write
+from Canon. The table lists every one.
+
+| Id | Kind | Field |
+| --- | --- | --- |
+| `second_wind` | talent | `name` |
+| `second_wind` | talent | `hint` |
+| `quick_step` | talent | `name` |
+| `quick_step` | talent | `hint` |
+| `steady_aim` | talent | `name` |
+| `steady_aim` | talent | `hint` |
+| `patient` | trait | `name` |
+| `patient` | trait | `hint` |
+| `quick_to_anger` | trait | `name` |
+| `quick_to_anger` | trait | `hint` |
+| `steady_under_fire` | trait | `name` |
+| `steady_under_fire` | trait | `hint` |
+| `empty_handed` | trait | `name` |
+| `empty_handed` | trait | `hint` |
+| `pack_rat` | trait | `name` |
+| `pack_rat` | trait | `hint` |
+| `flees_first` | trait | `name` |
+| `flees_first` | trait | `hint` |
+| `wary` | characteristic | `name` |
+| `wary` | characteristic | `hint` |
+| `kind` | characteristic | `name` |
+| `kind` | characteristic | `hint` |
+| `blunt` | characteristic | `name` |
+| `blunt` | characteristic | `hint` |
+| `burned_hand` | mark | `name` |
+| `burned_hand` | mark | `hint` |
+| `slow_to_act` | mark | `name` |
+| `slow_to_act` | mark | `hint` |
+| `owes_ferryman` | bond | `name` |
+| `owes_ferryman` | bond | `hint` |
+| `keeps_the_lamp` | bond | `name` |
+| `keeps_the_lamp` | bond | `hint` |
+| `count_the_stones` | ritual | `name` |
+| `count_the_stones` | ritual | `hint` |
+| `name_the_wound` | ritual | `name` |
+| `name_the_wound` | ritual | `hint` |
+
+The tag hints in `game/rpg/traits.json` are placeholders too: `sneak`, `talk`,
+`strike`, `tend`, `study`, `carry`, `wait` and `take`. The two discovery hints
+in `game/chapters/chapter_01.json` are placeholders as well: `disc-rest` and
+`disc-stones`, field `hint`.
 
 Remove the `PLACEHOLDER:` marker from each line as you replace it. Then set
 `"text_status": "canon"` in the same file. The loader reports any line that

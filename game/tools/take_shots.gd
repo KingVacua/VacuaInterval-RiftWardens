@@ -1,5 +1,5 @@
 extends SceneTree
-## Saves the four chapter pictures that PLAYTEST.md shows.
+## Saves the six chapter pictures that PLAYTEST.md shows.
 ##
 ## Run it through game/tools/take_shots.sh, which starts a virtual display. It
 ## needs a real renderer, so `--headless` cannot take these: the window is drawn
@@ -30,8 +30,10 @@ func _run() -> void:
 	await _list("chapter-list-open", OPEN_PLAN)
 	await _runner("chapter-runner-text", 0)
 	await _runner("chapter-runner-choice", 1)
+	await _offer()
+	await _reflection()
 	print("SHOTS saved ", shots)
-	quit(0 if shots == 4 else 1)
+	quit(0 if shots == 6 else 1)
 
 
 func _set_window() -> void:
@@ -48,16 +50,55 @@ func _list(name: String, plan: String) -> void:
 
 
 func _runner(name: String, steps: int) -> void:
-	var runner: Control = RunnerScene.instantiate()
-	runner.chapter_path = ""
-	root.add_child(runner)
-	if not runner.start(CHAPTER):
-		push_error("shots: the runner cannot start the chapter: " + runner.error_text())
+	var runner := _start_runner()
+	if runner == null:
 		return
 	for i in steps:
 		runner.advance()
 	await _save(name)
 	runner.queue_free()
+
+
+## Path A reaches the last page with six points on strike, so an offer opens.
+func _offer() -> void:
+	var runner := _start_runner()
+	if runner == null:
+		return
+	runner.fixed_die = 6
+	runner.advance()
+	runner.choose(0)
+	runner.advance()
+	runner.advance()
+	await _save("offer")
+	runner.queue_free()
+
+
+## The same path, with the offer taken, then the end of the chapter.
+func _reflection() -> void:
+	var runner := _start_runner()
+	if runner == null:
+		return
+	runner.fixed_die = 6
+	runner.advance()
+	runner.choose(0)
+	runner.advance()
+	runner.advance()
+	if not runner.pending_offer().is_empty():
+		runner.take_offer("")
+	runner.advance()
+	await _save("reflection")
+	runner.queue_free()
+
+
+func _start_runner() -> Control:
+	var runner: Control = RunnerScene.instantiate()
+	runner.chapter_path = ""
+	root.add_child(runner)
+	if not runner.start(CHAPTER):
+		push_error("shots: the runner cannot start the chapter: " + runner.error_text())
+		runner.queue_free()
+		return null
+	return runner
 
 
 func _save(name: String) -> void:
