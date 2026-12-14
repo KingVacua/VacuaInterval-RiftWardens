@@ -29,22 +29,26 @@ theme_override_constants/separation = 16
 
 [node name="Title" type="Label" parent="Margin/Rows"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 30
 text = "Chapter"
 
 [node name="Notice" type="Label" parent="Margin/Rows"]
 layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 17
 autowrap_mode = 3
 text = "PLACEHOLDER TEXT."
 
 [node name="Text" type="Label" parent="Margin/Rows"]
 layout_mode = 2
 size_flags_vertical = 3
+theme_override_font_sizes/font_size = 20
+theme_override_constants/line_spacing = 6
 autowrap_mode = 3
 
 [node name="Choices" type="VBoxContainer" parent="Margin/Rows"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 10
 
 [node name="Status" type="Label" parent="Margin/Rows"]
 layout_mode = 2

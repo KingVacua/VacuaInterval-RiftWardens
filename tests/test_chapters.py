@@ -15,6 +15,15 @@ PLAYTEST = ROOT / "game" / "chapters" / "PLAYTEST.md"
 PLAN = ROOT / "game" / "progression.json"
 OPEN_PLAN = ROOT / "game" / "tests" / "fixtures" / "plan_issue_1_open.json"
 
+SHOTS = ROOT / "game" / "shots"
+SHOT_NAMES = [
+    "chapter-list-locked.png",
+    "chapter-list-open.png",
+    "chapter-runner-text.png",
+    "chapter-runner-choice.png",
+]
+PNG = b"\x89PNG\r\n\x1a\n"
+
 MARK = "PLACEHOLDER:"
 KINDS = {"text", "choice", "combat", "rest"}
 
@@ -42,7 +51,7 @@ def ways_on(beat):
         yield choice["next"]
 
 
-class TheChapter:
+class TestChapter:
     def test_it_names_an_id_an_issue_and_a_title(self):
         data = chapter()
         assert data["id"] == "chapter-01"
@@ -93,7 +102,7 @@ class TheChapter:
         assert reached == KINDS
 
 
-class TheGate:
+class TestGate:
     def test_the_real_plan_keeps_issue_one_closed(self):
         plan = load(PLAN)
         issue = next(i for i in plan["issues"] if i["number"] == 1)
@@ -118,7 +127,28 @@ class TheGate:
         assert int(gated["requires_issue"]) == data["issue"]
 
 
-class TheDocs:
+class TestPictures:
+    """The four pictures PLAYTEST.md shows. A later change must not delete them."""
+
+    def test_the_four_pictures_are_there_and_not_empty(self):
+        for name in SHOT_NAMES:
+            path = SHOTS / name
+            assert path.is_file(), name
+            assert path.stat().st_size > 1024, name
+
+    def test_they_are_png_and_stay_small(self):
+        for name in SHOT_NAMES:
+            data = (SHOTS / name).read_bytes()
+            assert data[:8] == PNG, name
+            assert len(data) < 300 * 1024, name
+
+    def test_the_playtest_page_shows_them(self):
+        text = PLAYTEST.read_text(encoding="utf-8")
+        for name in SHOT_NAMES:
+            assert "../shots/" + name in text, name
+
+
+class TestDocs:
     def test_the_chapter_readme_states_the_canon_rule(self):
         text = CHAPTER_README.read_text(encoding="utf-8")
         assert "KingVacua/VacuaInterval-Canon" in text

@@ -198,6 +198,10 @@ func _player_name(peer_id: int) -> String:
 func _add_button(label: String, on_press: Callable) -> void:
 	var button := Button.new()
 	button.text = label
+	button.custom_minimum_size = Vector2(640, 44)
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_theme_font_size_override("font_size", 18)
 	button.pressed.connect(on_press)
 	_choices.add_child(button)
 

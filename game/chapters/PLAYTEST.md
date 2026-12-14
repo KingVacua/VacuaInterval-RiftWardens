@@ -41,6 +41,31 @@ The host picks the chapter. Both players then see the same beat.
    and then the same beat. Neither player can get ahead of the other.
 7. Nothing in the game reads an address, a name or any personal data.
 
+## What it looks like
+
+Chapter list, with issue 1 closed. Chapter 1 is dimmed, says what it waits
+for, and has no button:
+
+![Chapter list with chapter 1 locked](../shots/chapter-list-locked.png)
+
+Chapter list with the plan copy, where issue 1 is released. The chapter is a
+button, and a green line says why:
+
+![Chapter list with chapter 1 open](../shots/chapter-list-open.png)
+
+A text beat. The title, the amber placeholder line, the text, and one button to
+move on:
+
+![A text beat](../shots/chapter-runner-text.png)
+
+A choice beat. One button for each way on:
+
+![A choice beat](../shots/chapter-runner-choice.png)
+
+These four are 1280x720. Re-take them with `sh game/tools/take_shots.sh` after
+a change to a chapter scene. It needs a virtual display and Godot 4.4; the
+script says how.
+
 ## The one line to fill in
 
 The chapter is real when the placeholder text is replaced with the text from
