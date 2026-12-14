@@ -69,14 +69,23 @@ jobs:
       - name: Load project headless
         run: |
           set -o pipefail
-          godot --headless --path game --import 2>&1 | tee import.log || true
-          godot --headless --path game --quit 2>&1 | tee run.log
+          godot --headless --path game --import > import.log 2>&1 || true
+          code=0
+          godot --headless --path game --quit > run.log 2>&1 || code=$?
+          echo "--- import.log ---"
+          tail -20 import.log
+          echo "--- run.log ---"
+          tail -20 run.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Godot could not start the game::exit $code: $(tail -3 run.log | tr '\n' ' ')"
+            exit 1
+          fi
           if grep -E "SCRIPT ERROR|Parse Error" import.log run.log; then
-            echo "The project has a script error."
+            echo "::error title=Script error::$(grep -E 'SCRIPT ERROR|Parse Error' import.log run.log | head -2 | tr '\n' ' ')"
             exit 1
           fi
           if ! grep -q "Open chapters" run.log; then
-            echo "The game did not report its open chapters. Startup is broken."
+            echo "::error title=No startup line::$(tail -3 run.log | tr '\n' ' ')"
             exit 1
           fi
           echo "The game started and read the plan."
