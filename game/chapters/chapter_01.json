@@ -42,7 +42,14 @@
       "next": "",
       "tags": ["strike"],
       "condition_offer": true,
-      "check": { "stat": "might", "target": 9, "pass": "beat-05", "fail": "beat-04" },
+      "check": {
+        "stat": "might",
+        "target": 9,
+        "pass": "beat-05",
+        "fail": "beat-04",
+        "skill": "fight hand to hand",
+        "skill_level": 1
+      },
       "health_cost": { "pass": 1, "fail": 3 }
     },
     {

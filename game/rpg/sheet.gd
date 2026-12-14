@@ -6,12 +6,13 @@ extends PanelContainer
 
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
+const Skills := preload("res://rpg/skills.gd")
 
 @onready var _text: Label = $Margin/Rows/Scroll/Text
 
 
 func show_party(
-	party: Dictionary, roles: Array, items: Dictionary, traits := {}, mine_role := ""
+	party: Dictionary, roles: Array, items: Dictionary, traits := {}, mine_role := "", skills := {}
 ) -> void:
 	if party.is_empty():
 		_text.text = "No party yet."
@@ -54,6 +55,11 @@ func show_party(
 			lines.append(
 				kind.to_upper() + "S: " + ("none" if names.is_empty() else ", ".join(names))
 			)
+		lines.append("")
+		lines.append("SKILLS")
+		var skill_table: Dictionary = skills if not skills.is_empty() else Skills.load_skills()
+		for id: String in skill_table:
+			lines.append(Skills.line(character, skill_table, id))
 	lines.append("")
 	lines.append("ITEMS")
 	var held: Array = party.get("items", [])
