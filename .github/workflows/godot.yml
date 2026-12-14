@@ -1,42 +1,80 @@
 name: godot
+
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: godot-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   gdscript:
-    runs-on: ubuntu-latest
+    name: gdscript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          python-version: '3.12'
-      - run: pip install "gdtoolkit==4.*"
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: "3.12"
+      - name: Install gdtoolkit
+        run: pip install --disable-pip-version-check --retries 3 --timeout 60 "gdtoolkit==4.*"
       - name: Syntax check (blocking)
-        run: gdparse $(git ls-files 'game/*.gd')
+        run: |
+          files=$(git ls-files 'game/*.gd')
+          if [ -z "$files" ]; then
+            echo "No GDScript files found. That means the checkout is broken."
+            exit 1
+          fi
+          gdparse $files
       - name: Lint (advisory)
         continue-on-error: true
         run: gdlint game
       - name: Format check (advisory)
         continue-on-error: true
         run: gdformat --check game
+
   contracts:
-    runs-on: ubuntu-latest
+    name: contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          python-version: '3.12'
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: "3.12"
       - name: Validate JSON contracts
-        run: python -c "import json; [json.load(open(f)) for f in ('docs/network-contract.json', 'roles.json')]"
+        run: |
+          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json')]"
+          echo "JSON contracts are valid."
+
   headless:
-    runs-on: ubuntu-latest
+    name: headless
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     container: barichello/godot-ci:4.4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Load project headless
         run: |
+          set -o pipefail
           godot --headless --path game --import 2>&1 | tee import.log || true
           godot --headless --path game --quit 2>&1 | tee run.log
-          ! grep -E "SCRIPT ERROR|Parse Error" import.log run.log
+          if grep -E "SCRIPT ERROR|Parse Error" import.log run.log; then
+            echo "The project has a script error."
+            exit 1
+          fi
+          echo "The project loaded."
+      - name: Progression rule
+        run: godot --headless --path game --script res://tests/progression_check.gd

@@ -8,3 +8,4 @@ config/features=PackedStringArray("4.4")
 NetworkManager="*res://net/network_manager.gd"
 PlatformServices="*res://platform/platform_services.gd"
 Roles="*res://net/roles.gd"
+Progression="*res://progression.gd"
