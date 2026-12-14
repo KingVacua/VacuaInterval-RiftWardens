@@ -50,6 +50,10 @@ A beat carries these fields only when it needs them. All numbers are small.
 | `rest` | a `rest` beat | `{ "health": 3 }` |
 | `item` | any beat or choice | `{ "give": "item-id" }` or `{ "take": "item-id" }` |
 | `experience` | the beat that ends the chapter | `3` |
+| `tags` | any beat or choice | `["strike"]` |
+| `condition_offer` | any beat | `true`, `false` or a condition name |
+| `discovery` | any beat | `{ "id", "grants", "hint" }` |
+| `costly` | a choice | `true` or `false` |
 
 - `check.stat` is `might`, `wits` or `nerve`, the same three stats a role has.
 - `check.target` is the number the roll must reach: `stat + one six-sided die + an
@@ -63,6 +67,23 @@ A beat carries these fields only when it needs them. All numbers are small.
   item the party does not hold says so and continues.
 - `experience` is awarded once, when the beat is reached. Three points raise one
   stat by one, and the player picks the stat.
+- `tags` add weight to the hidden table of the role whose turn it is. A tag is
+  `sneak`, `talk`, `strike`, `tend`, `study`, `carry`, `wait` or `take`. At 3
+  points the log shows a hint, at 6 an offer opens, at 10 the offer is a talent.
+- `costly` adds 2 points for a choice, and a free choice adds 1.
+- `condition_offer` checks the conditions at that beat: `low_health`,
+  `no_items`, `three_items`, `alone`, `first_to_act`, `last_to_act`,
+  `after_rest`, `without_rest`. Two points on one condition open an offer, at
+  most once per chapter.
+- `discovery` grants a characteristic, a bond or a ritual to the first player who
+  reaches the beat, and leaves the party pool. `grants` names an id in
+  `traits.json` or `rituals.json`. `requires` is optional and names a trait the
+  character must hold.
+
+The method itself is in `game/rpg/method.gd`, with the data in `traits.json`
+and `rituals.json`. The offer is `game/rpg/offer.tscn`, private to one player's
+screen. The reflection is `game/rpg/reflection.tscn`. The rules are in
+`trait-method.md` at the top of the repository.
 
 The characters, the items and the rules are in `game/rpg/`:
 `characters.json`, `items.json`, `rules.gd` and `sheet.gd`. A role starts at
@@ -98,4 +119,5 @@ Check the data and the rules:
 python -m pytest tests -q
 godot --headless --path game --script res://tests/chapter_check.gd
 godot --headless --path game --script res://tests/rpg_check.gd
+godot --headless --path game --script res://tests/method_check.gd
 ```
