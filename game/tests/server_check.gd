@@ -53,14 +53,17 @@ func _world():
 	return world
 
 
+## A client with no accounts: it sits at the seat `name` directly, the way the
+## old anonymous hello put it there. Everything after this goes through the
+## same `request` path a real client uses.
 func _client(world, name: String):
 	var client = ClientScene.instantiate()
-	client.player_name = name
 	client.address = ""
 	root.add_child(client)
 	client.link = func(message: Dictionary) -> void: world.receive(name, message)
 	world.links[name] = client.receive_view
-	client.send("hello", {})
+	world.rules.join(name, 0)
+	world.links[name].call(world.rules.view(name))
 	return client
 
 
