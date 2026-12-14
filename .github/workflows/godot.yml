@@ -72,7 +72,6 @@ jobs:
           set -Eeuo pipefail
           engine=$(godot --version 2>&1 | tail -1)
           echo "engine: $engine"
-          echo "user: uid=$(id -u) gid=$(id -g) home=$HOME"
           echo "::notice title=headless facts::engine=$engine uid=$(id -u) home=$HOME"
       - name: Import the project
         shell: bash
@@ -83,12 +82,16 @@ jobs:
           code=$?
           set -e
           echo "import exit code: $code"
-          tail -20 import.log || true
-          echo "::notice title=import exit code::godot --headless --path game --import returned $code"
+          tail -20 import.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Import failed::godot returned $code. Last lines: $(tail -6 import.log | tr "\n" " ")"
+            exit 1
+          fi
           if grep -E "SCRIPT ERROR|Parse Error" import.log; then
             echo "::error title=Import found a script error::$(grep -E "SCRIPT ERROR|Parse Error" import.log | head -2 | tr "\n" " ")"
             exit 1
           fi
+          echo "The import passed with exit code 0."
       - name: Start the game
         shell: bash
         run: |
@@ -98,17 +101,20 @@ jobs:
           code=$?
           set -e
           echo "start exit code: $code"
-          tail -20 run.log || true
-          echo "::notice title=start exit code::godot --headless --path game --quit returned $code"
+          tail -20 run.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Start failed::godot returned $code. Last lines: $(tail -6 run.log | tr "\n" " ")"
+            exit 1
+          fi
           if grep -E "SCRIPT ERROR|Parse Error" run.log; then
             echo "::error title=Script error on start::$(grep -E "SCRIPT ERROR|Parse Error" run.log | head -2 | tr "\n" " ")"
             exit 1
           fi
           if ! grep -q "Open chapters: prologue" run.log; then
-            echo "::error title=Bad start::the log has no start line. godot says: $(tail -6 run.log | tr "\n" " ")"
+            echo "::error title=Bad start::the log has no start line. Last lines: $(tail -6 run.log | tr "\n" " ")"
             exit 1
           fi
-          echo "The game started and read the plan."
+          echo "The game started with exit code 0, and it read the plan."
       - name: Progression rule
         shell: bash
         run: |
@@ -118,10 +124,13 @@ jobs:
           code=$?
           set -e
           echo "progression exit code: $code"
-          cat progression.log || true
-          echo "::notice title=progression exit code::the check script returned $code"
-          if ! grep -q "PROGRESSION OK" progression.log; then
-            echo "::error title=Progression check failed::the log has no PROGRESSION OK. godot says: $(tail -6 progression.log | tr "\n" " ")"
+          cat progression.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Progression check failed::godot returned $code. Last lines: $(tail -6 progression.log | tr "\n" " ")"
             exit 1
           fi
-          echo "The rule holds in the engine."
+          if ! grep -q "PROGRESSION OK" progression.log; then
+            echo "::error title=Progression check failed::the log has no PROGRESSION OK. Last lines: $(tail -6 progression.log | tr "\n" " ")"
+            exit 1
+          fi
+          echo "The rule holds in the engine, exit code 0."
