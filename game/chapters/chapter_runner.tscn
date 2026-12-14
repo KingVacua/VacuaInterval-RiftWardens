@@ -38,6 +38,7 @@ theme_override_constants/separation = 16
 [node name="Title" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 30
+autowrap_mode = 3
 text = "Chapter"
 
 [node name="Notice" type="Label" parent="Margin/Rows/Main"]

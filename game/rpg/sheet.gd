@@ -5,8 +5,9 @@ extends PanelContainer
 ## same numbers as the host.
 
 const Rules := preload("res://rpg/rules.gd")
+const Method := preload("res://rpg/method.gd")
 
-@onready var _text: Label = $Margin/Rows/Text
+@onready var _text: Label = $Margin/Rows/Scroll/Text
 
 
 func show_party(
@@ -15,6 +16,7 @@ func show_party(
 	if party.is_empty():
 		_text.text = "No party yet."
 		return
+	var table: Dictionary = traits if not traits.is_empty() else Method.load_traits()
 	var lines := PackedStringArray()
 	lines.append("CHARACTER SHEET")
 	for role_id: String in party.get("roles", []):
@@ -48,7 +50,7 @@ func show_party(
 		for kind: String in ["talent", "trait", "characteristic", "mark", "bond"]:
 			var names := PackedStringArray()
 			for id: String in character.get(kind + "s", []):
-				names.append(_short(String(traits.get(id, {}).get("name", id)), 24))
+				names.append(_short(String(table.get(id, {}).get("name", id)), 40))
 			lines.append(
 				kind.to_upper() + "S: " + ("none" if names.is_empty() else ", ".join(names))
 			)
