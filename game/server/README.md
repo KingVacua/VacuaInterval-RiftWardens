@@ -37,6 +37,28 @@ then a new character. A player who drops out logs in again and picks the same
 character: the same skills, weights, traits, items, health and journal come
 back, on the same beat.
 
+The town map is `game/world/maps/town.txt`, and both ends load it: run the server with `godot --headless --path game res://server/world.tscn --port=7777` and the client with `godot --path game -- --connect=127.0.0.1:7777`, and the player starts in the town.
+
+## The town
+
+A player joins the town at a free start tile next to the marked tile. Click the
+ground and the client sends `walk` with the tile under the cursor. The server
+checks the tile, finds the path and moves the character one tile a step. Every
+client in the map gets every position. Press E on the marked tile and the
+chapter page opens for that player; `close` goes back to the town. A door says
+which door it is.
+
+Walkable: ground, road, pavement, grass, door. Blocked: wall, wall_top, water,
+window, lamp, car, bench, bin, fence, sign, void.
+
+Depth order: row by row, then the ground, then what stands on it, then a player.
+So a character behind a lamp post (a smaller row) is drawn before the post, and
+a character in front of a fence (a bigger row) is drawn after it.
+
+Light: every lamp gives a warm pool of 3.2 tiles and every window a glow of 1.2
+tiles, in palette colours. The map names its hour (`# time: day` or `dusk`).
+Outside the pools the map sits darker, and more so at dusk.
+
 ## What a client may send
 
 A client sends only these, each with its own sequence number:
@@ -56,8 +78,14 @@ A client sends only these, each with its own sequence number:
 | `take_offer` | take the open offer |
 | `pass_offer` | let the open offer pass |
 | `raise` | spend three points on one stat |
+| `walk` | walk to this tile |
+| `stop` | stop walking |
+| `press` | press the key: a door, or the marked tile |
+| `close` | close the chapter page and go back to the town |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
+A message that names a position (`move`, `teleport`, `position`,
+`set_position`) is ignored: the server moves the character, never the client.
 A repeated sequence number changes nothing. A stale one gets the state back. A
 choice from a player whose turn it is not changes nothing.
 
