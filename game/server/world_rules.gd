@@ -10,7 +10,9 @@ extends RefCounted
 ## offers, Skills holds the levels. This file owns only the order they run in and
 ## the state they run on.
 ##
-## The state is in memory only. There is no account, no password and no database.
+## A character is saved through game/server/store.gd at the end of every beat,
+## on a clean disconnect and when the server stops. The store is the only place
+## that touches a file; a database later replaces that one file.
 
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
@@ -40,10 +42,15 @@ var fixed_die := -1
 ## name -> {role, peer, seq, acted, online}
 var players: Dictionary = {}
 var order: Array = []
+## The store that keeps the characters. Null in a world with no accounts.
+var store
+## The chapter file this world plays, saved with every character.
+var chapter_path := ""
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
 func start(path: String, save_path := "") -> bool:
+	chapter_path = path
 	var loader := ChapterLoader.new()
 	chapter = loader.load_file(path)
 	errors = loader.errors
@@ -99,6 +106,7 @@ func leave(name: String) -> void:
 	players[name]["online"] = false
 	players[name]["peer"] = 0
 	Rules.add_log(party, name + " left. The character waits.")
+	_save_one(name)
 
 
 ## What one player may see. It holds no die and no decision, only the state.
@@ -148,7 +156,120 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 		if seq > 0:
 			p["seq"] = seq
 		answer = _dispatch(name, action, payload)
+		if bool(answer.get("changed", false)):
+			save_all()
 	return answer
+
+
+## A character joins the world. A saved character comes back to its own party,
+## beat, turn and sequence number. A new character takes a free seat.
+func resume(doc: Dictionary, peer: int) -> Dictionary:
+	var name := String(doc.get("name", ""))
+	if name.is_empty():
+		return {}
+	if players.has(name):
+		players[name]["peer"] = peer
+		players[name]["online"] = true
+		return view(name)
+	if players.size() >= MAX_PLAYERS:
+		return {}
+	var saved: Dictionary = doc.get("party", {})
+	# A live party is never overwritten by a saved one. A character that comes
+	# back while others play takes a free seat in the party that is running.
+	if saved.is_empty() or not players.is_empty():
+		return _seat_new(doc, peer)
+	party = saved.duplicate(true)
+	party["save_path"] = ""
+	beat_id = String(doc.get("beat", ""))
+	finished = bool(doc.get("finished", false))
+	advanced_beat = String(doc.get("advanced_beat", ""))
+	check = doc.get("check", {}).duplicate(true)
+	players[name] = {
+		"role": String(doc.get("role", "")),
+		"peer": peer,
+		"seq": int(doc.get("seq", 0)),
+		"acted": "",
+		"online": true,
+		"character": String(doc.get("id", "")),
+	}
+	order.append(name)
+	_skip_turn_to_a_seat()
+	return view(name)
+
+
+## A character with no saved party, or one that joins a party already running.
+func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
+	var name := String(doc.get("name", ""))
+	var role := String(doc.get("role", ""))
+	if role.is_empty() or party.get("roles", []).has(role):
+		role = _free_role()
+	if role.is_empty():
+		return {}
+	players[name] = {
+		"role": role,
+		"peer": peer,
+		"seq": 0,
+		"acted": "",
+		"online": true,
+		"character": String(doc.get("id", "")),
+	}
+	order.append(name)
+	_add_role(role)
+	if beat_id.is_empty() and not finished:
+		_enter(String(chapter["start"]))
+	return view(name)
+
+
+## Writes every seated character. Called after every beat, on a disconnect and
+## when the server stops.
+func save_all() -> void:
+	if store == null:
+		return
+	for name: String in players:
+		_save_one(name)
+
+
+func _save_one(name: String) -> void:
+	if store == null:
+		return
+	var p: Dictionary = players.get(name, {})
+	var id := String(p.get("character", ""))
+	if id.is_empty():
+		return
+	var doc := {
+		"id": id,
+		"name": name,
+		"role": String(p.get("role", "")),
+		"chapter": chapter_path,
+		"beat": beat_id,
+		"finished": finished,
+		"advanced_beat": advanced_beat,
+		"check": check,
+		"seq": int(p.get("seq", 0)),
+		"party": party,
+		"updated": Time.get_datetime_string_from_system(true),
+	}
+	store.save_character(doc)
+
+
+## The saved turn may point at a role nobody plays. Move it to the next role
+## that has a player, so the party can still act.
+func _skip_turn_to_a_seat() -> void:
+	var ids: Array = party.get("roles", [])
+	if ids.is_empty():
+		return
+	var turn := int(party.get("turn", 0)) % ids.size()
+	for step in ids.size():
+		if _role_seated(String(ids[(turn + step) % ids.size()])):
+			party["turn"] = (turn + step) % ids.size()
+			return
+
+
+func _role_seated(role: String) -> bool:
+	for name: String in players:
+		if String(players[name]["role"]) == role:
+			return true
+	return false
 
 
 func _hello(name: String, seq: int) -> Dictionary:
