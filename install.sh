@@ -1,68 +1,65 @@
 #!/usr/bin/env bash
 #
-# install.sh — install the VacuaInterval pre-push audit gate
-#
-# One gate only: the tracked python gate at .githooks/pre-push, which runs
-# scripts/prepush_audit.py (lint + tests + conflict/divergence checks).
+# install.sh — VacuaInterval pre-push audit gate installer
 #
 # Usage:
-#   ./install.sh            install the gate in this clone
-#   ./install.sh audit      run the gate now (no push required)
+#   ./install.sh            install (backs up any existing pre-push hook)
+#   ./install.sh audit      run the audit standalone (no push required)
 #   ./install.sh status     show installation state
-#   ./install.sh uninstall  remove the gate (keeps any previous hooksPath)
+#   ./install.sh uninstall  remove the hook (restores backup if present)
 #
-# To install the gate in every new clone, set:
-#   git config --global init.templateDir <folder holding this repo's .githooks>
+# To install automatically in every new clone, copy this folder somewhere
+# central and run once:  git config --global init.templateDir <folder>
 #
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-GATE="$HERE/.githooks/pre-push"
+SRC="$HERE/hooks/pre-push-audit.sh"
 
 need_repo() {
   git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not inside a git repository" >&2; exit 1; }
 }
 
-need_tools() {
-  command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 1; }
-  command -v ruff >/dev/null 2>&1 || \
-    echo "warning: ruff not installed; the gate will block the push until it is (pip install ruff pytest)" >&2
-  command -v pytest >/dev/null 2>&1 || \
-    echo "warning: pytest not installed; the gate will block the push until it is (pip install ruff pytest)" >&2
-}
-
 case "${1:-install}" in
   install)
     need_repo
-    need_tools
-    [ -f "$GATE" ] || { echo "error: $GATE not found" >&2; exit 1; }
-    chmod +x "$GATE" "$HERE/scripts/prepush_audit.py"
-    git config core.hooksPath .githooks
-    echo "installed: core.hooksPath=.githooks"
-    echo "gate:      .githooks/pre-push -> scripts/prepush_audit.py"
+    [ -f "$SRC" ] || { echo "error: $SRC not found" >&2; exit 1; }
+    HOOKS="$(git rev-parse --git-dir)/hooks"
+    mkdir -p "$HOOKS"
+    if [ -f "$HOOKS/pre-push" ] && ! cmp -s "$SRC" "$HOOKS/pre-push"; then
+      BAK="$HOOKS/pre-push.backup.$(date +%Y%m%d%H%M%S)"
+      cp "$HOOKS/pre-push" "$BAK"
+      echo "existing pre-push hook backed up to $BAK"
+    fi
+    cp "$SRC" "$HOOKS/pre-push"
+    chmod +x "$HOOKS/pre-push"
+    echo "installed: $HOOKS/pre-push"
     echo "verify:    ./install.sh audit"
     ;;
-  audit)
+  uninstall)
     need_repo
-    [ -f "$GATE" ] || { echo "error: $GATE not found" >&2; exit 1; }
-    exec python3 "$HERE/scripts/prepush_audit.py"
+    HOOKS="$(git rev-parse --git-dir)/hooks"
+    if [ -f "$HOOKS/pre-push" ]; then rm "$HOOKS/pre-push"; echo "removed: $HOOKS/pre-push"; fi
+    if ls "$HOOKS"/pre-push.backup.* >/dev/null 2>&1; then
+      LATEST="$(ls -1 "$HOOKS"/pre-push.backup.* | tail -1)"
+      cp "$LATEST" "$HOOKS/pre-push"
+      chmod +x "$HOOKS/pre-push"
+      echo "restored backup: $LATEST"
+    fi
     ;;
   status)
     need_repo
-    HP="$(git config --get core.hooksPath || true)"
-    if [ "$HP" = ".githooks" ]; then
-      echo "installed: core.hooksPath=.githooks"
-    elif [ -n "$HP" ]; then
-      echo "not installed: core.hooksPath=$HP (run ./install.sh to replace it)"
+    HOOKS="$(git rev-parse --git-dir)/hooks"
+    if [ -x "$HOOKS/pre-push" ]; then
+      echo "installed: $HOOKS/pre-push"
+      grep -m1 '^VERSION=' "$HOOKS/pre-push" || true
     else
       echo "not installed in this repository"
     fi
     ;;
-  uninstall)
+  audit)
     need_repo
-    git config --unset core.hooksPath || true
-    echo "removed: core.hooksPath"
-    echo "note: the shared bash hook in hooks/ is not used by this repo"
+    exec bash "$SRC" --check
     ;;
   *)
     echo "usage: $0 [install|audit|status|uninstall]" >&2

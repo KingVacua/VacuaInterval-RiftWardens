@@ -1,7 +1,2 @@
 [tool.ruff]
 line-length = 110
-
-# scripts/prepush_audit.py is run as `python scripts/prepush_audit.py`, so its
-# shebang is documentation and the file is not marked executable in git.
-[tool.ruff.lint.per-file-ignores]
-"scripts/prepush_audit.py" = ["EXE001"]

@@ -16,11 +16,11 @@ jobs:
   audit:
     name: audit
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 0          # full history so divergence checks can compare
           persist-credentials: false
       - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
         with:
@@ -28,4 +28,4 @@ jobs:
       - name: Install tools
         run: pip install --disable-pip-version-check --retries 3 --timeout 60 ruff pytest
       - name: Run the audit gates
-        run: python scripts/prepush_audit.py
+        run: bash hooks/pre-push-audit.sh --check
