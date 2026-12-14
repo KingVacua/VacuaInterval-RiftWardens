@@ -9,6 +9,10 @@ extends Control
 ## new character. The server keeps the character, so a player comes back to the
 ## same one after a drop or a restart.
 ##
+## In the world a click on the ground sends `walk` with a tile and nothing else.
+## The server checks the tile, moves the character and sends every position.
+## Pressing E on the marked tile opens the chapter page for this player.
+##
 ## Solo play never loads this scene: game/main.gd opens it only with --connect=.
 
 const Rules := preload("res://rpg/rules.gd")
@@ -54,6 +58,9 @@ var skills: Dictionary = {}
 @onready var _status: Label = $Margin/Rows/Main/Game/Status
 @onready var _sheet: Control = $Margin/Rows/Sheet
 @onready var _reflection: Control = $Margin/Rows/Main/Game/Reflection
+@onready var _town = $Margin/Rows/Main/Town
+@onready var _town_line: Label = $Margin/Rows/Main/TownLine
+@onready var _back: Button = $Margin/Rows/Main/Game/Back
 
 
 func _ready() -> void:
@@ -66,6 +73,10 @@ func _ready() -> void:
 	_log_in.pressed.connect(_on_log_in)
 	_make_account.pressed.connect(_on_make_account)
 	_make_character.pressed.connect(_on_make_character)
+	_town.clicked.connect(_on_town_clicked)
+	_town.cancelled.connect(_on_town_cancel)
+	_back.pressed.connect(send.bind("close", {}))
+	_town.load_town()
 	_show_login()
 	address = _arg("--connect=", address)
 	if address.is_empty():
@@ -128,8 +139,18 @@ func login_visible() -> bool:
 	return _login.visible
 
 
+## True once the client has left the login page: the town or the chapter page.
 func game_visible() -> bool:
-	return _game.visible
+	return _game.visible or _town.visible
+
+
+## True when the chapter page is the one on screen, not the town.
+func page_visible() -> bool:
+	return _game.visible and not _town.visible
+
+
+func town_visible() -> bool:
+	return _town.visible
 
 
 func reflection_text() -> String:
@@ -140,12 +161,16 @@ func _show_login() -> void:
 	_login.show()
 	_characters.hide()
 	_game.hide()
+	_town.hide()
+	_town_line.hide()
 
 
 func _show_characters() -> void:
 	_login.hide()
 	_characters.show()
 	_game.hide()
+	_town.hide()
+	_town_line.hide()
 	_character_status.text = "Pick a character, or make one."
 	for child: Node in _list.get_children():
 		_list.remove_child(child)
@@ -166,12 +191,24 @@ func _show_characters() -> void:
 func _show_game() -> void:
 	_login.hide()
 	_characters.hide()
-	_game.show()
+	_town.show()
 
 
 func _show_view() -> void:
 	if view.is_empty():
 		return
+	var page := bool(view.get("page", false))
+	_game.visible = page
+	_town.visible = not page
+	_town_line.visible = not page
+	_town.set_view(view)
+	if not page:
+		var line := String(view.get("line", ""))
+		_town_line.text = (
+			line
+			if not line.is_empty()
+			else "PLACEHOLDER: Click the ground to walk. Press E on the marked tile."
+		)
 	_title.text = String(view.get("title", ""))
 	_text.text = String(view.get("text", ""))
 	var line := String(view.get("check_line", ""))
@@ -225,6 +262,22 @@ func _clear() -> void:
 	for child: Node in _buttons.get_children():
 		_buttons.remove_child(child)
 		child.queue_free()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_E and _town.visible:
+		send("press", {})
+		get_viewport().set_input_as_handled()
+
+
+func _on_town_clicked(tile: Vector2i) -> void:
+	send("walk", {"to": {"x": tile.x, "y": tile.y}})
+
+
+func _on_town_cancel() -> void:
+	send("stop", {})
 
 
 func _on_log_in() -> void:

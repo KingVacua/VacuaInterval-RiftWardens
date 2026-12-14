@@ -18,9 +18,14 @@ const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
+const MapLoader := preload("res://world/map.gd")
+const PathFinder := preload("res://world/path.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
+const TOWN := "res://world/maps/town.txt"
+## Where a new character stands in the town, in seat order.
+const START_TILES := [Vector2i(16, 14), Vector2i(17, 14), Vector2i(15, 14), Vector2i(16, 15)]
 
 var chapter: Dictionary = {}
 var beats: Dictionary = {}
@@ -46,6 +51,9 @@ var order: Array = []
 var store
 ## The chapter file this world plays, saved with every character.
 var chapter_path := ""
+## The town map. It decides which tiles are walkable, and where the beat is.
+var map
+var map_name := "town"
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -65,6 +73,12 @@ func start(path: String, save_path := "") -> bool:
 	rituals = Method.load_rituals()
 	hints = Method.load_hints()
 	skills = Skills.load_skills()
+	map = MapLoader.new()
+	map_name = "town"
+	if not map.load_file(TOWN):
+		errors.append_array(map.errors)
+	else:
+		map_name = String(map.name)
 	party = Rules.new_party([], roles, {})
 	party["save_path"] = save_path
 	beat_id = ""
@@ -91,7 +105,19 @@ func join(name: String, peer := 0) -> Dictionary:
 	var role := _free_role()
 	if role.is_empty():
 		return {}
-	players[clean] = {"role": role, "peer": peer, "seq": 0, "acted": "", "online": true}
+	var start := _start_tile()
+	players[clean] = {
+		"role": role,
+		"peer": peer,
+		"seq": 0,
+		"acted": "",
+		"online": true,
+		"x": start.x,
+		"y": start.y,
+		"path": [],
+		"page": false,
+		"line": "",
+	}
 	order.append(clean)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -120,6 +146,13 @@ func view(name: String) -> Dictionary:
 	return {
 		"name": name,
 		"role": role,
+		"map": map_name,
+		"page": bool(p.get("page", false)),
+		"line": String(p.get("line", "")),
+		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
+		"path": _tiles_json(p.get("path", [])),
+		"marked": {"x": map.mark.x, "y": map.mark.y} if map != null else {},
+		"players_at": _players_at(),
 		"title": String(chapter.get("title", "")),
 		"notice": String(chapter.get("text_status", "")) == "placeholder",
 		"text": String(beat.get("text", "")),
@@ -184,6 +217,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	finished = bool(doc.get("finished", false))
 	advanced_beat = String(doc.get("advanced_beat", ""))
 	check = doc.get("check", {}).duplicate(true)
+	var start := _start_tile()
 	players[name] = {
 		"role": String(doc.get("role", "")),
 		"peer": peer,
@@ -191,6 +225,11 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"acted": "",
 		"online": true,
 		"character": String(doc.get("id", "")),
+		"x": start.x,
+		"y": start.y,
+		"path": [],
+		"page": false,
+		"line": "",
 	}
 	order.append(name)
 	_skip_turn_to_a_seat()
@@ -205,6 +244,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		role = _free_role()
 	if role.is_empty():
 		return {}
+	var start := _start_tile()
 	players[name] = {
 		"role": role,
 		"peer": peer,
@@ -212,6 +252,11 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"acted": "",
 		"online": true,
 		"character": String(doc.get("id", "")),
+		"x": start.x,
+		"y": start.y,
+		"path": [],
+		"page": false,
+		"line": "",
 	}
 	order.append(name)
 	_add_role(role)
@@ -301,7 +346,135 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _pass_offer(name)
 		"raise":
 			answer = _raise(name, payload)
+		"walk":
+			answer = _walk(name, payload)
+		"stop":
+			answer = _stop(name)
+		"press":
+			answer = _press(name)
+		"close":
+			answer = _close(name)
+		"move", "teleport", "position", "set_position":
+			answer = _no_change(name, "the server moves you")
 	return answer
+
+
+## One step for every character on a path. The server moves them; a client only
+## asked for a tile. Returns true when anyone moved.
+func step() -> bool:
+	var moved := false
+	for name: String in players:
+		var p: Dictionary = players[name]
+		var route: Array = p.get("path", [])
+		if route.is_empty():
+			continue
+		var next: Vector2i = route.pop_front()
+		p["path"] = route
+		p["x"] = next.x
+		p["y"] = next.y
+		moved = true
+	return moved
+
+
+## "Walk to this tile". The server checks the tile and finds the path itself,
+## so a client never says where its character is.
+func _walk(name: String, payload: Dictionary) -> Dictionary:
+	if map == null:
+		return _no_change(name, "no map")
+	var p: Dictionary = players[name]
+	if bool(p.get("page", false)):
+		return _no_change(name, "the chapter is open")
+	var to := _tile_of(payload.get("to", {}))
+	if to.x < 0:
+		return _no_change(name, "no tile")
+	if not map.walkable(to.x, to.y):
+		return _no_change(name, "that tile is blocked")
+	var from := Vector2i(int(p["x"]), int(p["y"]))
+	var route: Array = PathFinder.find(map, from, to)
+	if route.is_empty():
+		return _no_change(name, "no way there")
+	p["path"] = route
+	p["line"] = ""
+	return {"view": view(name), "changed": true}
+
+
+func _stop(name: String) -> Dictionary:
+	players[name]["path"] = []
+	return {"view": view(name), "changed": true}
+
+
+## The key. On a door it names the door; on the marked tile it opens the chapter.
+func _press(name: String) -> Dictionary:
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p["x"]), int(p["y"]))
+	var tile: String = map.tile_at(here.x, here.y) if map != null else ""
+	if tile == "door":
+		p["line"] = "PLACEHOLDER: This is the door at " + str(here.x) + ", " + str(here.y) + "."
+	elif map != null and here == map.mark:
+		p["page"] = true
+		p["path"] = []
+		p["line"] = "PLACEHOLDER: The chapter opens."
+	else:
+		p["line"] = "PLACEHOLDER: Nothing here. Stand on the marked tile to open the chapter."
+	return {"view": view(name), "changed": true}
+
+
+func _close(name: String) -> Dictionary:
+	players[name]["page"] = false
+	players[name]["line"] = ""
+	return {"view": view(name), "changed": true}
+
+
+func _players_at() -> Array:
+	var out: Array = []
+	for name: String in order:
+		var p: Dictionary = players[name]
+		if not bool(p.get("online", false)):
+			continue
+		var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+		(
+			out
+			. append(
+				{
+					"name": name,
+					"role": String(p.get("role", "")),
+					"x": here.x,
+					"y": here.y,
+					"now": map != null and here == map.mark,
+				}
+			)
+		)
+	return out
+
+
+func _start_tile() -> Vector2i:
+	var index := players.size() % START_TILES.size()
+	for step in START_TILES.size():
+		var tile: Vector2i = START_TILES[(index + step) % START_TILES.size()]
+		if map == null or map.walkable(tile.x, tile.y):
+			return tile
+	return Vector2i(0, 0)
+
+
+func _tile_of(data) -> Vector2i:
+	if typeof(data) != TYPE_DICTIONARY:
+		return Vector2i(-1, -1)
+	var d: Dictionary = data
+	if not d.has("x") or not d.has("y"):
+		return Vector2i(-1, -1)
+	return Vector2i(int(d["x"]), int(d["y"]))
+
+
+func _tiles_json(list) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for tile in list:
+		if typeof(tile) == TYPE_VECTOR2I:
+			out.append({"x": (tile as Vector2i).x, "y": (tile as Vector2i).y})
+		else:
+			out.append(_tile_of(tile))
+	return out
 
 
 func current_beat() -> Dictionary:

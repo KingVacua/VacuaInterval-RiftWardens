@@ -1,0 +1,6 @@
+# name: unknown
+# time: day
+# legend: . ground
+# map
+.Z.
+.Z.

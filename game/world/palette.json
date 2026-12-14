@@ -1,0 +1,33 @@
+{
+	"what": "PLACEHOLDER: every colour the town draws. No colour is written in code.",
+	"colors": {
+		"ground": "#464b41",
+		"road": "#2b2d30",
+		"pavement": "#63645b",
+		"curb": "#77786e",
+		"wall": "#7a5c46",
+		"wall_top": "#9a7658",
+		"water": "#2c5a6e",
+		"grass": "#46743e",
+		"door": "#b07a3a",
+		"window": "#f0c860",
+		"lamp_light": "#ffd27a",
+		"shadow": "#000000",
+		"outline": "#14140f",
+		"car": "#a83c3c",
+		"bench": "#8a5a2e",
+		"bin": "#4a6a4a",
+		"fence": "#b09868",
+		"sign": "#4a6a9a",
+		"void": "#080808",
+		"text": "#f2f0e4",
+		"text_dim": "#a8a698",
+		"vanguard": "#e0604a",
+		"weaver": "#5a9ae0",
+		"sentinel": "#6ac86a",
+		"cipher": "#c07ae0",
+		"now": "#ffd24a",
+		"dusk": "#0e1226",
+		"day": "#000000"
+	}
+}

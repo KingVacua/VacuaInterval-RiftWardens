@@ -1,0 +1,49 @@
+# name: town
+# time: day
+# mark: 16 13
+# legend: . ground
+# legend: , road
+# legend: = pavement
+# legend: # wall
+# legend: ^ wall_top
+# legend: ~ water
+# legend: g grass
+# legend: + door
+# legend: o window
+# legend: | lamp
+# legend: c car
+# legend: b bench
+# legend: n bin
+# legend: f fence
+# legend: s sign
+# map
+gggggggggggggggggggggggggggggggggggggggg
+gggggggggggggggggggggggggggggggggggggggg
+ggg..................................ggg
+ggg..............=,,,=...............ggg
+ggg...^^^^^^^^...=,,,=....^^^^^^^^...ggg
+ggg...########...=,,,=....########...ggg
+ggg...########...=,,,=....########...ggg
+ggg...##o##o##...=,,,=....##o##o##...ggg
+ggg...########...=,,,=....########...ggg
+ggg...########...=,,,=....########...ggg
+ggg...###+####...=,,,=....###+####...ggg
+ggg............s.=,,,=...............ggg
+ggg.............|=,,,=.|.............ggg
+ggg===============,,,================ggg
+ggg,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,ggg
+ggg,,,,,,,,,,,,,,,,,,,,,,,,,,cc,,,,,,ggg
+ggg,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,ggg
+ggg===============,,,================ggg
+ggg.......b..n..|=,,,=.|.............ggg
+ggg..............=,,,=...............ggg
+ggg...fffffff....=,,,=.........ggggggggg
+ggg...fgggggf....=,,,=.........g~~~~gggg
+ggg...fgggggf....=,,,=.........g~~~~gggg
+ggg...fgggggf....=,,,=.........g~~~~gggg
+ggg...fgggggf....=,,,=.........g~~~~gggg
+ggg...fffffff....=,,,=.........ggggggggg
+ggg..............=,,,=...............ggg
+ggg..............=,,,=...............ggg
+gggggggggggggggggggggggggggggggggggggggg
+gggggggggggggggggggggggggggggggggggggggg

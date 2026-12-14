@@ -236,3 +236,21 @@ jobs:
             exit 1
           fi
           echo "A password is hashed, a character survives a restart, a save is safe, a party keeps its seats."
+      - name: World check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/world_check.gd > world.log 2>&1
+          code=$?
+          set -e
+          cat world.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=World check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "WORLD OK" world.log; then
+            echo "::error title=World check failed::the log has no WORLD OK"
+            exit 1
+          fi
+          echo "The palette loads, the town loads, depth and light hold, a path goes around a wall, a teleport is refused."

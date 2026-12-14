@@ -1,5 +1,6 @@
 extends SceneTree
-## Saves the six chapter pictures that PLAYTEST.md shows.
+## Saves the six chapter pictures that PLAYTEST.md shows and the three town
+## pictures: the town by day, a walk in the town, and the town at dusk.
 ##
 ## Run it through game/tools/take_shots.sh, which starts a virtual display. It
 ## needs a real renderer, so `--headless` cannot take these: the window is drawn
@@ -9,6 +10,7 @@ extends SceneTree
 
 const ListScene := preload("res://chapters/chapter_list.tscn")
 const RunnerScene := preload("res://chapters/chapter_runner.tscn")
+const TownScene := preload("res://world/town.tscn")
 const CHAPTER := "res://chapters/chapter_01.json"
 const LOCKED_PLAN := "res://progression.json"
 const OPEN_PLAN := "res://tests/fixtures/plan_issue_1_open.json"
@@ -32,8 +34,11 @@ func _run() -> void:
 	await _runner("chapter-runner-choice", 1)
 	await _offer()
 	await _reflection()
+	await _town("world-town", "day", Vector2i(-1, -1))
+	await _town("world-walk", "day", Vector2i(10, 13))
+	await _town("world-dusk", "dusk", Vector2i(-1, -1))
 	print("SHOTS saved ", shots)
-	quit(0 if shots == 6 else 1)
+	quit(0 if shots == 9 else 1)
 
 
 func _set_window() -> void:
@@ -88,6 +93,21 @@ func _reflection() -> void:
 	runner.advance()
 	await _save("reflection")
 	runner.queue_free()
+
+
+## The town at an hour. A target tile walks the character part of the way, so
+## the picture shows the path dots and a character mid walk.
+func _town(name: String, hour: String, target: Vector2i) -> void:
+	var town: Control = TownScene.instantiate()
+	town.hour = hour
+	root.add_child(town)
+	await process_frame
+	if target.x >= 0 and town.walk_to(target):
+		for i in 4:
+			town._process(1.0)
+	await _save(name)
+	town.queue_free()
+	await process_frame
 
 
 func _start_runner() -> Control:
