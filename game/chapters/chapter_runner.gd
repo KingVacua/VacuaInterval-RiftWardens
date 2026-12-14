@@ -18,6 +18,7 @@ const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
+const WorldRules := preload("res://server/world_rules.gd")
 
 ## Empty means "wait for start()"; the chapter list sets that.
 @export var chapter_path := "res://chapters/chapter_01.json"
@@ -269,35 +270,11 @@ func _resolve_check(role_id: String) -> void:
 		return
 	var new_state := snapshot()
 	var party: Dictionary = new_state["rpg"]
-	var skill_id := String(check.get("skill", ""))
-	var skill_bonus := 0
-	var penalty := 0
-	if not skill_id.is_empty():
-		var character := Method.character(party, role_id)
-		var level := Skills.level_of(character, skill_id, skills)
-		skill_bonus = level - 1
-		if level < int(check.get("skill_level", 1)):
-			penalty = Skills.PENALTY
-	var result := Rules.roll_check(party, role_id, check, fixed_die, skill_bonus, penalty)
+	var result := WorldRules.apply_check(party, role_id, beat, check, skills, traits, fixed_die)
 	fixed_die = -1
 	if result.has("error"):
 		_show_errors([String(result["error"])])
 		return
-	party["check_bonus"] = {}
-	party["used_roles"].append(role_id)
-	var ids: Array = party["roles"]
-	if not ids.is_empty():
-		party["turn"] = (int(party["turn"]) + 1) % ids.size()
-	Rules.add_log(party, Rules.check_line(result))
-	var tag := _first_tag(beat)
-	if not tag.is_empty():
-		var character := Method.character(party, role_id)
-		Method.record_die(character, traits, party.get("pool", []), tag, int(result["die"]))
-	var cost: Dictionary = beat.get("health_cost", {})
-	var amount := int(cost.get("pass" if bool(result["pass"]) else "fail", 0))
-	if amount > 0:
-		Rules.damage(party, role_id, amount)
-		Rules.add_log(party, role_id + " loses " + str(amount) + " health.")
 	new_state["check"] = result
 	new_state["rpg"] = party
 	_publish(new_state)
@@ -705,25 +682,10 @@ func _apply_method(new_state: Dictionary, beat: Dictionary) -> void:
 	new_state["rpg"] = party
 
 
-## One act on one tag: weight, a hint at 3, an offer at 6 or 10, and one use
-## for every skill the tag names. The weight and the skill count are separate:
-## weight decides offers, skill use decides levels.
+## One act on one tag. The rule lives in the server module, so the solo game
+## and the server count a tag the same way.
 func _note_tag(party: Dictionary, character: Dictionary, tag: String, points: int) -> void:
-	Method.add_weight(character, tag, points)
-	var line := Method.hint(character, hints, tag)
-	if not line.is_empty():
-		Rules.add_log(party, line)
-	Method.behaviour_offer(character, traits, party.get("pool", []), tag)
-	for id: String in Skills.use(character, skills, tag):
-		Rules.add_log(
-			party,
-			(
-				String(skills[id].get("name", id))
-				+ " is now level "
-				+ str(Skills.level_of(character, id, skills))
-				+ "."
-			)
-		)
+	WorldRules.note_tag(party, character, tag, points, hints, traits, skills)
 
 
 ## The conditions the game can read at this moment.
@@ -749,13 +711,6 @@ func _conditions(party: Dictionary, role: String) -> Array:
 	else:
 		out.append("without_rest")
 	return out
-
-
-func _first_tag(beat: Dictionary) -> String:
-	var tags: Array = beat.get("tags", [])
-	if tags.is_empty():
-		return ""
-	return String(tags[0])
 
 
 func _refresh_offer() -> void:
