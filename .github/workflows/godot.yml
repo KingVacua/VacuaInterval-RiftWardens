@@ -54,7 +54,7 @@ jobs:
           python-version: '3.12'
       - name: Validate JSON contracts
         run: |
-          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
+          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/rpg/characters.json', 'game/rpg/items.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
           echo "JSON contracts are valid."
 
   headless:
@@ -146,3 +146,21 @@ jobs:
             exit 1
           fi
           echo "A chapter loads, a broken one is reported, the gate holds, two players end together."
+      - name: Role-playing check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/rpg_check.gd > rpg.log 2>&1
+          code=$?
+          set -e
+          cat rpg.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Role-playing check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "RPG OK" rpg.log; then
+            echo "::error title=Role-playing check failed::the log has no RPG OK"
+            exit 1
+          fi
+          echo "A roll passes and fails as the die decides, rest and items are limited, experience saves."
