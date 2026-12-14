@@ -218,3 +218,21 @@ jobs:
             exit 1
           fi
           echo "The server rolls, two clients see one result, a drop reconnects, a repeat changes nothing."
+      - name: Account check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/account_check.gd > accounts.log 2>&1
+          code=$?
+          set -e
+          cat accounts.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Account check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "ACCOUNTS OK" accounts.log; then
+            echo "::error title=Account check failed::the log has no ACCOUNTS OK"
+            exit 1
+          fi
+          echo "A password is hashed, a character survives a restart, a save is safe, a party keeps its seats."

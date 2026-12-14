@@ -1,0 +1,325 @@
+extends SceneTree
+## Headless check of accounts and saved characters.
+##
+##   godot --headless --path game --script res://tests/account_check.gd
+##
+## Every test writes to its own folder under user://, so nothing touches the
+## repository and one test cannot see another test's files.
+##
+## Prints "ACCOUNTS OK" and exits 0, or lists the failures and exits 1. No
+## failure line ever holds a password or a hash.
+
+const WorldScene := preload("res://server/world.tscn")
+const ClientScene := preload("res://server/client.tscn")
+const CHAPTER := "res://chapters/chapter_01.json"
+
+var failures: Array = []
+var base := ""
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	await process_frame
+	base = "user://account_check_" + str(Time.get_ticks_usec())
+	_test_a_password_is_hashed_and_never_stored()
+	_test_one_account_holds_two_characters_and_names_are_unique()
+	_test_a_character_survives_a_restart()
+	_test_a_character_resumes_mid_chapter()
+	_test_the_party_keeps_a_seat_and_refuses_a_full_party()
+	_test_an_interrupted_save_keeps_the_old_file()
+	_test_a_failed_login_logs_no_secret()
+	_test_the_client_starts_on_a_login_page()
+	_remove(base)
+	if failures.is_empty():
+		print("ACCOUNTS OK")
+		quit(0)
+		return
+	for failure: String in failures:
+		printerr("ACCOUNTS FAIL: " + failure)
+	quit(1)
+
+
+func _fail(line: String) -> void:
+	failures.append(line)
+
+
+func _world(path: String):
+	var world = WorldScene.instantiate()
+	world.listen = false
+	world.chapter_path = CHAPTER
+	world.data_path = path
+	root.add_child(world)
+	if world.rules == null:
+		_fail("the world did not start")
+	return world
+
+
+func _client(world, peer: int):
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(message: Dictionary) -> void: world.request(peer, message)
+	world.login_links[peer] = client.receive_login
+	return client
+
+
+## Makes an account, one character, and enters the world with it.
+func _sign_in(world, peer: int, email: String, password: String, name: String):
+	var client = _client(world, peer)
+	client.send("create_account", {"email": email, "password": password})
+	if not bool(client.login_result.get("ok", false)):
+		_fail("the account was not made: " + String(client.login_result.get("line", "")))
+	client.send("create_character", {"name": name})
+	if not bool(client.login_result.get("ok", false)):
+		_fail("the character was not made: " + String(client.login_result.get("line", "")))
+	var id := _id_of(client, name)
+	if id.is_empty():
+		_fail("the new character is not in the list")
+		return client
+	client.send("enter", {"character": id})
+	return client
+
+
+func _id_of(client, name: String) -> String:
+	for entry: Dictionary in client.characters:
+		if String(entry.get("name", "")) == name:
+			return String(entry.get("id", ""))
+	return ""
+
+
+func _test_a_password_is_hashed_and_never_stored() -> void:
+	var world = _world(base + "/password")
+	var client = _client(world, 1)
+	client.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(client.login_result.get("ok", false)):
+		_fail("the account was not made")
+		world.queue_free()
+		return
+	var account: Dictionary = world.store.load_account("a@example.com")
+	if account.is_empty():
+		_fail("the account file is missing")
+	if int(account.get("rounds", 0)) < 100000:
+		_fail("the round count is below 100000: " + str(account.get("rounds", 0)))
+	if String(account.get("salt", "")).length() != 32:
+		_fail("the salt is not 16 bytes")
+	if String(account.get("hash", "")).length() != 64:
+		_fail("the hash is not 32 bytes")
+	var text := FileAccess.get_file_as_string(world.store.account_path("a@example.com"))
+	if text.contains("correct horse"):
+		_fail("the account file holds the plain password")
+	client.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(client.login_result.get("ok", false)):
+		_fail("the right password did not log in")
+	client.send("login", {"email": "a@example.com", "password": "wrong horse"})
+	if bool(client.login_result.get("ok", false)):
+		_fail("a wrong password logged in")
+	world.queue_free()
+
+
+func _test_one_account_holds_two_characters_and_names_are_unique() -> void:
+	var world = _world(base + "/names")
+	var a = _client(world, 1)
+	a.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	a.send("create_character", {"name": "Rook"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the first character was not made")
+	a.send("create_character", {"name": "Wren"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the second character was not made")
+	if a.characters.size() != 2:
+		_fail("one account does not hold two characters: " + str(a.characters.size()))
+	var b = _client(world, 2)
+	b.send("create_account", {"email": "b@example.com", "password": "correct horse"})
+	b.send("create_character", {"name": "rook"})
+	if bool(b.login_result.get("ok", false)):
+		_fail("two accounts own the same name in another case")
+	if not String(b.login_result.get("line", "")).contains("taken"):
+		_fail("a taken name does not say so plainly: " + String(b.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_a_character_survives_a_restart() -> void:
+	var world = _world(base + "/restart")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	a.send("act", {})
+	a.send("advance", {})
+	a.send("choose", {"index": 0})
+	a.send("act", {})
+	world.rules.fixed_die = 6
+	a.send("roll", {"role": "vanguard"})
+	a.send("advance", {})
+	a.send("act", {})
+	var before := JSON.stringify(world.rules.party)
+	var beat := String(world.rules.beat_id)
+	var role := String(world.rules.players["Rook"]["role"])
+	var id := String(world.rules.players["Rook"]["character"])
+	if not FileAccess.file_exists(world.store.character_path(id)):
+		_fail("the character was not saved at the end of a beat")
+	world.queue_free()
+	await process_frame
+	var again = _world(base + "/restart")
+	var b = _client(again, 3)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after the restart failed")
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if JSON.stringify(again.rules.party) != before:
+		_fail("the party changed across the restart")
+	if String(again.rules.beat_id) != beat:
+		_fail("the beat changed across the restart")
+	if String(again.rules.players["Rook"]["role"]) != role:
+		_fail("the role changed across the restart")
+	again.queue_free()
+
+
+func _test_a_character_resumes_mid_chapter() -> void:
+	var world = _world(base + "/resume")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	a.send("advance", {})
+	if String(world.rules.beat_id) != "beat-02":
+		_fail("the chapter is not on the choice page: " + String(world.rules.beat_id))
+	var turn := int(world.rules.party["turn"])
+	var seq := int(world.rules.players["Rook"]["seq"])
+	var id := String(world.rules.players["Rook"]["character"])
+	world.queue_free()
+	await process_frame
+	var again = _world(base + "/resume")
+	var b = _client(again, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if String(again.rules.beat_id) != "beat-02":
+		_fail("the character did not resume on the choice page: " + String(again.rules.beat_id))
+	if int(again.rules.party["turn"]) != turn:
+		_fail("the party turn changed on resume")
+	if int(again.rules.players["Rook"]["seq"]) != seq:
+		_fail("the sequence number changed on resume")
+	again.receive("Rook", {"action": "choose", "payload": {"index": 1}, "seq": seq})
+	if String(again.rules.beat_id) != "beat-02":
+		_fail("a repeated sequence number moved the chapter after a resume")
+	b.send("choose", {"index": 0})
+	if String(again.rules.beat_id) != "beat-03":
+		_fail("the character could not act after a resume: " + String(again.rules.beat_id))
+	again.queue_free()
+
+
+func _test_the_party_keeps_a_seat_and_refuses_a_full_party() -> void:
+	var world = _world(base + "/party")
+	var owner = _client(world, 1)
+	owner.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	var names := ["Rook", "Wren", "Ash", "Fen"]
+	for name: String in names:
+		owner.send("create_character", {"name": name})
+	var ids := {}
+	for entry: Dictionary in owner.characters:
+		ids[String(entry["name"])] = String(entry["id"])
+	for i in names.size():
+		var seat = _client(world, i + 1)
+		seat.send("login", {"email": "a@example.com", "password": "correct horse"})
+		seat.send("enter", {"character": ids[names[i]]})
+	if world.rules.players.size() != 4:
+		_fail("the party did not fill to four: " + str(world.rules.players.size()))
+	var role := String(world.rules.players["Rook"]["role"])
+	world.rules.leave("Rook")
+	var back = _client(world, 1)
+	back.send("login", {"email": "a@example.com", "password": "correct horse"})
+	back.send("enter", {"character": ids["Rook"]})
+	if String(world.rules.players["Rook"]["role"]) != role:
+		_fail("a character did not come back to its own seat")
+	var late = _client(world, 9)
+	late.send("login", {"email": "a@example.com", "password": "correct horse"})
+	late.send("create_character", {"name": "Late"})
+	late.send("enter", {"character": _id_of(late, "Late")})
+	if bool(late.login_result.get("ok", false)):
+		_fail("a fifth player was let into a full party")
+	if not String(late.login_result.get("line", "")).contains("full"):
+		_fail("a full party does not say so plainly: " + String(late.login_result.get("line", "")))
+	if world.rules.players.has("Late"):
+		_fail("a fifth player was dropped into a seat")
+	world.queue_free()
+
+
+func _test_an_interrupted_save_keeps_the_old_file() -> void:
+	var world = _world(base + "/crash")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players["Rook"]["character"])
+	var file: String = world.store.character_path(id)
+	var before := FileAccess.get_file_as_string(file)
+	if before.is_empty():
+		_fail("the character file was empty before the crash")
+	world.store.fail_before_rename = true
+	a.send("advance", {})
+	if FileAccess.get_file_as_string(file) != before:
+		_fail("an interrupted save changed the old file")
+	world.store.fail_before_rename = false
+	a.send("choose", {"index": 0})
+	if FileAccess.get_file_as_string(file) == before:
+		_fail("a save after the crash did not write")
+	world.queue_free()
+
+
+func _test_a_failed_login_logs_no_secret() -> void:
+	var world = _world(base + "/log")
+	var a = _client(world, 1)
+	a.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	a.send("login", {"email": "a@example.com", "password": "wrong horse"})
+	var joined := "\n".join(world.accounts.log)
+	if not joined.contains("a@example.com"):
+		_fail("a failed login does not name the account")
+	if joined.contains("wrong horse") or joined.contains("correct horse"):
+		_fail("a log line holds a password")
+	var account: Dictionary = world.store.load_account("a@example.com")
+	if joined.contains(String(account.get("hash", ""))):
+		_fail("a log line holds the hash")
+	if joined.contains(String(account.get("salt", ""))):
+		_fail("a log line holds the salt")
+	world.queue_free()
+
+
+func _test_the_client_starts_on_a_login_page() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	if not client.login_visible():
+		_fail("the client does not start on the login page")
+	if client.game_visible():
+		_fail("the client shows the game before a login")
+	(
+		client
+		. receive_view(
+			{
+				"title": "x",
+				"text": "y",
+				"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+				"journal": [],
+				"buttons": [],
+			}
+		)
+	)
+	if client.login_visible():
+		_fail("the login page stays after a view")
+	if not client.game_visible():
+		_fail("the game does not show after a view")
+	client.queue_free()
+	var main := FileAccess.get_file_as_string("res://main.gd")
+	var guard := main.find("--connect=")
+	var load := main.find("res://server/client.tscn")
+	if guard < 0 or load < 0 or guard > load:
+		_fail("solo play can reach the client scene without --connect=")
+
+
+func _remove(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for folder: String in dir.get_directories():
+		_remove(path.path_join(folder))
+	for file: String in dir.get_files():
+		DirAccess.remove_absolute(path.path_join(file))
+	DirAccess.remove_absolute(path)
