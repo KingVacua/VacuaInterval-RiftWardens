@@ -1,0 +1,27 @@
+{
+  "note": "Rituals are found or taught, never on a menu. Three uses give the gift, six add the mark. A ritual always costs. Every name and place is a placeholder until KingVacua/VacuaInterval-Canon supplies the words.",
+  "rituals": [
+    {
+      "id": "count_the_stones",
+      "name": "PLACEHOLDER: Count the Stones",
+      "hint": "PLACEHOLDER: You count what is there, out loud, and the room answers.",
+      "found_at": "PLACEHOLDER: a quiet place with many stones",
+      "act": { "tag": "wait", "cost": { "health": 1 } },
+      "gift_at": 3,
+      "gift": "patient",
+      "mark_at": 6,
+      "mark": "slow_to_act"
+    },
+    {
+      "id": "name_the_wound",
+      "name": "PLACEHOLDER: Name the Wound",
+      "hint": "PLACEHOLDER: You say what hurts, and the hurt has a name.",
+      "found_at": "PLACEHOLDER: a person who tends wounds",
+      "act": { "tag": "tend", "cost": { "item": "item-rest" } },
+      "gift_at": 3,
+      "gift": "steady_under_fire",
+      "mark_at": 6,
+      "mark": "burned_hand"
+    }
+  ]
+}
