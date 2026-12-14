@@ -1,11 +1,13 @@
 extends Control
-## Plays one chapter: shows each beat, offers its choices, ends the chapter.
+## Plays one chapter: shows each beat, offers its choices, rolls its checks,
+## ends the chapter.
 ##
-## The host holds the chapter state, so both players see the same beat. A choice
-## a client makes goes to the host, and the host sends the new state to every
-## player. With no network peer the same code runs locally, so one player takes
-## the same path as two.
+## The host holds the chapter state, so both players see the same beat, the same
+## roll and the same result. A choice or a roll a client makes goes to the host,
+## and the host sends the new state to every player. With no network peer the
+## same code runs locally, so one player takes the same path as two.
 ##
+## The role-playing numbers come from game/rpg. Story text never lives here.
 ## A broken chapter is shown as a message, never as a crash.
 
 signal beat_shown(beat: Dictionary)
@@ -13,23 +15,33 @@ signal choice_made(peer_id: int, text: String)
 signal chapter_finished(state: Dictionary)
 
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
+const Rules := preload("res://rpg/rules.gd")
 
 ## Empty means "wait for start()"; the chapter list sets that.
 @export var chapter_path := "res://chapters/chapter_01.json"
 
+## Where the experience total is saved. A test points this at its own file.
+var save_path := "user://rpg_save.json"
+
+## Tests set a die to make a roll repeatable. -1 rolls a real one.
+var fixed_die := -1
+
 var chapter: Dictionary = {}
 var beats: Dictionary = {}
 var errors: Array = []
+var roles: Array = []
+var items: Dictionary = {}
 var state := {"beat": "", "log": [], "last": {}, "finished": false}
 
 var _announced := false
 
-@onready var _title: Label = $Margin/Rows/Title
-@onready var _notice: Label = $Margin/Rows/Notice
-@onready var _text: Label = $Margin/Rows/Text
-@onready var _choices: VBoxContainer = $Margin/Rows/Choices
-@onready var _status: Label = $Margin/Rows/Status
-@onready var _end: Label = $Margin/Rows/End
+@onready var _title: Label = $Margin/Rows/Main/Title
+@onready var _notice: Label = $Margin/Rows/Main/Notice
+@onready var _text: Label = $Margin/Rows/Main/Text
+@onready var _choices: VBoxContainer = $Margin/Rows/Main/Choices
+@onready var _status: Label = $Margin/Rows/Main/Status
+@onready var _end: Label = $Margin/Rows/Main/End
+@onready var _sheet: Control = $Margin/Rows/Sheet
 
 
 func _ready() -> void:
@@ -49,13 +61,41 @@ func start(path: String) -> bool:
 	if not errors.is_empty() or beats.is_empty():
 		_show_errors()
 		return false
-	state = {"beat": "", "log": [], "last": {}, "finished": false}
+	state = _new_state()
 	_announced = false
 	_title.text = String(chapter["title"])
 	_notice.visible = String(chapter["text_status"]) == "placeholder"
 	_notice.text = "PLACEHOLDER TEXT. The story text comes from VacuaInterval-Canon."
 	_show_beat(String(chapter["start"]))
 	return true
+
+
+## The party for this run: the roles the players picked, else one role.
+func _new_state() -> Dictionary:
+	roles = Rules.load_roles()
+	items = Rules.load_items()
+	var party := Rules.new_party(_party_roles(), roles, Rules.read_save(save_path))
+	party["save_path"] = save_path
+	return {"beat": "", "log": [], "last": {}, "finished": false, "rpg": party, "check": {}}
+
+
+func _party_roles() -> Array:
+	var ids: Array = []
+	var net: Variant = get_node_or_null("/root/NetworkManager")
+	if net != null and not net.player_roles.is_empty():
+		for peer_id: int in net.player_roles:
+			var role_id := String(net.player_roles[peer_id])
+			if not ids.has(role_id) and not Rules.role_by_id(roles, role_id).is_empty():
+				ids.append(role_id)
+	if ids.is_empty():
+		ids.append("vanguard")
+	if ids.size() < 2 and multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
+		for role: Dictionary in roles:
+			var role_id := String(role.get("id", ""))
+			if not ids.has(role_id):
+				ids.append(role_id)
+				break
+	return ids
 
 
 ## One player picks a choice. Only the host writes the state.
@@ -67,16 +107,34 @@ func choose(index: int) -> void:
 	_apply_choice(_local_id(), index)
 
 
-## Moves on from a beat that is not a choice.
+## Moves on from a beat. On a check beat the first call rolls the die, and the
+## second call follows the pass or the fail route.
 func advance() -> void:
 	if _is_client():
 		return
 	var beat := current_beat()
 	if beat.is_empty():
 		return
+	var result: Dictionary = state.get("check", {})
+	if beat.has("check") and result.is_empty():
+		_resolve_check(Rules.current_role(state["rpg"]))
+		return
 	var new_state := snapshot()
-	new_state["beat"] = String(beat.get("next", ""))
+	var route := String(beat.get("next", ""))
+	if not result.is_empty():
+		route = String(result["pass_beat"] if bool(result["pass"]) else result["fail_beat"])
+	_enter_state(new_state, route)
 	_publish(new_state)
+
+
+## Rolls the check with the stats of a chosen role. In a two-player run the
+## player may use the role whose turn it is, or a role that has not rolled yet.
+func roll_with(role_id: String) -> void:
+	if _is_client():
+		return
+	if not state.get("check", {}).is_empty():
+		return
+	_resolve_check(role_id)
 
 
 func current_beat() -> Dictionary:
@@ -99,6 +157,42 @@ func status_text() -> String:
 func error_text() -> String:
 	var lines := PackedStringArray(errors)
 	return "\n".join(lines)
+
+
+func party_state() -> Dictionary:
+	return state.get("rpg", {}).duplicate(true)
+
+
+func check_result() -> Dictionary:
+	return state.get("check", {}).duplicate(true)
+
+
+func sheet_text() -> String:
+	return _sheet.text_now()
+
+
+## Uses one item for the party. Shows in the sheet log.
+func use_item(item_id: String) -> Dictionary:
+	if _is_client():
+		return {"ok": false, "line": "Only the host uses an item."}
+	var new_state := snapshot()
+	var party: Dictionary = new_state["rpg"]
+	var answer := Rules.use_item(party, items, item_id, Rules.current_role(party))
+	new_state["rpg"] = party
+	_publish(new_state)
+	return answer
+
+
+## Spends three points to raise one stat by one, and saves it.
+func raise_stat(role_id: String, stat: String) -> Dictionary:
+	if _is_client():
+		return {"ok": false, "line": "Only the host raises a stat."}
+	var new_state := snapshot()
+	var party: Dictionary = new_state["rpg"]
+	var answer := Rules.raise_stat(party, role_id, stat)
+	new_state["rpg"] = party
+	_publish(new_state)
+	return answer
 
 
 ## Sets the state every player shows. The host is the only writer; a client
@@ -127,13 +221,73 @@ func _apply_choice(peer_id: int, index: int) -> void:
 	var choices: Array = beat["choices"]
 	if index < 0 or index >= choices.size():
 		return
-	var text := String(choices[index]["text"])
+	var choice: Dictionary = choices[index]
+	var text := String(choice["text"])
 	var new_state := snapshot()
 	new_state["log"].append({"beat": String(state["beat"]), "choice": index, "text": text})
 	new_state["last"] = {"by": peer_id, "text": text}
-	new_state["beat"] = String(choices[index]["next"])
+	if choice.has("item") and typeof(choice["item"]) == TYPE_DICTIONARY:
+		_apply_item(new_state["rpg"], choice["item"])
+	_enter_state(new_state, String(choice["next"]))
 	choice_made.emit(peer_id, text)
 	_publish(new_state)
+
+
+## Rolls one check on the current beat and applies its health cost.
+func _resolve_check(role_id: String) -> void:
+	var beat := current_beat()
+	if beat.is_empty():
+		return
+	var check: Dictionary = beat.get("check", {})
+	if check.is_empty():
+		return
+	var new_state := snapshot()
+	var party: Dictionary = new_state["rpg"]
+	var result := Rules.roll_check(party, role_id, check, fixed_die)
+	fixed_die = -1
+	if result.has("error"):
+		_show_errors([String(result["error"])])
+		return
+	party["check_bonus"] = {}
+	party["used_roles"].append(role_id)
+	var ids: Array = party["roles"]
+	if not ids.is_empty():
+		party["turn"] = (int(party["turn"]) + 1) % ids.size()
+	Rules.add_log(party, Rules.check_line(result))
+	var cost: Dictionary = beat.get("health_cost", {})
+	var amount := int(cost.get("pass" if bool(result["pass"]) else "fail", 0))
+	if amount > 0:
+		Rules.damage(party, role_id, amount)
+		Rules.add_log(party, role_id + " loses " + str(amount) + " health.")
+	new_state["check"] = result
+	new_state["rpg"] = party
+	_publish(new_state)
+
+
+## Enters a beat and applies what that beat does: rest, an item, experience.
+func _enter_state(new_state: Dictionary, beat_id: String) -> void:
+	new_state["beat"] = beat_id
+	new_state["check"] = {}
+	var beat: Dictionary = beats.get(beat_id, {})
+	if beat.is_empty():
+		return
+	var party: Dictionary = new_state["rpg"]
+	if beat.has("rest") and typeof(beat["rest"]) == TYPE_DICTIONARY:
+		Rules.rest(party, int(beat["rest"].get("health", 0)))
+	if beat.has("item") and typeof(beat["item"]) == TYPE_DICTIONARY:
+		_apply_item(party, beat["item"])
+	if beat.has("experience"):
+		Rules.award(party, int(beat["experience"]))
+	new_state["rpg"] = party
+
+
+func _apply_item(party: Dictionary, data: Dictionary) -> void:
+	var give := String(data.get("give", ""))
+	var take := String(data.get("take", ""))
+	if not give.is_empty():
+		Rules.give_item(party, give)
+	if not take.is_empty():
+		Rules.take_item(party, take)
 
 
 func _publish(new_state: Dictionary) -> void:
@@ -151,19 +305,111 @@ func _show_beat(beat_id: String) -> void:
 		if beat_id.is_empty():
 			_finish()
 			return
-		_show_errors(["beat \"" + beat_id + "\" is not in this chapter"])
+		_show_errors(['beat "' + beat_id + '" is not in this chapter'])
 		return
 	state["beat"] = beat_id
-	_text.text = String(beat["text"])
 	_show_last_choice()
 	beat_shown.emit(beat)
+	_refresh_sheet()
 	if String(beat["kind"]) == "choice":
+		_text.text = String(beat["text"])
 		var choices: Array = beat["choices"]
 		for i in choices.size():
 			_add_button(String(choices[i]["text"]), choose.bind(i))
+		_add_item_buttons()
 		return
+	var check: Dictionary = beat.get("check", {})
+	if not check.is_empty():
+		_show_check_beat(beat, check)
+		return
+	_text.text = String(beat["text"])
 	var next := String(beat.get("next", ""))
 	_add_button("End the chapter" if next.is_empty() else "Continue", advance)
+	_add_item_buttons()
+
+
+## Shows the roll, the target and the result, and which beat follows each way.
+func _show_check_beat(beat: Dictionary, check: Dictionary) -> void:
+	var result: Dictionary = state.get("check", {})
+	var target := str(int(check.get("target", 0)))
+	if result.is_empty():
+		_text.text = (
+			String(beat["text"])
+			+ "\n\nCheck: "
+			+ String(check.get("stat", ""))
+			+ " plus one six-sided die, against "
+			+ target
+			+ ".\n"
+			+ _route_line(check)
+		)
+		var party: Dictionary = state.get("rpg", {})
+		for role_id: String in Rules.can_roll_with(party):
+			_add_button(
+				(
+					"Roll with "
+					+ role_id
+					+ " ("
+					+ String(check["stat"])
+					+ " "
+					+ str(Rules.stat_of(party, role_id, String(check["stat"])))
+					+ ")"
+				),
+				roll_with.bind(role_id)
+			)
+		_add_item_buttons()
+		return
+	_text.text = (
+		String(beat["text"])
+		+ "\n\n"
+		+ Rules.check_line(result)
+		+ "\n"
+		+ (
+			"Pass goes to "
+			+ _beat_name(String(result["pass_beat"]))
+			+ ". Fail goes to "
+			+ _beat_name(String(result["fail_beat"]))
+			+ "."
+		)
+	)
+	_add_button("Continue", advance)
+
+
+func _route_line(check: Dictionary) -> String:
+	return (
+		"Pass goes to "
+		+ _beat_name(String(check.get("pass", "")))
+		+ ". Fail goes to "
+		+ _beat_name(String(check.get("fail", "")))
+		+ "."
+	)
+
+
+func _beat_name(beat_id: String) -> String:
+	if beat_id.is_empty():
+		return "the end of the chapter"
+	return beat_id
+
+
+func _add_item_buttons() -> void:
+	var party: Dictionary = state.get("rpg", {})
+	if party.is_empty() or not party.get("used_items", []).is_empty():
+		return
+	for item_id: String in party.get("items", []):
+		var item: Dictionary = items.get(item_id, {})
+		var label := "Use " + item_id
+		var bonus: Dictionary = item.get("bonus", {})
+		if not String(bonus.get("stat", "")).is_empty():
+			label += " (" + String(bonus["stat"]) + " +" + str(int(bonus.get("amount", 0))) + ")"
+		elif int(item.get("health", 0)) > 0:
+			label += " (health +" + str(int(item["health"])) + ")"
+		_add_button(label, use_item.bind(item_id))
+
+
+func _refresh_sheet() -> void:
+	if _sheet == null:
+		return
+	_sheet.visible = true
+	_sheet.show_party(state.get("rpg", {}), roles, items)
 
 
 func _finish() -> void:
@@ -172,10 +418,26 @@ func _finish() -> void:
 	_text.text = ""
 	_clear_choices()
 	_end.text = "End of chapter."
+	_add_raise_buttons()
+	_refresh_sheet()
 	if _announced:
 		return
 	_announced = true
 	chapter_finished.emit(snapshot())
+
+
+## At the end, three points buy one stat raise, and the player picks the stat.
+func _add_raise_buttons() -> void:
+	var party: Dictionary = state.get("rpg", {})
+	if int(party.get("experience", 0)) < Rules.RAISE_COST:
+		return
+	for role_id: String in party.get("roles", []):
+		for stat: String in Rules.STATS:
+			var now := Rules.stat_of(party, role_id, stat)
+			_add_button(
+				"Raise " + role_id + " " + stat + " (" + str(now) + " to " + str(now + 1) + ")",
+				raise_stat.bind(role_id, stat)
+			)
 
 
 func _show_last_choice() -> void:
@@ -220,6 +482,8 @@ func _show_errors(extra: Array = []) -> void:
 		text += line + "\n"
 	_title.text = "This chapter cannot be played"
 	_notice.visible = false
+	if _sheet != null:
+		_sheet.visible = false
 	_text.text = text.strip_edges()
 	_status.text = ""
 	_end.text = ""
