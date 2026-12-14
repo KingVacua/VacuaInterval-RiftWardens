@@ -1,0 +1,347 @@
+extends Control
+## The town, drawn in code from the palette. No art file: every tile, every
+## object and every player is a shape, and every colour comes from
+## game/world/palette.json.
+##
+## The view draws and reports clicks. It never moves anybody: the town scene
+## moves a local player, and in server play the server moves the character.
+
+signal clicked(tile: Vector2i)
+signal cancelled
+
+const Palette := preload("res://world/palette.gd")
+const MapLoader := preload("res://world/map.gd")
+const Light := preload("res://world/light.gd")
+
+const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
+
+var palette := Palette.new()
+var map
+var light := Light.new()
+## [{name, role, x, y, now}]
+var players: Array = []
+var you := Vector2i(-1, -1)
+var path: Array = []
+var marked := Vector2i(-1, -1)
+## Empty means the hour the map names. "dusk" overrides it for a picture.
+var hour := ""
+var _font: Font
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	resized.connect(queue_redraw)
+
+
+func load_town(map_path := "res://world/maps/town.txt") -> bool:
+	palette.load_file()
+	map = MapLoader.new()
+	var ok: bool = map.load_file(map_path)
+	light.scan(map)
+	if not hour.is_empty():
+		light.time = hour
+	marked = map.mark
+	queue_redraw()
+	return ok
+
+
+## The server's view of the map: where everyone is, where you are, the path.
+func set_view(view: Dictionary) -> void:
+	if map == null:
+		load_town()
+	you = _tile_of(view.get("you", {}))
+	path = _tile_list(view.get("path", []))
+	if not (view.get("marked", {}) as Dictionary).is_empty():
+		marked = _tile_of(view.get("marked", {}))
+	players = []
+	for entry: Dictionary in view.get("players_at", []):
+		(
+			players
+			. append(
+				{
+					"name": String(entry.get("name", "")),
+					"role": String(entry.get("role", "")),
+					"x": int(entry.get("x", 0)),
+					"y": int(entry.get("y", 0)),
+					"now": bool(entry.get("now", false)),
+				}
+			)
+		)
+	queue_redraw()
+
+
+func tile_size() -> float:
+	if map == null or map.width == 0 or map.height == 0:
+		return 24.0
+	var fit := minf(get_size().x / float(map.width), get_size().y / float(map.height))
+	return maxf(4.0, fit)
+
+
+## The tile under a point in this control, or (-1, -1) outside the map.
+func tile_at(point: Vector2) -> Vector2i:
+	if map == null:
+		return Vector2i(-1, -1)
+	var local := (point - _origin()) / tile_size()
+	var x := int(floor(local.x))
+	var y := int(floor(local.y))
+	if x < 0 or y < 0 or x >= map.width or y >= map.height:
+		return Vector2i(-1, -1)
+	return Vector2i(x, y)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			var tile := tile_at(event.position)
+			if tile.x >= 0:
+				clicked.emit(tile)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			cancelled.emit()
+
+
+func _origin() -> Vector2:
+	var t := tile_size()
+	return ((get_size() - Vector2(map.width, map.height) * t) * 0.5).floor()
+
+
+func _rect(origin: Vector2, x: int, y: int) -> Rect2:
+	var t := tile_size()
+	return Rect2(origin + Vector2(x, y) * t, Vector2(t, t))
+
+
+func _draw() -> void:
+	if map == null:
+		return
+	if _font == null:
+		_font = ThemeDB.fallback_font
+	var origin := _origin()
+	_draw_tiles(origin)
+	_draw_objects(origin)
+	_draw_mark(origin)
+	_draw_light(origin)
+	_draw_path(origin)
+	_draw_players(origin)
+
+
+func _draw_tiles(origin: Vector2) -> void:
+	var t := tile_size()
+	for y in map.height:
+		for x in map.width:
+			var tile: String = map.tile_at(x, y)
+			var r := _rect(origin, x, y)
+			match tile:
+				"road":
+					draw_rect(r, palette.color("road"))
+					if (x + y) % 4 == 0:
+						draw_rect(
+							Rect2(
+								r.position.x + t * 0.3, r.position.y + t * 0.46, t * 0.4, t * 0.08
+							),
+							palette.faded("text", 0.08)
+						)
+				"pavement":
+					draw_rect(r, palette.color("pavement"))
+					if map.tile_at(x, y + 1) == "road":
+						draw_rect(
+							Rect2(r.position.x, r.end.y - t * 0.16, t, t * 0.16),
+							palette.color("curb")
+						)
+					if map.tile_at(x, y - 1) == "road":
+						draw_rect(
+							Rect2(r.position.x, r.position.y, t, t * 0.12), palette.color("curb")
+						)
+				"grass":
+					draw_rect(r, palette.color("grass"))
+					if (x * 7 + y * 13) % 5 == 0:
+						draw_rect(
+							Rect2(
+								r.position.x + t * 0.3, r.position.y + t * 0.4, t * 0.12, t * 0.2
+							),
+							palette.faded("shadow", 0.12)
+						)
+				"water":
+					draw_rect(r, palette.color("water"))
+					if (x + y) % 2 == 0:
+						draw_rect(
+							Rect2(
+								r.position.x + t * 0.2, r.position.y + t * 0.45, t * 0.5, t * 0.08
+							),
+							palette.faded("text", 0.12)
+						)
+				"wall", "wall_top", "door", "window":
+					_draw_wall(r, tile)
+				"void":
+					draw_rect(r, palette.color("void"))
+				_:
+					draw_rect(r, palette.color("ground"))
+
+
+func _draw_wall(r: Rect2, tile: String) -> void:
+	var t := r.size.x
+	if tile == "wall_top":
+		draw_rect(r, palette.color("wall_top"))
+		draw_rect(r, palette.color("outline"), false, 1.0)
+		return
+	# The front face, with a strip of the top so the wall has thickness.
+	draw_rect(r, palette.color("wall"))
+	draw_rect(Rect2(r.position, Vector2(t, t * 0.18)), palette.color("wall_top"))
+	draw_rect(r, palette.color("outline"), false, 1.0)
+	if tile == "door":
+		var door := Rect2(r.position.x + t * 0.28, r.position.y + t * 0.3, t * 0.44, t * 0.7)
+		draw_rect(door, palette.color("door"))
+		draw_rect(door, palette.color("outline"), false, 1.0)
+	elif tile == "window":
+		var glass := Rect2(r.position.x + t * 0.24, r.position.y + t * 0.36, t * 0.52, t * 0.34)
+		draw_rect(glass, palette.color("window"))
+		draw_rect(glass, palette.color("outline"), false, 1.0)
+
+
+func _draw_objects(origin: Vector2) -> void:
+	var items: Array = []
+	for y in map.height:
+		for x in map.width:
+			var tile: String = map.tile_at(x, y)
+			if OBJECTS.has(tile):
+				items.append({"x": x, "y": y, "layer": 1, "tile": tile})
+	for item: Dictionary in MapLoader.draw_order(items):
+		_draw_object(origin, int(item["x"]), int(item["y"]), String(item["tile"]))
+
+
+func _draw_object(origin: Vector2, x: int, y: int, tile: String) -> void:
+	var r := _rect(origin, x, y)
+	var t := r.size.x
+	var cx := r.position.x + t * 0.5
+	draw_circle(Vector2(cx, r.position.y + t * 0.82), t * 0.32, palette.faded("shadow", 0.28))
+	var outline := palette.color("outline")
+	match tile:
+		"lamp":
+			draw_rect(Rect2(cx - t * 0.06, r.position.y + t * 0.2, t * 0.12, t * 0.64), outline)
+			var head := Rect2(cx - t * 0.2, r.position.y + t * 0.08, t * 0.4, t * 0.22)
+			draw_rect(head, palette.color("lamp_light"))
+			draw_rect(head, outline, false, 1.0)
+		"car":
+			var body := Rect2(r.position.x + t * 0.06, r.position.y + t * 0.26, t * 0.88, t * 0.54)
+			draw_rect(body, palette.color("car"))
+			draw_rect(body, outline, false, 1.0)
+			draw_rect(
+				Rect2(body.position.x + t * 0.14, body.position.y + t * 0.08, t * 0.6, t * 0.16),
+				palette.color("window")
+			)
+		"bench":
+			var seat := Rect2(r.position.x + t * 0.1, r.position.y + t * 0.46, t * 0.8, t * 0.2)
+			draw_rect(seat, palette.color("bench"))
+			draw_rect(seat, outline, false, 1.0)
+			draw_rect(
+				Rect2(r.position.x + t * 0.16, r.position.y + t * 0.66, t * 0.1, t * 0.16), outline
+			)
+			draw_rect(
+				Rect2(r.position.x + t * 0.74, r.position.y + t * 0.66, t * 0.1, t * 0.16), outline
+			)
+		"bin":
+			var can := Rect2(r.position.x + t * 0.28, r.position.y + t * 0.4, t * 0.44, t * 0.42)
+			draw_rect(can, palette.color("bin"))
+			draw_rect(can, outline, false, 1.0)
+			draw_rect(
+				Rect2(r.position.x + t * 0.24, r.position.y + t * 0.32, t * 0.52, t * 0.1), outline
+			)
+		"fence":
+			draw_rect(
+				Rect2(r.position.x, r.position.y + t * 0.48, t, t * 0.07), palette.color("fence")
+			)
+			for i in 3:
+				var bar := Rect2(
+					r.position.x + t * (0.16 + i * 0.28), r.position.y + t * 0.32, t * 0.1, t * 0.52
+				)
+				draw_rect(bar, palette.color("fence"))
+				draw_rect(bar, outline, false, 1.0)
+		"sign":
+			# A placeholder block of colour. No words on any sign.
+			draw_rect(Rect2(cx - t * 0.05, r.position.y + t * 0.5, t * 0.1, t * 0.34), outline)
+			var board := Rect2(r.position.x + t * 0.16, r.position.y + t * 0.16, t * 0.68, t * 0.4)
+			draw_rect(board, palette.color("sign"))
+			draw_rect(board, outline, false, 1.0)
+
+
+func _draw_mark(origin: Vector2) -> void:
+	if marked.x < 0:
+		return
+	draw_rect(_rect(origin, marked.x, marked.y), palette.faded("now", 0.75), false, 2.0)
+
+
+func _draw_light(origin: Vector2) -> void:
+	var t := tile_size()
+	draw_rect(
+		Rect2(origin, Vector2(map.width, map.height) * t), palette.faded("dusk", light.darkness())
+	)
+	for pool: Dictionary in light.pools():
+		var tile: Vector2i = pool["tile"]
+		var centre := origin + (Vector2(tile) + Vector2(0.5, 0.5)) * t
+		draw_circle(
+			centre,
+			float(pool["radius"]) * t,
+			palette.faded(String(pool["color"]), float(pool["alpha"]))
+		)
+
+
+func _draw_path(origin: Vector2) -> void:
+	var t := tile_size()
+	for tile: Vector2i in path:
+		var centre := origin + (Vector2(tile) + Vector2(0.5, 0.5)) * t
+		draw_circle(centre, maxf(2.0, t * 0.12), palette.faded("now", 0.6))
+
+
+func _draw_players(origin: Vector2) -> void:
+	var items: Array = []
+	for p: Dictionary in players:
+		items.append({"x": int(p["x"]), "y": int(p["y"]), "layer": 2, "player": p})
+	for item: Dictionary in MapLoader.draw_order(items):
+		_draw_player(origin, item["player"])
+
+
+func _draw_player(origin: Vector2, p: Dictionary) -> void:
+	var r := _rect(origin, int(p["x"]), int(p["y"]))
+	var t := r.size.x
+	var role := String(p["role"])
+	var body := palette.color(role if palette.has(role) else "vanguard")
+	var outline := palette.color("outline")
+	var cx := r.position.x + t * 0.5
+	draw_circle(Vector2(cx, r.position.y + t * 0.84), t * 0.3, palette.faded("shadow", 0.32))
+	var torso := Rect2(cx - t * 0.22, r.position.y + t * 0.34, t * 0.44, t * 0.48)
+	draw_rect(torso, body)
+	draw_rect(torso, outline, false, 1.0)
+	var head := Vector2(cx, r.position.y + t * 0.26)
+	draw_circle(head, t * 0.17, body)
+	draw_arc(head, t * 0.17, 0.0, TAU, 14, outline, 1.0)
+	var font_size := maxi(9, int(t * 0.42))
+	var text := String(p["name"])
+	var width := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var baseline := r.position.y - 3.0
+	if bool(p["now"]):
+		draw_rect(Rect2(cx - 3.0, baseline - font_size - 5.0, 6.0, 6.0), palette.color("now"))
+	draw_string(
+		_font,
+		Vector2(cx - width * 0.5, baseline),
+		text,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1,
+		font_size,
+		palette.color("text")
+	)
+
+
+func _tile_of(data) -> Vector2i:
+	if typeof(data) != TYPE_DICTIONARY:
+		return Vector2i(-1, -1)
+	var d: Dictionary = data
+	if not d.has("x") or not d.has("y"):
+		return Vector2i(-1, -1)
+	return Vector2i(int(d["x"]), int(d["y"]))
+
+
+func _tile_list(list) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for entry in list:
+		out.append(_tile_of(entry))
+	return out
