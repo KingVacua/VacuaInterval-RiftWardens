@@ -134,37 +134,46 @@ It prints `WORLD READY 7777`. It starts the chapter when the first player joins.
 One client, on the same machine:
 
 ```sh
-godot --path game -- --connect=127.0.0.1:7777 --name=Jermont
+godot --path game -- --connect=127.0.0.1:7777
 ```
 
 Two clients, two windows on one machine:
 
 ```sh
-godot --path game -- --connect=127.0.0.1:7777 --name=Jermont
-godot --path game -- --connect=127.0.0.1:7777 --name=Second
+godot --path game -- --connect=127.0.0.1:7777
+godot --path game -- --connect=127.0.0.1:7777
 ```
 
 Across two machines: start the server on one, then use its address from the
 other. The port must be open on the server machine.
 
 ```sh
-godot --path game -- --connect=192.168.1.20:7777 --name=Jermont
+godot --path game -- --connect=192.168.1.20:7777
 ```
 
-1. The first player to join is `vanguard`, the second `weaver`. The sheet shows
-   both roles.
-2. On a page with a tag, press `I act this way` to gain the tag. The log shows
+1. The client opens on a login page. Type an email and a password of at least
+   eight characters, then press `Make an account`. The character list opens.
+   Type a name and press `Make a character`, then press the name to play. The
+   second player makes a second account, or logs in with the same one and makes
+   another character.
+2. The first character to join is `vanguard`, the second `weaver`. The sheet
+   shows both roles.
+3. On a page with a tag, press `I act this way` to gain the tag. The log shows
    the hint and any skill rise. Both players see the line in the same page.
-3. On a choice page only the player whose turn it is can pick. The other player
+4. On a choice page only the player whose turn it is can pick. The other player
    sees the buttons greyed.
-4. On a check page the server rolls. Both players see the same die and the same
+5. On a check page the server rolls. Both players see the same die and the same
    result. A die in a client message is ignored.
-5. Close a client and start it again with the same name while the server runs.
-   The same character comes back: same skills, weights, traits, items, health
-   and journal.
-6. A repeated message changes nothing. A message with an old number gets the
+6. Close a client and start it again while the server runs. Log in with the same
+   email and password and pick the same character. It comes back on the same
+   beat, with the same skills, weights, traits, items, health and journal.
+7. Stop the server and start it again. Log in and pick the character: it is on
+   the same beat, with the same party turn.
+8. A repeated message changes nothing. A message with an old number gets the
    state back.
-7. The server keeps the state in memory only. Stop it and the world is gone.
+9. A fifth player is told the party is full and is not put in a seat.
+10. The server writes plain files under `server_data/` next to `game/`. Delete
+    that folder to start with no accounts.
 
 ## What it looks like
 
