@@ -24,13 +24,27 @@ Story facts stay in the canon. This repo only decides which content opens when.
 Content ids in the plan are placeholders until `VacuaInterval-Canon` names the
 places.
 
+## Chapters
+
+A chapter is one file in `game/chapters/`, for example `chapter_01.json`. It
+holds the beats and their way on, and placeholder text only: every line starts
+with `PLACEHOLDER:` until the text comes from `KingVacua/VacuaInterval-Canon`.
+The shape is in `game/chapters/README.md`, and `game/chapters/PLAYTEST.md` says
+how to start a chapter and which lines to replace.
+
+`chapter_loader.gd` checks a chapter and reports what is wrong, so a broken
+chapter says so instead of crashing. `chapter_list.gd` lists the chapters and
+keeps one locked until `progression.json` releases its issue.
+`chapter_runner.gd` plays it, with one player or two.
+
 ## Checks
 
 ```sh
 pip install pytest
-python -m pytest tests -q          # rule and role tests
+python -m pytest tests -q          # rule, role and chapter data tests
 gdparse game/*.gd                  # syntax, part of the godot workflow
 godot --headless --path game --script res://tests/progression_check.gd
+godot --headless --path game --script res://tests/chapter_check.gd
 ```
 
 `tests/test_progression.py` checks the rule with small plans of its own, so
