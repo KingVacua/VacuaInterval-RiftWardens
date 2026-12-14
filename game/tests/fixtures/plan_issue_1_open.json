@@ -1,0 +1,74 @@
+{
+  "fixture": "A copy of game/progression.json for tests and playtests. Issue 1 is released here so chapter 1 can be played. The real plan is not changed.",
+  "version": 1,
+  "note": "The game opens content as issues of the graphic novel come out. A chapter with requires_issue 0 is always open. A chapter with requires_issue N opens when issue N is released. To open a new chapter, set released to true for its issue. No code changes. Content ids are placeholders until Canon names the places.",
+  "issues": [
+    {
+      "number": 1,
+      "title": "Issue 1",
+      "released": true
+    },
+    {
+      "number": 2,
+      "title": "Issue 2",
+      "released": false
+    },
+    {
+      "number": 3,
+      "title": "Issue 3",
+      "released": false
+    },
+    {
+      "number": 4,
+      "title": "Issue 4",
+      "released": false
+    }
+  ],
+  "chapters": [
+    {
+      "id": "prologue",
+      "title": "Prologue",
+      "requires_issue": 0,
+      "unlocks": [
+        "intro-mission",
+        "hub-start"
+      ]
+    },
+    {
+      "id": "chapter-01",
+      "title": "After issue 1",
+      "requires_issue": 1,
+      "unlocks": [
+        "zone-01",
+        "ability-01"
+      ]
+    },
+    {
+      "id": "chapter-02",
+      "title": "After issue 2",
+      "requires_issue": 2,
+      "unlocks": [
+        "zone-02",
+        "mode-01"
+      ]
+    },
+    {
+      "id": "chapter-03",
+      "title": "After issue 3",
+      "requires_issue": 3,
+      "unlocks": [
+        "zone-03",
+        "ability-02"
+      ]
+    },
+    {
+      "id": "chapter-04",
+      "title": "After issue 4",
+      "requires_issue": 4,
+      "unlocks": [
+        "zone-04",
+        "mode-02"
+      ]
+    }
+  ]
+}

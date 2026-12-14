@@ -54,7 +54,7 @@ jobs:
           python-version: '3.12'
       - name: Validate JSON contracts
         run: |
-          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json')]"
+          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
           echo "JSON contracts are valid."
 
   headless:
@@ -128,3 +128,21 @@ jobs:
             exit 1
           fi
           echo "The rule holds in the engine, exit code 0."
+      - name: Chapter check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/chapter_check.gd > chapters.log 2>&1
+          code=$?
+          set -e
+          cat chapters.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Chapter check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "CHAPTERS OK" chapters.log; then
+            echo "::error title=Chapter check failed::the log has no CHAPTERS OK"
+            exit 1
+          fi
+          echo "A chapter loads, a broken one is reported, the gate holds, two players end together."
