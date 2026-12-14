@@ -75,6 +75,10 @@ jobs:
             echo "The project has a script error."
             exit 1
           fi
-          echo "The project loaded."
+          if ! grep -q "Open chapters" run.log; then
+            echo "The game did not report its open chapters. Startup is broken."
+            exit 1
+          fi
+          echo "The game started and read the plan."
       - name: Progression rule
         run: godot --headless --path game --script res://tests/progression_check.gd
