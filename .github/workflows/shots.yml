@@ -1,0 +1,51 @@
+name: shots
+
+on:
+  push:
+    branches: [method]
+
+permissions:
+  contents: write
+
+jobs:
+  shots:
+    name: shots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: method
+          fetch-depth: 0
+      - name: Skip the commit this job makes
+        id: skip
+        run: |
+          if git log -1 --pretty=%s | grep -q '^shots:'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install a display and Godot
+        if: steps.skip.outputs.skip == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1 libgl1-mesa-dri unzip wget
+          wget -q https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip
+          unzip -q Godot_v4.4-stable_linux.x86_64.zip
+          chmod +x Godot_v4.4-stable_linux.x86_64
+          sudo mv Godot_v4.4-stable_linux.x86_64 /usr/local/bin/godot
+      - name: Take the six pictures
+        if: steps.skip.outputs.skip == 'false'
+        run: GODOT=godot sh game/tools/take_shots.sh
+      - name: Commit them
+        if: steps.skip.outputs.skip == 'false'
+        run: |
+          git config user.name "KingVacua"
+          git config user.email "powellmonty13@gmail.com"
+          git add game/shots/*.png
+          if git diff --cached --quiet; then
+            echo "No picture changed."
+            exit 0
+          fi
+          git commit -m "shots: re-take the six chapter pictures"
+          git push origin HEAD:method
