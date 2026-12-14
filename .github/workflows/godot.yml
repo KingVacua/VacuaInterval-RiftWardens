@@ -78,13 +78,13 @@ jobs:
           godot --headless --path game --import > import.log 2>&1
           code=$?
           set -e
-          tail -20 import.log || true
+          tail -20 import.log
           if [ "$code" -ne 0 ]; then
-            echo "::error title=Import failed::godot returned $code. Last lines: $(tail -6 import.log | tr "\n" " ")"
+            echo "::error title=Import failed::godot returned $code"
             exit 1
           fi
           if grep -E "SCRIPT ERROR|Parse Error" import.log; then
-            echo "::error title=Import found a script error::$(grep -E "SCRIPT ERROR|Parse Error" import.log | head -2 | tr "\n" " ")"
+            echo "::error title=Import found a script error::see the step log"
             exit 1
           fi
           echo "The import passed with exit code 0."
@@ -96,20 +96,20 @@ jobs:
           godot --headless --path game --quit > run.log 2>&1
           code=$?
           set -e
-          tail -20 run.log || true
+          tail -20 run.log
           if [ "$code" -ne 0 ]; then
-            echo "::error title=Start failed::godot returned $code. Last lines: $(tail -6 run.log | tr "\n" " ")"
+            echo "::error title=Start failed::godot returned $code"
             exit 1
           fi
           if grep -E "SCRIPT ERROR|Parse Error" run.log; then
-            echo "::error title=Script error on start::$(grep -E "SCRIPT ERROR|Parse Error" run.log | head -2 | tr "\n" " ")"
+            echo "::error title=Script error on start::see the step log"
             exit 1
           fi
-          if ! grep -q "Open chapters: prologue" run.log; then
-            echo "::error title=Bad start::the log has no start line. Last lines: $(tail -6 run.log | tr "\n" " ")"
+          if ! grep -q "START OK" run.log; then
+            echo "::error title=Bad start::the log has no START OK marker"
             exit 1
           fi
-          echo "The game started with exit code 0, and it read the plan."
+          echo "The game started, read the plan and found an open chapter."
       - name: Progression rule (blocking)
         shell: bash
         run: |
@@ -118,13 +118,13 @@ jobs:
           godot --headless --path game --script res://tests/progression_check.gd > progression.log 2>&1
           code=$?
           set -e
-          cat progression.log || true
+          cat progression.log
           if [ "$code" -ne 0 ]; then
-            echo "::error title=Progression check failed::godot returned $code. Last lines: $(tail -6 progression.log | tr "\n" " ")"
+            echo "::error title=Progression check failed::godot returned $code"
             exit 1
           fi
           if ! grep -q "PROGRESSION OK" progression.log; then
-            echo "::error title=Progression check failed::the log has no PROGRESSION OK. Last lines: $(tail -6 progression.log | tr "\n" " ")"
+            echo "::error title=Progression check failed::the log has no PROGRESSION OK"
             exit 1
           fi
           echo "The rule holds in the engine, exit code 0."
