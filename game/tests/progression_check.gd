@@ -33,7 +33,8 @@ func _sample_plan(released: Array) -> Dictionary:
 		issues.append({"number": number, "released": released.has(number)})
 	return {
 		"issues": issues,
-		"chapters": [
+		"chapters":
+		[
 			{"id": "always", "requires_issue": 0, "unlocks": ["a"]},
 			{"id": "one", "requires_issue": 1, "unlocks": ["b"]},
 			{"id": "two", "requires_issue": 2, "unlocks": ["c"]},
