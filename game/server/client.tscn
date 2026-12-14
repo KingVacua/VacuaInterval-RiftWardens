@@ -38,35 +38,115 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 16
 
-[node name="Title" type="Label" parent="Margin/Rows/Main"]
+[node name="Login" type="VBoxContainer" parent="Margin/Rows/Main"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="LoginTitle" type="Label" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "Log in"
+
+[node name="LoginHint" type="Label" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 17
+autowrap_mode = 3
+text = "PLACEHOLDER: Your email and your password. The server keeps the character."
+
+[node name="Email" type="LineEdit" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Email"
+caret_blink = true
+
+[node name="Password" type="LineEdit" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Password"
+caret_blink = true
+secret = true
+
+[node name="LogIn" type="Button" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Log in"
+
+[node name="CreateAccount" type="Button" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Make an account"
+
+[node name="LoginStatus" type="Label" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+
+[node name="Characters" type="VBoxContainer" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="CharactersTitle" type="Label" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "Your characters"
+
+[node name="List" type="VBoxContainer" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Name" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New character name"
+caret_blink = true
+
+[node name="CreateCharacter" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Make a character"
+
+[node name="CharacterStatus" type="Label" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+
+[node name="Game" type="VBoxContainer" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 30
 autowrap_mode = 3
 text = "Chapter"
 
-[node name="Text" type="Label" parent="Margin/Rows/Main"]
+[node name="Text" type="Label" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_font_sizes/font_size = 20
 theme_override_constants/line_spacing = 6
 autowrap_mode = 3
 
-[node name="Offer" type="Label" parent="Margin/Rows/Main"]
+[node name="Offer" type="Label" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
 theme_override_font_sizes/font_size = 17
 autowrap_mode = 3
 
-[node name="Buttons" type="VBoxContainer" parent="Margin/Rows/Main"]
+[node name="Buttons" type="VBoxContainer" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Status" type="Label" parent="Margin/Rows/Main"]
+[node name="Status" type="Label" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
 
-[node name="Reflection" parent="Margin/Rows/Main" instance=ExtResource("4_reflection")]
+[node name="Reflection" parent="Margin/Rows/Main/Game" instance=ExtResource("4_reflection")]
 layout_mode = 2
 
 [node name="Sheet" parent="Margin/Rows" instance=ExtResource("3_sheet")]
