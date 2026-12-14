@@ -9,23 +9,29 @@
       "id": "beat-01",
       "kind": "text",
       "text": "PLACEHOLDER: Chapter 1 opens here. Replace this line with the first page of issue 1.",
-      "next": "beat-02"
+      "next": "beat-02",
+      "tags": ["strike"]
     },
     {
       "id": "beat-02",
       "kind": "choice",
       "text": "PLACEHOLDER: The chapter branches here. Replace this line with the moment the players choose.",
       "next": "",
+      "tags": ["strike"],
       "choices": [
         {
           "text": "PLACEHOLDER: The first way. Replace this line with the first choice.",
           "next": "beat-03",
-          "item": { "give": "item-might" }
+          "item": { "give": "item-might" },
+          "tags": ["strike"],
+          "costly": true
         },
         {
           "text": "PLACEHOLDER: The second way. Replace this line with the second choice.",
           "next": "beat-04",
-          "item": { "give": "item-wits" }
+          "item": { "give": "item-wits" },
+          "tags": ["wait"],
+          "costly": false
         }
       ]
     },
@@ -34,6 +40,8 @@
       "kind": "combat",
       "text": "PLACEHOLDER: A fight happens on this way. Replace this line with the fight from issue 1.",
       "next": "",
+      "tags": ["strike"],
+      "condition_offer": true,
       "check": { "stat": "might", "target": 9, "pass": "beat-05", "fail": "beat-04" },
       "health_cost": { "pass": 1, "fail": 3 }
     },
@@ -42,6 +50,13 @@
       "kind": "rest",
       "text": "PLACEHOLDER: The players rest on this way. Replace this line with the quiet page from issue 1.",
       "next": "beat-05",
+      "tags": ["tend"],
+      "condition_offer": true,
+      "discovery": {
+        "id": "disc-rest",
+        "grants": "kind",
+        "hint": "PLACEHOLDER: You notice something about the way people act here."
+      },
       "rest": { "health": 3 },
       "item": { "take": "item-wits" }
     },
@@ -50,6 +65,12 @@
       "kind": "text",
       "text": "PLACEHOLDER: Chapter 1 ends here. Replace this line with the last page of issue 1.",
       "next": "",
+      "tags": ["strike"],
+      "discovery": {
+        "id": "disc-stones",
+        "grants": "count_the_stones",
+        "hint": "PLACEHOLDER: You find a way of counting that someone left behind."
+      },
       "experience": 3
     }
   ]

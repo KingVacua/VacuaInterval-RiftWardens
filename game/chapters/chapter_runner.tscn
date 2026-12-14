@@ -1,7 +1,9 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://chapters/chapter_runner.gd" id="1_runner"]
 [ext_resource type="PackedScene" path="res://rpg/sheet.tscn" id="2_sheet"]
+[ext_resource type="PackedScene" path="res://rpg/offer.tscn" id="3_offer"]
+[ext_resource type="PackedScene" path="res://rpg/reflection.tscn" id="4_reflection"]
 
 [node name="ChapterRunner" type="Control"]
 layout_mode = 3
@@ -62,5 +64,11 @@ layout_mode = 2
 [node name="End" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 
+[node name="Reflection" parent="Margin/Rows/Main" instance=ExtResource("4_reflection")]
+layout_mode = 2
+
 [node name="Sheet" parent="Margin/Rows" instance=ExtResource("2_sheet")]
 layout_mode = 2
+
+[node name="Offer" parent="." instance=ExtResource("3_offer")]
+layout_mode = 1
