@@ -1,0 +1,660 @@
+extends RefCounted
+## The authoritative world: one chapter, one party, many players.
+##
+## Every rule that decides an outcome runs here, on the server. A client sends a
+## request and gets a view back. It never rolls a die, never adds a bonus and
+## never decides a pass or a fail.
+##
+## The rules themselves live in game/rpg and are called, not copied: Rules holds
+## the die, health, items and experience, Method holds the weight table and the
+## offers, Skills holds the levels. This file owns only the order they run in and
+## the state they run on.
+##
+## The state is in memory only. There is no account, no password and no database.
+
+const Rules := preload("res://rpg/rules.gd")
+const Method := preload("res://rpg/method.gd")
+const Skills := preload("res://rpg/skills.gd")
+const ChapterLoader := preload("res://chapters/chapter_loader.gd")
+
+const MAX_PLAYERS := 4
+const MAX_NAME := 24
+
+var chapter: Dictionary = {}
+var beats: Dictionary = {}
+var party: Dictionary = {}
+var roles: Array = []
+var items: Dictionary = {}
+var traits: Dictionary = {}
+var rituals: Dictionary = {}
+var hints: Dictionary = {}
+var skills: Dictionary = {}
+var errors: Array = []
+var notes: Array = []
+var beat_id := ""
+var check: Dictionary = {}
+var finished := false
+var advanced_beat := ""
+## Tests set a die to make the server's roll repeatable. -1 rolls a real one.
+var fixed_die := -1
+## name -> {role, peer, seq, acted, online}
+var players: Dictionary = {}
+var order: Array = []
+
+
+## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
+func start(path: String, save_path := "") -> bool:
+	var loader := ChapterLoader.new()
+	chapter = loader.load_file(path)
+	errors = loader.errors
+	notes = loader.notes
+	if chapter.is_empty():
+		return false
+	for beat: Dictionary in chapter["beats"]:
+		beats[String(beat["id"])] = beat
+	roles = Rules.load_roles()
+	items = Rules.load_items()
+	traits = Method.load_traits()
+	rituals = Method.load_rituals()
+	hints = Method.load_hints()
+	skills = Skills.load_skills()
+	party = Rules.new_party([], roles, {})
+	party["save_path"] = save_path
+	beat_id = ""
+	check = {}
+	finished = false
+	advanced_beat = ""
+	players = {}
+	order = []
+	return true
+
+
+## A player joins, or comes back with the same name. The role and the character
+## stay in the world, so a reconnect gets the same character.
+func join(name: String, peer := 0) -> Dictionary:
+	var clean := name.strip_edges().substr(0, MAX_NAME)
+	if clean.is_empty():
+		return {}
+	if players.has(clean):
+		players[clean]["peer"] = peer
+		players[clean]["online"] = true
+		return view(clean)
+	if players.size() >= MAX_PLAYERS:
+		return {}
+	var role := _free_role()
+	if role.is_empty():
+		return {}
+	players[clean] = {"role": role, "peer": peer, "seq": 0, "acted": "", "online": true}
+	order.append(clean)
+	_add_role(role)
+	if beat_id.is_empty() and not finished:
+		_enter(String(chapter["start"]))
+	return view(clean)
+
+
+## The player leaves, but the character stays. This is what a reconnect finds.
+func leave(name: String) -> void:
+	if not players.has(name):
+		return
+	players[name]["online"] = false
+	players[name]["peer"] = 0
+	Rules.add_log(party, name + " left. The character waits.")
+
+
+## What one player may see. It holds no die and no decision, only the state.
+func view(name: String) -> Dictionary:
+	var p: Dictionary = players.get(name, {})
+	if p.is_empty():
+		return {}
+	var role := String(p["role"])
+	var beat := current_beat()
+	var character := Method.character(party, role)
+	return {
+		"name": name,
+		"role": role,
+		"title": String(chapter.get("title", "")),
+		"notice": String(chapter.get("text_status", "")) == "placeholder",
+		"text": String(beat.get("text", "")),
+		"kind": String(beat.get("kind", "")),
+		"beat": beat_id,
+		"seq": int(p.get("seq", 0)),
+		"turn": Rules.current_role(party),
+		"finished": finished,
+		"check": check.duplicate(true),
+		"check_line": Rules.check_line(check) if not check.is_empty() else "",
+		"buttons": _buttons(name),
+		"party": party.duplicate(true),
+		"journal": Method.reflection(character),
+		"offer": _offer_of(character),
+		"players": _players_line(),
+		"log": party.get("log", []).duplicate(),
+	}
+
+
+## One message from one player. `seq` is the client's own counter: a repeat is
+## ignored, a stale number gets the state back, and a new number is accepted.
+func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dictionary:
+	if action == "hello":
+		return _hello(name, seq)
+	if not players.has(name):
+		return {"view": {}, "changed": false, "ignored": "unknown player"}
+	var p: Dictionary = players[name]
+	var answer := {"view": view(name), "changed": false, "ignored": ""}
+	if seq > 0 and seq == int(p.get("seq", 0)):
+		answer["ignored"] = "repeat"
+	elif seq > 0 and seq < int(p.get("seq", 0)):
+		answer["ignored"] = "stale"
+	else:
+		if seq > 0:
+			p["seq"] = seq
+		answer = _dispatch(name, action, payload)
+	return answer
+
+
+func _hello(name: String, seq: int) -> Dictionary:
+	var joined := join(name, 0)
+	if joined.is_empty():
+		return {"view": {}, "changed": false, "ignored": "the world is full"}
+	players[name]["seq"] = seq
+	return {"view": joined, "changed": true}
+
+
+func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
+	var answer := {"view": view(name), "changed": false, "ignored": "unknown action"}
+	match action:
+		"choose":
+			answer = _choose(name, payload)
+		"roll":
+			answer = _roll(name, payload)
+		"advance":
+			answer = _advance(name)
+		"use_item":
+			answer = _use_item(name, payload)
+		"rest":
+			answer = _rest(name)
+		"act":
+			answer = _act(name, payload)
+		"take_offer":
+			answer = _take_offer(name, payload)
+		"pass_offer":
+			answer = _pass_offer(name)
+		"raise":
+			answer = _raise(name, payload)
+	return answer
+
+
+func current_beat() -> Dictionary:
+	return beats.get(beat_id, {})
+
+
+func _no_change(name: String, why: String) -> Dictionary:
+	return {"view": view(name), "changed": false, "ignored": why}
+
+
+func _choose(name: String, payload: Dictionary) -> Dictionary:
+	var beat := current_beat()
+	if String(beat.get("kind", "")) != "choice":
+		return _no_change(name, "not a choice")
+	if String(players[name]["role"]) != Rules.current_role(party):
+		return _no_change(name, "not your turn")
+	if String(players[name].get("acted", "")) == beat_id:
+		return _no_change(name, "already acted")
+	var choices: Array = beat.get("choices", [])
+	var index := int(payload.get("index", -1))
+	if index < 0 or index >= choices.size():
+		return _no_change(name, "no such choice")
+	var choice: Dictionary = choices[index]
+	if choice.has("item") and typeof(choice["item"]) == TYPE_DICTIONARY:
+		_apply_item(choice["item"])
+	var role := String(players[name]["role"])
+	var character := Method.character(party, role)
+	for tag: String in choice.get("tags", []):
+		note_tag(
+			party,
+			character,
+			tag,
+			Method.decision_points(bool(choice.get("costly", false))),
+			hints,
+			traits,
+			skills
+		)
+	players[name]["acted"] = beat_id
+	_enter(String(choice.get("next", "")))
+	return {"view": view(name), "changed": true}
+
+
+## The server rolls. A die in the payload is never read.
+func _roll(name: String, payload: Dictionary) -> Dictionary:
+	var beat := current_beat()
+	if not check.is_empty():
+		return _no_change(name, "already rolled")
+	var data: Dictionary = beat.get("check", {})
+	if data.is_empty():
+		return _no_change(name, "no check")
+	var role := String(payload.get("role", ""))
+	if role.is_empty():
+		role = String(players[name]["role"])
+	if role != String(players[name]["role"]):
+		return _no_change(name, "not your role")
+	if not Rules.can_roll_with(party).has(role):
+		return _no_change(name, "not your turn")
+	var result := apply_check(party, role, beat, data, skills, traits, fixed_die)
+	fixed_die = -1
+	if result.has("error"):
+		return _no_change(name, String(result["error"]))
+	check = result
+	return {"view": view(name), "changed": true}
+
+
+func _advance(name: String) -> Dictionary:
+	if finished:
+		return _no_change(name, "the chapter is over")
+	var beat := current_beat()
+	if beat.is_empty():
+		return _no_change(name, "no beat")
+	if advanced_beat == beat_id:
+		return _no_change(name, "already moved on")
+	var route := String(beat.get("next", ""))
+	if not check.is_empty():
+		route = String(check["pass_beat"] if bool(check["pass"]) else check["fail_beat"])
+	advanced_beat = beat_id
+	_enter(route)
+	return {"view": view(name), "changed": true}
+
+
+func _use_item(name: String, payload: Dictionary) -> Dictionary:
+	var role := String(players[name]["role"])
+	Rules.use_item(party, items, String(payload.get("item", "")), role)
+	return {"view": view(name), "changed": true}
+
+
+func _rest(name: String) -> Dictionary:
+	var beat := current_beat()
+	if not beat.has("rest"):
+		return _no_change(name, "no rest here")
+	Rules.rest(party, int(beat.get("rest", {}).get("health", 0)))
+	return {"view": view(name), "changed": true}
+
+
+## "I act this way": one use on the tag of this page, once per player per page.
+func _act(name: String, payload: Dictionary) -> Dictionary:
+	var beat := current_beat()
+	if String(beat.get("kind", "")) == "choice":
+		return _no_change(name, "a choice is the act")
+	if String(players[name].get("acted", "")) == beat_id:
+		return _no_change(name, "already acted")
+	var tag := String(payload.get("tag", ""))
+	if tag.is_empty():
+		var tags: Array = beat.get("tags", [])
+		if tags.is_empty():
+			return _no_change(name, "nothing to act on")
+		tag = String(tags[0])
+	if not Method.TAGS.has(tag):
+		return _no_change(name, "unknown tag")
+	var role := String(players[name]["role"])
+	var character := Method.character(party, role)
+	note_tag(party, character, tag, 1, hints, traits, skills)
+	players[name]["acted"] = beat_id
+	return {"view": view(name), "changed": true}
+
+
+func _take_offer(name: String, payload: Dictionary) -> Dictionary:
+	var role := String(players[name]["role"])
+	var character := Method.character(party, role)
+	var pending: Dictionary = character.get("pending", {})
+	var entry: Dictionary = traits.get(String(pending.get("id", "")), {})
+	if entry.is_empty():
+		return _no_change(name, "no offer")
+	if not Method.can_pay(party, role, entry.get("cost", {})):
+		return _no_change(name, "the cost cannot be paid")
+	var answer := Method.accept(character, traits, entry, String(payload.get("replace", "")))
+	if not bool(answer.get("ok", false)):
+		return _no_change(name, String(answer.get("line", "the offer cannot be taken")))
+	Method.pay(party, role, entry.get("cost", {}))
+	if not party["pool"].has(String(entry["id"])):
+		party["pool"].append(String(entry["id"]))
+	Rules.add_log(party, "Taken: " + String(entry.get("name", "")) + ".")
+	return {"view": view(name), "changed": true}
+
+
+func _pass_offer(name: String) -> Dictionary:
+	var role := String(players[name]["role"])
+	var character := Method.character(party, role)
+	var pending: Dictionary = character.get("pending", {})
+	var entry: Dictionary = traits.get(String(pending.get("id", "")), {})
+	if entry.is_empty():
+		return _no_change(name, "no offer")
+	Method.refuse(character, entry)
+	Rules.add_log(party, "You let it pass.")
+	return {"view": view(name), "changed": true}
+
+
+func _raise(name: String, payload: Dictionary) -> Dictionary:
+	var role := String(payload.get("role", players[name]["role"]))
+	if role != String(players[name]["role"]):
+		return _no_change(name, "not your role")
+	var answer := Rules.raise_stat(party, role, String(payload.get("stat", "")))
+	return {"view": view(name), "changed": bool(answer.get("ok", false))}
+
+
+## Enters a page and applies what the page does. A rest is a player action here,
+## so a rest page waits for the Rest button.
+func _enter(id: String) -> void:
+	beat_id = id
+	check = {}
+	var beat: Dictionary = beats.get(id, {})
+	if beat.is_empty():
+		finished = id.is_empty()
+		return
+	if beat.has("item") and typeof(beat["item"]) == TYPE_DICTIONARY:
+		_apply_item(beat["item"])
+	if beat.has("experience"):
+		Rules.award(party, int(beat["experience"]))
+	_apply_discovery(beat)
+
+
+func _apply_item(data: Dictionary) -> void:
+	var give := String(data.get("give", ""))
+	var take := String(data.get("take", ""))
+	if not give.is_empty():
+		Rules.give_item(party, give)
+	if not take.is_empty():
+		Rules.take_item(party, take)
+
+
+func _apply_discovery(beat: Dictionary) -> void:
+	if not beat.has("discovery") or typeof(beat["discovery"]) != TYPE_DICTIONARY:
+		return
+	var role := Rules.current_role(party)
+	if role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var found := Method.find(
+		character, traits, rituals, party.get("discoveries", []), beat["discovery"]
+	)
+	if not bool(found.get("ok", false)):
+		return
+	var id := String(found.get("id", ""))
+	var name := String(traits.get(id, {}).get("name", rituals.get(id, {}).get("name", id)))
+	Rules.add_log(party, "Found: " + name + ".")
+
+
+func _add_role(role_id: String) -> void:
+	if party.get("roles", []).has(role_id):
+		return
+	var ids: Array = party.get("roles", []).duplicate()
+	ids.append(role_id)
+	var saved := {
+		"experience": int(party.get("experience", 0)),
+		"total": int(party.get("total_experience", 0)),
+		"raises": party.get("raises", {}),
+		"characters": party.get("characters", {}),
+	}
+	var fresh := Rules.new_party(ids, roles, saved)
+	for key: String in [
+		"items",
+		"rested",
+		"used_items",
+		"used_roles",
+		"turn",
+		"check_bonus",
+		"log",
+		"pool",
+		"discoveries",
+		"save_path",
+	]:
+		fresh[key] = party.get(key, fresh.get(key))
+	var health: Dictionary = party.get("health", {}).duplicate()
+	health[role_id] = Rules.start_health()
+	fresh["health"] = health
+	party = fresh
+
+
+func _free_role() -> String:
+	for role: Dictionary in roles:
+		var role_id := String(role.get("id", ""))
+		var taken := false
+		for name: String in players:
+			if String(players[name]["role"]) == role_id:
+				taken = true
+				break
+		if not taken:
+			return role_id
+	return ""
+
+
+func _players_line() -> String:
+	var parts := PackedStringArray()
+	for name: String in order:
+		if not bool(players[name].get("online", false)):
+			continue
+		parts.append(name + " (" + String(players[name]["role"]) + ")")
+	return ", ".join(parts)
+
+
+func _offer_of(character: Dictionary) -> Dictionary:
+	var pending: Dictionary = character.get("pending", {})
+	if pending.is_empty():
+		return {}
+	var entry: Dictionary = traits.get(String(pending.get("id", "")), {})
+	if entry.is_empty():
+		return {}
+	return {
+		"hint": String(entry.get("hint", "")),
+		"cost": Method.cost_text(entry.get("cost", {})),
+		"kind": String(entry.get("kind", "")),
+		"full": Method.slot_full(character, String(entry.get("kind", ""))),
+	}
+
+
+func _buttons(name: String) -> Array:
+	var out: Array = []
+	if finished:
+		_add_raise_buttons(out, name)
+		_add_offer_buttons(out, name)
+		return out
+	var beat := current_beat()
+	if beat.is_empty():
+		return out
+	var role := String(players[name]["role"])
+	var turn := Rules.current_role(party)
+	var kind := String(beat.get("kind", ""))
+	if kind == "choice":
+		var choices: Array = beat.get("choices", [])
+		for i in choices.size():
+			out.append(
+				_button(String(choices[i].get("text", "")), "choose", {"index": i}, role != turn)
+			)
+	elif not check.is_empty():
+		out.append(_button("Continue", "advance", {}, false))
+	elif beat.has("check"):
+		_add_roll_buttons(out, name, beat)
+	else:
+		if beat.has("rest") and not bool(party.get("rested", false)):
+			out.append(_button("Rest", "rest", {}, false))
+		var next := String(beat.get("next", ""))
+		out.append(
+			_button("End the chapter" if next.is_empty() else "Continue", "advance", {}, false)
+		)
+	_add_act_button(out, name, beat)
+	_add_item_buttons(out)
+	_add_offer_buttons(out, name)
+	return out
+
+
+func _add_roll_buttons(out: Array, name: String, beat: Dictionary) -> void:
+	var data: Dictionary = beat.get("check", {})
+	var role := String(players[name]["role"])
+	var skill_id := String(data.get("skill", ""))
+	var need := int(data.get("skill_level", 1))
+	var stat := String(data.get("stat", ""))
+	for role_id: String in Rules.can_roll_with(party):
+		if role_id != role:
+			continue
+		var label := (
+			"Roll with "
+			+ role_id
+			+ " ("
+			+ stat
+			+ " "
+			+ str(Rules.stat_of(party, role_id, stat))
+			+ ")"
+		)
+		if skill_id.is_empty():
+			out.append(_button(label, "roll", {"role": role_id}, false))
+			continue
+		var character := Method.character(party, role_id)
+		var level := Skills.level_of(character, skill_id, skills)
+		if level >= need:
+			out.append(_button(label, "roll", {"role": role_id}, false))
+			continue
+		out.append(_button(label + " - needs level " + str(need), "roll", {"role": role_id}, true))
+		out.append(_button("Try anyway (" + role_id + ", -2)", "roll", {"role": role_id}, false))
+
+
+func _add_act_button(out: Array, name: String, beat: Dictionary) -> void:
+	if String(beat.get("kind", "")) == "choice":
+		return
+	if beat.get("tags", []).is_empty():
+		return
+	if String(players[name].get("acted", "")) == beat_id:
+		return
+	out.append(_button("I act this way", "act", {}, false))
+
+
+func _add_item_buttons(out: Array) -> void:
+	if not party.get("used_items", []).is_empty():
+		return
+	for item_id: String in party.get("items", []):
+		out.append(_button("Use " + item_id, "use_item", {"item": item_id}, false))
+
+
+func _add_offer_buttons(out: Array, name: String) -> void:
+	var role := String(players[name]["role"])
+	var character := Method.character(party, role)
+	var pending: Dictionary = character.get("pending", {})
+	if pending.is_empty():
+		return
+	var entry: Dictionary = traits.get(String(pending.get("id", "")), {})
+	if entry.is_empty():
+		return
+	var kind := String(entry.get("kind", ""))
+	if Method.slot_full(character, kind):
+		for id: String in character.get(Method.list_for(kind), []):
+			var held: Dictionary = traits.get(id, {})
+			out.append(
+				_button(
+					"Take it, release " + String(held.get("name", id)),
+					"take_offer",
+					{"replace": id},
+					false
+				)
+			)
+	else:
+		out.append(_button("Take it", "take_offer", {}, false))
+	out.append(_button("Let it pass", "pass_offer", {}, false))
+
+
+func _add_raise_buttons(out: Array, name: String) -> void:
+	if int(party.get("experience", 0)) < Rules.RAISE_COST:
+		return
+	var role := String(players[name]["role"])
+	for stat: String in Rules.STATS:
+		var now := Rules.stat_of(party, role, stat)
+		out.append(
+			_button(
+				"Raise " + role + " " + stat + " (" + str(now) + " to " + str(now + 1) + ")",
+				"raise",
+				{"role": role, "stat": stat},
+				false
+			)
+		)
+
+
+func _button(label: String, action: String, payload: Dictionary, disabled: bool) -> Dictionary:
+	return {"label": label, "action": action, "payload": payload, "disabled": disabled}
+
+
+## One check, decided here: the die, the skill level bonus, the penalty and the
+## pass or the fail. The local solo game calls this too, so there is one rule.
+static func resolve_check(
+	party: Dictionary, role_id: String, check: Dictionary, skills: Dictionary, die := -1
+) -> Dictionary:
+	var skill_id := String(check.get("skill", ""))
+	var skill_bonus := 0
+	var penalty := 0
+	if not skill_id.is_empty():
+		var character := Method.character(party, role_id)
+		var level := Skills.level_of(character, skill_id, skills)
+		skill_bonus = level - 1
+		if level < int(check.get("skill_level", 1)):
+			penalty = Skills.PENALTY
+	return Rules.roll_check(party, role_id, check, die, skill_bonus, penalty)
+
+
+## Rolls one check and applies everything it does: the turn, the log line, the
+## die on the method and the health cost. Returns the result, or an error.
+static func apply_check(
+	party: Dictionary,
+	role_id: String,
+	beat: Dictionary,
+	check: Dictionary,
+	skills: Dictionary,
+	traits: Dictionary,
+	die := -1
+) -> Dictionary:
+	var result := resolve_check(party, role_id, check, skills, die)
+	if result.has("error"):
+		return result
+	party["check_bonus"] = {}
+	party["used_roles"].append(role_id)
+	var ids: Array = party["roles"]
+	if not ids.is_empty():
+		party["turn"] = (int(party["turn"]) + 1) % ids.size()
+	Rules.add_log(party, Rules.check_line(result))
+	var tag := first_tag(beat)
+	if not tag.is_empty():
+		var character := Method.character(party, role_id)
+		Method.record_die(character, traits, party.get("pool", []), tag, int(result["die"]))
+	var cost: Dictionary = beat.get("health_cost", {})
+	var amount := int(cost.get("pass" if bool(result["pass"]) else "fail", 0))
+	if amount > 0:
+		Rules.damage(party, role_id, amount)
+		Rules.add_log(party, role_id + " loses " + str(amount) + " health.")
+	return result
+
+
+## One act on one tag: weight, a hint, an offer, and one use for every skill the
+## tag names. The weight and the skill count are separate: weight decides
+## offers, skill use decides levels.
+static func note_tag(
+	party: Dictionary,
+	character: Dictionary,
+	tag: String,
+	points: int,
+	hints: Dictionary,
+	traits: Dictionary,
+	skills: Dictionary
+) -> void:
+	Method.add_weight(character, tag, points)
+	var line := Method.hint(character, hints, tag)
+	if not line.is_empty():
+		Rules.add_log(party, line)
+	Method.behaviour_offer(character, traits, party.get("pool", []), tag)
+	for id: String in Skills.use(character, skills, tag):
+		Rules.add_log(
+			party,
+			(
+				String(skills[id].get("name", id))
+				+ " is now level "
+				+ str(Skills.level_of(character, id, skills))
+				+ "."
+			)
+		)
+
+
+static func first_tag(beat: Dictionary) -> String:
+	var tags: Array = beat.get("tags", [])
+	if tags.is_empty():
+		return ""
+	return String(tags[0])

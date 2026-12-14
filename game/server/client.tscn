@@ -1,0 +1,73 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://server/client.gd" id="1_client"]
+[ext_resource type="Script" path="res://server/net.gd" id="2_net"]
+[ext_resource type="PackedScene" path="res://rpg/sheet.tscn" id="3_sheet"]
+[ext_resource type="PackedScene" path="res://rpg/reflection.tscn" id="4_reflection"]
+
+[node name="World" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_client")
+
+[node name="Net" type="Node" parent="."]
+script = ExtResource("2_net")
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 32
+
+[node name="Rows" type="HBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Main" type="VBoxContainer" parent="Margin/Rows"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Margin/Rows/Main"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+autowrap_mode = 3
+text = "Chapter"
+
+[node name="Text" type="Label" parent="Margin/Rows/Main"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 20
+theme_override_constants/line_spacing = 6
+autowrap_mode = 3
+
+[node name="Offer" type="Label" parent="Margin/Rows/Main"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 17
+autowrap_mode = 3
+
+[node name="Buttons" type="VBoxContainer" parent="Margin/Rows/Main"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Status" type="Label" parent="Margin/Rows/Main"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+
+[node name="Reflection" parent="Margin/Rows/Main" instance=ExtResource("4_reflection")]
+layout_mode = 2
+
+[node name="Sheet" parent="Margin/Rows" instance=ExtResource("3_sheet")]
+layout_mode = 2

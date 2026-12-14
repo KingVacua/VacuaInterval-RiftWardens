@@ -200,3 +200,21 @@ jobs:
             exit 1
           fi
           echo "Skills rise by use, levels hold, the bonus and the penalty land, an old save loads, a tag with no skill is reported."
+      - name: Server check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/server_check.gd > server.log 2>&1
+          code=$?
+          set -e
+          cat server.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Server check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "SERVER OK" server.log; then
+            echo "::error title=Server check failed::the log has no SERVER OK"
+            exit 1
+          fi
+          echo "The server rolls, two clients see one result, a drop reconnects, a repeat changes nothing."
