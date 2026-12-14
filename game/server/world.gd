@@ -15,6 +15,8 @@ extends Node
 const WorldRules := preload("res://server/world_rules.gd")
 const Store := preload("res://server/store.gd")
 const Accounts := preload("res://server/accounts.gd")
+## One tile a step, for every character on a path.
+const STEP_SECONDS := 0.15
 
 @export var port := 7777
 @export var chapter_path := "res://chapters/chapter_01.json"
@@ -36,6 +38,7 @@ var login_links := {}
 ## peer -> {account, character}
 var sessions := {}
 var _peers := {}
+var _step_time := 0.0
 
 @onready var _net: Node = $Net
 
@@ -68,6 +71,22 @@ func _ready() -> void:
 	print("WORLD READY " + str(port))
 	if store != null:
 		print("WORLD DATA " + data_path)
+	if rules.map != null:
+		print(
+			"WORLD MAP " + rules.map_name + " " + str(rules.map.width) + "x" + str(rules.map.height)
+		)
+
+
+## Moves every character on a path one tile, then tells every client.
+func _process(delta: float) -> void:
+	if rules == null or not listen:
+		return
+	_step_time += delta
+	if _step_time < STEP_SECONDS:
+		return
+	_step_time = 0.0
+	if rules.step():
+		_broadcast()
 
 
 ## The folder next to the game folder, so nothing is written inside `game/`.

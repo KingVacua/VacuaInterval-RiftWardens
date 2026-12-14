@@ -1,9 +1,10 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://server/client.gd" id="1_client"]
 [ext_resource type="Script" path="res://server/net.gd" id="2_net"]
 [ext_resource type="PackedScene" path="res://rpg/sheet.tscn" id="3_sheet"]
 [ext_resource type="PackedScene" path="res://rpg/reflection.tscn" id="4_reflection"]
+[ext_resource type="PackedScene" path="res://world/town_view.tscn" id="5_town"]
 
 [node name="World" type="Control"]
 layout_mode = 3
@@ -112,6 +113,18 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
 
+[node name="Town" parent="Margin/Rows/Main" instance=ExtResource("5_town")]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="TownLine" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile."
+
 [node name="Game" type="VBoxContainer" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
@@ -140,6 +153,11 @@ autowrap_mode = 3
 [node name="Buttons" type="VBoxContainer" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
 theme_override_constants/separation = 10
+
+[node name="Back" type="Button" parent="Margin/Rows/Main/Game"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 40)
+text = "Back to the town"
 
 [node name="Status" type="Label" parent="Margin/Rows/Main/Game"]
 layout_mode = 2
