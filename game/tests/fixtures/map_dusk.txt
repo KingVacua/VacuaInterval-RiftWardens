@@ -1,0 +1,10 @@
+# name: dusk
+# time: dusk
+# mark: 1 0
+# legend: . ground
+# legend: | lamp
+# legend: # wall
+# map
+.|.
+.#.
+...
