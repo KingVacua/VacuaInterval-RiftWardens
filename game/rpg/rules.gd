@@ -77,9 +77,15 @@ static func new_party(role_ids: Array, roles: Array, saved: Dictionary) -> Dicti
 		"check_bonus": {},
 		"save_path": SAVE_PATH,
 		"log": [],
+		"characters": {},
+		"pool": [],
+		"discoveries": [],
 	}
 	var raises: Dictionary = saved.get("raises", {})
 	party["raises"] = raises.duplicate(true)
+	var characters: Variant = saved.get("characters", {})
+	if typeof(characters) == TYPE_DICTIONARY:
+		party["characters"] = characters.duplicate(true)
 	for role_id: String in role_ids:
 		var role := role_by_id(roles, role_id)
 		if role.is_empty() or party["roles"].has(role_id):
@@ -338,6 +344,7 @@ static func write_save(party: Dictionary) -> bool:
 		"experience": int(party.get("experience", 0)),
 		"total": int(party.get("total_experience", 0)),
 		"raises": party.get("raises", {}),
+		"characters": party.get("characters", {}),
 	}
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
