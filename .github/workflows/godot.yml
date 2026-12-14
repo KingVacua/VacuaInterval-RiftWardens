@@ -1,13 +1,20 @@
 name: godot
+
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: godot-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   gdscript:
+    name: gdscript
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -17,9 +24,16 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - run: pip install "gdtoolkit==4.3.4"
+      - name: Install gdtoolkit
+        run: pip install --disable-pip-version-check --retries 3 --timeout 60 "gdtoolkit==4.3.4"
       - name: Syntax check (blocking)
-        run: gdparse $(git ls-files 'game/*.gd')
+        run: |
+          files=$(git ls-files 'game/*.gd')
+          if [ -z "$files" ]; then
+            echo "::error title=Broken checkout::no GDScript files under game/"
+            exit 1
+          fi
+          gdparse $files
       - name: Lint (advisory)
         continue-on-error: true
         run: gdlint game
@@ -28,6 +42,7 @@ jobs:
         run: gdformat --check game
 
   contracts:
+    name: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -38,10 +53,12 @@ jobs:
         with:
           python-version: '3.12'
       - name: Validate JSON contracts
-        run: >-
-          python -c "import json; [json.load(open(f)) for f in ('docs/network-contract.json', 'roles.json')]"
+        run: |
+          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json')]"
+          echo "JSON contracts are valid."
 
   headless:
+    name: headless
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container: barichello/godot-ci:4.4
@@ -51,24 +68,63 @@ jobs:
           persist-credentials: false
       - name: Godot is on PATH (blocking)
         run: |
-          command -v godot >/dev/null || { echo "::error::godot not found on PATH"; exit 1; }
+          command -v godot >/dev/null || { echo "::error title=No engine::godot not found on PATH"; exit 1; }
           godot --version
-      - name: Import project (blocking)
+      - name: Import the project (blocking)
+        shell: bash
         run: |
-          set -o pipefail
-          godot --headless --path game --import 2>&1 | tee import.log
-      - name: Load project (blocking)
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --import > import.log 2>&1
+          code=$?
+          set -e
+          tail -20 import.log || true
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Import failed::godot returned $code. Last lines: $(tail -6 import.log | tr "\n" " ")"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then
+            echo "::error title=Import found a script error::$(grep -E "SCRIPT ERROR|Parse Error" import.log | head -2 | tr "\n" " ")"
+            exit 1
+          fi
+          echo "The import passed with exit code 0."
+      - name: Start the game (blocking)
+        shell: bash
         run: |
-          set -o pipefail
-          godot --headless --path game --quit 2>&1 | tee run.log
-      - name: Fail on script errors
-        if: always()
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --quit > run.log 2>&1
+          code=$?
+          set -e
+          tail -20 run.log || true
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Start failed::godot returned $code. Last lines: $(tail -6 run.log | tr "\n" " ")"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" run.log; then
+            echo "::error title=Script error on start::$(grep -E "SCRIPT ERROR|Parse Error" run.log | head -2 | tr "\n" " ")"
+            exit 1
+          fi
+          if ! grep -q "Open chapters: prologue" run.log; then
+            echo "::error title=Bad start::the log has no start line. Last lines: $(tail -6 run.log | tr "\n" " ")"
+            exit 1
+          fi
+          echo "The game started with exit code 0, and it read the plan."
+      - name: Progression rule (blocking)
+        shell: bash
         run: |
-          for f in import.log run.log; do
-            [ -f "$f" ] || { echo "::error::$f was not written; the step did not run"; exit 1; }
-            if grep -nE "SCRIPT ERROR|Parse Error|ERROR:" "$f"; then
-              echo "::error::Godot reported errors in $f"
-              exit 1
-            fi
-          done
-          echo "Godot reported no script errors."
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/progression_check.gd > progression.log 2>&1
+          code=$?
+          set -e
+          cat progression.log || true
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Progression check failed::godot returned $code. Last lines: $(tail -6 progression.log | tr "\n" " ")"
+            exit 1
+          fi
+          if ! grep -q "PROGRESSION OK" progression.log; then
+            echo "::error title=Progression check failed::the log has no PROGRESSION OK. Last lines: $(tail -6 progression.log | tr "\n" " ")"
+            exit 1
+          fi
+          echo "The rule holds in the engine, exit code 0."
