@@ -27,6 +27,26 @@ godot --path game res://chapters/chapter_list.tscn -- --plan=res://tests/fixture
 
 The host picks the chapter. Both players then see the same beat.
 
+## What to try in the role-playing layer
+
+1. The character sheet sits on the right: role, stats, health, items and
+   experience. Pick the first way at the choice. The party gains an item, and the
+   sheet shows it.
+2. On the fight page, press the item button first, then roll. The line shows the
+   die, the stat, the item bonus and the target, then the pass or the fail.
+3. A pass goes to the last page. A fail goes to the rest page and then the last
+   page. Neither result blocks the chapter.
+4. The rest gives health back once. If you rest again, it says it was already
+   used and gives nothing.
+5. Use a second item after the first. It says one item per chapter, and the log
+   shows the first item.
+6. Finish the chapter. The sheet shows 3 points, the chapter list shows the
+   total, and the end offers one stat to raise. Raise one, then start the
+   chapter again: the stat is one higher and the total is still there.
+7. With two players: each player has a different role. Both see the same roll
+   and the same result. On a check, the player whose turn it is rolls, and may
+   use a role that has not rolled yet, and the log says which role and stat.
+
 ## What to look for
 
 1. Every line on screen starts with `PLACEHOLDER:` and the top of the chapter
@@ -82,6 +102,26 @@ The chapter is real when the placeholder text is replaced with the text from
 | the fight page | beat `beat-03`, `text` |
 | the rest page | beat `beat-04`, `text` |
 | the closing page | beat `beat-05`, `text` |
+
+The role-playing text is a placeholder too. Copy the words from Canon into these
+fields:
+
+| Where | Field |
+| --- | --- |
+| role `vanguard`, name | `game/rpg/characters.json`, `roles[0].name` |
+| role `vanguard`, description | `game/rpg/characters.json`, `roles[0].description` |
+| role `weaver`, name | `game/rpg/characters.json`, `roles[1].name` |
+| role `weaver`, description | `game/rpg/characters.json`, `roles[1].description` |
+| role `sentinel`, name | `game/rpg/characters.json`, `roles[2].name` |
+| role `sentinel`, description | `game/rpg/characters.json`, `roles[2].description` |
+| role `cipher`, name | `game/rpg/characters.json`, `roles[3].name` |
+| role `cipher`, description | `game/rpg/characters.json`, `roles[3].description` |
+| item `item-might`, name | `game/rpg/items.json`, `items[0].name` |
+| item `item-might`, description | `game/rpg/items.json`, `items[0].description` |
+| item `item-wits`, name | `game/rpg/items.json`, `items[1].name` |
+| item `item-wits`, description | `game/rpg/items.json`, `items[1].description` |
+| item `item-rest`, name | `game/rpg/items.json`, `items[2].name` |
+| item `item-rest`, description | `game/rpg/items.json`, `items[2].description` |
 
 Remove the `PLACEHOLDER:` marker from each line as you replace it. Then set
 `"text_status": "canon"` in the same file. The loader reports any line that

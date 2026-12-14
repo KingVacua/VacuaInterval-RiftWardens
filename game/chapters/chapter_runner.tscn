@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://chapters/chapter_runner.gd" id="1_runner"]
+[ext_resource type="PackedScene" path="res://rpg/sheet.tscn" id="2_sheet"]
 
 [node name="ChapterRunner" type="Control"]
 layout_mode = 3
@@ -23,35 +24,43 @@ theme_override_constants/margin_top = 32
 theme_override_constants/margin_right = 32
 theme_override_constants/margin_bottom = 32
 
-[node name="Rows" type="VBoxContainer" parent="Margin"]
+[node name="Rows" type="HBoxContainer" parent="Margin"]
 layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Main" type="VBoxContainer" parent="Margin/Rows"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 16
 
-[node name="Title" type="Label" parent="Margin/Rows"]
+[node name="Title" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 30
 text = "Chapter"
 
-[node name="Notice" type="Label" parent="Margin/Rows"]
+[node name="Notice" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
 theme_override_font_sizes/font_size = 17
 autowrap_mode = 3
 text = "PLACEHOLDER TEXT."
 
-[node name="Text" type="Label" parent="Margin/Rows"]
+[node name="Text" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_font_sizes/font_size = 20
 theme_override_constants/line_spacing = 6
 autowrap_mode = 3
 
-[node name="Choices" type="VBoxContainer" parent="Margin/Rows"]
+[node name="Choices" type="VBoxContainer" parent="Margin/Rows/Main"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Status" type="Label" parent="Margin/Rows"]
+[node name="Status" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 
-[node name="End" type="Label" parent="Margin/Rows"]
+[node name="End" type="Label" parent="Margin/Rows/Main"]
+layout_mode = 2
+
+[node name="Sheet" parent="Margin/Rows" instance=ExtResource("2_sheet")]
 layout_mode = 2

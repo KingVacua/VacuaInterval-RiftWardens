@@ -19,11 +19,13 @@
       "choices": [
         {
           "text": "PLACEHOLDER: The first way. Replace this line with the first choice.",
-          "next": "beat-03"
+          "next": "beat-03",
+          "item": { "give": "item-might" }
         },
         {
           "text": "PLACEHOLDER: The second way. Replace this line with the second choice.",
-          "next": "beat-04"
+          "next": "beat-04",
+          "item": { "give": "item-wits" }
         }
       ]
     },
@@ -31,19 +33,24 @@
       "id": "beat-03",
       "kind": "combat",
       "text": "PLACEHOLDER: A fight happens on this way. Replace this line with the fight from issue 1.",
-      "next": "beat-05"
+      "next": "",
+      "check": { "stat": "might", "target": 9, "pass": "beat-05", "fail": "beat-04" },
+      "health_cost": { "pass": 1, "fail": 3 }
     },
     {
       "id": "beat-04",
       "kind": "rest",
       "text": "PLACEHOLDER: The players rest on this way. Replace this line with the quiet page from issue 1.",
-      "next": "beat-05"
+      "next": "beat-05",
+      "rest": { "health": 3 },
+      "item": { "take": "item-wits" }
     },
     {
       "id": "beat-05",
       "kind": "text",
       "text": "PLACEHOLDER: Chapter 1 ends here. Replace this line with the last page of issue 1.",
-      "next": ""
+      "next": "",
+      "experience": 3
     }
   ]
 }

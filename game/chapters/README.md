@@ -39,6 +39,40 @@ Each beat has:
 
 A `choice` beat takes its way on from each choice, so its own `next` stays `""`.
 
+## The role-playing fields
+
+A beat carries these fields only when it needs them. All numbers are small.
+
+| Field | On a beat | Shape |
+| --- | --- | --- |
+| `check` | any beat but `choice` | `{ "stat", "target", "pass", "fail" }` |
+| `health_cost` | a beat with a `check` | `{ "pass": 1, "fail": 3 }` |
+| `rest` | a `rest` beat | `{ "health": 3 }` |
+| `item` | any beat or choice | `{ "give": "item-id" }` or `{ "take": "item-id" }` |
+| `experience` | the beat that ends the chapter | `3` |
+
+- `check.stat` is `might`, `wits` or `nerve`, the same three stats a role has.
+- `check.target` is the number the roll must reach: `stat + one six-sided die + an
+  item bonus`. Both `pass` and `fail` name a beat, and either may be `""` to end
+  the chapter. A check never blocks: both results always continue somewhere.
+- A beat with a `check` keeps its own `next` empty. The check names both ways on.
+- `health_cost.pass` is smaller than `health_cost.fail`. A fail costs more
+  health than a pass.
+- `rest.health` is given back once per chapter. A second rest changes nothing.
+- `item.give` puts an item in the party bag. `item.take` removes it. A take of an
+  item the party does not hold says so and continues.
+- `experience` is awarded once, when the beat is reached. Three points raise one
+  stat by one, and the player picks the stat.
+
+The characters, the items and the rules are in `game/rpg/`:
+`characters.json`, `items.json`, `rules.gd` and `sheet.gd`. A role starts at
+`2, 3, 3` in some order, so no role is best at everything. There are only three
+orders of `2, 3, 3`, so two of the four roles share one order.
+
+The loader checks the new fields too. A check that names an unknown stat or an
+unknown beat is reported with the beat and the field, and the game shows the
+message instead of crashing.
+
 ## The rule
 
 **Story text comes from `KingVacua/VacuaInterval-Canon`, never from this repo.**
@@ -53,5 +87,15 @@ that rule in either direction:
 So a later reader can always tell a placeholder from a page.
 
 `chapter_loader.gd` checks a file and lists what is wrong. It never crashes the
-game. `chapter_list.gd` lists the files and gates them on the plan.
-`chapter_runner.gd` plays one chapter. `PLAYTEST.md` says how to start one.
+game. `chapter_list.gd` lists the files, gates them on the plan and shows the
+saved experience total. `chapter_runner.gd` plays one chapter, with the
+character sheet from `game/rpg/sheet.tscn` beside the text. `PLAYTEST.md` says
+how to start one and what to try.
+
+Check the data and the rules:
+
+```sh
+python -m pytest tests -q
+godot --headless --path game --script res://tests/chapter_check.gd
+godot --headless --path game --script res://tests/rpg_check.gd
+```

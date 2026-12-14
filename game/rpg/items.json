@@ -1,0 +1,26 @@
+{
+  "note": "Placeholder items. An item either gives a bonus to one check, or gives health back. Names and descriptions are placeholders until KingVacua/VacuaInterval-Canon names them.",
+  "items": [
+    {
+      "id": "item-might",
+      "name": "PLACEHOLDER: First item name. Replace this line with the item name from Canon.",
+      "description": "PLACEHOLDER: First item, good in a fight. Replace this line with the item text from Canon.",
+      "bonus": { "stat": "might", "amount": 2 },
+      "health": 0
+    },
+    {
+      "id": "item-wits",
+      "name": "PLACEHOLDER: Second item name. Replace this line with the item name from Canon.",
+      "description": "PLACEHOLDER: Second item, good for a puzzle. Replace this line with the item text from Canon.",
+      "bonus": { "stat": "wits", "amount": 1 },
+      "health": 0
+    },
+    {
+      "id": "item-rest",
+      "name": "PLACEHOLDER: Third item name. Replace this line with the item name from Canon.",
+      "description": "PLACEHOLDER: Third item, good for a wound. Replace this line with the item text from Canon.",
+      "bonus": { "stat": "", "amount": 0 },
+      "health": 2
+    }
+  ]
+}

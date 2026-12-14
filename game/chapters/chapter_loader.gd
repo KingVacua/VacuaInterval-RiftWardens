@@ -12,6 +12,8 @@ const PLACEHOLDER := "PLACEHOLDER:"
 const KINDS := ["text", "choice", "combat", "rest"]
 const TEXT_STATUS := ["placeholder", "canon"]
 const REQUIRED := ["id", "title", "issue", "text_status", "beats"]
+## The three stats a check may name. game/rpg/characters.json holds the roles.
+const STATS := ["might", "wits", "nerve"]
 
 var errors: Array = []
 
@@ -38,14 +40,14 @@ func check(data: Dictionary, name := "chapter") -> Dictionary:
 	errors = []
 	for field: String in REQUIRED:
 		if not data.has(field):
-			_fail(name + ": missing required field \"" + field + "\"")
+			_fail(name + ': missing required field "' + field + '"')
 	if not errors.is_empty():
 		return {}
 	var status := String(data["text_status"])
 	if not TEXT_STATUS.has(status):
-		_fail(name + ": text_status must be \"placeholder\" or \"canon\", not \"" + status + "\"")
+		_fail(name + ': text_status must be "placeholder" or "canon", not "' + status + '"')
 	if typeof(data["beats"]) != TYPE_ARRAY:
-		_fail(name + ": \"beats\" must be a list")
+		_fail(name + ': "beats" must be a list')
 	if not errors.is_empty():
 		return {}
 	var beats: Array = data["beats"]
@@ -80,17 +82,18 @@ func _check_beats(beats: Array, name: String, status: String) -> void:
 		var beat: Dictionary = beats[i]
 		var id := String(beat.get("id", ""))
 		if id.is_empty():
-			_fail(where + " has no \"id\"")
+			_fail(where + ' has no "id"')
 		elif seen.has(id):
-			_fail(where + " repeats the id \"" + id + "\"")
+			_fail(where + ' repeats the id "' + id + '"')
 		else:
 			seen[id] = true
-			where = name + ": beat \"" + id + "\""
+			where = name + ': beat "' + id + '"'
 		var kind := String(beat.get("kind", ""))
 		if not KINDS.has(kind):
-			_fail(where + " has kind \"" + kind + "\"; use text, choice, combat or rest")
+			_fail(where + ' has kind "' + kind + '"; use text, choice, combat or rest')
 		_check_text(String(beat.get("text", "")), where, status)
 		_check_way_on(beat, kind, where, status)
+		_check_rpg(beat, where)
 
 
 func _check_text(text: String, where: String, status: String) -> void:
@@ -106,21 +109,23 @@ func _check_text(text: String, where: String, status: String) -> void:
 
 func _check_way_on(beat: Dictionary, kind: String, where: String, status: String) -> void:
 	if not beat.has("next"):
-		_fail(where + " has no \"next\" (use \"\" to end the chapter)")
+		_fail(where + ' has no "next" (use "" to end the chapter)')
 		return
 	if kind == "choice":
 		if not String(beat["next"]).is_empty():
-			_fail(where + " is a choice, so each choice names the way on; leave its own \"next\" empty")
+			_fail(
+				where + ' is a choice, so each choice names the way on; leave its own "next" empty'
+			)
 		_check_choices(beat, where, status)
 
 
 func _check_choices(beat: Dictionary, where: String, status: String) -> void:
 	if typeof(beat.get("choices")) != TYPE_ARRAY:
-		_fail(where + " is a choice but has no \"choices\" list")
+		_fail(where + ' is a choice but has no "choices" list')
 		return
 	var choices: Array = beat["choices"]
 	if choices.is_empty():
-		_fail(where + " has an empty \"choices\" list")
+		_fail(where + ' has an empty "choices" list')
 	for i in choices.size():
 		var spot := where + ", choice " + str(i + 1)
 		if typeof(choices[i]) != TYPE_DICTIONARY:
@@ -129,7 +134,89 @@ func _check_choices(beat: Dictionary, where: String, status: String) -> void:
 		var choice: Dictionary = choices[i]
 		_check_text(String(choice.get("text", "")), spot, status)
 		if not choice.has("next"):
-			_fail(spot + " has no \"next\" (use \"\" to end the chapter)")
+			_fail(spot + ' has no "next" (use "" to end the chapter)')
+
+
+## The role-playing fields: a check, a health cost, a rest, an item, experience.
+## A bad one is reported with the beat and the field, never as a crash.
+func _check_rpg(beat: Dictionary, where: String) -> void:
+	if beat.has("check"):
+		_check_check(beat, where)
+	if beat.has("health_cost"):
+		var cost: Variant = beat["health_cost"]
+		if typeof(cost) != TYPE_DICTIONARY:
+			_fail(where + ': "health_cost" must be an object with "pass" and "fail"')
+		else:
+			for key: String in ["pass", "fail"]:
+				if not cost.has(key):
+					_fail(where + ': "health_cost" has no "' + key + '"')
+				elif not _is_number(cost[key]):
+					_fail(where + ': health_cost "' + key + '" must be a number')
+				elif int(cost[key]) < 0:
+					_fail(where + ': health_cost "' + key + '" cannot be negative')
+	if beat.has("rest"):
+		var rest: Variant = beat["rest"]
+		if typeof(rest) != TYPE_DICTIONARY or not rest.has("health"):
+			_fail(where + ': "rest" must be an object with "health"')
+		elif not _is_number(rest["health"]):
+			_fail(where + ': rest "health" must be a number')
+		elif int(rest["health"]) < 0:
+			_fail(where + ': rest "health" cannot be negative')
+	if beat.has("item"):
+		_check_item(beat["item"], where)
+	if beat.has("experience"):
+		if not _is_number(beat["experience"]):
+			_fail(where + ': "experience" must be a number')
+		elif int(beat["experience"]) < 0:
+			_fail(where + ': "experience" cannot be negative')
+
+
+func _check_check(beat: Dictionary, where: String) -> void:
+	if String(beat.get("kind", "")) == "choice":
+		_fail(
+			where + " is a choice, so it takes its way on from its choices and cannot carry a check"
+		)
+		return
+	var check: Variant = beat["check"]
+	if typeof(check) != TYPE_DICTIONARY:
+		_fail(where + ': "check" must be an object with stat, target, pass and fail')
+		return
+	var stat := String(check.get("stat", ""))
+	if stat.is_empty():
+		_fail(where + ': "check" has no "stat"')
+	elif not STATS.has(stat):
+		_fail(where + ': check names stat "' + stat + '"; use might, wits or nerve')
+	if not check.has("target"):
+		_fail(where + ': "check" has no "target"')
+	elif not _is_number(check["target"]):
+		_fail(where + ': check "target" must be a number')
+	elif int(check["target"]) < 1:
+		_fail(where + ': check "target" must be 1 or more')
+	for field: String in ["pass", "fail"]:
+		if not check.has(field):
+			_fail(where + ': "check" has no "' + field + '"; use "" to end the chapter')
+		elif typeof(check[field]) != TYPE_STRING:
+			_fail(where + ': check "' + field + '" must be a beat id or ""')
+	if not String(beat.get("next", "")).is_empty():
+		_fail(
+			where + ' carries a check, so its own "next" stays empty; the check names pass and fail'
+		)
+
+
+func _check_item(value: Variant, where: String) -> void:
+	if typeof(value) != TYPE_DICTIONARY:
+		_fail(where + ': "item" must be an object with "give" or "take"')
+		return
+	var give := String(value.get("give", ""))
+	var take := String(value.get("take", ""))
+	if give.is_empty() and take.is_empty():
+		_fail(where + ': "item" needs a "give" or a "take" id')
+	if not give.is_empty() and not take.is_empty():
+		_fail(where + ': "item" has both "give" and "take"; use one')
+
+
+func _is_number(value: Variant) -> bool:
+	return typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT
 
 
 func _check_links(data: Dictionary, beats: Array, name: String) -> void:
@@ -139,11 +226,15 @@ func _check_links(data: Dictionary, beats: Array, name: String) -> void:
 		ids[String(beat["id"])] = true
 	var start := String(data.get("start", ""))
 	if not start.is_empty() and not ids.has(start):
-		_fail(name + ": \"start\" names beat \"" + start + "\", which is not in this chapter")
+		_fail(name + ': "start" names beat "' + start + '", which is not in this chapter')
 	for item: Variant in beats:
 		var beat: Dictionary = item
-		var from := "beat \"" + String(beat["id"]) + "\""
+		var from := 'beat "' + String(beat["id"]) + '"'
 		_check_link(beat.get("next"), ids, name, from)
+		if typeof(beat.get("check")) == TYPE_DICTIONARY:
+			var check: Dictionary = beat["check"]
+			_check_link(check.get("pass"), ids, name, from + ", check pass")
+			_check_link(check.get("fail"), ids, name, from + ", check fail")
 		if typeof(beat.get("choices")) != TYPE_ARRAY:
 			continue
 		var choices: Array = beat["choices"]
@@ -159,4 +250,4 @@ func _check_link(target: Variant, ids: Dictionary, name: String, where: String) 
 	if next.is_empty():
 		return
 	if not ids.has(next):
-		_fail(name + ": " + where + " goes to \"" + next + "\", which is not a beat in this chapter")
+		_fail(name + ": " + where + ' goes to "' + next + '", which is not a beat in this chapter')

@@ -1,0 +1,89 @@
+extends PanelContainer
+## A small plain panel: role, stats, health, items, experience and the run log.
+##
+## The runner sends it the party after every change, so both players read the
+## same numbers as the host.
+
+const Rules := preload("res://rpg/rules.gd")
+
+@onready var _text: Label = $Margin/Rows/Text
+
+
+func show_party(party: Dictionary, roles: Array, items: Dictionary) -> void:
+	if party.is_empty():
+		_text.text = "No party yet."
+		return
+	var lines := PackedStringArray()
+	lines.append("CHARACTER SHEET")
+	for role_id: String in party.get("roles", []):
+		var role := Rules.role_by_id(roles, role_id)
+		lines.append("")
+		lines.append(role_id)
+		lines.append(_short(String(role.get("name", ""))))
+		(
+			lines
+			. append(
+				(
+					"might %d   wits %d   nerve %d"
+					% [
+						Rules.stat_of(party, role_id, "might"),
+						Rules.stat_of(party, role_id, "wits"),
+						Rules.stat_of(party, role_id, "nerve"),
+					]
+				)
+			)
+		)
+		lines.append("health %d / %d" % [Rules.health_of(party, role_id), Rules.HEALTH_MAX])
+	var turn := Rules.current_role(party)
+	if not turn.is_empty():
+		lines.append("")
+		lines.append("Turn: " + turn)
+	lines.append("")
+	lines.append("ITEMS")
+	var held: Array = party.get("items", [])
+	if held.is_empty():
+		lines.append("none")
+	for item_id: String in held:
+		lines.append(item_id + _item_text(items.get(item_id, {})))
+	lines.append("")
+	lines.append("EXPERIENCE")
+	lines.append(
+		(
+			"%d to spend, %d in total"
+			% [int(party.get("experience", 0)), int(party.get("total_experience", 0))]
+		)
+	)
+	var used: Array = party.get("used_items", [])
+	if not used.is_empty():
+		lines.append("item used this chapter: " + String(used[0]))
+	if bool(party.get("rested", false)):
+		lines.append("rest used this chapter")
+	lines.append("")
+	lines.append("LOG")
+	var log: Array = party.get("log", [])
+	if log.is_empty():
+		lines.append("nothing yet")
+	for line: String in log:
+		lines.append(line)
+	_text.text = "\n".join(lines)
+
+
+func text_now() -> String:
+	return _text.text
+
+
+## A long placeholder name is cut, so the panel stays readable at 1280x720.
+func _short(text: String, limit := 40) -> String:
+	if text.length() <= limit:
+		return text
+	return text.substr(0, limit - 3) + "..."
+
+
+func _item_text(item: Dictionary) -> String:
+	var bonus: Dictionary = item.get("bonus", {})
+	if not String(bonus.get("stat", "")).is_empty():
+		return " (" + String(bonus["stat"]) + " +" + str(int(bonus.get("amount", 0))) + ")"
+	var health := int(item.get("health", 0))
+	if health > 0:
+		return " (health +" + str(health) + ")"
+	return ""
