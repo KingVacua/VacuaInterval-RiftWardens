@@ -117,6 +117,55 @@ skill with its level and the uses to the next level.
    needs a higher level shows a greyed button with the level it needs, and a
    `Try anyway (-2)` button, so no check is impossible.
 
+## Play with a server
+
+The server holds the chapter, the party and every roll. A client only draws what
+the server sends and asks for what you want. With no server, the game plays
+alone exactly as before.
+
+Start the server in one terminal:
+
+```sh
+godot --headless --path game res://server/world.tscn --port=7777
+```
+
+It prints `WORLD READY 7777`. It starts the chapter when the first player joins.
+
+One client, on the same machine:
+
+```sh
+godot --path game -- --connect=127.0.0.1:7777 --name=Jermont
+```
+
+Two clients, two windows on one machine:
+
+```sh
+godot --path game -- --connect=127.0.0.1:7777 --name=Jermont
+godot --path game -- --connect=127.0.0.1:7777 --name=Second
+```
+
+Across two machines: start the server on one, then use its address from the
+other. The port must be open on the server machine.
+
+```sh
+godot --path game -- --connect=192.168.1.20:7777 --name=Jermont
+```
+
+1. The first player to join is `vanguard`, the second `weaver`. The sheet shows
+   both roles.
+2. On a page with a tag, press `I act this way` to gain the tag. The log shows
+   the hint and any skill rise. Both players see the line in the same page.
+3. On a choice page only the player whose turn it is can pick. The other player
+   sees the buttons greyed.
+4. On a check page the server rolls. Both players see the same die and the same
+   result. A die in a client message is ignored.
+5. Close a client and start it again with the same name while the server runs.
+   The same character comes back: same skills, weights, traits, items, health
+   and journal.
+6. A repeated message changes nothing. A message with an old number gets the
+   state back.
+7. The server keeps the state in memory only. Stop it and the world is gone.
+
 ## What it looks like
 
 Chapter list, with issue 1 closed. Chapter 1 is dimmed, says what it waits
