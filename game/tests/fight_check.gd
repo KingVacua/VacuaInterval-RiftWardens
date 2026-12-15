@@ -57,7 +57,12 @@ func _run() -> void:
 	_test_clock_end_after_twenty_rounds()
 	_test_the_server_owns_the_fight()
 	_test_the_log_is_saved_and_an_old_save_loads()
-	_test_two_modes_and_the_pvp_refusal()
+	_test_two_modes_and_pvp_rules()
+	_test_pvp_challenge_accept_decline_expiry_and_far()
+	_test_pvp_own_side_and_claimed_numbers()
+	_test_pvp_auto_pick_replay_and_result_save()
+	_test_pvp_only_the_winner_keeps_the_log()
+	_test_pvp_skill_and_items_change_percents()
 	await _test_the_client_and_the_start_keys()
 	_remove(base)
 	if failures.is_empty():
@@ -1471,6 +1476,8 @@ func _test_the_server_owns_the_fight() -> void:
 	var fight_view: Dictionary = world.rules.view("A").get("fight", {})
 	if fight_view.is_empty():
 		_fail("F on the marked tile did not start a fight")
+		client.link = Callable()
+		client.queue_free()
 		world.queue_free()
 		return
 	if String(fight_view.get("mode", "")) != "npc":
@@ -1593,6 +1600,8 @@ func _test_the_server_owns_the_fight() -> void:
 
 	if bool(early.get("changed", true)):
 		_fail("an unfinished fight was closed")
+	client.link = Callable()
+	client.queue_free()
 	world.queue_free()
 
 
@@ -1718,6 +1727,9 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 	doc = store.read_json(store.character_path(id))
 	doc.erase("fight_log")
 	doc.erase("last_fight")
+	doc.erase("session_id")
+	doc.erase("login_time")
+	doc.erase("last_seen")
 	store.write_json(store.character_path(id), doc)
 	var again = _world(base + "/save")
 	var back = _account_client(again, 2)
@@ -1735,10 +1747,55 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 	again.queue_free()
 
 
-# --- 21. two modes and the pvp refusal ----------------------------------
+# --- 21. two modes and pvp challenges -----------------------------------
 
 
-func _test_two_modes_and_the_pvp_refusal() -> void:
+func _pvp_pair(path: String, setup_seed := 31415) -> Dictionary:
+	var world = _world(path)
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.rules.fixed_fight_seed = setup_seed
+	return {
+		"world": world,
+		"a": a,
+		"b": b,
+		"a_id": String(world.rules.players.get("Rook", {}).get("character", "")),
+		"b_id": String(world.rules.players.get("Wren", {}).get("character", "")),
+	}
+
+
+## One request through the real server path, with the next sequence number.
+func _ask(world, name: String, action: String, payload: Dictionary) -> Dictionary:
+	var seq := int(world.rules.players.get(name, {}).get("seq", 0)) + 1
+	return world.receive(name, {"action": action, "payload": payload, "seq": seq})
+
+
+## One request straight to the rules, without redrawing clients on every tick.
+func _rule_ask(world, name: String, action: String, payload: Dictionary) -> Dictionary:
+	var seq := int(world.rules.players.get(name, {}).get("seq", 0)) + 1
+	return world.rules.handle(name, action, payload, seq)
+
+
+func _free_pvp(pair: Dictionary) -> void:
+	for key: String in ["a", "b"]:
+		if pair.has(key) and pair[key] != null:
+			pair[key].link = Callable()
+			pair[key].queue_free()
+	if pair.has("world") and pair["world"] != null:
+		pair["world"].queue_free()
+
+
+func _start_pvp_pair(world) -> Dictionary:
+	var asked: Dictionary = _ask(world, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(asked.get("ignored", "")) != "":
+		return asked
+	return _ask(world, "Wren", "fight_answer", {"accept": true})
+
+
+func _test_two_modes_and_pvp_rules() -> void:
 	var party_a := _party()
 	var party_b := Rules.new_party(["weaver"], roles, {})
 	var f := Fight.new()
@@ -1768,25 +1825,301 @@ func _test_two_modes_and_the_pvp_refusal() -> void:
 		or String(f.fighters["right"]["phase"]) != "windup"
 	):
 		_fail("the pvp fighters do not both wind up")
-	var world = _world()
-	var a = _client(world, "A")
-	_client(world, "B")
-	_to_mark(world, "A")
-	world.rules.fixed_fight_seed = 42
-	var refused: Dictionary = world.receive(
-		"A", {"action": "start_fight", "payload": {"target": "B"}, "seq": 10}
+	# the old refusal is gone: a player target opens a challenge instead
+	var pair: Dictionary = _pvp_pair(base + "/pvp_mode")
+	var world = pair["world"]
+	var target_ans: Dictionary = _ask(world, "Rook", "start_fight", {"target": "Wren"})
+	if String(target_ans.get("ignored", "")) != "":
+		_fail("start_fight on a player was refused: " + str(target_ans.get("ignored", "")))
+	if (world.rules.view("Rook").get("challenge", {}) as Dictionary).is_empty():
+		_fail("start_fight on a player did not make a challenge")
+	if not (world.rules.view("Rook").get("fight", {}) as Dictionary).is_empty():
+		_fail("a challenge started the fight before an answer")
+	var mode_ans: Dictionary = _ask(world, "Rook", "start_fight", {"mode": "pvp"})
+	if String(mode_ans.get("ignored", "")) != "name a player to challenge":
+		_fail("pvp mode without a target did not ask who: " + str(mode_ans.get("ignored", "")))
+	_free_pvp(pair)
+
+
+func _test_pvp_challenge_accept_decline_expiry_and_far() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_flow")
+	var world = pair["world"]
+	# too far: move Wren away from Rook
+	world.rules.players["Wren"]["x"] = 0
+	world.rules.players["Wren"]["y"] = 0
+	var far: Dictionary = _ask(world, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(far.get("ignored", "")) != "too far to fight":
+		_fail("a far challenge was not refused: " + str(far.get("ignored", "")))
+	world.rules.players["Wren"]["x"] = 17
+	world.rules.players["Wren"]["y"] = 14
+	# decline says the exact line
+	var sent: Dictionary = _ask(world, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(sent.get("ignored", "")) != "":
+		_fail("a near challenge was refused: " + str(sent.get("ignored", "")))
+	if (world.rules.view("Wren").get("challenge", {}) as Dictionary).is_empty():
+		_fail("the challenged player does not see the challenge")
+	var no: Dictionary = _ask(world, "Wren", "fight_answer", {"accept": false})
+	if String(no.get("ignored", "")) != "challenge declined":
+		_fail("a declined challenge did not say the exact line: " + str(no.get("ignored", "")))
+	# unanswered for 20 seconds expires with the exact line
+	sent = _ask(world, "Rook", "fight_challenge", {"target": "Wren"})
+	world.now_override = 1020.0
+	var late: Dictionary = _ask(world, "Wren", "fight_answer", {"accept": true})
+	if String(late.get("ignored", "")) != "challenge expired":
+		_fail("an expired challenge did not say the exact line: " + str(late.get("ignored", "")))
+	if not (world.rules.view("Rook").get("fight", {}) as Dictionary).is_empty():
+		_fail("an expired challenge started a fight")
+	# accept starts one server fight with both sides
+	world.now_override = 1030.0
+	var yes: Dictionary = _start_pvp_pair(world)
+	if String(yes.get("ignored", "")) != "":
+		_fail("an accepted challenge was refused: " + str(yes.get("ignored", "")))
+	var a_view: Dictionary = world.rules.view("Rook").get("fight", {})
+	var b_view: Dictionary = world.rules.view("Wren").get("fight", {})
+	if a_view.is_empty() or b_view.is_empty():
+		_fail("the accepted fight did not reach both players")
+		return
+	if String(a_view.get("mode", "")) != "pvp" or String(b_view.get("mode", "")) != "pvp":
+		_fail("the accepted fight is not pvp")
+	if String(a_view.get("you", "")) != "left" or String(b_view.get("you", "")) != "right":
+		_fail("the two players do not own opposite sides")
+	if int(a_view.get("seed", -1)) != int(b_view.get("seed", -2)):
+		_fail("the two players see different seeds")
+	if int(a_view.get("clock", -1)) != 0:
+		_fail("the pvp fight did not start on clock 0")
+	for view_one: Dictionary in [a_view, b_view]:
+		var offers: Array = view_one.get("picks", {}).get("offers", [])
+		if offers.size() != 12:
+			_fail("a pvp side has no 12 start offers: " + str(offers.size()))
+			continue
+		if String((offers[0] as Dictionary).get("percent_line", "")).is_empty():
+			_fail("a pvp pick card shows no percents")
+	# the client views also carry the fight state
+	if (pair["a"].view.get("fight", {}) as Dictionary).is_empty():
+		_fail("the first client did not get the pvp fight state")
+	if (pair["b"].view.get("fight", {}) as Dictionary).is_empty():
+		_fail("the second client did not get the pvp fight state")
+	_free_pvp(pair)
+
+
+func _test_pvp_own_side_and_claimed_numbers() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_side")
+	var world = pair["world"]
+	_start_pvp_pair(world)
+	var a_view: Dictionary = world.rules.view("Rook").get("fight", {})
+	var b_view: Dictionary = world.rules.view("Wren").get("fight", {})
+	if a_view.is_empty() or b_view.is_empty():
+		_fail("the side test fight did not start")
+		return
+	var fid := String(world.rules.players["Rook"].get("fight_id", ""))
+	var fight = world.rules.fights[fid]
+	var before := JSON.stringify([fight.log, fight.clock, fight.fighters])
+	var b_move := ""
+	for card: Dictionary in b_view.get("picks", {}).get("offers", []):
+		if not bool(card.get("disabled", false)):
+			b_move = String(card.get("id", ""))
+			break
+	var other_pick: Dictionary = _ask(world, "Rook", "fight_pick", {"id": b_move, "side": "right"})
+	if String(other_pick.get("ignored", "")) != "you move only your own fighter":
+		_fail("a pick for the other side was not refused: " + str(other_pick.get("ignored", "")))
+	var other_target: Dictionary = _ask(
+		world, "Rook", "fight_move", {"id": "brace", "target": "Wren"}
 	)
-	if String(refused.get("ignored", "")) != "two players cannot fight yet":
-		_fail("a pvp fight was not refused with the exact line: " + str(refused.get("ignored", "")))
-	if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
-		_fail("a refused pvp fight still started")
-	var mode_refused: Dictionary = world.receive(
-		"A", {"action": "start_fight", "payload": {"mode": "pvp"}, "seq": 11}
+	if String(other_target.get("ignored", "")) != "you move only your own fighter":
+		_fail("a move for the other side was not refused: " + str(other_target.get("ignored", "")))
+	if JSON.stringify([fight.log, fight.clock, fight.fighters]) != before:
+		_fail("a refused other-side pick changed the fight")
+	# a claimed number from the second player is refused too
+	var claim: Dictionary = _ask(world, "Wren", "fight_clock", {"clock": 0})
+	if String(claim.get("ignored", "")) != Fight.SERVER_OWNS:
+		_fail("a claimed number from the second player was accepted: " + str(claim))
+	var seed_claim: Dictionary = _ask(world, "Wren", "fight_move", {"id": "brace", "seed": 1})
+	if String(seed_claim.get("ignored", "")) != Fight.SERVER_OWNS:
+		_fail("a claimed seed from the second player was accepted: " + str(seed_claim))
+	_free_pvp(pair)
+
+
+func _test_pvp_auto_pick_replay_and_result_save() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_auto")
+	var world = pair["world"]
+	_start_pvp_pair(world)
+	var fid := String(world.rules.players["Rook"].get("fight_id", ""))
+	var fight = world.rules.fights[fid]
+	var guard := 0
+	while not bool(fight.finished) and guard < 700:
+		guard += 1
+		_rule_ask(world, "Rook", "fight_tick", {})
+	if not bool(fight.finished):
+		_fail("the pvp fight did not finish when ticked to the end")
+		return
+	for side: String in ["left", "right"]:
+		var chosen: Dictionary = fight.fighters[side]["chosen"]
+		if (
+			(chosen["start"] as Array).size() != 10
+			or (chosen["middle"] as Array).size() != 5
+			or (chosen["end"] as Array).size() != 5
+		):
+			_fail("auto-pick did not fill 10-5-5 for " + side + ": " + str(chosen))
+	var phrase := "no pick, so the fight took the quickest option"
+	var found := false
+	for line: Variant in fight.log:
+		if String(line).contains(phrase):
+			found = true
+			break
+	if not found:
+		_fail("the log has no line saying the server took the quickest option")
+	var a_view: Dictionary = world.rules.view("Rook").get("fight", {})
+	var b_view: Dictionary = world.rules.view("Wren").get("fight", {})
+	if JSON.stringify(a_view.get("result", {})) != JSON.stringify(b_view.get("result", {})):
+		_fail("the two players got different results")
+	if JSON.stringify(a_view.get("log", [])) != JSON.stringify(b_view.get("log", [])):
+		_fail("the two players got different fight logs")
+	var replay: Dictionary = fight.replay()
+	if not bool(replay.get("ok", false)):
+		_fail("the pvp fight did not replay to the same result: " + str(replay))
+	if JSON.stringify(replay.get("log", [])) != JSON.stringify(fight.log):
+		_fail("the pvp replay log differs from the fight log")
+	_free_pvp(pair)
+
+
+func _test_pvp_only_the_winner_keeps_the_log() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_winner")
+	var world = pair["world"]
+	_start_pvp_pair(world)
+	var fid := String(world.rules.players["Rook"].get("fight_id", ""))
+	var fight = world.rules.fights[fid]
+	# Bring the right side to 0 health, then let a server tick record the result.
+	fight.fighters["right"]["health"] = 0
+	fight._check_health_end()
+	_ask(world, "Rook", "fight_tick", {})
+	var a_view: Dictionary = world.rules.view("Rook").get("fight", {})
+	var b_view: Dictionary = world.rules.view("Wren").get("fight", {})
+	if not bool(a_view.get("finished", false)) or not bool(b_view.get("finished", false)):
+		_fail("the finished winner test fight did not end for both players")
+		return
+	var result: Dictionary = a_view.get("result", {})
+	if String(result.get("winner", "")) != "left":
+		_fail("the winner test did not name the left side: " + str(result))
+	for side_key: String in ["left", "right"]:
+		if int(result.get("health", {}).get(side_key, -1)) < 0:
+			_fail("the result has negative health")
+	# saved with the characters
+	var winner_doc: Dictionary = world.store.load_character(String(pair["a_id"]))
+	var loser_doc: Dictionary = world.store.load_character(String(pair["b_id"]))
+	if (winner_doc.get("fight_log", []) as Array).size() != fight.log.size():
+		_fail("the winner did not keep the fight log")
+	if not winner_doc.get("last_fight", {}).has("winner"):
+		_fail("the winner has no last_fight result")
+	if not loser_doc.get("last_fight", {}).has("winner"):
+		_fail("the loser did not get last_fight with the result")
+	if not (loser_doc.get("fight_log", []) as Array).is_empty():
+		_fail("the loser kept a fight log: " + str(loser_doc.get("fight_log", [])))
+	if int(loser_doc.get("last_fight", {}).get("health", {}).get("right", -1)) < 0:
+		_fail("the loser's saved result has health below 0")
+	if not (world.rules.players["Wren"].get("fight_log", []) as Array).is_empty():
+		_fail("the loser kept the fight result in live memory")
+	_free_pvp(pair)
+
+
+func _pvp_offer_percent(pair: Dictionary, name: String) -> Dictionary:
+	var view_one: Dictionary = pair["world"].rules.view(name).get("fight", {})
+	var offers: Array = view_one.get("picks", {}).get("offers", [])
+	if offers.is_empty():
+		return {}
+	return (offers[0] as Dictionary).get("percents", {})
+
+
+func _set_saved_skill(world, character_id: String, level: int) -> void:
+	var doc: Dictionary = world.store.load_character(character_id)
+	var role := String(world.rules.players["Wren"].get("role", ""))
+	if not doc.get("party", {}).has("characters"):
+		doc["party"]["characters"] = {}
+	if not doc["party"]["characters"].has(role):
+		doc["party"]["characters"][role] = {}
+	if not doc["party"]["characters"][role].has("skills"):
+		doc["party"]["characters"][role]["skills"] = {}
+	doc["party"]["characters"][role]["skills"]["fight hand to hand"] = {"uses": 0, "level": level}
+	world.store.save_character(doc)
+
+
+func _set_saved_items(world, character_id: String, item_ids: Array) -> void:
+	var doc: Dictionary = world.store.load_character(character_id)
+	doc["party"]["items"] = item_ids.duplicate()
+	world.store.save_character(doc)
+
+
+## Sends the challenge, lets the test change the saved file, then accepts it.
+func _start_pvp_after_edit(world, edit: Callable) -> void:
+	var asked: Dictionary = _ask(world, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(asked.get("ignored", "")) != "":
+		_fail("the percent test challenge was refused: " + str(asked.get("ignored", "")))
+		return
+	edit.call()
+	var yes: Dictionary = _ask(world, "Wren", "fight_answer", {"accept": true})
+	if String(yes.get("ignored", "")) != "":
+		_fail("the percent test accept was refused: " + str(yes.get("ignored", "")))
+
+
+func _test_pvp_skill_and_items_change_percents() -> void:
+	var base_pair: Dictionary = _pvp_pair(base + "/pvp_pct_base", 30)
+	_start_pvp_pair(base_pair["world"])
+	var base_b: Dictionary = _pvp_offer_percent(base_pair, "Wren")
+	var base_a: Dictionary = _pvp_offer_percent(base_pair, "Rook")
+	if base_b.is_empty() or base_a.is_empty():
+		_fail("the percent test fight has no offers")
+		return
+	_free_pvp(base_pair)
+	# higher skill on Wren's saved character raises all three percents
+	var skill_pair: Dictionary = _pvp_pair(base + "/pvp_pct_skill", 30)
+	var skill_world = skill_pair["world"]
+	_start_pvp_after_edit(
+		skill_world, func() -> void: _set_saved_skill(skill_world, String(skill_pair["b_id"]), 5)
 	)
-	if String(mode_refused.get("ignored", "")) != "two players cannot fight yet":
-		_fail("pvp mode was not refused: " + str(mode_refused.get("ignored", "")))
-	a.queue_free()
-	world.queue_free()
+	var skill_b: Dictionary = _pvp_offer_percent(skill_pair, "Wren")
+	var skill_a: Dictionary = _pvp_offer_percent(skill_pair, "Rook")
+	for key: String in ["hit", "block", "parry"]:
+		if int(skill_b.get(key, 0)) <= int(base_b.get(key, 0)):
+			_fail(
+				(
+					"higher skill did not raise Wren's "
+					+ key
+					+ ": "
+					+ str(base_b.get(key, 0))
+					+ " -> "
+					+ str(skill_b.get(key, 0))
+				)
+			)
+	if JSON.stringify(skill_a) != JSON.stringify(base_a):
+		_fail(
+			(
+				"Wren's higher skill changed Rook's own percents: "
+				+ str(base_a)
+				+ " vs "
+				+ str(skill_a)
+			)
+		)
+	_free_pvp(skill_pair)
+	# a carried item on Wren's saved character also changes all three percents
+	var item_pair: Dictionary = _pvp_pair(base + "/pvp_pct_item", 30)
+	var item_world = item_pair["world"]
+	_start_pvp_after_edit(
+		item_world,
+		func() -> void: _set_saved_items(item_world, String(item_pair["b_id"]), ["item-might"])
+	)
+	var item_b: Dictionary = _pvp_offer_percent(item_pair, "Wren")
+	for key: String in ["hit", "block", "parry"]:
+		if int(item_b.get(key, 0)) <= int(base_b.get(key, 0)):
+			_fail(
+				(
+					"a carried item did not raise Wren's "
+					+ key
+					+ ": "
+					+ str(base_b.get(key, 0))
+					+ " -> "
+					+ str(item_b.get(key, 0))
+				)
+			)
+	_free_pvp(item_pair)
 
 
 # --- 22. the client, F and E, and the solo town -------------------------
