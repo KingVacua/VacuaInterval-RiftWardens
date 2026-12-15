@@ -11,6 +11,10 @@ extends Control
 
 const PathFinder := preload("res://world/path.gd")
 const RunnerScene := preload("res://chapters/chapter_runner.tscn")
+const Fight := preload("res://fight/fight.gd")
+const FightViewScene := preload("res://fight/fight_view.tscn")
+const Rules := preload("res://rpg/rules.gd")
+const Skills := preload("res://rpg/skills.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 const STEP_TIME := 0.12
@@ -26,6 +30,8 @@ var role := "vanguard"
 var who := "you"
 var _step := 0.0
 var _runner: Control
+var _fight_view: Control
+var _fight
 
 @onready var _view = $TownView
 @onready var _holder: Control = $Runner
@@ -48,7 +54,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if path.is_empty() or _runner != null:
+	if path.is_empty() or _runner != null or _fight_view != null:
 		return
 	_step += delta
 	if _step < STEP_TIME:
@@ -64,6 +70,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.keycode == KEY_E:
 		press()
 		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_F:
+		start_fight()
+		get_viewport().set_input_as_handled()
 	elif event.keycode == KEY_ESCAPE:
 		stop()
 
@@ -72,7 +81,7 @@ func _unhandled_input(event: InputEvent) -> void:
 ## click re-paths from where the character is now. Returns true when the walk
 ## was accepted.
 func walk_to(tile: Vector2i) -> bool:
-	if map == null or _runner != null:
+	if map == null or _runner != null or _fight_view != null:
 		return false
 	if not map.walkable(tile.x, tile.y):
 		_say("PLACEHOLDER: That tile is blocked.")
@@ -97,7 +106,7 @@ func stop() -> void:
 
 ## The key: a door says which door it is, the marked tile opens the chapter.
 func press() -> void:
-	if _runner != null or map == null:
+	if _runner != null or map == null or _fight_view != null:
 		return
 	var tile: String = map.tile_at(you.x, you.y)
 	if tile == "door":
@@ -114,6 +123,55 @@ func line_text() -> String:
 
 func chapter_open() -> bool:
 	return _runner != null
+
+
+func fight_open() -> bool:
+	return _fight_view != null
+
+
+## F on the marked tile: one fight against the opponent in npc.json, played in
+## this process with the same fight engine the server uses. The chapter path
+## (E) is unchanged.
+func start_fight() -> bool:
+	if _runner != null or _fight_view != null or map == null:
+		return false
+	if you != map.mark:
+		_say("PLACEHOLDER: Stand on the marked tile to start a fight.")
+		return false
+	var roles: Array = Rules.load_roles()
+	var party := Rules.new_party([role], roles, {})
+	_fight = Fight.new()
+	if not _fight.start_npc(
+		randi_range(1, 999999999), "you", role, party, roles, Skills.load_skills()
+	):
+		_say("PLACEHOLDER: The fight cannot start.")
+		_fight = null
+		return false
+	_fight_view = FightViewScene.instantiate()
+	add_child(_fight_view)
+	_fight_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fight_view.action.connect(_on_fight_action)
+	_fight_view.closed.connect(_on_fight_close)
+	_fight_view.show_state(_fight.state_for("you"))
+	_say("PLACEHOLDER: A fight starts.")
+	return true
+
+
+func _on_fight_action(id: String) -> void:
+	if _fight == null:
+		return
+	var answer: Dictionary = _fight.act(_fight.fighter_of("you"), id)
+	if bool(answer.get("ok", false)):
+		_fight.run_brain_turns()
+	_fight_view.show_state(_fight.state_for("you"))
+
+
+func _on_fight_close() -> void:
+	if _fight_view != null:
+		_fight_view.queue_free()
+		_fight_view = null
+	_fight = null
+	_say("")
 
 
 func _open_chapter() -> void:

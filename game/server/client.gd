@@ -61,6 +61,7 @@ var skills: Dictionary = {}
 @onready var _town = $Margin/Rows/Main/Town
 @onready var _town_line: Label = $Margin/Rows/Main/TownLine
 @onready var _back: Button = $Margin/Rows/Main/Game/Back
+@onready var _fight = $Margin/Rows/Main/Fight
 
 
 func _ready() -> void:
@@ -76,6 +77,8 @@ func _ready() -> void:
 	_town.clicked.connect(_on_town_clicked)
 	_town.cancelled.connect(_on_town_cancel)
 	_back.pressed.connect(send.bind("close", {}))
+	_fight.action.connect(_on_fight_action)
+	_fight.closed.connect(_on_fight_close)
 	_town.load_town()
 	_show_login()
 	address = _arg("--connect=", address)
@@ -153,6 +156,11 @@ func town_visible() -> bool:
 	return _town.visible
 
 
+## True when the fight scene is the one on screen.
+func fight_visible() -> bool:
+	return _fight.visible
+
+
 func reflection_text() -> String:
 	return _reflection.text_now()
 
@@ -163,6 +171,7 @@ func _show_login() -> void:
 	_game.hide()
 	_town.hide()
 	_town_line.hide()
+	_fight.hide()
 
 
 func _show_characters() -> void:
@@ -171,6 +180,7 @@ func _show_characters() -> void:
 	_game.hide()
 	_town.hide()
 	_town_line.hide()
+	_fight.hide()
 	_character_status.text = "Pick a character, or make one."
 	for child: Node in _list.get_children():
 		_list.remove_child(child)
@@ -198,16 +208,28 @@ func _show_view() -> void:
 	if view.is_empty():
 		return
 	var page := bool(view.get("page", false))
-	_game.visible = page
-	_town.visible = not page
-	_town_line.visible = not page
+	var fight: Dictionary = view.get("fight", {})
+	var in_fight := not fight.is_empty()
+	_login.hide()
+	_characters.hide()
+	_fight.visible = in_fight
+	_game.visible = page and not in_fight
+	_town.visible = not page and not in_fight
+	_town_line.visible = not page and not in_fight
+	_sheet.visible = not in_fight
+	if in_fight:
+		_fight.show_state(fight)
+		return
 	_town.set_view(view)
 	if not page:
 		var line := String(view.get("line", ""))
 		_town_line.text = (
 			line
 			if not line.is_empty()
-			else "PLACEHOLDER: Click the ground to walk. Press E on the marked tile."
+			else (
+				"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
+				+ "Press F on the marked tile for a fight."
+			)
 		)
 	_title.text = String(view.get("title", ""))
 	_text.text = String(view.get("text", ""))
@@ -270,6 +292,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.keycode == KEY_E and _town.visible:
 		send("press", {})
 		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_F and _town.visible:
+		send("start_fight", {})
+		get_viewport().set_input_as_handled()
+
+
+func _on_fight_action(id: String) -> void:
+	send("fight_action", {"id": id})
+
+
+func _on_fight_close() -> void:
+	send("fight_close", {})
 
 
 func _on_town_clicked(tile: Vector2i) -> void:
