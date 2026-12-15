@@ -1,0 +1,623 @@
+	var seen_props := {}
+	for seed_value in range(1, 400):
+		var f2 := _fight(seed_value)
+		times[String(f2.setup.get("time", ""))] = true
+		var pair: Array = f2.setup.get("props", [])
+		if pair.size() != 2 or pair[0] == pair[1]:
+			_fail("seed " + str(seed_value) + " did not give two different props: " + str(pair))
+		for pid: String in pair:
+			seen_props[pid] = true
+	if times.size() < 3:
+		_fail("the seed never picks all three times of day: " + str(times.keys()))
+	for pid: String in keywords:
+		if not seen_props.has(pid):
+			_fail("the seed never picks the prop " + pid)
+
+
+# --- 17. the opponent ----------------------------------------------------
+
+
+func _test_the_npc() -> void:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/npc.json"))
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("npc.json did not parse")
+		return
+	var npc: Dictionary = data
+	if not String(npc.get("name", "")).begins_with("PLACEHOLDER:"):
+		_fail("the opponent name is not a placeholder: " + String(npc.get("name", "")))
+	var palette = Palette.new()
+	palette.load_file()
+	if not palette.has(String(npc.get("colour", ""))):
+		_fail("the opponent role colour is not in the palette: " + String(npc.get("colour", "")))
+	if int(npc.get("health", 0)) != 8:
+		_fail("the opponent health is not 8")
+	if int(npc.get("poise", 0)) != 6:
+		_fail("the opponent poise is not 6")
+	if (npc.get("skills", []) as Array).size() != 1:
+		_fail("the opponent does not have exactly one skill")
+	if not Rules.load_items().has(String(npc.get("item", ""))):
+		_fail("the opponent item is not one of the game's items: " + String(npc.get("item", "")))
+	var f := _fight(7)
+	_reset(f, 6)
+	f.setup["props"] = []
+	if f.brain_choice() != "close":
+		_fail("the opponent does not close when far: " + f.brain_choice())
+	_reset(f, 0)
+	f.setup["props"] = []
+	if f.brain_choice() != "strike":
+		_fail("the opponent does not strike when close: " + f.brain_choice())
+	_reset(f, 2)
+	f.setup["props"] = []
+	if f.brain_choice() != "strike":
+		_fail("the opponent does not strike when near: " + f.brain_choice())
+	_reset(f, 0)
+	f.setup["props"] = []
+	f.fighters["right"]["health"] = 5
+	if f.brain_choice() != "item:item-might":
+		_fail("the opponent does not use its item at health 5: " + f.brain_choice())
+	f.fighters["right"]["used_items"] = ["item-might"]
+	f.setup["props"] = ["bench"]
+	if f.brain_choice() != "prop:bench":
+		_fail("the opponent does not use a prop action when hurt: " + f.brain_choice())
+	f.fighters["right"]["health"] = 8
+	if f.brain_choice() != "strike":
+		_fail("the opponent uses a prop action when it is not hurt: " + f.brain_choice())
+	f.fighters["right"]["health"] = 3
+	f.setup["props"] = []
+	if f.brain_choice() != "back_off":
+		_fail("the opponent does not back off at health 3: " + f.brain_choice())
+	_reset(f, 6)
+	f.setup["props"] = []
+	f.log = []
+	f.fighters["right"]["health"] = 8
+	var lines: Array = f.run_brain_turns()
+	if lines.is_empty() or not String(f.log[f.log.size() - 1]).contains(": close."):
+		_fail("the opponent's brain did not act: " + str(f.log))
+
+
+# --- 18. the clock ends after twenty rounds -----------------------------
+
+
+func _test_clock_end_after_twenty_rounds() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	f.fighters["left"]["health"] = 6
+	f.fighters["right"]["health"] = 4
+	f.advance(Fight.MAX_CLOCK)
+	if not f.finished:
+		_fail("the fight did not end after the clock ran out")
+		return
+	if String(f.result.get("reason", "")) != "rounds":
+		_fail("a full clock fight did not end on rounds: " + str(f.result))
+	if int(f.result.get("rounds", 0)) != 20:
+		_fail("the full clock fight names " + str(f.result.get("rounds", 0)) + " rounds")
+	if String(f.result.get("winner", "")) != "left":
+		_fail("the fighter with more health did not win on rounds: " + str(f.result))
+	if f.clock != Fight.MAX_CLOCK:
+		_fail("the fight ended at clock " + str(f.clock) + ", not " + str(Fight.MAX_CLOCK))
+
+
+# --- 19. the server owns every number -----------------------------------
+
+
+func _world(data_path := ""):
+	var world = WorldScene.instantiate()
+	world.listen = false
+	world.chapter_path = CHAPTER
+	if data_path.is_empty():
+		world.store_data = false
+	else:
+		world.data_path = data_path
+	root.add_child(world)
+	if world.rules == null:
+		_fail("the world did not start")
+	return world
+
+
+func _client(world, name: String):
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(message: Dictionary) -> void: world.receive(name, message)
+	world.links[name] = client.receive_view
+	world.rules.join(name, 0)
+	world.links[name].call(world.rules.view(name))
+	return client
+
+
+func _to_mark(world, name: String) -> void:
+	world.rules.handle(name, "walk", {"to": {"x": 16, "y": 13}}, 0)
+	var guard := 0
+	while not (world.rules.players[name]["path"] as Array).is_empty() and guard < 50:
+		world.rules.step()
+		guard += 1
+
+
+func _fight_snapshot(fight) -> String:
+	return (
+		JSON
+		. stringify(
+			{
+				"clock": fight.clock,
+				"distance": fight.distance_int(),
+				"log_size": (fight.log as Array).size(),
+				"fighters": fight.fighters,
+				"finished": fight.finished,
+				"result": fight.result,
+			}
+		)
+	)
+
+
+func _test_the_server_owns_the_fight() -> void:
+	var world = _world()
+	var client = _client(world, "A")
+	var away: Dictionary = world.receive("A", {"action": "start_fight", "payload": {}, "seq": 1})
+	if (
+		bool(away.get("changed", false))
+		or not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty()
+	):
+		_fail("a fight started away from the marked tile")
+	_to_mark(world, "A")
+	world.rules.handle("A", "press", {}, 2)
+	if not bool(world.rules.view("A").get("page", false)):
+		_fail("pressing E on the marked tile does not open the chapter")
+	world.rules.handle("A", "close", {}, 3)
+	world.links["A"].call(world.rules.view("A"))
+	world.rules.fixed_fight_seed = 31415
+	client.send("start_fight", {})
+	if bool(world.rules.view("A").get("page", false)):
+		_fail("F on the marked tile opened the chapter page")
+	var fight_view: Dictionary = world.rules.view("A").get("fight", {})
+	if fight_view.is_empty():
+		_fail("F on the marked tile did not start a fight")
+		world.queue_free()
+		return
+	if String(fight_view.get("mode", "")) != "npc":
+		_fail("the fight did not start in npc mode")
+	if int(fight_view.get("seed", 0)) != 31415:
+		_fail("the server did not pick the fixed seed: " + str(fight_view.get("seed", 0)))
+	var setup: Dictionary = fight_view.get("setup", {})
+	if String(setup.get("time", "")).is_empty() or (setup.get("props", []) as Array).size() != 2:
+		_fail("the fight has no time and two props: " + str(setup))
+	if (client.view.get("fight", {}) as Dictionary).is_empty():
+		_fail("the client did not get the fight state")
+	var fid := String(world.rules.players["A"]["fight_id"])
+	var fight = world.rules.fights[fid]
+	if fight.fighters.size() != 2:
+		_fail("the server fight does not keep both fighters")
+	if fight.clock != 0:
+		_fail("the fight did not start on clock 0")
+	if String(fight_view.get("picks", {}).get("stage", "")) != "start":
+		_fail("the start pick is not open in the server fight")
+	if (fight_view.get("picks", {}).get("offers", []) as Array).size() != 12:
+		_fail("the server fight does not offer 12 start moves")
+	# a client that claims a result, number, percent, position or roll is refused
+	var before := _fight_snapshot(fight)
+	var seq := 100
+	var claims := [
+		{"action": "fight_action", "payload": {"id": "strike", "result": "hit"}, "seq": seq},
+		{"action": "fight_action", "payload": {"id": "strike", "health": 99}, "seq": seq + 1},
+		{"action": "fight_action", "payload": {"id": "strike", "roll": 6}, "seq": seq + 2},
+		{"action": "fight_move", "payload": {"id": "brace", "distance": 0}, "seq": seq + 3},
+		{"action": "fight_move", "payload": {"id": "brace", "damage": 99}, "seq": seq + 4},
+		{"action": "fight_move", "payload": {"id": "brace", "percent": 99}, "seq": seq + 5},
+		{"action": "fight_pick", "payload": {"id": "x", "stamina": 99}, "seq": seq + 6},
+		{"action": "fight_press", "payload": {"clock": 10}, "seq": seq + 7},
+		{"action": "fight_tick", "payload": {"ticks": 50}, "seq": seq + 8},
+		{"action": "fight_result", "payload": {"winner": "left"}, "seq": seq + 9},
+		{"action": "fight_health", "payload": {"health": 10}, "seq": seq + 10},
+		{"action": "fight_position", "payload": {"distance": 0}, "seq": seq + 11},
+		{"action": "fight_stamina", "payload": {"stamina": 10}, "seq": seq + 12},
+		{"action": "fight_percent", "payload": {"hit": 99}, "seq": seq + 13},
+		{"action": "fight_clock", "payload": {"clock": 0}, "seq": seq + 14},
+		{"action": "fight_seed", "payload": {"seed": 1}, "seq": seq + 15},
+		{"action": "fight_roll", "payload": {"die": 6}, "seq": seq + 16},
+		{"action": "roll", "payload": {"role": "vanguard", "die": 6}, "seq": seq + 17},
+		{"action": "set_result", "payload": {"winner": "left"}, "seq": seq + 18},
+	]
+	for claim: Dictionary in claims:
+		var answer: Dictionary = world.receive("A", claim)
+		if String(answer.get("ignored", "")) != Fight.SERVER_OWNS:
+			_fail(
+				(
+					"a claimed number was not refused with one line: "
+					+ String(claim.get("action", ""))
+					+ " -> "
+					+ String(answer.get("ignored", ""))
+				)
+			)
+		if _fight_snapshot(fight) != before:
+			_fail("a claimed number changed the fight: " + str(claim.get("payload", {})))
+			break
+	var wrong: Dictionary = world.receive(
+		"A", {"action": "fight_action", "payload": {"id": "brace", "target": "nobody"}, "seq": 300}
+	)
+	if String(wrong.get("ignored", "")) != "no such target":
+		_fail("a wrong target was not refused: " + String(wrong.get("ignored", "")))
+	# a wrong move built from parts is refused
+	var bad_parts: Dictionary = fight.base_parts("offence_high")
+	var bad: Dictionary = world.receive(
+		"A",
+		{"action": "fight_move", "payload": {"id": "move:notmine", "parts": bad_parts}, "seq": 301}
+	)
+	if String(bad.get("ignored", "")) != "that move is not yours":
+		_fail("a move from someone else's parts was not refused: " + String(bad.get("ignored", "")))
+	# a pick sends only the id, and the clock costs the pick
+	var offer_id := ""
+	for card: Dictionary in fight_view.get("picks", {}).get("offers", []):
+		if not bool(card.get("disabled", false)):
+			offer_id = String(card.get("id", ""))
+			break
+	var old_clock := int(fight.clock)
+	var old_log := (fight.log as Array).size()
+	client.send("fight_pick", {"id": offer_id})
+	var picked_view: Dictionary = client.view.get("fight", {})
+	if int(picked_view.get("clock", 0)) != old_clock + Fight.PICK_TICKS:
+		_fail(
+			(
+				"a pick did not cost its moment on the server clock: "
+				+ str(picked_view.get("clock", 0))
+			)
+		)
+	if (picked_view.get("log", []) as Array).size() <= old_log:
+		_fail("a pick was not written to the log")
+	# a tick advances the clock by one and sends the new line
+	client.send("fight_tick", {})
+	var ticked_view: Dictionary = client.view.get("fight", {})
+	if int(ticked_view.get("clock", 0)) != old_clock + Fight.PICK_TICKS + 1:
+		_fail("a tick did not advance the clock on the server: " + str(ticked_view.get("clock", 0)))
+	# a move sent with its parts works and the server keeps the numbers
+	var before_move := (fight.log as Array).size()
+	client.send("fight_move", {"id": "brace"})
+	var moved_view: Dictionary = client.view.get("fight", {})
+	if (moved_view.get("log", []) as Array).size() <= before_move:
+		_fail("a move did not write a new log line")
+	var new_lines: Array = moved_view.get("last_log", [])
+	var names_action := false
+	for line: Variant in new_lines:
+		if String(line).contains("brace"):
+			names_action = true
+	if new_lines.is_empty() or not names_action:
+		_fail("the new log line does not name the action: " + str(new_lines))
+	if JSON.stringify(world.rules.view("A").get("fight", {})) != JSON.stringify(moved_view):
+		_fail("the client view and the server view differ")
+	# a press outside the parry window is refused with its reason
+	var denied: Dictionary = world.receive(
+		"A", {"action": "fight_press", "payload": {}, "seq": 500}
+	)
+
+	if String(denied.get("ignored", "")) == "":
+		_fail("a press with no tell was accepted")
+	var early: Dictionary = world.receive("A", {"action": "fight_close", "payload": {}, "seq": 400})
+
+	if bool(early.get("changed", true)):
+		_fail("an unfinished fight was closed")
+	world.queue_free()
+
+
+# --- 20. the log is saved; an old save loads ----------------------------
+
+
+func _account_client(world, peer: int):
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(message: Dictionary) -> void: world.request(peer, message)
+	world.login_links[peer] = client.receive_login
+	return client
+
+
+func _sign_in(world, peer: int, email: String, password: String, name: String):
+	var client = _account_client(world, peer)
+	client.send("create_account", {"email": email, "password": password})
+	client.send("create_character", {"name": name})
+	var id := ""
+	for entry: Dictionary in client.characters:
+		if String(entry.get("name", "")) == name:
+			id = String(entry.get("id", ""))
+	if id.is_empty():
+		_fail("the test character was not made")
+		return client
+	client.send("enter", {"character": id})
+	return client
+
+
+func _test_the_log_is_saved_and_an_old_save_loads() -> void:
+	var world = _world(base + "/save")
+	var client = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the test character did not enter")
+	world.links["Rook"] = client.receive_view
+	client.send("walk", {"to": {"x": 16, "y": 13}})
+	var guard := 0
+	while not (world.rules.players["Rook"]["path"] as Array).is_empty() and guard < 50:
+		world.rules.step()
+		guard += 1
+	world.rules.fixed_fight_seed = 2718
+	var seq := int(client.seq)
+	seq += 1
+	var start_answer: Dictionary = world.rules.handle("Rook", "start_fight", {}, seq)
+	if (start_answer.get("view", {}).get("fight", {}) as Dictionary).is_empty():
+		_fail("the server fight did not start for the save test")
+		world.queue_free()
+		return
+	guard = 0
+	while guard < 1500:
+		var fv: Dictionary = world.rules.view("Rook").get("fight", {})
+		if fv.is_empty() or bool(fv.get("finished", false)):
+			break
+		var stage := String(fv.get("picks", {}).get("stage", ""))
+		seq += 1
+		if not stage.is_empty():
+			var pick := ""
+			for card: Dictionary in fv.get("picks", {}).get("offers", []):
+				if not bool(card.get("disabled", false)):
+					pick = String(card.get("id", ""))
+					break
+			if pick.is_empty():
+				_fail("the server fight offered no pickable move at " + stage)
+				break
+			world.rules.handle("Rook", "fight_pick", {"id": pick}, seq)
+		else:
+			world.rules.handle("Rook", "fight_tick", {}, seq)
+		guard += 1
+	var final_view: Dictionary = world.rules.view("Rook").get("fight", {})
+	client.receive_view(world.rules.view("Rook"))
+	if not bool(final_view.get("finished", false)):
+		_fail("the fight did not finish when played to the end")
+		world.queue_free()
+		return
+	var final_log: Array = final_view.get("log", [])
+	if final_log.is_empty():
+		_fail("the result screen has no log")
+	var result: Dictionary = final_view.get("result", {})
+	if String(result.get("reason", "")) == "":
+		_fail("the result screen has no result: " + str(result))
+	for line: String in final_log:
+		if not line.begins_with("t="):
+			_fail("a log line does not start with the time: " + line)
+			break
+		if not (line.contains(": vanguard: ") or line.contains(": PLACEHOLDER: Foe: ")):
+			_fail("a log line does not name who: " + line)
+			break
+		if not line.contains(". ") or not line.contains("No roll."):
+			_fail("a log line has no detail or no No roll line: " + line)
+			break
+	if (
+		not result.has("replay")
+		or (result.get("replay", {}).get("journal", []) as Array).is_empty()
+	):
+		_fail("the saved result does not hold the replay journal")
+	if final_view.has("picks"):
+		var chosen: Dictionary = final_view.get("picks", {}).get("chosen", {})
+		if (
+			int(chosen.get("start", 0)) != 10
+			or int(chosen.get("middle", 0)) != 5
+			or int(chosen.get("end", 0)) != 5
+		):
+			_fail("the played fight did not pick 10-5-5: " + str(chosen))
+	var doc: Dictionary = world.store.read_json(world.store.character_path(id))
+	if not doc.has("fight_log") or (doc.get("fight_log", []) as Array).size() != final_log.size():
+		_fail("the fight log was not saved with the character")
+	if not doc.has("last_fight") or String(doc.get("last_fight", {}).get("winner", "x")) == "x":
+		_fail("the last fight result was not saved with the character")
+	if not doc.get("last_fight", {}).has("replay"):
+		_fail("the saved last fight has no replay")
+	if client.view.get("fight", {}).is_empty():
+		_fail("the result screen closed itself")
+	client.seq = seq
+	seq += 1
+	client.send("fight_close", {})
+	if not (client.view.get("fight", {}) as Dictionary).is_empty():
+		_fail("the result screen did not close back to the town")
+	var store = world.store
+	world.queue_free()
+	await process_frame
+	doc = store.read_json(store.character_path(id))
+	doc.erase("fight_log")
+	doc.erase("last_fight")
+	store.write_json(store.character_path(id), doc)
+	var again = _world(base + "/save")
+	var back = _account_client(again, 2)
+	back.send("login", {"email": "a@example.com", "password": "correct horse"})
+	back.send("enter", {"character": id})
+	again.links["Rook"] = back.receive_view
+	if not bool(back.login_result.get("ok", false)):
+		_fail("an old save did not load: " + String(back.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if not (again.rules.players["Rook"]["fight_log"] as Array).is_empty():
+		_fail("an old save grew a fight log")
+	if not (again.rules.players["Rook"]["last_fight"] as Dictionary).is_empty():
+		_fail("an old save grew a last fight")
+	again.queue_free()
+
+
+# --- 21. two modes and the pvp refusal ----------------------------------
+
+
+func _test_two_modes_and_the_pvp_refusal() -> void:
+	var party_a := _party()
+	var party_b := Rules.new_party(["weaver"], roles, {})
+	var f := Fight.new()
+	var ok: bool = f.start_pvp(
+		42, "A", "vanguard", party_a, "B", "weaver", party_b, roles, rpg_skills
+	)
+	if not ok or f.mode != "pvp":
+		_fail("the engine does not start a pvp fight")
+		return
+	if f.fighter_of("A") != "left" or f.fighter_of("B") != "right":
+		_fail("the pvp fight does not hold both owners")
+	f.auto_npc = false
+	f.set_distance(0)
+	var b_view: Dictionary = f.state_for("B")
+	if String(b_view.get("you", "")) != "right":
+		_fail("the second player is not on the right")
+	var a_view: Dictionary = f.state_for("A")
+	if not (a_view.get("picks", {}) as Dictionary).has("offers"):
+		_fail("the pvp state has no pick offers")
+	# in real time both sides are open at once; no turn waits
+	var left_answer: Dictionary = f.begin_move("left", "brace")
+	var right_answer: Dictionary = f.begin_move("right", "brace")
+	if not bool(left_answer.get("ok", false)) or not bool(right_answer.get("ok", false)):
+		_fail("both pvp sides cannot start a move in real time: " + str(left_answer))
+	if (
+		String(f.fighters["left"]["phase"]) != "windup"
+		or String(f.fighters["right"]["phase"]) != "windup"
+	):
+		_fail("the pvp fighters do not both wind up")
+	var world = _world()
+	var a = _client(world, "A")
+	_client(world, "B")
+	_to_mark(world, "A")
+	world.rules.fixed_fight_seed = 42
+	var refused: Dictionary = world.receive(
+		"A", {"action": "start_fight", "payload": {"target": "B"}, "seq": 10}
+	)
+	if String(refused.get("ignored", "")) != "two players cannot fight yet":
+		_fail("a pvp fight was not refused with the exact line: " + str(refused.get("ignored", "")))
+	if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
+		_fail("a refused pvp fight still started")
+	var mode_refused: Dictionary = world.receive(
+		"A", {"action": "start_fight", "payload": {"mode": "pvp"}, "seq": 11}
+	)
+	if String(mode_refused.get("ignored", "")) != "two players cannot fight yet":
+		_fail("pvp mode was not refused: " + str(mode_refused.get("ignored", "")))
+	a.queue_free()
+	world.queue_free()
+
+
+# --- 22. the client, F and E, and the solo town -------------------------
+
+
+func _test_the_client_and_the_start_keys() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(message)
+	(
+		client
+		. receive_view(
+			{
+				"title": "",
+				"text": "",
+				"page": false,
+				"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+				"journal": [],
+				"buttons": [],
+			}
+		)
+	)
+	var f_key := InputEventKey.new()
+	f_key.keycode = KEY_F
+	f_key.pressed = true
+	client._unhandled_input(f_key)
+	if sent.is_empty() or String(sent[0].get("action", "")) != "start_fight":
+		_fail("F in the town does not send start_fight")
+	var e_key := InputEventKey.new()
+	e_key.keycode = KEY_E
+	e_key.pressed = true
+	client._unhandled_input(e_key)
+	if sent.size() < 2 or String(sent[1].get("action", "")) != "press":
+		_fail("E in the town no longer sends press")
+	# the fight scene shows the picks, the percents, the log and greyed buttons
+	var picks_fight := _fight(7)
+	var pick_state: Dictionary = picks_fight.state_for("you")
+	client.receive_view(
+		{
+			"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+			"journal": [],
+			"buttons": [],
+			"fight": pick_state
+		}
+	)
+	if not client.fight_visible():
+		_fail("the client does not show the fight scene for a fight state")
+	var pick_texts: Array = client._fight.button_texts()
+	var has_category := false
+	var has_percent := false
+	for text: String in pick_texts:
+		if text.contains("Offence High") or text.contains("Offence Low"):
+			has_category = true
+		if text.contains("Hit ") and text.contains("block ") and text.contains("parry "):
+			has_percent = true
+	if not has_category or not has_percent:
+		_fail("the pick buttons do not show categories and percents: " + str(pick_texts))
+	var f := _fight(7)
+	_reset(f, 6)
+	client.receive_view(
+		{
+			"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+			"journal": [],
+			"buttons": [],
+			"fight": f.state_for("you")
+		}
+	)
+	var texts: Array = client._fight.button_texts()
+	var greyed := false
+	for text: String in texts:
+		if text.begins_with("Strike - needs close or near"):
+			greyed = true
+	if not greyed:
+		_fail("the client does not show the greyed strike with its reason: " + str(texts))
+	sent.clear()
+	client._fight.picked.emit("some-move")
+	client._fight.moved.emit("move:some-id", {"category": "offence_high"})
+	client._fight.pressed.emit()
+	client._fight.ticked.emit()
+	var kinds: Array = []
+	for message: Dictionary in sent:
+		kinds.append(String(message.get("action", "")))
+	for want: String in ["fight_pick", "fight_move", "fight_press", "fight_tick"]:
+		if not kinds.has(want):
+			_fail("the client does not send " + want + ": " + str(kinds))
+	client.queue_free()
+	# the solo town: F starts a fight on the marked tile, E still opens the chapter
+	var town = TownScene.instantiate()
+	root.add_child(town)
+	await process_frame
+	town.you = town.map.mark
+	if not town.start_fight():
+		_fail("the solo town does not start a fight on the marked tile")
+	if town.chapter_open():
+		_fail("starting a fight opened the chapter")
+	if not town.fight_open():
+		_fail("the solo town does not show the fight")
+	var town_clock := int(town._fight.clock)
+	town._on_fight_tick()
+	if int(town._fight.clock) != town_clock + 1:
+		_fail("the solo town fight does not tick on the clock")
+	var first_offer := ""
+	for card: Dictionary in town._fight.offers_for("left", "start"):
+		if not bool(card.get("disabled", false)):
+			first_offer = String(card.get("id", ""))
+			break
+	var before_pick := int(town._fight.clock)
+	town._on_fight_pick(first_offer)
+	if int(town._fight.clock) <= before_pick:
+		_fail("the solo town fight did not cost a pick on the clock")
+	town.press()
+	if town.chapter_open():
+		_fail("E opened the chapter while a fight was open")
+	town._on_fight_close()
+	if town.fight_open():
+		_fail("the solo fight did not close")
+	town.press()
+	if not town.chapter_open():
+		_fail("E on the marked tile no longer opens the chapter after a fight")
+	town.queue_free()
+	await process_frame
+
+
+func _remove(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for folder: String in dir.get_directories():
+		_remove(path.path_join(folder))
+	for file: String in dir.get_files():
+		DirAccess.remove_absolute(path.path_join(file))
+	DirAccess.remove_absolute(path)
