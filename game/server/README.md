@@ -132,8 +132,10 @@ A character may save the account email in its `email` field. Saving it is
 optional and never blocks play. A reset is asked for by character name, with
 the email when the character has one saved. The server makes a single-use token
 for 30 minutes and stores only its SHA-256 hash. With no mail sender set up, the
-server log gets `reset token for <name>: <token>`. A name that does not exist
-gets the same reply as a real request, so nobody can learn which names exist.
+server log gets `reset token for <name>: <token>`. Every line added to the
+account log is printed to the server log as it is added, so a real server
+process keeps the line. A name that does not exist gets the same reply as a real
+request, so nobody can learn which names exist.
 `reset_password` takes the token and a new password, uses the same PBKDF2 path
 at 100000 rounds, clears the token, and ends every live session of that
 character. A bad email says `That email is not a valid address.`; a bad, used or
