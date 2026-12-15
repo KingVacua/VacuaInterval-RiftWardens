@@ -1,0 +1,700 @@
+# gdlint: disable=max-public-methods
+# gdlint: disable=max-file-lines
+extends RefCounted
+## The fight engine. Pure rules: no node, no renderer, no network.
+##
+## A fight runs on a clock in real time, in tenths of a second (one tick).
+## The dice are gone. Each fighter is a body on a line with a position, health,
+## poise, stamina and balance. A move has a wind-up, an active moment and a
+## recovery. A fighter is open during wind-up, and the other fighter can read
+## the tell and answer with a timed press inside the parry window.
+##
+## Before the fight the player picks 10 moves, at the middle 5 more and at the
+## end the last 5. Picks run on the same clock and cost a moment. A move is
+## never taken from a stored list: it is built from its parts (where, when,
+## weight, link) plus a category, and its plain name comes from those parts.
+##
+## Every percent comes from the read edge, the skill, the band, the environment,
+## stamina, link and lateness. Every result is settled by distance, reach,
+## mass, speed, balance, stamina and the ground before a frame is drawn. The
+## same seed and the same inputs always replay to the same result.
+##
+## The engine has two modes: "npc" and "pvp". The server refuses a pvp fight
+## this job; the engine holds both sides and both owners for piece 3.
+
+const Rules := preload("res://rpg/rules.gd")
+const Skills := preload("res://rpg/skills.gd")
+
+const ITEMS_PATH := "res://fight/items.json"
+const SKILLS_PATH := "res://fight/skills.json"
+const PROPS_PATH := "res://fight/props.json"
+const PLACES_PATH := "res://fight/places.json"
+const NPC_PATH := "res://fight/npc.json"
+const CATEGORIES_PATH := "res://fight/categories.json"
+const ENV_PATH := "res://fight/environment.json"
+
+const MODES := ["npc", "pvp"]
+const PVP_REFUSED := "two players cannot fight yet"
+const SERVER_OWNS := "the server rolls and keeps every number"
+
+const BANDS := ["close", "near", "mid", "far"]
+const BAND_DEFENCE := {"close": 0, "near": 1, "mid": 2, "far": 3}
+const BAND_HIT := {"close": 10, "near": 5, "mid": -5, "far": -15}
+const BAND_BLOCK := {"close": 10, "near": 5, "mid": -5, "far": -15}
+const BAND_PARRY := {"close": 5, "near": 0, "mid": -10, "far": -20}
+const REACH := {"close": 0, "near": 2, "mid": 4, "far": 6}
+
+const STRIKE_BANDS := ["close", "near"]
+const STRIKE_SKILL := "fight hand to hand"
+const START_DISTANCE := 4
+const MAX_DISTANCE := 6
+const MAX_ROUNDS := 20
+const ROUND_TICKS := 30
+const MAX_CLOCK := MAX_ROUNDS * ROUND_TICKS
+const MID_AT := 180
+const END_AT := 360
+const PICK_START := 10
+const PICK_MID := 5
+const PICK_END := 5
+const PICK_TICKS := 2
+const POISE_START := 6
+const POISE_MAX := 6
+const POISE_REFILL := 3
+const STAMINA_START := 10
+const STAMINA_MAX := 10
+const STAMINA_REGEN_EVERY := 20
+const BALANCE_START := 4
+const BALANCE_MAX := 6
+const STAGGER_TICKS := 12
+const FALL_TICKS := 12
+const DOWN_REFILL := 2
+const OPEN_REFILL := 4
+
+const CATEGORY_IDS := [
+	"offence_high",
+	"offence_low",
+	"defence_high",
+	"defence_low",
+	"magic",
+	"sacred",
+	"powerful",
+	"weapon",
+	"surroundings",
+]
+const PART_VALUES := {
+	"line": ["high", "low"],
+	"angle": ["straight", "side", "arc"],
+	"distance": ["close", "near", "mid", "far"],
+	"ground": ["planted", "step", "slide"],
+	"when": ["before", "during", "after"],
+	"weight": ["light", "normal", "heavy"],
+	"link": ["start", "follow", "reset"],
+}
+const WEIGHT_TIER := {"light": 0, "normal": 1, "heavy": 2}
+const WEIGHT_MASS := {"light": 1, "normal": 2, "heavy": 3}
+const STATS := ["might", "wits", "nerve"]
+
+var seed_value := 1
+var mode := "npc"
+var setup: Dictionary = {}
+var env: Dictionary = {}
+var clock := 0
+var finished := false
+var result: Dictionary = {}
+var log: Array = []
+var last_lines: Array = []
+var fighters: Dictionary = {}
+var items_data: Dictionary = {}
+var skills_data: Dictionary = {}
+var props_data: Dictionary = {}
+var places_data: Dictionary = {}
+var npc_data: Dictionary = {}
+var categories_data: Dictionary = {}
+var env_data: Dictionary = {}
+var errors: Array = []
+## Tests can turn the opponent's brain off and drive both bodies by hand.
+var auto_npc := true
+## The record of external inputs, for an identical replay.
+var journal: Array = []
+var stop_flash := 0
+## Set for the non-player side in pvp: both sides send their own moves.
+var _rng := RandomNumberGenerator.new()
+var _loaded := false
+var _replaying := false
+var _start_args: Dictionary = {}
+
+
+## Starts a fight against the opponent in npc.json.
+func start_npc(
+	seed_in: int,
+	owner: String,
+	role: String,
+	party: Dictionary,
+	roles: Array,
+	rpg_skills: Dictionary,
+	style_in := {}
+) -> bool:
+	_load_data()
+	if not errors.is_empty():
+		return false
+	seed_value = seed_in
+	mode = "npc"
+	_begin_common()
+	fighters = {}
+	fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills, style_in)
+	fighters["right"] = _npc_fighter("right", "", owner, {})
+	_start_args = {
+		"kind": "npc",
+		"seed": seed_in,
+		"owner": owner,
+		"role": role,
+		"party": party.duplicate(true),
+		"roles": roles,
+		"skills": rpg_skills,
+		"style": style_in.duplicate(true),
+	}
+	_after_start()
+	return true
+
+
+## Starts a fight between two players. The engine holds both sides; this job
+## uses only start_npc, because the server refuses a pvp fight.
+func start_pvp(
+	seed_in: int,
+	owner_a: String,
+	role_a: String,
+	party_a: Dictionary,
+	owner_b: String,
+	role_b: String,
+	party_b: Dictionary,
+	roles: Array,
+	rpg_skills: Dictionary
+) -> bool:
+	_load_data()
+	if not errors.is_empty():
+		return false
+	seed_value = seed_in
+	mode = "pvp"
+	_begin_common()
+	fighters = {}
+	fighters["left"] = _player_fighter("left", owner_a, role_a, party_a, roles, rpg_skills, {})
+	fighters["right"] = _player_fighter("right", owner_b, role_b, party_b, roles, rpg_skills, {})
+	_start_args = {
+		"kind": "pvp",
+		"seed": seed_in,
+		"owner_a": owner_a,
+		"role_a": role_a,
+		"party_a": party_a.duplicate(true),
+		"owner_b": owner_b,
+		"role_b": role_b,
+		"party_b": party_b.duplicate(true),
+		"roles": roles,
+		"skills": rpg_skills,
+	}
+	_after_start()
+	return true
+
+
+func _begin_common() -> void:
+	_rng = RandomNumberGenerator.new()
+	_rng.seed = seed_value
+	journal = []
+	_replaying = false
+	clock = 0
+	stop_flash = 0
+	finished = false
+	result = {}
+	log = []
+	last_lines = []
+	setup = _pick_setup()
+	env = setup.get("env", {}).duplicate(true)
+
+
+func _after_start() -> void:
+	fighters["left"]["pos"] = 0.0
+	fighters["right"]["pos"] = float(START_DISTANCE)
+	_npc_autopick()
+
+
+func _load_data() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	errors = []
+	items_data = _read(ITEMS_PATH)
+	skills_data = _read(SKILLS_PATH)
+	props_data = _read(PROPS_PATH)
+	places_data = _read(PLACES_PATH)
+	npc_data = _read(NPC_PATH)
+	categories_data = _read(CATEGORIES_PATH)
+	env_data = _read(ENV_PATH)
+	for path: String in [
+		ITEMS_PATH, SKILLS_PATH, PROPS_PATH, PLACES_PATH, NPC_PATH, CATEGORIES_PATH, ENV_PATH
+	]:
+		if not FileAccess.file_exists(path):
+			errors.append("no fight data at " + path)
+
+
+func _read(path: String) -> Dictionary:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		return {}
+	var data: Variant = JSON.parse_string(text)
+	if typeof(data) != TYPE_DICTIONARY:
+		return {}
+	return data
+
+
+## The setup one seed makes: time of day, two props, and the environment.
+func _pick_setup() -> Dictionary:
+	var times: Array = places_data.get("times", ["day", "dusk", "night"])
+	var prop_ids: Array = []
+	for prop: Dictionary in props_data.get("props", []):
+		prop_ids.append(String(prop.get("id", "")))
+	if times.is_empty() or prop_ids.is_empty():
+		return {"time": "day", "props": [], "place": {}, "env": {}}
+	var time := String(times[_rng.randi_range(0, times.size() - 1)])
+	var first := _rng.randi_range(0, prop_ids.size() - 1)
+	var second := first
+	while second == first and prop_ids.size() > 1:
+		second = _rng.randi_range(0, prop_ids.size() - 1)
+	var chosen: Array = [prop_ids[first], prop_ids[second]]
+	var places: Dictionary = places_data.get("props", {})
+	var here: Dictionary = places.get(chosen[0], {})
+	var at: Array = here.get("town_at", [0, 0])
+	var base_ground := String(here.get("ground", "pavement"))
+	var light_pool: Array = ["day"]
+	if time == "dusk":
+		light_pool = ["dusk", "lamp_pool", "shadow"]
+	elif time == "night":
+		light_pool = ["night", "lamp_pool", "shadow"]
+	var light := String(light_pool[_rng.randi_range(0, light_pool.size() - 1)])
+	var ground_defs: Dictionary = env_data.get("ground", {})
+	var ground_keys: Array = ground_defs.keys()
+	var ground := "dry"
+	if not ground_keys.is_empty():
+		ground = String(ground_keys[_rng.randi_range(0, ground_keys.size() - 1)])
+	var weather_defs: Dictionary = env_data.get("weather", {})
+	var weather_keys: Array = weather_defs.keys()
+	var weather := "clear"
+	if not weather_keys.is_empty():
+		weather = String(weather_keys[_rng.randi_range(0, weather_keys.size() - 1)])
+	var space_defs: Dictionary = env_data.get("space", {})
+	var space_keys: Array = space_defs.keys()
+	var space := "open_road"
+	if not space_keys.is_empty():
+		space = String(space_keys[_rng.randi_range(0, space_keys.size() - 1)])
+	var crowd_defs: Dictionary = env_data.get("crowd", {})
+	var crowd_keys: Array = crowd_defs.keys()
+	var crowd := "quiet"
+	if not crowd_keys.is_empty():
+		crowd = String(crowd_keys[_rng.randi_range(0, crowd_keys.size() - 1)])
+	return {
+		"time": time,
+		"props": chosen,
+		"place":
+		{
+			"x": int(at[0]) if at.size() > 0 else 0,
+			"y": int(at[1]) if at.size() > 1 else 0,
+			"ground": base_ground,
+		},
+		"env":
+		{
+			"ground": {"base": base_ground, "condition": ground},
+			"light": light,
+			"cover": chosen.duplicate(),
+			"weather": weather,
+			"space": space,
+			"crowd": crowd,
+		},
+	}
+
+
+func _player_fighter(
+	id: String,
+	owner: String,
+	role: String,
+	party: Dictionary,
+	roles: Array,
+	rpg_skills: Dictionary,
+	style_in: Dictionary
+) -> Dictionary:
+	var stats := {}
+	for stat: String in STATS:
+		var value := 0
+		if party.get("stats", {}).has(role):
+			value = Rules.stat_of(party, role, stat)
+		else:
+			value = int(Rules.role_by_id(roles, role).get("stats", {}).get(stat, 0))
+		stats[stat] = value
+	var character: Dictionary = party.get("characters", {}).get(role, {})
+	var skills := {}
+	for entry: Dictionary in skills_data.get("skills", []):
+		var sid := String(entry.get("id", ""))
+		skills[sid] = Skills.level_of(character, sid, rpg_skills)
+	var table: Dictionary = items_data.get("items", {})
+	var held: Array = []
+	for item: String in party.get("items", []):
+		if table.has(item) and not held.has(item):
+			held.append(item)
+	var weapon := String(character.get("weapon", party.get("weapon", "")))
+	var conditions: Array = []
+	for kind: String in ["marks", "bonds"]:
+		for held_id: Variant in character.get(kind, []):
+			conditions.append(kind + ":" + String(held_id))
+	for trait_id: Variant in character.get("traits", []):
+		conditions.append("trait:" + String(trait_id))
+	for ritual_id: Variant in character.get("rituals", {}).keys():
+		conditions.append("ritual:" + String(ritual_id))
+	if String(party.get("sacred", "")) != "":
+		conditions.append(String(party.get("sacred", "")))
+	for prop_id: String in setup.get("props", []):
+		if prop_id == "lamp" or prop_id == "pond":
+			conditions.append("place:" + prop_id)
+	return _fighter_base(
+		id, owner, false, role, role, stats, skills, held, weapon, conditions, style_in
+	)
+
+
+func _npc_fighter(
+	_id: String, owner: String, _owner_name: String, style_in: Dictionary = {}
+) -> Dictionary:
+	var stats := {}
+	for stat: String in STATS:
+		stats[stat] = int(npc_data.get("stats", {}).get(stat, 0))
+	var skills := {}
+	var skill_count := 0
+	for entry: Dictionary in npc_data.get("skills", []):
+		if skill_count >= 1:
+			break
+		skills[String(entry.get("id", ""))] = int(entry.get("level", 1))
+		skill_count += 1
+	var items: Array = []
+	var item_id := String(npc_data.get("item", ""))
+	if not item_id.is_empty():
+		items.append(item_id)
+	var weapon := String(npc_data.get("weapon", ""))
+	var conditions: Array = []
+	for one: Variant in npc_data.get("conditions", []):
+		conditions.append(String(one))
+	return _fighter_base(
+		"right",
+		owner,
+		true,
+		String(npc_data.get("name", "PLACEHOLDER: Foe")),
+		String(npc_data.get("colour", "sentinel")),
+		stats,
+		skills,
+		items,
+		weapon,
+		conditions,
+		style_in
+	)
+
+
+# gdlint: disable=function-arguments-number
+func _fighter_base(
+	id: String,
+	owner: String,
+	npc: bool,
+	display_name: String,
+	colour: String,
+	stats: Dictionary,
+	skills: Dictionary,
+	items: Array,
+	weapon: String,
+	conditions: Array,
+	style_in: Dictionary
+) -> Dictionary:
+	var health := Rules.start_health() if not npc else int(npc_data.get("health", 8))
+	var poise := POISE_START if not npc else int(npc_data.get("poise", POISE_START))
+	var style := {}
+	for key: String in [
+		"line", "angle", "distance", "ground", "when", "weight", "link", "category"
+	]:
+		style[key] = {}
+		var saved: Dictionary = style_in.get(key, {}) if typeof(style_in) == TYPE_DICTIONARY else {}
+		for value: String in saved:
+			style[key][value] = int(saved[value])
+	return {
+		"id": id,
+		"owner": owner,
+		"npc": npc,
+		"name": display_name,
+		"colour": colour,
+		"health": health,
+		"health_max": Rules.HEALTH_MAX,
+		"poise": poise,
+		"poise_max": POISE_MAX,
+		"stamina": STAMINA_START,
+		"stamina_max": STAMINA_MAX,
+		"balance": BALANCE_START,
+		"balance_max": BALANCE_MAX,
+		"pos": 0.0,
+		"facing": 1 if id == "left" else -1,
+		"notice": int(stats.get("wits", 0)),
+		"stats": stats,
+		"skills": skills,
+		"talk_level": int(skills.get("talk", 1)) if npc else maxi(1, int(skills.get("talk", 1))),
+		"items": items,
+		"used_items": [],
+		"weapon": weapon,
+		"conditions": conditions,
+		"phase": "idle",
+		"phase_start": 0,
+		"phase_end": 0,
+		"move": {},
+		"action_id": "",
+		"last_move": {},
+		"tell": "",
+		"read_edge": 0,
+		"read_against": "",
+		"parry_ready": false,
+		"staggered": false,
+		"stagger_until": 0,
+		"down": false,
+		"down_until": 0,
+		"open": false,
+		"stance": "normal",
+		"guard_defence": 0,
+		"style": style,
+		"chosen": {"start": [], "middle": [], "end": []},
+		"chosen_moves": {},
+	}
+
+
+static func band_of(value: int) -> String:
+	if value <= 0:
+		return "close"
+	if value <= 2:
+		return "near"
+	if value <= 4:
+		return "mid"
+	return "far"
+
+
+static func band_defence(band: String) -> int:
+	return int(BAND_DEFENCE.get(band, 0))
+
+
+func opponent_of(fid: String) -> String:
+	return "right" if fid == "left" else "left"
+
+
+## The fighter this owner controls, or "" for the opponent with no owner.
+func fighter_of(owner: String) -> String:
+	if owner.is_empty():
+		return ""
+	for fid: String in fighters:
+		if String(fighters[fid].get("owner", "")) == owner:
+			return fid
+	return ""
+
+
+func distance() -> float:
+	if not fighters.has("left") or not fighters.has("right"):
+		return float(START_DISTANCE)
+	return absf(float(fighters["right"]["pos"]) - float(fighters["left"]["pos"]))
+
+
+func distance_int() -> int:
+	return int(round(distance()))
+
+
+func band() -> String:
+	return band_of(distance_int())
+
+
+## A test helper: moves the right fighter so the distance is a whole number.
+func set_distance(value: int) -> void:
+	var d := clampi(value, 0, MAX_DISTANCE)
+	fighters["left"]["pos"] = 0.0
+	fighters["right"]["pos"] = float(d)
+
+
+func round_of() -> int:
+	return clampi(clock / ROUND_TICKS + 1, 1, MAX_ROUNDS)
+
+
+func _signed(value: int) -> String:
+	if value > 0:
+		return "+" + str(value)
+	return str(value)
+
+
+func _event(who: Dictionary, what: String, detail: String) -> String:
+	return "t=%.1f: %s: %s. No roll. %s" % [float(clock) / 10.0, String(who["name"]), what, detail]
+
+
+func _label(who: Dictionary, text: String) -> String:
+	return "PLACEHOLDER: %s: %s" % [String(who["name"]), text]
+
+
+# --- environment -----------------------------------------------------------
+
+
+func _env_factor(kind: String, key: String) -> Dictionary:
+	var group: Dictionary = env_data.get(kind, {})
+	var def: Dictionary = group.get(key, {})
+	return {
+		"hit": int(def.get("hit", 0)),
+		"block": int(def.get("block", 0)),
+		"parry": int(def.get("parry", 0)),
+		"text": String(def.get("text", key)),
+	}
+
+
+func _factor_line(label: String, text: String, def: Dictionary) -> String:
+	return (
+		"PLACEHOLDER: %s: %s. Hit %s, block %s, parry %s."
+		% [
+			label,
+			text,
+			_signed(int(def.get("hit", 0))),
+			_signed(int(def.get("block", 0))),
+			_signed(int(def.get("parry", 0))),
+		]
+	)
+
+
+## One plain line per environment factor: ground, light, cover, weather, space,
+## crowd and noise. Every line says what the factor does to hit, block, parry.
+func env_lines() -> Array:
+	var out: Array = []
+	var ground: Dictionary = env.get("ground", {})
+	var ground_base := String(ground.get("base", "pavement"))
+	var ground_key := String(ground.get("condition", "dry"))
+	var g := _env_factor("ground", ground_key)
+	out.append(_factor_line("ground", String(g["text"]) + " " + ground_base, g))
+	var light_key := String(env.get("light", "day"))
+	var l := _env_factor("light", light_key)
+	out.append(_factor_line("light", String(l["text"]), l))
+	for prop_id: Variant in env.get("cover", []):
+		var pid := String(prop_id)
+		var c := _env_factor("cover", pid)
+		out.append(_factor_line("cover", String(c["text"]), c))
+	var weather_key := String(env.get("weather", "clear"))
+	var w := _env_factor("weather", weather_key)
+	out.append(_factor_line("weather", String(w["text"]), w))
+	var space_key := String(env.get("space", "open_road"))
+	var s := _env_factor("space", space_key)
+	out.append(_factor_line("space", String(s["text"]), s))
+	var crowd_key := String(env.get("crowd", "quiet"))
+	var cr := _env_factor("crowd", crowd_key)
+	out.append(_factor_line("crowd and noise", String(cr["text"]), cr))
+	return out
+
+
+func env_sum() -> Dictionary:
+	var total := {"hit": 0, "block": 0, "parry": 0}
+	var ground_key := String(env.get("ground", {}).get("condition", "dry"))
+	for pair: Array in [["ground", ground_key], ["light", String(env.get("light", "day"))]]:
+		var def := _env_factor(String(pair[0]), String(pair[1]))
+		for key: String in total:
+			total[key] += int(def[key])
+	for prop_id: Variant in env.get("cover", []):
+		var def := _env_factor("cover", String(prop_id))
+		for key: String in total:
+			total[key] += int(def[key])
+	for pair: Array in [
+		["weather", String(env.get("weather", "clear"))],
+		["space", String(env.get("space", "open_road"))],
+		["crowd", String(env.get("crowd", "quiet"))],
+	]:
+		var def := _env_factor(String(pair[0]), String(pair[1]))
+		for key: String in total:
+			total[key] += int(def[key])
+	return total
+
+
+# --- moves built from parts ------------------------------------------------
+
+
+func base_parts(category := "offence_high") -> Dictionary:
+	return {
+		"line": "high",
+		"angle": "straight",
+		"distance": "close",
+		"ground": "planted",
+		"when": "during",
+		"weight": "normal",
+		"link": "start",
+		"category": category,
+	}
+
+
+func valid_parts(parts: Dictionary) -> bool:
+	if not CATEGORY_IDS.has(String(parts.get("category", ""))):
+		return false
+	for key: String in PART_VALUES:
+		if not (PART_VALUES[key] as Array).has(String(parts.get(key, ""))):
+			return false
+	return true
+
+
+static func move_id_for(parts: Dictionary) -> String:
+	return (
+		"|"
+		. join(
+			PackedStringArray(
+				[
+					String(parts.get("category", "")),
+					String(parts.get("line", "")),
+					String(parts.get("angle", "")),
+					String(parts.get("distance", "")),
+					String(parts.get("ground", "")),
+					String(parts.get("when", "")),
+					String(parts.get("weight", "")),
+					String(parts.get("link", "")),
+				]
+			)
+		)
+	)
+
+
+## Builds one move from its parts. No move is ever read from a stored list.
+## The plain name comes from the same parts, so two moves with one part changed
+## have different names and different ids.
+func build_move(parts: Dictionary) -> Dictionary:
+	if not valid_parts(parts):
+		return {}
+	var category := String(parts["category"])
+	var def: Dictionary = categories_data.get("categories", {}).get(category, {})
+	if def.is_empty():
+		return {}
+	var name := (
+		"PLACEHOLDER: %s - %s %s %s %s, %s, %s, %s"
+		% [
+			String(def.get("name", category)).trim_prefix("PLACEHOLDER: "),
+			String(parts["line"]),
+			String(parts["angle"]),
+			String(parts["distance"]),
+			String(parts["ground"]),
+			String(parts["when"]),
+			String(parts["weight"]),
+			String(parts["link"]),
+		]
+	)
+	var bands: Array = def.get("bands", BANDS)
+	var reach_key := "close"
+	var far_band := String(bands[bands.size() - 1]) if not bands.is_empty() else "close"
+	reach_key = far_band
+	return {
+		"id": move_id_for(parts),
+		"name": name,
+		"label": name,
+		"category": category,
+		"category_name": String(def.get("name", category)),
+		"parts": parts.duplicate(true),
+		"windup": int(def.get("windup", 6)),
+		"active": int(def.get("active", 3)),
+		"recovery": int(def.get("recovery", 5)),
+		"stamina": int(def.get("stamina", 1)),
+		"damage": int(def.get("damage", 1)),
+		"poise": int(def.get("poise", 1)),
+		"stat": String(def.get("stat", "might")),
+		"skill": String(def.get("skill", STRIKE_SKILL)),
+		"bands": bands.duplicate(),
+		"effect": String(def.get("effect", "strike")),
+		"requires": String(def.get("requires", "")),
+		"reach": int(REACH.get(reach_key, 0)),
