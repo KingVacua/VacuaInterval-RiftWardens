@@ -62,6 +62,32 @@ func load_account(email: String) -> Dictionary:
 	return read_json(account_path(email))
 
 
+## Every account file, in email order. Small enough to read on each call.
+func all_accounts() -> Array:
+	var out: Array = []
+	var folder := root.path_join(ACCOUNTS)
+	for file: String in DirAccess.get_files_at(folder):
+		if not file.ends_with(".json"):
+			continue
+		var doc := read_json(folder.path_join(file))
+		if not doc.is_empty():
+			out.append(doc)
+	out.sort_custom(
+		func(a: Dictionary, b: Dictionary) -> bool: return String(a["email"]) < String(b["email"])
+	)
+	return out
+
+
+## The account with this id. Empty when no account has it.
+func account_by_id(id: String) -> Dictionary:
+	if id.is_empty():
+		return {}
+	for account: Dictionary in all_accounts():
+		if String(account.get("id", "")) == id:
+			return account
+	return {}
+
+
 func save_account(account: Dictionary) -> bool:
 	return write_json(account_path(String(account.get("email", ""))), account)
 

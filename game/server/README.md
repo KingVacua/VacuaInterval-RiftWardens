@@ -71,7 +71,10 @@ A client sends only these, each with its own sequence number:
 | --- | --- |
 | `login` | log in with an email and a password |
 | `create_account` | make an account |
-| `create_character` | make a character on this account |
+| `create_character` | make a character on this account; an optional `email` saves the account email on the character |
+| `set_email` | save or clear the optional email on one character (`character`, `email`) |
+| `request_reset` | ask for a reset token by character name (`name`) and optional email |
+| `reset_password` | set a new password with a reset token (`token`, `password`) |
 | `enter` | play this character |
 | `logout` | release the character lock and leave the town |
 | `choose` | pick a way on a choice page |
@@ -123,7 +126,18 @@ compares the two hashes in constant time. A wrong password and an unknown email
 give the same line, so a stranger cannot learn which emails have an account.
 
 No log line, error message or test failure line holds a password, a salt or a
-hash. A line names the account and nothing else.
+password hash. A line names the account or the character and nothing else.
+
+A character may save the account email in its `email` field. Saving it is
+optional and never blocks play. A reset is asked for by character name, with
+the email when the character has one saved. The server makes a single-use token
+for 30 minutes and stores only its SHA-256 hash. With no mail sender set up, the
+server log gets `reset token for <name>: <token>`. A name that does not exist
+gets the same reply as a real request, so nobody can learn which names exist.
+`reset_password` takes the token and a new password, uses the same PBKDF2 path
+at 100000 rounds, clears the token, and ends every live session of that
+character. A bad email says `That email is not a valid address.`; a bad, used or
+expired token says `That reset token is not valid.`
 
 One account holds several characters. A character name is unique across the
 whole server, ignoring case.

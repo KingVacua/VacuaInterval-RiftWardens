@@ -44,11 +44,20 @@ var skills: Dictionary = {}
 @onready var _password: LineEdit = $Margin/Rows/Main/Login/Password
 @onready var _log_in: Button = $Margin/Rows/Main/Login/LogIn
 @onready var _make_account: Button = $Margin/Rows/Main/Login/CreateAccount
+@onready var _reset_name: LineEdit = $Margin/Rows/Main/Login/ResetName
+@onready var _reset_email: LineEdit = $Margin/Rows/Main/Login/ResetEmail
+@onready var _forgot: Button = $Margin/Rows/Main/Login/Forgot
+@onready var _reset_token: LineEdit = $Margin/Rows/Main/Login/ResetToken
+@onready var _reset_password: LineEdit = $Margin/Rows/Main/Login/ResetPassword
+@onready var _reset: Button = $Margin/Rows/Main/Login/Reset
 @onready var _login_status: Label = $Margin/Rows/Main/Login/LoginStatus
 @onready var _characters: VBoxContainer = $Margin/Rows/Main/Characters
 @onready var _list: VBoxContainer = $Margin/Rows/Main/Characters/List
 @onready var _new_name: LineEdit = $Margin/Rows/Main/Characters/Name
 @onready var _make_character: Button = $Margin/Rows/Main/Characters/CreateCharacter
+@onready var _email_name: LineEdit = $Margin/Rows/Main/Characters/EmailName
+@onready var _email_value: LineEdit = $Margin/Rows/Main/Characters/Email
+@onready var _save_email: Button = $Margin/Rows/Main/Characters/SaveEmail
 @onready var _character_status: Label = $Margin/Rows/Main/Characters/CharacterStatus
 @onready var _game: VBoxContainer = $Margin/Rows/Main/Game
 @onready var _title: Label = $Margin/Rows/Main/Game/Title
@@ -73,7 +82,10 @@ func _ready() -> void:
 	_net.login_received.connect(receive_login)
 	_log_in.pressed.connect(_on_log_in)
 	_make_account.pressed.connect(_on_make_account)
+	_forgot.pressed.connect(_on_forgot)
+	_reset.pressed.connect(_on_reset)
 	_make_character.pressed.connect(_on_make_character)
+	_save_email.pressed.connect(_on_save_email)
 	_town.clicked.connect(_on_town_clicked)
 	_town.cancelled.connect(_on_town_cancel)
 	_back.pressed.connect(send.bind("close", {}))
@@ -115,6 +127,10 @@ func send(action: String, payload: Dictionary) -> void:
 ## The answer to a login, a new account, a new character or a seat request.
 func receive_login(result: Dictionary) -> void:
 	login_result = result
+	if bool(result.get("reset", false)):
+		_show_login()
+		_login_status.text = String(result.get("line", ""))
+		return
 	if not bool(result.get("ok", false)):
 		var line := String(result.get("line", "The server said no."))
 		if _characters.visible:
@@ -128,6 +144,9 @@ func receive_login(result: Dictionary) -> void:
 		receive_view(view_now)
 		return
 	_show_characters()
+	var line := String(result.get("line", ""))
+	if not line.is_empty():
+		_character_status.text = line
 
 
 ## Draws one view. The server sends it after every change.
@@ -339,8 +358,27 @@ func _on_make_account() -> void:
 	send("create_account", {"email": _email.text, "password": _password.text})
 
 
+func _on_forgot() -> void:
+	send("request_reset", {"name": _reset_name.text, "email": _reset_email.text})
+
+
+func _on_reset() -> void:
+	send("reset_password", {"token": _reset_token.text, "password": _reset_password.text})
+
+
 func _on_make_character() -> void:
 	send("create_character", {"name": _new_name.text})
+
+
+func _on_save_email() -> void:
+	var wanted := _email_name.text.strip_edges().to_lower()
+	for entry: Dictionary in characters:
+		if String(entry.get("name", "")).to_lower() == wanted:
+			send(
+				"set_email", {"character": String(entry.get("id", "")), "email": _email_value.text}
+			)
+			return
+	_character_status.text = "No character with that name."
 
 
 func _on_connected() -> void:

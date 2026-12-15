@@ -35,6 +35,11 @@ func _run() -> void:
 	_test_an_expired_lock_allows_login()
 	_test_logout_frees_the_character()
 	_test_a_stale_lock_does_not_block_after_sixty_seconds()
+	_test_a_password_reset_round_trip()
+	_test_an_expired_reset_token_is_refused()
+	_test_a_reused_reset_token_is_refused()
+	_test_a_bad_email_is_refused()
+	_test_a_reset_ends_a_live_session()
 	_test_the_client_starts_on_a_login_page()
 	_remove(base)
 	if failures.is_empty():
@@ -71,12 +76,17 @@ func _client(world, peer: int):
 
 
 ## Makes an account, one character, and enters the world with it.
-func _sign_in(world, peer: int, email: String, password: String, name: String):
+func _sign_in(
+	world, peer: int, email: String, password: String, name: String, character_email := ""
+):
 	var client = _client(world, peer)
 	client.send("create_account", {"email": email, "password": password})
 	if not bool(client.login_result.get("ok", false)):
 		_fail("the account was not made: " + String(client.login_result.get("line", "")))
-	client.send("create_character", {"name": name})
+	var payload := {"name": name}
+	if not character_email.is_empty():
+		payload["email"] = character_email
+	client.send("create_character", payload)
 	if not bool(client.login_result.get("ok", false)):
 		_fail("the character was not made: " + String(client.login_result.get("line", "")))
 	var id := _id_of(client, name)
@@ -91,6 +101,15 @@ func _id_of(client, name: String) -> String:
 	for entry: Dictionary in client.characters:
 		if String(entry.get("name", "")) == name:
 			return String(entry.get("id", ""))
+	return ""
+
+
+func _reset_token(world, name: String) -> String:
+	var prefix := "reset token for " + name + ": "
+	for line: Variant in world.accounts.log:
+		var text := String(line)
+		if text.begins_with(prefix):
+			return text.trim_prefix(prefix)
 	return ""
 
 
@@ -424,6 +443,155 @@ func _test_the_client_starts_on_a_login_page() -> void:
 	var load := main.find("res://server/client.tscn")
 	if guard < 0 or load < 0 or guard > load:
 		_fail("solo play can reach the client scene without --connect=")
+
+
+func _test_a_password_reset_round_trip() -> void:
+	var world = _world(base + "/reset_round")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	# An old character save has no email field and still resets from the log.
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var old_doc: Dictionary = world.store.load_character(id)
+	old_doc.erase("email")
+	world.store.save_character(old_doc)
+	a.send("request_reset", {"name": "Nobody"})
+	var unknown_line := String(a.login_result.get("line", ""))
+	if unknown_line != "If that name has an account, a reset token is ready.":
+		_fail("an unknown name did not get the generic line: " + unknown_line)
+	if not _reset_token(world, "Nobody").is_empty():
+		_fail("an unknown name made a reset token")
+	a.send("request_reset", {"name": "Rook"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the reset request was refused: " + String(a.login_result.get("line", "")))
+	if String(a.login_result.get("line", "")) != unknown_line:
+		_fail("a real reset request does not give the same line as an unknown name")
+	var token := _reset_token(world, "Rook")
+	if token.is_empty():
+		_fail("the reset request wrote no token to the log")
+		world.queue_free()
+		return
+	var account: Dictionary = world.store.load_account("a@example.com")
+	if String(account.get("reset_hash", "")).is_empty():
+		_fail("the account file has no reset hash")
+	var text := FileAccess.get_file_as_string(world.store.account_path("a@example.com"))
+	if text.contains(token):
+		_fail("the account file holds the plain reset token")
+	a.send("reset_password", {"token": token, "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the reset was refused: " + String(a.login_result.get("line", "")))
+	account = world.store.load_account("a@example.com")
+	if not String(account.get("reset_hash", "")).is_empty():
+		_fail("the reset token was not used up")
+	if int(account.get("rounds", 0)) != 100000:
+		_fail("the reset password has the wrong round count: " + str(account.get("rounds", 0)))
+	if String(account.get("salt", "")).length() != 32:
+		_fail("the reset salt is not 16 bytes")
+	if String(account.get("hash", "")).length() != 64:
+		_fail("the reset hash is not 32 bytes")
+	text = FileAccess.get_file_as_string(world.store.account_path("a@example.com"))
+	if text.contains("new horse"):
+		_fail("the account file holds the new plain password")
+	a.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("the old password still logs in after a reset")
+	a.send("login", {"email": "a@example.com", "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the new password did not log in")
+	world.queue_free()
+
+
+func _test_an_expired_reset_token_is_refused() -> void:
+	var world = _world(base + "/reset_expired")
+	world.accounts.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	a.send("request_reset", {"name": "Rook"})
+	var token := _reset_token(world, "Rook")
+	if token.is_empty():
+		_fail("the expired reset test got no token")
+		world.queue_free()
+		return
+	world.accounts.now_override = 2801.0
+	a.send("reset_password", {"token": token, "password": "new horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("an expired reset token was accepted")
+	if String(a.login_result.get("line", "")) != "That reset token is not valid.":
+		_fail(
+			"an expired token did not say the exact line: " + String(a.login_result.get("line", ""))
+		)
+	world.queue_free()
+
+
+func _test_a_reused_reset_token_is_refused() -> void:
+	var world = _world(base + "/reset_reused")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	a.send("request_reset", {"name": "Rook"})
+	var token := _reset_token(world, "Rook")
+	if token.is_empty():
+		_fail("the reused reset test got no token")
+		world.queue_free()
+		return
+	a.send("reset_password", {"token": token, "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the first reset was refused")
+	a.send("reset_password", {"token": token, "password": "other horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a used reset token was accepted again")
+	if String(a.login_result.get("line", "")) != "That reset token is not valid.":
+		_fail(
+			"a reused token did not say the exact line: " + String(a.login_result.get("line", ""))
+		)
+	world.queue_free()
+
+
+func _test_a_bad_email_is_refused() -> void:
+	var world = _world(base + "/reset_email")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	a.send("request_reset", {"name": "Rook", "email": "bad"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a bad email was accepted")
+	if String(a.login_result.get("line", "")) != "That email is not a valid address.":
+		_fail("a bad email did not say the exact line: " + String(a.login_result.get("line", "")))
+	if not _reset_token(world, "Rook").is_empty():
+		_fail("a bad email still made a reset token")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	a.send("set_email", {"character": id, "email": "a@example.com"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character email was not saved: " + String(a.login_result.get("line", "")))
+	a.send("request_reset", {"name": "Rook", "email": "b@example.com"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("a wrong email did not get the generic reply")
+	if not _reset_token(world, "Rook").is_empty():
+		_fail("a wrong email still made a reset token")
+	a.send("request_reset", {"name": "Rook", "email": "a@example.com"})
+	if _reset_token(world, "Rook").is_empty():
+		_fail("the right email did not make a reset token")
+	world.queue_free()
+
+
+func _test_a_reset_ends_a_live_session() -> void:
+	var world = _world(base + "/reset_session")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	a.send("request_reset", {"name": "Rook"})
+	var token := _reset_token(world, "Rook")
+	if token.is_empty():
+		_fail("the session reset test got no token")
+		world.queue_free()
+		return
+	a.send("reset_password", {"token": token, "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the session reset was refused")
+	var doc: Dictionary = world.store.load_character(id)
+	if not String(doc.get("session_id", "")).is_empty():
+		_fail("the reset left the live session id on the character")
+	if bool(world.rules.players.get("Rook", {}).get("online", true)):
+		_fail("the reset left the character online in the party")
+	if world.sessions.has(1):
+		_fail("the reset left the live peer session open")
+	a.send("login", {"email": "a@example.com", "password": "new horse"})
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not come back after the reset")
+	world.queue_free()
 
 
 func _remove(path: String) -> void:

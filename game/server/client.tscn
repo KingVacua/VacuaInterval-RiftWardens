@@ -79,6 +79,41 @@ layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Make an account"
 
+[node name="ResetName" type="LineEdit" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Character name for reset"
+caret_blink = true
+
+[node name="ResetEmail" type="LineEdit" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Email for reset (optional)"
+caret_blink = true
+
+[node name="Forgot" type="Button" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Forgot password"
+
+[node name="ResetToken" type="LineEdit" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Reset token"
+caret_blink = true
+
+[node name="ResetPassword" type="LineEdit" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New password"
+caret_blink = true
+secret = true
+
+[node name="Reset" type="Button" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Set new password"
+
 [node name="LoginStatus" type="Label" parent="Margin/Rows/Main/Login"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
@@ -108,6 +143,23 @@ caret_blink = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Make a character"
+
+[node name="EmailName" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Character name for email"
+caret_blink = true
+
+[node name="Email" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Email for that character"
+caret_blink = true
+
+[node name="SaveEmail" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Save email"
 
 [node name="CharacterStatus" type="Label" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2

@@ -128,7 +128,19 @@ func request(peer: int, message: Dictionary) -> Dictionary:
 	if rules != null:
 		rules.now_time = clock_now()
 	var action := String(message.get("action", ""))
-	if action in ["login", "create_account", "create_character", "enter", "logout"]:
+	if (
+		action
+		in [
+			"login",
+			"create_account",
+			"create_character",
+			"enter",
+			"logout",
+			"request_reset",
+			"reset_password",
+			"set_email",
+		]
+	):
 		return _account(peer, action, message.get("payload", {}))
 	var name := String(_peers.get(peer, ""))
 	if name.is_empty():
@@ -156,6 +168,7 @@ func receive(name: String, message: Dictionary) -> Dictionary:
 	return answer
 
 
+# gdlint: disable=max-returns
 func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 	if accounts == null:
 		return _reply(peer, {"ok": false, "line": "This server keeps no accounts."})
@@ -163,6 +176,31 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 		return _logout(peer)
 	if action == "enter":
 		return _enter(peer, String(payload.get("character", "")))
+	if action == "request_reset":
+		return _reply(
+			peer,
+			accounts.request_reset(
+				String(payload.get("name", "")), String(payload.get("email", ""))
+			)
+		)
+	if action == "reset_password":
+		var reset := accounts.reset_password(
+			String(payload.get("token", "")), String(payload.get("password", ""))
+		)
+		if bool(reset.get("ok", false)):
+			_end_sessions_for_character(String(reset.get("character", "")))
+		return _reply(peer, reset)
+	if action == "set_email":
+		var account_id := String(sessions.get(peer, {}).get("account", ""))
+		var saved := (
+			accounts
+			. set_email(
+				account_id,
+				String(payload.get("character", "")),
+				String(payload.get("email", "")),
+			)
+		)
+		return _reply(peer, _with_characters(peer, saved))
 	var email := String(payload.get("email", ""))
 	var password := String(payload.get("password", ""))
 	var answer := {"ok": false, "line": "Unknown action."}
@@ -173,8 +211,10 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 			answer = accounts.create(email, password)
 		"create_character":
 			var account := String(sessions.get(peer, {}).get("account", ""))
-			answer = accounts.create_character(account, String(payload.get("name", "")))
-	if bool(answer.get("ok", false)) and action != "create_character":
+			answer = accounts.create_character(
+				account, String(payload.get("name", "")), String(payload.get("email", ""))
+			)
+	if bool(answer.get("ok", false)) and action in ["login", "create_account"]:
 		if sessions.has(peer):
 			_release_claim(peer)
 		sessions[peer] = {
@@ -185,6 +225,16 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 
 func _new_session_id() -> String:
 	return "sess-" + Crypto.new().generate_random_bytes(8).hex_encode()
+
+
+## Ends every live session of one character after a password reset.
+func _end_sessions_for_character(character_id: String) -> void:
+	if character_id.is_empty():
+		return
+	for peer: int in sessions.keys():
+		if String(sessions[peer].get("character", "")) == character_id:
+			_release_claim(peer)
+	_broadcast()
 
 
 func _enter(peer: int, character_id: String) -> Dictionary:
