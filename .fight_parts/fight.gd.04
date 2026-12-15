@@ -1,0 +1,31 @@
+		"distance": distance_int(),
+		"distance_f": distance(),
+		"band": band(),
+		"you": me,
+		"finished": finished,
+		"result": result.duplicate(true),
+		"log": log.duplicate(),
+		"last_log": last_lines.duplicate(),
+		"fighters": view_fighters,
+		"buttons": buttons,
+		"picks":
+		{
+			"stage": stage,
+			"need": need,
+			"have": have,
+			"offers": offers,
+			"chosen":
+			{
+				"start":
+				(fighters[me]["chosen"]["start"] as Array).size() if not me.is_empty() else 0,
+				"middle":
+				(fighters[me]["chosen"]["middle"] as Array).size() if not me.is_empty() else 0,
+				"end": (fighters[me]["chosen"]["end"] as Array).size() if not me.is_empty() else 0,
+			},
+		},
+		"percent": pct_current,
+		"parry": parry,
+		"tells": tells,
+		"stop_flash": stop_flash,
+		"camera": camera_state(),
+	}
