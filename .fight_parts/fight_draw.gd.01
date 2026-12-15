@@ -1,0 +1,636 @@
+	elif light == "lamp_pool":
+		for i in 3:
+			_disc(Vector2(W * 0.5, float(GROUND_Y) - 10.0), 170.0 - i * 40.0, "lamp_glow_3", 0.12)
+	if time == "night":
+		for i in 10:
+			rect(40 + (i * 127) % 1180, 40 + (i * 53) % 150, 3, 3, "lamp_glass_light", 0.7)
+
+
+func _stop_flash(state: Dictionary) -> void:
+	if int(state.get("stop_flash", 0)) <= 0:
+		return
+	var table: Dictionary = state.get("fighters", {})
+	var p := _fighter_layout(state)
+	for fid: String in ["left", "right"]:
+		var f: Dictionary = table.get(fid, {})
+		if int(f.get("read_edge", 0)) > 0:
+			var cx := int(p["left_x"]) if fid == "left" else int(p["right_x"])
+			var top := GROUND_Y - int(p["height"]) - 46
+			rect(cx - 70, top, 140, 4, "now")
+			rect(cx - 58, top + 4, 116, 3, "lamp_glow_1")
+			_text(cx - 44, top - 16, "READ", "now", 2)
+
+
+# --- camera, frames and the two fighters -----------------------------------
+
+
+func _fighter_layout(state: Dictionary) -> Dictionary:
+	var d := int(state.get("distance", 4))
+	var p := placement(d)
+	var cam: Dictionary = state.get("camera", {})
+	var zoom := clampf(float(cam.get("zoom", 1.0)), 0.8, 1.6)
+	var center := float(cam.get("center", float(d) * 0.5))
+	var shift := (center - float(d) * 0.5) * 70.0
+	var mid := (int(p["left_x"]) + int(p["right_x"])) / 2.0
+	var half := (int(p["right_x"]) - mid) * zoom * 0.92
+	return {
+		"height": int(float(p["height"]) * (0.86 + zoom * 0.14)),
+		"left_x": int(W / 2.0 - half + shift),
+		"right_x": int(W / 2.0 + half + shift),
+		"feet_y": GROUND_Y,
+		"zoom": zoom,
+	}
+
+
+## The drawn frame of one fighter, locked to the engine's phase window.
+func fighter_frame(f: Dictionary, state: Dictionary) -> Dictionary:
+	if f.is_empty():
+		return {}
+	var phase := String(f.get("phase", "idle"))
+	var move: Dictionary = f.get("move", {})
+	var parts: Dictionary = move.get("parts", {})
+	var start := int(f.get("phase_start", 0))
+	var finish := int(f.get("phase_end", 0))
+	var clock := int(state.get("clock", 0))
+	var span := maxi(1, finish - start)
+	var raw := float(clock - start) / float(span)
+	var progress := clampf(raw, 0.0, 1.0)
+	var in_window := phase == "idle" or (clock >= start and clock <= finish)
+	if phase != "idle" and clock >= finish:
+		progress = 1.0
+	if phase == "idle":
+		progress = 0.0
+	return {
+		"phase": phase,
+		"line": String(parts.get("line", "high")),
+		"angle": String(parts.get("angle", "straight")),
+		"distance": String(parts.get("distance", "close")),
+		"when": String(parts.get("when", "during")),
+		"weight": String(parts.get("weight", "normal")),
+		"effect": String(move.get("effect", "")),
+		"progress": progress,
+		"in_window": in_window,
+		"phase_start": start,
+		"phase_end": finish,
+		"down": bool(f.get("down", false)),
+		"staggered": bool(f.get("staggered", false)),
+		"colour": String(f.get("colour", "vanguard")),
+	}
+
+
+func _fighter_shadows(state: Dictionary) -> void:
+	var p := _fighter_layout(state)
+	for cx in [int(p["left_x"]), int(p["right_x"])]:
+		var w := int(float(p["height"]) * 0.34)
+		for i in 9:
+			var ww := w - i * 6
+			if ww <= 0:
+				break
+			rect(cx - ww + i * 4, GROUND_Y + 6 + i * 3, ww * 2, 4, "shadow_mid", 0.36)
+			rect(cx - ww + i * 4 + 6, GROUND_Y + 10 + i * 3, ww * 2, 2, "shadow_dark", 0.28)
+
+
+func _fighters(state: Dictionary) -> void:
+	var p := _fighter_layout(state)
+	var table: Dictionary = state.get("fighters", {})
+	var left: Dictionary = table.get("left", {})
+	var right: Dictionary = table.get("right", {})
+	_draw_fighter(left, true, int(p["left_x"]), int(p["height"]), state)
+	_draw_fighter(right, false, int(p["right_x"]), int(p["height"]), state)
+
+
+func _draw_fighter(f: Dictionary, is_left: bool, cx: int, height: int, state: Dictionary) -> void:
+	if f.is_empty():
+		return
+	var fr := fighter_frame(f, state)
+	if bool(fr.get("down", false)):
+		_draw_down_fighter(f, is_left, cx, height)
+		return
+	var img := _fighter_image(
+		height,
+		String(fr["colour"]),
+		1 if is_left else -1,
+		String(f.get("stance", "normal")),
+		bool(f.get("staggered", false)),
+		String(fr["line"]),
+		String(fr["phase"]),
+		float(fr["progress"])
+	)
+	_blit(_img, img, cx - img.get_width() / 2, GROUND_Y - height + 6)
+
+
+func _draw_down_fighter(f: Dictionary, is_left: bool, cx: int, height: int) -> void:
+	var colour := String(f.get("colour", "vanguard"))
+	var facing := 1 if is_left else -1
+	var w := int(float(height) * 0.72)
+	var h := int(float(height) * 0.24)
+	var x0 := cx - w / 2
+	var y0 := GROUND_Y - h + 2
+	rect(x0, y0, w, h, colour + "_mid")
+	rect(x0, y0, w, 4, colour + "_hi")
+	rect(x0, y0, 4, h, colour + "_light")
+	rect(x0, y0 + h - 4, w, 4, colour + "_dark")
+	var head_x := x0 - 12 if facing > 0 else x0 + w + 2
+	rect(head_x, y0 - 6, 22, 22, "skin_mid")
+	rect(head_x, y0 - 6, 22, 3, "skin_hi")
+	rect(head_x, y0 - 6, 4, 22, "skin_light")
+	rect(head_x + 18, y0 - 6, 4, 22, "skin_dark")
+	rect(head_x + 2, y0 - 12, 18, 7, "hair_mid")
+	rect(head_x + 2, y0 - 12, 18, 2, "hair_hi")
+	rect(x0 + 6, y0 + h - 3, 18, 7, "trouser_mid")
+	rect(x0 + w - 22, y0 + h - 3, 18, 7, "trouser_mid")
+	rect(x0 + w - 22, y0 + h - 3, 18, 2, "trouser_light")
+	rect(x0 - 8, GROUND_Y + 2, w + 16, 6, "shadow_mid", 0.4)
+
+
+func _fighter_image(
+	height: int,
+	colour: String,
+	facing: int,
+	stance: String,
+	staggered: bool,
+	line := "high",
+	phase := "idle",
+	progress := 0.0
+) -> Image:
+	var u := float(height) / 100.0
+	var img := Image.create_empty(int(ceil(76.0 * u)), height, false, Image.FORMAT_RGBA8)
+	img.fill(ink.faded("void", 0.0))
+	var ox := int(round(5.0 * u))
+	var drop := 0.0
+	var lean := 0.0
+	if stance == "brace":
+		drop = 5.0
+	elif stance == "open":
+		lean = -4.0
+	if staggered:
+		drop += 2.0
+	if phase == "windup":
+		lean -= 3.0 + 2.0 * progress
+		if line == "high":
+			drop -= 1.0
+	elif phase == "active":
+		lean += 5.0 + 3.0 * progress
+	elif phase == "recovery":
+		lean -= 2.0 + 2.0 * progress
+		drop += 3.0 * progress
+	if line == "low":
+		drop += 2.0
+	var shirt_mid := colour + "_mid"
+	var shirt_hi := colour + "_hi"
+	var shirt_light := colour + "_light"
+	var shirt_dark := colour + "_dark"
+	# legs: two trouser columns, light on the left, dark on the right
+	for leg in [[18.0, 28.0], [31.0, 41.0]]:
+		var lx := float(leg[0])
+		var lw := float(leg[1]) - lx
+		_fbox(img, ox, u, lx, 58.0 + drop, lw, 38.0 - drop, "trouser_mid")
+		_fbox(img, ox, u, lx, 58.0 + drop, lw, 2.5, "trouser_light")
+		_fbox(img, ox, u, lx, 58.0 + drop, 2.0, 38.0 - drop, "trouser_light")
+		_fbox(img, ox, u, lx + lw - 2.0, 58.0 + drop, 2.0, 38.0 - drop, "trouser_dark")
+	# shoes: dark blocks with a light top
+	_fbox(img, ox, u, 13.0, 94.0, 17.0, 6.0, "hair_mid")
+	_fbox(img, ox, u, 13.0, 94.0, 17.0, 1.6, "hair_light")
+	_fbox(img, ox, u, 13.0, 98.0, 17.0, 2.0, "hair_dark")
+	_fbox(img, ox, u, 30.0, 94.0, 20.0, 6.0, "hair_mid")
+	_fbox(img, ox, u, 30.0, 94.0, 20.0, 1.6, "hair_light")
+	_fbox(img, ox, u, 30.0, 98.0, 20.0, 2.0, "hair_dark")
+	# torso: role colour, lit top left, dark bottom right
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 25.0, 34.0, shirt_mid)
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 25.0, 3.0, shirt_hi)
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 3.0, 34.0, shirt_light)
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 12.0, 2.0, shirt_light)
+	_fbox(img, ox, u, 39.0 + lean, 28.0 + drop, 6.0, 34.0, shirt_dark)
+	_fbox(img, ox, u, 20.0 + lean, 58.0 + drop, 25.0, 4.0, shirt_dark)
+	_fbox(img, ox, u, 23.0 + lean, 36.0 + drop, 8.0, 10.0, shirt_light, 0.7)
+	# belt
+	_fbox(img, ox, u, 20.0 + lean, 60.0 + drop, 25.0, 4.0, "trouser_dark")
+	_fbox(img, ox, u, 20.0 + lean, 60.0 + drop, 25.0, 1.2, "trouser_light")
+	_fbox(img, ox, u, 29.0 + lean, 60.0 + drop, 5.0, 4.0, "bench_metal_hi")
+	# far arm behind the torso
+	if stance == "open":
+		_fbox(img, ox, u, 14.0 + lean, 34.0 + drop, 8.0, 22.0, shirt_dark)
+		_fbox(img, ox, u, 12.0 + lean, 54.0 + drop, 9.0, 9.0, "skin_dark")
+	else:
+		_fbox(img, ox, u, 14.0 + lean, 32.0 + drop, 8.0, 22.0, shirt_dark)
+		_fbox(img, ox, u, 12.0 + lean, 52.0 + drop, 9.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, 12.0 + lean, 52.0 + drop, 9.0, 2.0, "skin_light")
+	# near arm: sleeve and fist. Line, phase and progress move the arm.
+	var arm_y := 42.0 + drop
+	if line == "low":
+		arm_y = 53.0 + drop
+	if phase == "windup":
+		arm_y -= 8.0 + 5.0 * progress
+	elif phase == "active":
+		arm_y += 2.0 + 2.0 * progress
+	elif phase == "recovery":
+		arm_y += 9.0 * progress
+	var reach := 15.0
+	if phase == "active":
+		reach = 18.0 + 10.0 * progress
+	elif phase == "windup":
+		reach = 11.0 - 3.0 * progress
+	if stance == "brace":
+		_fbox(img, ox, u, 40.0 + lean, 30.0 + drop, 8.0, 14.0, shirt_mid)
+		_fbox(img, ox, u, 40.0 + lean, 30.0 + drop, 8.0, 2.0, shirt_hi)
+		_fbox(img, ox, u, 42.0, 25.0 + drop, 16.0, 9.0, shirt_light)
+		_fbox(img, ox, u, 52.0, 26.0 + drop, 9.0, 10.0, "skin_mid")
+		_fbox(img, ox, u, 52.0, 26.0 + drop, 9.0, 2.5, "skin_hi")
+		_fbox(img, ox, u, 59.0, 30.0 + drop, 3.0, 6.0, "skin_dark")
+	elif stance == "open":
+		_fbox(img, ox, u, 40.0 + lean, 34.0 + drop, 8.0, 20.0, shirt_mid)
+		_fbox(img, ox, u, 40.0 + lean, 34.0 + drop, 8.0, 2.0, shirt_hi)
+		_fbox(img, ox, u, 36.0, 52.0 + drop, 10.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, 36.0, 52.0 + drop, 10.0, 2.0, "skin_light")
+	else:
+		_fbox(img, ox, u, 40.0 + lean, 32.0 + drop, 8.0, 18.0, shirt_mid)
+		_fbox(img, ox, u, 40.0 + lean, 32.0 + drop, 8.0, 2.0, shirt_hi)
+		_fbox(img, ox, u, 42.0, arm_y, reach, 8.0, shirt_light)
+		_fbox(img, ox, u, 42.0, arm_y, reach, 2.0, shirt_hi)
+		var fist_x := 42.0 + reach - 4.0
+		_fbox(img, ox, u, fist_x, arm_y, 9.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, fist_x, arm_y, 9.0, 2.0, "skin_hi")
+		_fbox(img, ox, u, fist_x + 7.0, arm_y + 3.0, 3.0, 5.0, "skin_dark")
+	# neck
+	_fbox(img, ox, u, 29.0 + lean, 23.0 + drop, 7.0, 6.0, "skin_dark")
+	# head: stepped skin block, light top left, dark bottom right
+	_fbox(img, ox, u, 27.0 + lean, 8.0 + drop, 11.0, 24.0, "skin_mid")
+	_fbox(img, ox, u, 24.0 + lean, 11.0 + drop, 17.0, 18.0, "skin_mid")
+	_fbox(img, ox, u, 27.0 + lean, 8.0 + drop, 11.0, 2.0, "skin_hi")
+	_fbox(img, ox, u, 24.0 + lean, 11.0 + drop, 3.0, 15.0, "skin_light")
+	_fbox(img, ox, u, 39.0 + lean, 12.0 + drop, 2.0, 15.0, "skin_dark")
+	_fbox(img, ox, u, 27.0 + lean, 27.0 + drop, 13.0, 2.0, "skin_dark")
+	# nose, eye, brow, mouth, ear
+	_fbox(img, ox, u, 41.0 + lean, 16.0 + drop, 3.0, 6.0, "skin_mid")
+	_fbox(img, ox, u, 41.0 + lean, 16.0 + drop, 3.0, 1.5, "skin_light")
+	_fbox(img, ox, u, 41.0 + lean, 20.0 + drop, 3.0, 2.0, "skin_dark")
+	_fbox(img, ox, u, 34.0 + lean, 14.0 + drop, 4.0, 3.0, "outline_dark")
+	_fbox(img, ox, u, 33.0 + lean, 12.0 + drop, 6.0, 2.0, "hair_dark")
+	_fbox(img, ox, u, 33.0 + lean, 22.0 + drop, 6.0, 2.0, "skin_dark")
+	_fbox(img, ox, u, 24.0 + lean, 17.0 + drop, 3.0, 4.0, "skin_dark")
+	# hair: top and back, with a light top edge
+	_fbox(img, ox, u, 26.0 + lean, 4.0 + drop, 16.0, 8.0, "hair_mid")
+	_fbox(img, ox, u, 23.0 + lean, 8.0 + drop, 4.0, 16.0, "hair_mid")
+	_fbox(img, ox, u, 37.0 + lean, 9.0 + drop, 5.0, 5.0, "hair_mid")
+	_fbox(img, ox, u, 26.0 + lean, 4.0 + drop, 16.0, 2.0, "hair_hi")
+	_fbox(img, ox, u, 26.0 + lean, 6.0 + drop, 12.0, 1.6, "hair_light")
+	_fbox(img, ox, u, 23.0 + lean, 8.0 + drop, 2.0, 14.0, "hair_light")
+	_fbox(img, ox, u, 40.0 + lean, 10.0 + drop, 2.0, 4.0, "hair_dark")
+	if staggered:
+		_fbox(img, ox, u, 32.0 + lean, 18.0 + drop, 8.0, 2.0, "skin_dark")
+		_fbox(img, ox, u, 36.0 + lean, 13.0 + drop, 4.0, 1.0, "skin_dark")
+	_outline(img, "outline_dark", "outline_light")
+	if facing < 0:
+		img.flip_x()
+	return img
+
+
+func _fbox(
+	img: Image,
+	ox: int,
+	u: float,
+	x: float,
+	y: float,
+	w: float,
+	h: float,
+	name: String,
+	alpha := 1.0
+) -> void:
+	var px := ox + int(round(x * u))
+	var py := int(round(y * u))
+	var pw := maxi(1, int(round(w * u)))
+	var ph := maxi(1, int(round(h * u)))
+	_fill(img, px, py, pw, ph, name, alpha)
+
+
+## The selective outline: dark on the lit side, light on the dark side. It only
+## touches a solid pixel that meets empty space, so it is never a ring.
+func _outline(img: Image, dark: String, light: String) -> void:
+	var solid: Array = []
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.9:
+				solid.append(Vector2i(x, y))
+	for p: Vector2i in solid:
+		if _empty(img, p.x, p.y - 1) or _empty(img, p.x - 1, p.y):
+			img.set_pixel(p.x, p.y, ink.color(dark))
+		elif _empty(img, p.x, p.y + 1) or _empty(img, p.x + 1, p.y):
+			img.set_pixel(p.x, p.y, ink.color(light))
+
+
+func _empty(img: Image, x: int, y: int) -> bool:
+	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+		return true
+	return img.get_pixel(x, y).a < 0.5
+
+
+# --- light and HUD ---------------------------------------------------------
+
+
+func _ambient(time: String) -> void:
+	var name := "day"
+	var alpha := 0.05
+	if time == "dusk":
+		name = "dusk"
+		alpha = 0.32
+	elif time == "night":
+		name = "dusk"
+		alpha = 0.50
+	var over := Image.create_empty(W, H, false, Image.FORMAT_RGBA8)
+	over.fill(ink.faded(name, alpha))
+	_img.blend_rect(over, Rect2i(0, 0, W, H), Vector2i.ZERO)
+
+
+func _lamp_glow(lanterns: Array) -> void:
+	for spot: Vector2 in lanterns:
+		var centre := Vector2(spot.x, float(GROUND_Y) - 8.0)
+		var steps := [
+			{"r": 176.0, "name": "lamp_glow_4", "alpha": 0.14},
+			{"r": 132.0, "name": "lamp_glow_3", "alpha": 0.17},
+			{"r": 90.0, "name": "lamp_glow_2", "alpha": 0.20},
+			{"r": 50.0, "name": "lamp_glow_1", "alpha": 0.23},
+		]
+		for step: Dictionary in steps:
+			_disc(centre, float(step["r"]), String(step["name"]), float(step["alpha"]))
+		_disc(spot, 30.0, "lamp_glass_light", 0.32)
+
+
+func _disc(centre: Vector2, radius: float, name: String, alpha: float) -> void:
+	var r2 := radius * radius
+	var x0 := maxi(0, int(centre.x - radius))
+	var x1 := mini(W - 1, int(centre.x + radius))
+	var y0 := maxi(0, int(centre.y - radius))
+	var y1 := mini(H - 1, int(centre.y + radius))
+	var over: Color = ink.faded(name, alpha)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var dx := float(x) - centre.x
+			var dy := float(y) - centre.y
+			if dx * dx + dy * dy <= r2:
+				_img.set_pixel(x, y, _over(_img.get_pixel(x, y), over))
+
+
+# --- HUD, text and panels ---------------------------------------------------
+
+
+func _text(x: int, y: int, text: String, name: String, scale := 2) -> void:
+	var cx := x
+	for i in text.length():
+		var ch := text.substr(i, 1).to_upper()
+		var rows: Array = GLYPHS.get(ch, GLYPHS[" "])
+		for row in 5:
+			var bits := String(rows[row])
+			for col in 3:
+				if bits[col] == "1":
+					rect(cx + col * scale, y + row * scale, scale, scale, name)
+		cx += 4 * scale
+
+
+func _text_width(text: String, scale := 2) -> int:
+	return text.length() * 4 * scale
+
+
+func _hud(state: Dictionary) -> void:
+	var table: Dictionary = state.get("fighters", {})
+	_hud_panel(table.get("left", {}), 36, 22)
+	_hud_panel(table.get("right", {}), W - 36 - 340, 22)
+	var max_rounds := int(state.get("max_rounds", 20))
+	var current := clampi(int(state.get("round", 1)), 1, max_rounds)
+	var total_w := max_rounds * 14
+	var x0 := (W - total_w) / 2
+	for i in max_rounds:
+		rect(x0 + i * 14, 22, 11, 11, "outline_dark")
+		var pip := "now" if i < current else "shadow_dark"
+		rect(x0 + i * 14 + 2, 24, 7, 7, pip)
+	_text(x0, 42, "CLOCK %.1f" % float(state.get("time", 0.0)), "text", 2)
+	_text(x0, 58, "ROUND %d / %d" % [current, max_rounds], "text_dim", 2)
+	for i in 7:
+		var xx := W / 2 - 7 * 15 / 2 + i * 15
+		rect(xx, GROUND_Y - 48, 11, 11, "outline_dark")
+		var pip2 := "now" if i <= clampi(int(state.get("distance", 0)), 0, 6) else "road_dark"
+		rect(xx + 2, GROUND_Y - 46, 7, 7, pip2)
+
+
+func _hud_panel(f: Dictionary, x: int, y: int) -> void:
+	if f.is_empty():
+		return
+	var colour := String(f.get("colour", "vanguard"))
+	var health := int(f.get("health", 0))
+	var health_max := maxi(1, int(f.get("health_max", 10)))
+	var poise := int(f.get("poise", 0))
+	var poise_max := maxi(1, int(f.get("poise_max", 6)))
+	var stamina := int(f.get("stamina", 0))
+	var stamina_max := maxi(1, int(f.get("stamina_max", 10)))
+	var balance := int(f.get("balance", 0))
+	var balance_max := maxi(1, int(f.get("balance_max", 6)))
+	var staggered := bool(f.get("staggered", false))
+	rect(x, y, 340, 78, "outline_dark")
+	rect(x + 3, y + 3, 334, 72, "shadow_dark")
+	_bar(x + 10, y + 8, 300, 16, health, health_max, "car_body_mid", "car_body_hi", "car_body_dark")
+	_bar(
+		x + 10,
+		y + 30,
+		220,
+		10,
+		poise,
+		poise_max,
+		"lamp_glow_1" if staggered else "lamp_glass_mid",
+		"lamp_glass_hi",
+		"lamp_glass_dark"
+	)
+	_bar(x + 10, y + 46, 220, 8, stamina, stamina_max, "weaver_mid", "weaver_hi", "weaver_dark")
+	_bar(x + 10, y + 60, 160, 8, balance, balance_max, "grass_mid", "grass_hi", "grass_dark")
+	var cx := x + 300
+	rect(cx, y + 30, 34, 18, "outline_light")
+	rect(cx + 2, y + 32, 30, 14, colour + "_mid")
+	rect(cx + 2, y + 32, 30, 4, colour + "_hi")
+	rect(cx + 28, y + 32, 4, 14, colour + "_dark")
+	_text(cx - 8, y + 54, "H P ST BL", "text_dim", 1)
+	if staggered:
+		rect(cx + 8, y + 36, 18, 6, "now")
+
+
+func _bar(
+	x: int, y: int, w: int, h: int, value: int, maximum: int, mid: String, hi: String, dark: String
+) -> void:
+	rect(x, y, w, h, "outline_light")
+	rect(x + 2, y + 2, w - 4, h - 4, "shadow_mid")
+	var fillw := int(float(w - 4) * clampf(float(value) / float(maximum), 0.0, 1.0))
+	if fillw > 0:
+		rect(x + 2, y + 2, fillw, h - 4, mid)
+		rect(x + 2, y + 2, fillw, 3, hi)
+		rect(x + 2, y + h - 4, fillw, 2, dark)
+
+
+func _panel(x: int, y: int, w: int, h: int) -> void:
+	rect(x, y, w, h, "outline_dark", 0.88)
+	rect(x + 2, y + 2, w - 4, h - 4, "shadow_dark", 0.88)
+	rect(x + 2, y + 2, w - 4, 2, "outline_hi")
+
+
+func _fight_panels(state: Dictionary) -> void:
+	var table: Dictionary = state.get("fighters", {})
+	var layout := _fighter_layout(state)
+	for fid: String in ["left", "right"]:
+		var f: Dictionary = table.get(fid, {})
+		if f.is_empty():
+			continue
+		var cx := int(layout["left_x"]) if fid == "left" else int(layout["right_x"])
+		var fr := fighter_frame(f, state)
+		var phase := String(fr["phase"])
+		var top := GROUND_Y - int(layout["height"]) - 72
+		var label := "IDLE"
+		var bar_name := "shadow_dark"
+		if bool(fr["down"]):
+			label = "DOWN"
+			bar_name = "now"
+		elif phase == "windup":
+			label = "WIND-UP"
+			bar_name = "lamp_glow_1"
+		elif phase == "active":
+			label = "ACTIVE"
+			bar_name = "car_body_hi"
+		elif phase == "recovery":
+			label = "RECOVERY"
+			bar_name = "weaver_mid"
+		elif bool(f.get("staggered", false)):
+			label = "STAGGERED"
+			bar_name = "now"
+		_text(cx - _text_width(label, 2) / 2, top, label, "text", 2)
+		if phase != "idle":
+			var bar_w := 150
+			rect(cx - bar_w / 2, top + 14, bar_w, 8, "outline_dark")
+			var fillw := int(float(bar_w - 4) * float(fr["progress"]))
+			rect(cx - bar_w / 2 + 2, top + 16, fillw, 4, bar_name)
+		var tell := String(f.get("tell", ""))
+		if not tell.is_empty():
+			var short_tell := tell.to_upper()
+			if short_tell.length() > 30:
+				short_tell = short_tell.substr(0, 30)
+			_text(cx - _text_width(short_tell, 1) / 2, top + 26, short_tell, "text_dim", 1)
+	var env_lines: Array = state.get("env_lines", [])
+	var ey := H - 176
+	_panel(16, ey, 610, 164)
+	_text(26, ey + 8, "PLACE", "now", 2)
+	for i in env_lines.size():
+		var line := String(env_lines[i]).trim_prefix("PLACEHOLDER: ").to_upper()
+		if line.length() > 62:
+			line = line.substr(0, 62)
+		_text(26, ey + 26 + i * 20, line, "text", 2)
+	var pct: Dictionary = state.get("percent", {})
+	var px := 644
+	_panel(px, ey, W - px - 16, 164)
+	var move_label := String(
+		state.get("fighters", {}).get(String(state.get("you", "left")), {}).get("move", {}).get(
+			"label", ""
+		)
+	)
+	if move_label.is_empty():
+		move_label = "STRIKE"
+	move_label = move_label.trim_prefix("PLACEHOLDER: ").to_upper()
+	if move_label.length() > 42:
+		move_label = move_label.substr(0, 42)
+	_text(px + 10, ey + 8, move_label, "text", 2)
+	_text(px + 10, ey + 28, "HIT %d%%" % int(pct.get("hit", 0)), "lamp_glow_1", 2)
+	_text(px + 130, ey + 28, "BLOCK %d%%" % int(pct.get("block", 0)), "water_light", 2)
+	_text(px + 290, ey + 28, "PARRY %d%%" % int(pct.get("parry", 0)), "weaver_light", 2)
+	var link_line := String(pct.get("link_line", "first move +0")).to_upper()
+	_text(px + 10, ey + 48, "LINK " + link_line, "text_dim", 2)
+	var lines: Array = pct.get("lines", [])
+	var shown := 0
+	for raw: Variant in lines:
+		if shown >= 4:
+			break
+		var one := String(raw).to_upper()
+		if one.length() > 38:
+			one = one.substr(0, 38)
+		_text(px + 10 + (shown % 2) * 280, ey + 68 + (shown / 2) * 18, one, "text_dim", 2)
+		shown += 1
+	var parry: Dictionary = state.get("parry", {})
+	if bool(parry.get("windup", false)):
+		var win_text := (
+			"PARRY WINDOW %d-%d" % [int(parry.get("open", 0)), int(parry.get("close", 0))]
+		)
+		_text(px + 10, ey + 108, win_text, "now", 2)
+		var now_text := "PRESS NOW"
+		if (
+			int(state.get("clock", 0)) < int(parry.get("open", 0))
+			or int(state.get("clock", 0)) > int(parry.get("close", 0))
+		):
+			now_text = "WAIT"
+		if bool(parry.get("ready", false)):
+			now_text = "PARRY READY"
+		_text(px + 10, ey + 124, now_text, "lamp_glow_1", 2)
+	if not String(state.get("picks", {}).get("stage", "")).is_empty():
+		_pick_panel(state)
+
+
+func _pick_panel(state: Dictionary) -> void:
+	var picks: Dictionary = state.get("picks", {})
+	var offers: Array = picks.get("offers", [])
+	var stage := String(picks.get("stage", ""))
+	_panel(20, 100, W - 40, 500)
+	var title := "PICK %d - %s - CLOCK RUNS" % [int(picks.get("need", 0)), stage.to_upper()]
+	_text(36, 112, title, "now", 2)
+	_text(
+		36,
+		130,
+		"HAVE %d / %d" % [int(picks.get("have", 0)), int(picks.get("need", 0))],
+		"text_dim",
+		2
+	)
+	var cols := 3
+	var cw := (W - 72) / cols
+	var ch := 104
+	for i in offers.size():
+		if i >= 12:
+			break
+		var card: Dictionary = offers[i]
+		var cx := 35 + (i % cols) * cw
+		var cy := 156 + (i / cols) * (ch + 8)
+		var disabled := bool(card.get("disabled", false))
+		rect(cx, cy, cw - 12, ch, "outline_light")
+		rect(cx + 2, cy + 2, cw - 16, ch - 4, "shadow_dark" if disabled else "shadow_light")
+		var cat := String(card.get("category", ""))
+		var chip := String(CATEGORY_COLOUR.get(cat, "shadow_light"))
+		rect(cx + 6, cy + 6, 12, ch - 12, chip)
+		rect(cx + 6, cy + 6, 12, 4, "frame_hi")
+		var cat_name := (
+			String(card.get("category_name", cat)).trim_prefix("PLACEHOLDER: ").to_upper()
+		)
+		_text(cx + 26, cy + 8, cat_name, "now" if not disabled else "text_dim", 2)
+		var parts: Dictionary = card.get("parts", {})
+		var short := (
+			"%s %s %s %s %s %s"
+			% [
+				String(parts.get("line", "")).to_upper(),
+				String(parts.get("angle", "")).to_upper(),
+				String(parts.get("distance", "")).to_upper(),
+				String(parts.get("when", "")).to_upper(),
+				String(parts.get("weight", "")).to_upper(),
+				String(parts.get("link", "")).to_upper(),
+			]
+		)
+		_text(cx + 26, cy + 28, short, "text", 2)
+		var pct: Dictionary = card.get("percents", {})
+		var pct_line := (
+			"HIT %d BLK %d PAR %d"
+			% [
+				int(pct.get("hit", 0)),
+				int(pct.get("block", 0)),
+				int(pct.get("parry", 0)),
+			]
+		)
+		_text(cx + 26, cy + 48, pct_line, "lamp_glow_1" if not disabled else "text_dim", 2)
+		var bottom_line := String(card.get("reason", "")).to_upper() if disabled else "OPEN"
+		_text(cx + 26, cy + 68, bottom_line, "car_body_hi" if disabled else "grass_hi", 2)
+		var stats_line := (
+			"W%d A%d R%d ST%d"
+			% [
+				int(card.get("windup", 0)),
+				int(card.get("active", 0)),
+				int(card.get("recovery", 0)),
+				int(card.get("stamina", 0)),
+			]
+		)
+		_text(cx + 26, cy + 86, stats_line, "text_dim", 1)
