@@ -1,0 +1,650 @@
+extends SceneTree
+# gdlint: disable=max-file-lines
+## Headless check of the real-time fight engine, the scene, the server and the
+## save.
+##
+##   godot --headless --path game --script res://tests/fight_check.gd
+##
+## Prints "FIGHT OK" and exits 0, or lists the failures and exits 1.
+
+const Fight := preload("res://fight/fight.gd")
+const FightDraw := preload("res://fight/fight_draw.gd")
+const Ink := preload("res://art/ink.gd")
+const Palette := preload("res://world/palette.gd")
+const MapLoader := preload("res://world/map.gd")
+const Rules := preload("res://rpg/rules.gd")
+const Skills := preload("res://rpg/skills.gd")
+const WorldScene := preload("res://server/world.tscn")
+const ClientScene := preload("res://server/client.tscn")
+const TownScene := preload("res://world/town.tscn")
+const CHAPTER := "res://chapters/chapter_01.json"
+const TOWN := "res://world/maps/town.txt"
+const FIGHT_DIR := "res://fight"
+const TMP := "user://fight_check_"
+
+var failures: Array = []
+var roles: Array = []
+var rpg_skills: Dictionary = {}
+var base := ""
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	await process_frame
+	roles = Rules.load_roles()
+	rpg_skills = Skills.load_skills()
+	base = TMP + str(Time.get_ticks_usec())
+	_test_the_scene_draws_only_from_the_palette()
+	_test_the_bands_and_what_works_in_them()
+	_test_windows_for_every_category()
+	_test_parry_press_window()
+	_test_move_fails_on_timing_alone()
+	_test_magic_costs_stamina_and_time()
+	_test_sacred_and_weapon_conditions()
+	_test_percent_shifts()
+	_test_frames_follow_the_maths_window()
+	_test_the_same_part_drawn_differently()
+	_test_pick_ten_then_five_then_five()
+	_test_replay_is_identical()
+	_test_health_poise_and_stagger()
+	_test_the_log_order()
+	_test_items()
+	_test_props_and_the_seed()
+	_test_the_npc()
+	_test_clock_end_after_twenty_rounds()
+	_test_the_server_owns_the_fight()
+	_test_the_log_is_saved_and_an_old_save_loads()
+	_test_two_modes_and_the_pvp_refusal()
+	await _test_the_client_and_the_start_keys()
+	_remove(base)
+	if failures.is_empty():
+		print("FIGHT OK")
+		quit(0)
+		return
+	for failure: String in failures:
+		printerr("FIGHT FAIL: " + failure)
+	quit(1)
+
+
+func _fail(line: String) -> void:
+	failures.append(line)
+
+
+func _party(items := []) -> Dictionary:
+	var party := Rules.new_party(["vanguard"], roles, {})
+	for item: String in items:
+		Rules.give_item(party, item)
+	return party
+
+
+func _fight(seed_in := 7, items := [], role := "vanguard", auto := false) -> Fight:
+	var party := _party(items)
+	var f := Fight.new()
+	f.start_npc(seed_in, "you", role, party, roles, rpg_skills)
+	f.auto_npc = auto
+	return f
+
+
+func _reset(f: Fight, distance_value := 0) -> void:
+	f.finished = false
+	f.result = {}
+	f.log = []
+	f.last_lines = []
+	f.stop_flash = 0
+	f.set_distance(distance_value)
+	for fid: String in ["left", "right"]:
+		var who: Dictionary = f.fighters[fid]
+		who["health"] = 8
+		who["health_max"] = 10
+		who["poise"] = 6
+		who["poise_max"] = 6
+		who["stamina"] = 10
+		who["stamina_max"] = 10
+		who["balance"] = 4
+		who["balance_max"] = 6
+		who["phase"] = "idle"
+		who["phase_start"] = f.clock
+		who["phase_end"] = f.clock
+		who["move"] = {}
+		who["action_id"] = ""
+		who["tell"] = ""
+		who["staggered"] = false
+		who["down"] = false
+		who["parry_ready"] = false
+		who["open"] = false
+		who["guard_defence"] = 0
+		who["stance"] = "normal"
+		who["read_edge"] = 0
+		who["read_against"] = ""
+		who["recovery_extra"] = 0
+
+
+func _line(f: Fight) -> String:
+	if f.log.is_empty():
+		return ""
+	return String(f.log[f.log.size() - 1])
+
+
+func _has_hex(line: String) -> bool:
+	var i := 0
+	while i + 7 <= line.length():
+		if line[i] == "#":
+			var ok := true
+			for j in range(i + 1, i + 7):
+				if not "0123456789abcdefABCDEF".contains(line[j]):
+					ok = false
+					break
+			if ok:
+				return true
+		i += 1
+	return false
+
+
+func _pick_offer(f: Fight, fid: String, stage: String, category := "") -> String:
+	for card: Dictionary in f.offers_for(fid, stage):
+		if bool(card.get("disabled", false)):
+			continue
+		if (f.fighters[fid]["chosen"][stage] as Array).has(String(card["id"])):
+			continue
+		if not category.is_empty() and String(card.get("category", "")) != category:
+			continue
+		var answer: Dictionary = f.pick_move(fid, String(card["id"]))
+		if bool(answer.get("ok", false)):
+			return String(card["id"])
+	return ""
+
+
+func _pick_count(f: Fight, fid: String, stage: String, count: int) -> void:
+	var guard := 0
+	while guard < count + 20:
+		guard += 1
+		if (f.fighters[fid]["chosen"][stage] as Array).size() >= count:
+			return
+		if _pick_offer(f, fid, stage).is_empty():
+			return
+
+
+func _inject(f: Fight, fid: String, parts: Dictionary) -> String:
+	var move: Dictionary = f.build_move(parts)
+	if move.is_empty():
+		return ""
+	var mid := String(move["id"])
+	f.fighters[fid]["chosen_moves"][mid] = move
+	return mid
+
+
+func _all_chosen(f: Fight, fid: String) -> Array:
+	var out: Array = []
+	for stage: String in ["start", "middle", "end"]:
+		out.append_array(f.fighters[fid]["chosen"].get(stage, []))
+	return out
+
+
+## Runs one left action until its first hit lands (a miss can happen at 95%).
+func _hit_once(f: Fight, action_id := "strike", want_health_loss := true) -> bool:
+	var tries := 0
+	while tries < 40 and not f.finished:
+		tries += 1
+		var before_h := int(f.fighters["right"]["health"])
+		var before_l := int(f.fighters["left"]["health"])
+		var answer: Dictionary = f.act("left", action_id)
+		if not bool(answer.get("ok", false)):
+			return false
+		if want_health_loss and int(f.fighters["right"]["health"]) < before_h:
+			return true
+		if not want_health_loss and int(f.fighters["left"]["health"]) < before_l:
+			return true
+	return false
+
+
+# --- 1. the scene draws from the palette -------------------------------
+
+
+func _test_the_scene_draws_only_from_the_palette() -> void:
+	var palette = Palette.new()
+	if not palette.load_file():
+		_fail("the palette does not load: " + str(palette.errors))
+		return
+	for file: String in DirAccess.get_files_at(FIGHT_DIR):
+		var lower := file.to_lower()
+		if lower.ends_with(".png") or lower.ends_with(".jpg") or lower.ends_with(".webp"):
+			_fail("an art file is in game/fight: " + file)
+		if not file.ends_with(".gd"):
+			continue
+		var text := FileAccess.get_file_as_string(FIGHT_DIR + "/" + file)
+		if text.contains("Color(") or text.contains("Color8("):
+			_fail(file + " writes a colour of its own")
+		var lines := text.split("\n")
+		for i in lines.size():
+			var line := String(lines[i])
+			if line.strip_edges().begins_with("#"):
+				continue
+			if _has_hex(line):
+				_fail(file + " line " + str(i + 1) + " writes a hex colour")
+	var draw := FightDraw.new()
+	var states: Array = []
+	var roles_seen := {}
+	states.append(_fight(24).state_for("you"))
+	states.append(_fight(9).state_for("you"))
+	states.append(_fight(11).state_for("you"))
+	for state: Dictionary in states:
+		var image: Image = draw.render(state)
+		if not draw.errors.is_empty():
+			_fail("the scene did not render: " + str(draw.errors))
+		if image == null or image.get_width() != 1280 or image.get_height() != 720:
+			_fail("a fight picture is not 1280x720")
+			continue
+		if not draw.ink.missing.is_empty():
+			_fail("the scene asked for colours the palette has not: " + str(draw.ink.missing))
+		var used: Array = draw.ink.names()
+		if used.size() < 45:
+			_fail("the scene used only " + str(used.size()) + " palette names")
+		for name: String in used:
+			if not palette.has(name):
+				_fail("the scene used " + name + ", which the palette has not")
+			roles_seen[name] = true
+	if not roles_seen.has("vanguard_mid") or not roles_seen.has("sentinel_mid"):
+		_fail("the two fighters are not both drawn in their role colour")
+	for name: String in [
+		"sky_day_hi",
+		"sky_dusk_hi",
+		"car_body_mid",
+		"bin_mid",
+		"fence_mid",
+		"lamp_glass_mid",
+		"outline_dark",
+		"outline_light",
+		"curb_mid",
+	]:
+		if not roles_seen.has(name):
+			_fail("the scene did not draw " + name)
+	var start_state: Dictionary = states[0]
+	var ground_state: Dictionary = start_state.duplicate(true)
+	ground_state["picks"]["stage"] = ""
+	ground_state["picks"]["offers"] = []
+	var start_image: Image = draw.render(ground_state)
+	var far_pixel := start_image.get_pixel(640, FightDraw.FAR_TOP + 30)
+	var line_pixel := start_image.get_pixel(640, FightDraw.GROUND_Y + 2)
+	var near_pixel := start_image.get_pixel(640, 640)
+	if far_pixel == near_pixel:
+		_fail("the far ground band and the near foreground band are the same")
+	if line_pixel == far_pixel or line_pixel == near_pixel:
+		_fail("the ground line does not read as its own line")
+	if not (FightDraw.FAR_TOP < FightDraw.GROUND_Y and FightDraw.GROUND_Y < FightDraw.NEAR_TOP):
+		_fail("the band heights are out of order")
+	var close: Dictionary = FightDraw.placement(0)
+	var far: Dictionary = FightDraw.placement(6)
+	if int(close["height"]) <= int(far["height"]):
+		_fail("a closer fighter is not drawn larger")
+	if int(close["left_x"]) <= int(far["left_x"]) or int(close["right_x"]) >= int(far["right_x"]):
+		_fail("the fighters are not drawn further apart when far")
+	for d in 7:
+		var p: Dictionary = FightDraw.placement(d)
+		if int(p["left_x"]) >= int(p["right_x"]):
+			_fail("the fighters cross at distance " + str(d))
+	# a colour the palette lacks is reported, not guessed
+	var ink = Ink.new()
+	ink.load_palette()
+	ink.color("definitely_not_a_colour")
+	if not ink.missing.has("definitely_not_a_colour"):
+		_fail("a colour the palette lacks was not reported")
+	var bad_state: Dictionary = start_state.duplicate(true)
+	bad_state["fighters"]["right"]["colour"] = "nosuchcolour"
+	draw.render(bad_state)
+	if not draw.ink.missing.has("nosuchcolour_mid"):
+		_fail("a missing fighter colour did not fail")
+
+
+# --- 2. distance, bands and what works ----------------------------------
+
+
+func _test_the_bands_and_what_works_in_them() -> void:
+	var edges := {0: "close", 1: "near", 2: "near", 3: "mid", 4: "mid", 5: "far", 6: "far"}
+	for d: int in edges:
+		if Fight.band_of(d) != String(edges[d]):
+			_fail("distance " + str(d) + " is " + Fight.band_of(d) + ", not " + String(edges[d]))
+	var f := _fight(7)
+	_reset(f, 3)
+	if bool(f.action_check("left", "strike").get("ok", true)):
+		_fail("strike works at mid")
+	_reset(f, 5)
+	if bool(f.action_check("left", "strike").get("ok", true)):
+		_fail("strike works at far")
+	if String(f.action_check("left", "strike").get("reason", "")) != "needs close or near":
+		_fail("strike at far does not say it needs close or near")
+	_reset(f, 0)
+	if not bool(f.action_check("left", "strike").get("ok", false)):
+		_fail("strike does not work at close")
+	_reset(f, 1)
+	if not bool(f.action_check("left", "strike").get("ok", false)):
+		_fail("strike does not work at near")
+	_reset(f, 0)
+	if bool(f.action_check("left", "skill:shoot").get("ok", true)):
+		_fail("shoot works at close")
+	if String(f.action_check("left", "skill:shoot").get("reason", "")) != "needs near, mid or far":
+		_fail("shoot at close does not say its band")
+	_reset(f, 5)
+	if not bool(f.action_check("left", "skill:shoot").get("ok", false)):
+		_fail("shoot does not work at far")
+	_reset(f, 4)
+	f.act("left", "close")
+	if f.distance_int() != 2:
+		_fail("close from mid did not reach near: " + str(f.distance_int()))
+	_reset(f, 6)
+	f.act("left", "close")
+	if f.distance_int() != 4:
+		_fail("close from far 6 did not reach mid 4: " + str(f.distance_int()))
+	_reset(f, 0)
+	if String(f.action_check("left", "close").get("reason", "")) != "already close":
+		_fail("close at close does not say already close")
+	_reset(f, 0)
+	f.act("left", "back_off")
+	if f.distance_int() != 2:
+		_fail("back off from close did not reach near: " + str(f.distance_int()))
+	_reset(f, 5)
+	if String(f.action_check("left", "back_off").get("reason", "")) != "already far":
+		_fail("back off at far does not say already far")
+	_reset(f, 4)
+	f.act("left", "back_off")
+	if f.distance_int() != 6:
+		_fail("back off from mid did not reach far: " + str(f.distance_int()))
+	_reset(f, 6)
+	var buttons: Array = f.state_for("you").get("buttons", [])
+	var strike_button := {}
+	for button: Dictionary in buttons:
+		if String(button.get("id", "")) == "strike":
+			strike_button = button
+	if strike_button.is_empty():
+		_fail("the strike button is missing")
+	elif not bool(strike_button.get("disabled", false)):
+		_fail("strike at far is not greyed out")
+	elif String(strike_button.get("reason", "")) != "needs close or near":
+		_fail("the greyed strike button has no reason: " + str(strike_button))
+	for button: Dictionary in buttons:
+		if String(button.get("payload", {}).get("id", "")) != String(button.get("id", "")):
+			_fail("a fight button does not carry its own id")
+			break
+
+
+# --- 3. wind-up, active and recovery windows per category ---------------
+
+
+func _test_windows_for_every_category() -> void:
+	var data: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string("res://fight/categories.json")
+	)
+	var cats: Dictionary = data.get("categories", {}) if typeof(data) == TYPE_DICTIONARY else {}
+	for category: String in Fight.CATEGORY_IDS:
+		if not cats.has(category):
+			_fail("categories.json has no " + category)
+			continue
+		var def: Dictionary = cats[category]
+		var f := _fight(7)
+		_reset(f, 0)
+		f.fighters["left"]["conditions"] = ["mark"]
+		f.fighters["left"]["weapon"] = "staff"
+		f.fighters["right"]["health"] = 10
+		f.fighters["right"]["health_max"] = 10
+		f.fighters["right"]["poise"] = 6
+		f.fighters["right"]["balance"] = 6
+		f.auto_npc = false
+		var parts: Dictionary = f.base_parts(category)
+		var mid := _inject(f, "left", parts)
+		if mid.is_empty():
+			_fail(category + " did not build a move")
+			continue
+		var stamina_before := int(f.fighters["left"]["stamina"])
+		var started: Dictionary = f.begin_move("left", "move:" + mid)
+		if not bool(started.get("ok", false)):
+			_fail(category + " did not start: " + str(started))
+			continue
+		var who: Dictionary = f.fighters["left"]
+		var windup := int(def.get("windup", 0))
+		var active := int(def.get("active", 0))
+		var recovery := int(def.get("recovery", 0))
+		var stamina_cost := int(def.get("stamina", 0))
+		if String(who["phase"]) != "windup":
+			_fail(category + " did not start in wind-up: " + String(who["phase"]))
+		if int(who["phase_end"]) - int(who["phase_start"]) != windup:
+			_fail(category + " wind-up is not " + str(windup) + " ticks")
+		if stamina_before - int(who["stamina"]) != stamina_cost:
+			_fail(category + " stamina cost is not " + str(stamina_cost))
+		if windup > 1:
+			f.advance(windup - 1)
+			if String(who["phase"]) != "windup" or f.clock != windup - 1:
+				_fail(category + " left wind-up early at " + str(f.clock))
+		f.advance(1)
+		if String(who["phase"]) != "active":
+			_fail(category + " did not turn active at its wind-up end: " + String(who["phase"]))
+			continue
+		if int(who["phase_end"]) - int(who["phase_start"]) != active:
+			_fail(category + " active is not " + str(active) + " ticks")
+		if active > 1:
+			f.advance(active - 1)
+			if String(who["phase"]) != "active":
+				_fail(category + " left active early: " + String(who["phase"]))
+		f.advance(1)
+		if String(who["phase"]) != "recovery":
+			_fail(category + " did not turn to recovery: " + String(who["phase"]))
+			continue
+		var rec_len := int(who["phase_end"]) - int(who["phase_start"])
+		if rec_len < recovery:
+			_fail(category + " recovery is shorter than " + str(recovery) + ": " + str(rec_len))
+		if rec_len > recovery + 4:
+			_fail(category + " recovery is longer than its miss/parry room: " + str(rec_len))
+		var remain := int(who["phase_end"]) - f.clock
+		if remain > 1:
+			f.advance(remain - 1)
+			if String(who["phase"]) != "recovery":
+				_fail(category + " left recovery early at " + str(f.clock))
+		f.advance(1)
+		if String(who["phase"]) != "idle":
+			_fail(category + " did not go idle at its recovery end: " + String(who["phase"]))
+		if not String(who["action_id"]).is_empty():
+			_fail(category + " kept its action id after recovery")
+	# every category has its own numbers in the data file
+	var sigs := {}
+	for category: String in Fight.CATEGORY_IDS:
+		if not cats.has(category):
+			continue
+		var d: Dictionary = cats[category]
+		var sig := (
+			"%d/%d/%d/%d"
+			% [
+				int(d.get("windup", 0)),
+				int(d.get("active", 0)),
+				int(d.get("recovery", 0)),
+				int(d.get("stamina", 0)),
+			]
+		)
+		sigs[sig] = true
+	if sigs.size() < 4:
+		_fail("the categories do not each have their own timings: " + str(sigs.keys()))
+
+
+# --- 4. a timed press inside and outside the parry window ---------------
+
+
+func _test_parry_press_window() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	var parts: Dictionary = f.base_parts("powerful")
+	var mid := _inject(f, "right", parts)
+	f.begin_move("right", "move:" + mid)
+	var win: Dictionary = f._parry_window_for("left", "right")
+	var open := int(win["open"])
+	var close := int(win["close"])
+	var finish := int(f.fighters["right"]["phase_end"])
+	if open <= 0 or close >= finish or close < open:
+		_fail("the parry window is outside the wind-up: " + str(win))
+	var early: Dictionary = f.timed_press("left")
+	if bool(early.get("ok", true)) or String(early.get("line", "")) != "press is too early":
+		_fail("a press before the window was not refused: " + str(early))
+	if bool(f.fighters["left"]["parry_ready"]):
+		_fail("an early press set parry ready")
+	f.advance(open - f.clock)
+	var state: Dictionary = f.state_for("you")
+	if not bool(state.get("parry", {}).get("windup", false)):
+		_fail("the state does not show the wind-up for the parry")
+	var shown: Dictionary = state.get("parry", {})
+	var real: Dictionary = f._parry_window_for("left", "right")
+	if (
+		int(shown.get("open", -1)) != int(real["open"])
+		or int(shown.get("close", -1)) != int(real["close"])
+	):
+		_fail("the state parry window does not match the maths: " + str(shown) + " vs " + str(real))
+	var inside: Dictionary = f.timed_press("left")
+	if not bool(inside.get("ok", false)):
+		_fail("a press inside the window was refused: " + str(inside))
+	if not bool(f.fighters["left"]["parry_ready"]):
+		_fail("a press inside the window did not set parry ready")
+	f.advance(finish - f.clock)
+	var parried := false
+	for line: String in f.log:
+		if line.contains("Parried by"):
+			parried = true
+	if not parried:
+		_fail("the parried attack did not land as a parry: " + str(f.log))
+	if bool(f.fighters["left"]["parry_ready"]):
+		_fail("the parry was not used up")
+	if not bool(f.fighters["right"]["open"]):
+		_fail("the parried attacker was not left open")
+	# a press during the active moment is outside the window and refused
+	var g := _fight(7)
+	_reset(g, 0)
+	var mid2 := _inject(g, "right", g.base_parts("powerful"))
+	g.begin_move("right", "move:" + mid2)
+	g.advance(int(g.fighters["right"]["phase_end"]) - g.clock)
+	var late: Dictionary = g.timed_press("left")
+	if bool(late.get("ok", true)) or String(late.get("line", "")) != "no tell to answer":
+		_fail("a press after the wind-up was not refused: " + str(late))
+	if bool(g.fighters["left"]["parry_ready"]):
+		_fail("a late press set parry ready")
+
+
+# --- 5. a move failing on timing alone ----------------------------------
+
+
+func _test_move_fails_on_timing_alone() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	var parts: Dictionary = f.base_parts("offence_high")
+	parts["when"] = "before"
+	var mid := _inject(f, "left", parts)
+	var started: Dictionary = f.begin_move("left", "move:" + mid)
+	if not bool(started.get("ok", false)):
+		_fail("the timing move did not start: " + str(started))
+		return
+	f.advance(int(f.fighters["left"]["phase_end"]) - f.clock)
+	f.advance(int(f.fighters["left"]["phase_end"]) - f.clock)
+	var hit_line := ""
+	for line: String in f.log:
+		if line.contains("Miss: timing"):
+			hit_line = line
+	if hit_line.is_empty():
+		_fail("the move did not fail on timing alone: " + str(f.log))
+	if int(f.fighters["right"]["health"]) != 8:
+		_fail("a timing miss still changed health")
+	if not bool(f.fighters["left"]["open"]):
+		_fail("a timing miss did not leave the attacker open")
+	if String(f.fighters["left"]["phase"]) != "recovery":
+		_fail("the timing miss did not enter recovery")
+	# the same move lands when the other body is in its wind-up
+	var g := _fight(7)
+	_reset(g, 0)
+	var other_mid := _inject(g, "right", g.base_parts("powerful"))
+	var mid2 := _inject(g, "left", parts)
+	g.begin_move("right", "move:" + other_mid)
+	g.begin_move("left", "move:" + mid2)
+	g.advance(int(g.fighters["left"]["phase_end"]) - g.clock)
+	var timing_miss2 := false
+	for line: String in g.log:
+		if line.contains("Miss: timing"):
+			timing_miss2 = true
+	if timing_miss2:
+		_fail("a before move failed when the other body was in wind-up")
+
+
+# --- 6. magic costs stamina and time ------------------------------------
+
+
+func _test_magic_costs_stamina_and_time() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	f.fighters["right"]["health"] = 10
+	f.fighters["right"]["health_max"] = 10
+	var magic_mid := _inject(f, "left", f.base_parts("magic"))
+	var before_s := int(f.fighters["left"]["stamina"])
+	var before_clock := f.clock
+	var started: Dictionary = f.begin_move("left", "move:" + magic_mid)
+	if not bool(started.get("ok", false)):
+		_fail("magic did not start: " + str(started))
+		return
+	if before_s - int(f.fighters["left"]["stamina"]) < 4:
+		_fail(
+			"magic did not cost real stamina: " + str(before_s - int(f.fighters["left"]["stamina"]))
+		)
+	if int(f.fighters["left"]["phase_end"]) - f.clock < 18:
+		_fail("magic wind-up is not long: " + str(f.fighters["left"]["phase_end"] - f.clock))
+	var guard := 0
+	while String(f.fighters["left"]["phase"]) != "idle" and guard < 80:
+		f.advance(1)
+		guard += 1
+	if f.clock - before_clock < 18 + 4 + 10:
+		_fail("magic did not take its full time: " + str(f.clock - before_clock))
+	var g := _fight(7)
+	_reset(g, 0)
+	g.fighters["right"]["health"] = 10
+	g.fighters["right"]["health_max"] = 10
+	var fast_mid := _inject(g, "left", g.base_parts("offence_high"))
+	var start2 := g.clock
+	g.begin_move("left", "move:" + fast_mid)
+	var guard2 := 0
+	while String(g.fighters["left"]["phase"]) != "idle" and guard2 < 80:
+		g.advance(1)
+		guard2 += 1
+	if g.clock - start2 >= f.clock - before_clock:
+		_fail("an offence high takes as long as magic")
+
+
+# --- 7. sacred and weapon conditions ------------------------------------
+
+
+func _test_sacred_and_weapon_conditions() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	f.fighters["left"]["conditions"] = []
+	f.fighters["left"]["weapon"] = ""
+	var sacred_card := {}
+	var weapon_card := {}
+	for card: Dictionary in f.offers_for("left", "start"):
+		if String(card.get("category", "")) == "sacred":
+			sacred_card = card
+		if String(card.get("category", "")) == "weapon":
+			weapon_card = card
+	if sacred_card.is_empty() or weapon_card.is_empty():
+		_fail("the start offers do not include sacred and weapon")
+		return
+	if not bool(sacred_card.get("disabled", false)):
+		_fail("a sacred move without a condition is not greyed")
+	if String(sacred_card.get("reason", "")) != "needs a sacred condition":
+		_fail("a sacred move without a condition has no reason: " + str(sacred_card))
+	if not bool(weapon_card.get("disabled", false)):
+		_fail("a weapon move without a weapon is not greyed")
+	if String(weapon_card.get("reason", "")) != "needs a weapon":
+		_fail("a weapon move without a weapon has no reason: " + str(weapon_card))
+	var refused_sacred: Dictionary = f.pick_move("left", String(sacred_card.get("id", "")))
+	if (
+		bool(refused_sacred.get("ok", true))
+		or String(refused_sacred.get("line", "")) != "needs a sacred condition"
+	):
+		_fail("a sacred pick without a condition was accepted: " + str(refused_sacred))
+	var refused_weapon: Dictionary = f.pick_move("left", String(weapon_card.get("id", "")))
+	if (
+		bool(refused_weapon.get("ok", true))
+		or String(refused_weapon.get("line", "")) != "needs a weapon"
+	):
+		_fail("a weapon pick without a weapon was accepted: " + str(refused_weapon))
