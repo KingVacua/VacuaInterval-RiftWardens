@@ -22,7 +22,7 @@ jobs:
         if: hashFiles('.fight_parts/ready') != ''
         run: |
           set -e
-          cat .fight_parts/fight.gd.00 .fight_parts/fight.gd.01 .fight_parts/fight.gd.02 .fight_parts/fight.gd.03 > game/fight/fight.gd
+          cat .fight_parts/fight.gd.00 .fight_parts/fight.gd.01 .fight_parts/fight.gd.02 .fight_parts/fight.gd.03 .fight_parts/fight.gd.04 > game/fight/fight.gd
           cat .fight_parts/fight_draw.gd.00 .fight_parts/fight_draw.gd.01 > game/fight/fight_draw.gd
           cat .fight_parts/fight_check.gd.00 .fight_parts/fight_check.gd.01 .fight_parts/fight_check.gd.02 > game/tests/fight_check.gd
           rm -rf .fight_parts
@@ -33,10 +33,10 @@ jobs:
           git commit -m "Put the real-time fight code together"
           git push
       - name: Draw the fight pictures
-        if: hashFiles('.fight_parts/ready') != ''
+        if: hashFiles('game/fight/fight.gd') != ''
         run: godot --headless --path game --script res://fight/save_shots.gd
       - name: Commit the pictures
-        if: hashFiles('.fight_parts/ready') != ''
+        if: hashFiles('game/fight/fight.gd') != ''
         run: |
           set -e
           git config --global --add safe.directory "$PWD"
