@@ -1,0 +1,790 @@
+extends RefCounted
+## Draws one side-view fight picture at 1280 by 720, pixel by pixel, from the
+## palette alone. No art file, no filter, no blur, no colour written in code.
+##
+## The scene is a town edge in side view: sky, far buildings, a far ground
+## band, a ground line, a near foreground band, the two props of the setup,
+## and the two fighters on the ground line. The light comes from the top left:
+## every top and left edge catches the highlight, every bottom and right edge
+## and every shadow falls to the dark, and shadows fall to the bottom right.
+##
+## Both fighters are placed by the distance: close is larger and nearer the
+## middle, far is smaller and further apart.
+##
+## Every colour goes through Ink (res://art/ink.gd), which writes down every
+## name and reports any name the palette does not hold. The fight check fails
+## on a missing name or on a colour literal in game/fight/*.gd.
+
+const Ink := preload("res://art/ink.gd")
+
+const W := 1280
+const H := 720
+const HORIZON := 356
+const FAR_TOP := 356
+const GROUND_Y := 470
+const NEAR_TOP := 476
+
+const SKY := {
+	"day": ["sky_day_dark", "sky_day_mid", "sky_day_light", "sky_day_hi"],
+	"dusk": ["sky_dusk_dark", "sky_dusk_mid", "sky_dusk_light", "sky_dusk_hi"],
+	"night": ["sky_night_dark", "sky_night_mid", "sky_night_light", "sky_night_hi"],
+}
+
+var ink
+var errors: Array = []
+var _img: Image
+
+
+## One picture from one fight state. The state is what Fight.state_for sends.
+func render(state: Dictionary) -> Image:
+	errors = []
+	ink = Ink.new()
+	if not ink.load_palette():
+		errors.append("the palette did not load")
+	_img = Image.create_empty(W, H, false, Image.FORMAT_RGBA8)
+	_img.fill(ink.color("sky_day_mid"))
+	var setup: Dictionary = state.get("setup", {})
+	var time := String(setup.get("time", "day"))
+	var props: Array = setup.get("props", [])
+	var place: Dictionary = setup.get("place", {})
+	var ground := String(place.get("ground", "pavement"))
+	_sky(time)
+	_backdrop(time)
+	_far_band(ground)
+	_near_band(ground)
+	_ground_line()
+	var lanterns: Array = []
+	_props(props, lanterns)
+	_fighter_shadows(state)
+	_fighters(state)
+	_ambient(time)
+	_lamp_glow(lanterns)
+	_hud(state)
+	return _img
+
+
+## Where each fighter stands and how tall it is, for a distance of 0 to 6.
+static func placement(distance_value: int) -> Dictionary:
+	var d := clampi(distance_value, 0, 6)
+	return {
+		"height": 312 - d * 16,
+		"left_x": 516 - d * 34,
+		"right_x": 764 + d * 34,
+		"feet_y": GROUND_Y,
+	}
+
+
+# --- the small tools -------------------------------------------------------
+
+
+func rect(x: int, y: int, w: int, h: int, name: String, alpha := 1.0) -> void:
+	if w <= 0 or h <= 0:
+		return
+	var x0 := clampi(x, 0, W)
+	var y0 := clampi(y, 0, H)
+	var x1 := clampi(x + w, 0, W)
+	var y1 := clampi(y + h, 0, H)
+	if x1 <= x0 or y1 <= y0:
+		return
+	var color: Color = ink.faded(name, alpha) if alpha < 1.0 else ink.color(name)
+	_img.fill_rect(Rect2i(x0, y0, x1 - x0, y1 - y0), color)
+
+
+func _fill(img: Image, x: int, y: int, w: int, h: int, name: String, alpha := 1.0) -> void:
+	if w <= 0 or h <= 0:
+		return
+	var x0 := clampi(x, 0, img.get_width())
+	var y0 := clampi(y, 0, img.get_height())
+	var x1 := clampi(x + w, 0, img.get_width())
+	var y1 := clampi(y + h, 0, img.get_height())
+	if x1 <= x0 or y1 <= y0:
+		return
+	var color: Color = ink.faded(name, alpha) if alpha < 1.0 else ink.color(name)
+	img.fill_rect(Rect2i(x0, y0, x1 - x0, y1 - y0), color)
+
+
+func _blit(img: Image, src: Image, x: int, y: int) -> void:
+	img.blend_rect(src, Rect2i(Vector2i.ZERO, src.get_size()), Vector2i(x, y))
+
+
+func _over(under: Color, over: Color) -> Color:
+	var a: float = over.a
+	var out: Color = under
+	out.r = under.r * (1.0 - a) + over.r * a
+	out.g = under.g * (1.0 - a) + over.g * a
+	out.b = under.b * (1.0 - a) + over.b * a
+	out.a = 1.0
+	return out
+
+
+# --- sky, town and ground --------------------------------------------------
+
+
+func _sky(time: String) -> void:
+	var bands: Array = SKY.get(time, SKY["day"])
+	var edges := [0, int(HORIZON * 0.34), int(HORIZON * 0.6), int(HORIZON * 0.84), HORIZON]
+	for i in bands.size():
+		rect(0, int(edges[i]), W, int(edges[i + 1]) - int(edges[i]), String(bands[i]))
+	# a stepped bright patch in the top left, because the light is from there
+	rect(0, 0, 240, 14, String(bands[3]), 0.18)
+	rect(0, 14, 180, 12, String(bands[3]), 0.12)
+	rect(0, 26, 120, 10, String(bands[3]), 0.08)
+
+
+func _backdrop(time: String) -> void:
+	var lit := time != "day"
+	_building(60, 230, 168, lit, time)
+	_building(320, 214, 214, lit, time)
+	_building(560, 250, 152, lit, time)
+	_building(840, 220, 196, lit, time)
+	_building(1080, 180, 146, lit, time)
+	# a hard band of far pavement at the foot of the buildings
+	rect(0, HORIZON - 14, W, 14, "pavement_mid")
+	rect(0, HORIZON - 14, W, 2, "pavement_light")
+	rect(0, HORIZON - 2, W, 2, "pavement_dark")
+
+
+func _building(x: int, w: int, h: int, lit: bool, time: String) -> void:
+	var top := HORIZON - 14 - h
+	# wall face, light on the top and left, dark on the right and bottom
+	rect(x, top, w, h, "wall_mid")
+	rect(x, top, w, 5, "wall_light")
+	rect(x, top, 5, h, "wall_light")
+	rect(x + w - 6, top, 6, h, "wall_dark")
+	rect(x, top + h - 8, w, 8, "wall_dark")
+	# a slate roof with a ridge and a dark fascia
+	var roof_h := 30
+	rect(x - 8, top - roof_h + 12, w + 16, roof_h, "roof_mid")
+	rect(x - 8, top - roof_h + 12, w + 16, 5, "roof_light")
+	rect(x - 8, top - roof_h + 30, w + 16, 6, "roof_dark")
+	for i in 6:
+		var rx := x - 8 + i * ((w + 16) / 6)
+		rect(rx, top - roof_h + 17, 3, roof_h - 8, "roof_dark", 0.55)
+	rect(x + w - 4, top - roof_h + 12, 6, roof_h, "roof_dark")
+	# windows: warm at dusk and night, cool glass by day
+	var glass := "glass_dark"
+	var shine := "glass_light"
+	if lit:
+		glass = "lamp_glass_mid" if time == "dusk" else "lamp_glass_dark"
+		shine = "lamp_glow_1"
+	var cols := maxi(2, (w - 30) / 56)
+	var rows := maxi(1, (h - 46) / 62)
+	for row in rows:
+		for col in cols:
+			var wx := x + 22 + col * 56
+			var wy := top + 22 + row * 62
+			if wy + 38 > HORIZON - 30:
+				continue
+			rect(wx, wy, 34, 40, "frame_mid")
+			rect(wx, wy, 34, 3, "frame_hi")
+			rect(wx, wy, 3, 40, "frame_light")
+			rect(wx + 31, wy, 3, 40, "frame_dark")
+			rect(wx + 4, wy + 4, 26, 32, glass)
+			rect(wx + 4, wy + 4, 26, 3, "glass_dark")
+			if lit:
+				rect(wx + 8, wy + 10, 6, 8, shine)
+				rect(wx + 9, wy + 16, 12, 8, glass)
+			else:
+				rect(wx + 9, wy + 10, 4, 12, shine, 0.75)
+				rect(wx + 10, wy + 12, 3, 8, shine, 0.5)
+			rect(wx + 16, wy + 4, 2, 32, "frame_mid")
+
+
+func _far_band(ground: String) -> void:
+	var base := "pavement_mid"
+	var light := "pavement_light"
+	var dark := "pavement_dark"
+	if ground == "road":
+		base = "road_light"
+		light = "road_hi"
+		dark = "road_mid"
+	elif ground == "grass":
+		base = "grass_mid"
+		light = "grass_light"
+		dark = "grass_dark"
+	rect(0, FAR_TOP, W, GROUND_Y - FAR_TOP, base)
+	# a haze band at the far edge, in whole steps
+	rect(0, FAR_TOP, W, 26, light, 0.35)
+	rect(0, FAR_TOP, W, 3, light)
+	rect(0, GROUND_Y - 16, W, 16, dark, 0.45)
+	if ground == "grass":
+		for i in 26:
+			var gx := (i * 53 + 17) % W
+			var gy := FAR_TOP + 34 + (i * 29) % 70
+			rect(gx, gy, 14, 3, "grass_light", 0.6)
+			rect(gx + 2, gy - 3, 4, 3, "grass_hi", 0.6)
+			rect(gx + 4, gy + 3, 12, 2, "grass_dark", 0.6)
+	else:
+		# receding seams, closer together as they go back
+		for i in 9:
+			var y := FAR_TOP + 42 + i * 8
+			rect(0, y, W, 2, dark, 0.35)
+		for i in 12:
+			var x := 20 + i * 110 + (i % 2) * 20
+			rect(x, FAR_TOP + 28, 3, GROUND_Y - FAR_TOP - 28, dark, 0.25)
+		for i in 14:
+			var rx := (i * 97 + 31) % W
+			rect(rx, FAR_TOP + 60 + (i * 17) % 44, 22, 2, light, 0.3)
+
+
+func _near_band(ground: String) -> void:
+	var base := "pavement_mid"
+	var light := "pavement_light"
+	var dark := "pavement_dark"
+	if ground == "road":
+		base = "road_mid"
+		light = "road_light"
+		dark = "road_dark"
+	elif ground == "grass":
+		base = "grass_dark"
+		light = "grass_mid"
+		dark = "grass_dark"
+	rect(0, NEAR_TOP, W, H - NEAR_TOP, base)
+	# the curb runs along the top of the near band
+	rect(0, NEAR_TOP, W, 18, "curb_mid")
+	rect(0, NEAR_TOP, W, 3, "curb_hi")
+	rect(0, NEAR_TOP + 3, W, 3, "curb_light")
+	rect(0, NEAR_TOP + 15, W, 3, "curb_dark")
+	for x in range(0, W, 160):
+		rect(x, NEAR_TOP + 4, 3, 12, "curb_dark")
+		rect(x + 3, NEAR_TOP + 4, 2, 10, "curb_light", 0.6)
+	# big slabs in two rows, each lit on its top left and dark on its bottom right
+	if ground != "grass":
+		for row in 2:
+			var y0 := NEAR_TOP + 20 + row * 112
+			for col in 5:
+				var x0 := col * 256 + (row % 2) * 64 - 32
+				rect(x0, y0, 256, 112, base)
+				rect(x0, y0, 256, 4, light)
+				rect(x0, y0, 4, 112, light)
+				rect(x0, y0 + 110, 256, 2, dark)
+				rect(x0 + 254, y0, 2, 112, dark)
+				rect(x0 + 4, y0 + 110, 252, 2, dark, 0.6)
+				for i in 3:
+					var sx := x0 + 30 + (i * 83 + row * 40) % 190
+					var sy := y0 + 22 + (i * 47 + col * 23) % 70
+					rect(sx, sy, 26, 2, light, 0.5)
+					rect(sx + 4, sy + 2, 16, 2, dark, 0.5)
+	else:
+		for i in 46:
+			var gx := (i * 71 + 9) % W
+			var gy := NEAR_TOP + 30 + (i * 37) % 190
+			rect(gx, gy, 18, 3, "grass_light", 0.55)
+			rect(gx + 3, gy - 4, 5, 4, "grass_hi", 0.6)
+			rect(gx + 5, gy + 3, 14, 3, "grass_dark", 0.6)
+	# the foreground falls darker, in one whole step
+	rect(0, H - 26, W, 26, "shadow_mid", 0.28)
+	rect(0, H - 26, W, 3, "outline_dark", 0.5)
+
+
+func _ground_line() -> void:
+	rect(0, GROUND_Y - 2, W, 2, "outline_light")
+	rect(0, GROUND_Y, W, NEAR_TOP - GROUND_Y, "outline_dark")
+	rect(0, GROUND_Y + 1, W, 2, "outline_mid")
+
+
+# --- props near the ground line --------------------------------------------
+
+
+func _props(props: Array, lanterns: Array) -> void:
+	var xs := [212, 1068]
+	for i in props.size():
+		if i >= xs.size():
+			break
+		_prop(String(props[i]), int(xs[i]), GROUND_Y, lanterns)
+
+
+func _prop_shadow(x: int, y: int, w: int, h: int) -> void:
+	for i in h:
+		var ww := w - i * 6
+		if ww <= 0:
+			break
+		rect(x - w / 2 + 8 + i * 3, y - 4 + i, ww, 2, "shadow_mid", 0.34)
+
+
+func _prop(pid: String, x: int, y: int, lanterns: Array) -> void:
+	match pid:
+		"car":
+			_prop_car(x, y)
+		"bench":
+			_prop_bench(x, y)
+		"bin":
+			_prop_bin(x, y)
+		"lamp":
+			_prop_lamp(x, y, lanterns)
+		"fence":
+			_prop_fence(x, y)
+		"hedge":
+			_prop_hedge(x, y)
+		"pond":
+			_prop_pond(x, y)
+
+
+func _prop_car(x: int, y: int) -> void:
+	_prop_shadow(x, y, 280, 14)
+	# body with cut corners, front to the right
+	rect(x - 150, y - 78, 300, 56, "car_body_mid")
+	rect(x - 142, y - 96, 284, 22, "car_body_mid")
+	rect(x - 120, y - 108, 220, 16, "car_body_mid")
+	rect(x - 120, y - 108, 220, 4, "car_body_light")
+	rect(x - 142, y - 96, 284, 4, "car_body_light")
+	rect(x - 150, y - 78, 300, 4, "car_body_hi")
+	rect(x - 150, y - 24, 300, 4, "car_body_dark")
+	rect(x - 6, y - 100, 10, 78, "car_body_dark")
+	# cabin and glass with a hard reflection
+	rect(x - 108, y - 148, 190, 42, "car_body_mid")
+	rect(x - 108, y - 148, 190, 5, "car_body_hi")
+	rect(x - 100, y - 142, 78, 34, "car_glass_mid")
+	rect(x - 100, y - 142, 78, 4, "car_glass_dark")
+	rect(x - 100, y - 142, 4, 34, "car_glass_dark")
+	rect(x - 14, y - 142, 86, 34, "car_glass_mid")
+	rect(x - 14, y - 142, 86, 4, "car_glass_dark")
+	rect(x - 14, y - 142, 4, 34, "car_glass_dark")
+	rect(x - 88, y - 136, 10, 24, "car_glass_hi")
+	rect(x - 76, y - 136, 6, 16, "car_glass_light")
+	rect(x + 8, y - 136, 12, 24, "car_glass_light")
+	rect(x + 24, y - 136, 6, 14, "car_glass_hi")
+	# door line, handle, lights
+	rect(x + 42, y - 100, 3, 74, "car_body_dark")
+	rect(x + 24, y - 78, 16, 5, "car_body_hi")
+	rect(x + 146, y - 74, 12, 12, "lamp_glass_light")
+	rect(x + 150, y - 72, 6, 8, "lamp_glass_hi")
+	rect(x - 152, y - 74, 10, 12, "car_body_dark")
+	# wheels: stepped dark rings with a light hub
+	for wx in [x - 88, x + 84]:
+		_prop_wheel(wx, y - 26, 46)
+
+
+func _prop_wheel(cx: int, cy: int, size: int) -> void:
+	var half := size / 2
+	rect(cx - half, cy - half, size, size, "car_tyre_mid")
+	rect(cx - half + 6, cy - half, size - 12, 4, "car_tyre_hi")
+	rect(cx - half, cy - half, 4, size, "car_tyre_light")
+	rect(cx - half + 8, cy + half - 4, size - 8, 4, "car_tyre_dark")
+	rect(cx - 12, cy - 12, 24, 24, "car_tyre_hi")
+	rect(cx - 8, cy - 8, 16, 16, "car_tyre_light")
+	rect(cx - 4, cy - 4, 8, 8, "car_tyre_dark")
+
+
+func _prop_bench(x: int, y: int) -> void:
+	_prop_shadow(x, y, 200, 10)
+	for lx in [x - 90, x + 78]:
+		rect(lx, y - 40, 14, 38, "bench_metal_mid")
+		rect(lx, y - 40, 14, 4, "bench_metal_hi")
+		rect(lx, y - 40, 4, 38, "bench_metal_light")
+		rect(lx + 11, y - 40, 3, 38, "bench_metal_dark")
+	for i in 4:
+		var sy := y - 112 + i * 14
+		rect(x - 110, sy, 220, 11, "bench_wood_mid")
+		rect(x - 110, sy, 220, 4, "bench_wood_light")
+		rect(x - 110, sy, 4, 11, "bench_wood_hi")
+		rect(x - 110, sy + 8, 220, 3, "bench_wood_dark")
+	for i in 3:
+		var sy := y - 52 + i * 14
+		rect(x - 114, sy, 228, 11, "bench_wood_mid")
+		rect(x - 114, sy, 228, 4, "bench_wood_hi")
+		rect(x - 114, sy, 4, 11, "bench_wood_light")
+		rect(x - 114, sy + 8, 228, 3, "bench_wood_dark")
+	for ax in [x - 114, x + 102]:
+		rect(ax, y - 82, 12, 34, "bench_metal_mid")
+		rect(ax, y - 82, 12, 5, "bench_metal_hi")
+		rect(ax + 9, y - 82, 3, 34, "bench_metal_dark")
+
+
+func _prop_bin(x: int, y: int) -> void:
+	_prop_shadow(x, y, 78, 10)
+	rect(x - 34, y - 92, 68, 86, "bin_mid")
+	rect(x - 40, y - 102, 80, 14, "bin_light")
+	rect(x - 40, y - 102, 80, 4, "bin_hi")
+	rect(x - 34, y - 92, 6, 86, "bin_light")
+	rect(x - 34, y - 92, 68, 4, "bin_hi")
+	rect(x + 28, y - 92, 6, 86, "bin_dark")
+	rect(x - 34, y - 12, 68, 6, "bin_dark")
+	for i in 3:
+		rect(x - 30, y - 74 + i * 24, 60, 4, "bin_dark", 0.8)
+		rect(x - 30, y - 70 + i * 24, 60, 3, "bin_light", 0.5)
+	rect(x - 6, y - 108, 12, 6, "bin_dark")
+
+
+func _prop_lamp(x: int, y: int, lanterns: Array) -> void:
+	_prop_shadow(x, y, 60, 16)
+	# base, collar and pole, light on the left
+	rect(x - 26, y - 20, 52, 18, "lamp_metal_mid")
+	rect(x - 26, y - 20, 52, 4, "lamp_metal_hi")
+	rect(x - 26, y - 20, 4, 18, "lamp_metal_light")
+	rect(x + 20, y - 20, 6, 18, "lamp_metal_dark")
+	rect(x - 16, y - 46, 32, 26, "lamp_metal_mid")
+	rect(x - 16, y - 46, 32, 4, "lamp_metal_light")
+	rect(x - 16, y - 46, 4, 26, "lamp_metal_hi")
+	rect(x + 12, y - 46, 4, 26, "lamp_metal_dark")
+	rect(x - 7, y - 330, 14, 284, "lamp_metal_mid")
+	rect(x - 7, y - 330, 4, 284, "lamp_metal_hi")
+	rect(x - 3, y - 330, 3, 284, "lamp_metal_light")
+	rect(x + 4, y - 330, 3, 284, "lamp_metal_dark")
+	# arm out to the right and the lantern
+	rect(x - 7, y - 344, 64, 14, "lamp_metal_mid")
+	rect(x - 7, y - 344, 64, 4, "lamp_metal_hi")
+	rect(x - 7, y - 334, 64, 4, "lamp_metal_dark")
+	rect(x + 34, y - 332, 40, 10, "lamp_metal_dark")
+	rect(x + 34, y - 332, 40, 3, "lamp_metal_hi")
+	rect(x + 32, y - 322, 44, 54, "lamp_metal_dark")
+	rect(x + 32, y - 322, 5, 54, "lamp_metal_light")
+	rect(x + 38, y - 314, 32, 38, "lamp_glass_mid")
+	rect(x + 44, y - 306, 20, 22, "lamp_glass_light")
+	rect(x + 49, y - 300, 10, 10, "lamp_glass_hi")
+	rect(x + 32, y - 276, 44, 8, "lamp_metal_mid")
+	rect(x + 32, y - 276, 44, 3, "lamp_metal_hi")
+	lanterns.append(Vector2(x + 54, y - 296))
+
+
+func _prop_fence(x: int, y: int) -> void:
+	_prop_shadow(x, y, 210, 10)
+	for i in 5:
+		var px := x - 108 + i * 54
+		rect(px, y - 96, 14, 96, "fence_mid")
+		rect(px, y - 96, 14, 4, "fence_hi")
+		rect(px, y - 96, 4, 96, "fence_light")
+		rect(px + 11, y - 96, 3, 96, "fence_dark")
+		rect(px + 3, y - 102, 8, 6, "fence_light")
+		rect(px + 5, y - 106, 4, 4, "fence_hi")
+	for ry in [y - 78, y - 34]:
+		rect(x - 116, ry, 232, 12, "fence_mid")
+		rect(x - 116, ry, 232, 4, "fence_hi")
+		rect(x - 116, ry, 4, 12, "fence_light")
+		rect(x - 116, ry + 9, 232, 3, "fence_dark")
+
+
+func _prop_hedge(x: int, y: int) -> void:
+	_prop_shadow(x, y, 250, 12)
+	rect(x - 124, y - 88, 248, 88, "hedge_mid")
+	var tops := [y - 108, y - 114, y - 102, y - 118, y - 106, y - 112, y - 100]
+	for i in 7:
+		var hx := x - 124 + i * 36
+		var top := int(tops[i])
+		rect(hx, top, 38, y - 88 - top, "hedge_mid")
+		rect(hx, top, 38, 5, "hedge_hi")
+		rect(hx, top, 5, y - 88 - top, "hedge_light")
+		rect(hx + 3, top - 4, 8, 4, "hedge_hi")
+		rect(hx + 24, top - 2, 6, 3, "hedge_hi")
+		rect(hx + 34, top, 4, 30, "hedge_dark")
+	for i in 14:
+		var lx := x - 112 + (i * 53) % 220
+		var ly := y - 84 + (i * 29) % 74
+		rect(lx, ly, 18, 8, "hedge_light", 0.7)
+		rect(lx + 4, ly, 8, 3, "hedge_hi")
+		rect(lx + 6, ly + 8, 14, 6, "hedge_dark", 0.6)
+	rect(x - 124, y - 14, 248, 14, "hedge_dark")
+	rect(x - 124, y - 88, 5, 88, "hedge_light")
+	rect(x + 119, y - 88, 5, 88, "hedge_dark")
+
+
+func _prop_pond(x: int, y: int) -> void:
+	# a flat pond on the far band: stepped oval, ripples, light from the left
+	rect(x - 168, y - 42, 336, 36, "water_mid")
+	rect(x - 148, y - 52, 296, 10, "water_mid")
+	rect(x - 132, y - 58, 264, 6, "water_mid")
+	rect(x - 156, y - 42, 312, 4, "water_light")
+	rect(x - 164, y - 42, 4, 32, "water_dark")
+	rect(x + 160, y - 42, 4, 32, "water_dark")
+	rect(x - 150, y - 10, 300, 6, "water_dark")
+	for i in 5:
+		var ry := y - 46 + i * 7
+		var rx := x - 120 + i * 24
+		var rw := 240 - i * 46
+		rect(rx, ry, rw, 3, "water_light")
+		if i % 2 == 0:
+			rect(rx + 22, ry - 2, 62, 2, "water_hi")
+		rect(rx + 12, ry + 3, rw - 30, 2, "water_dark", 0.6)
+
+
+# --- the two fighters ------------------------------------------------------
+
+
+func _fighter_shadows(state: Dictionary) -> void:
+	var p := placement(int(state.get("distance", 4)))
+	for cx in [int(p["left_x"]), int(p["right_x"])]:
+		var w := int(float(p["height"]) * 0.34)
+		for i in 9:
+			var ww := w - i * 6
+			if ww <= 0:
+				break
+			rect(cx - ww + i * 4, GROUND_Y + 6 + i * 3, ww * 2, 4, "shadow_mid", 0.36)
+			rect(cx - ww + i * 4 + 6, GROUND_Y + 10 + i * 3, ww * 2, 2, "shadow_dark", 0.28)
+
+
+func _fighters(state: Dictionary) -> void:
+	var p := placement(int(state.get("distance", 4)))
+	var table: Dictionary = state.get("fighters", {})
+	_draw_fighter(table.get("left", {}), true, int(p["left_x"]), int(p["height"]))
+	_draw_fighter(table.get("right", {}), false, int(p["right_x"]), int(p["height"]))
+
+
+func _draw_fighter(f: Dictionary, is_left: bool, cx: int, height: int) -> void:
+	if f.is_empty():
+		return
+	var colour := String(f.get("colour", "vanguard"))
+	var stance := String(f.get("stance", "normal"))
+	var staggered := bool(f.get("staggered", false))
+	var img := _fighter_image(height, colour, 1 if is_left else -1, stance, staggered)
+	var x := cx - img.get_width() / 2
+	var y := GROUND_Y - height + 6
+	_blit(_img, img, x, y)
+
+
+## Draws one fighter facing right in a 100-unit tall box, then mirrors it for
+## the right-hand side. The light is from the top left: the top and left of
+## every shape take the hi and light step, the bottom and right take the dark.
+func _fighter_image(
+	height: int, colour: String, facing: int, stance: String, staggered: bool
+) -> Image:
+	var u := float(height) / 100.0
+	var img := Image.create_empty(int(ceil(68.0 * u)), height, false, Image.FORMAT_RGBA8)
+	img.fill(ink.faded("void", 0.0))
+	var ox := int(round(5.0 * u))
+	var drop := 0.0
+	var lean := 0.0
+	if stance == "brace":
+		drop = 5.0
+	elif stance == "open":
+		lean = -4.0
+	if staggered:
+		drop += 2.0
+	var shirt_mid := colour + "_mid"
+	var shirt_hi := colour + "_hi"
+	var shirt_light := colour + "_light"
+	var shirt_dark := colour + "_dark"
+	# legs: two trouser columns, light on the left, dark on the right
+	for leg in [[18.0, 28.0], [31.0, 41.0]]:
+		var lx := float(leg[0])
+		var lw := float(leg[1]) - lx
+		_fbox(img, ox, u, lx, 58.0 + drop, lw, 38.0 - drop, "trouser_mid")
+		_fbox(img, ox, u, lx, 58.0 + drop, lw, 2.5, "trouser_light")
+		_fbox(img, ox, u, lx, 58.0 + drop, 2.0, 38.0 - drop, "trouser_light")
+		_fbox(img, ox, u, lx + lw - 2.0, 58.0 + drop, 2.0, 38.0 - drop, "trouser_dark")
+	# shoes: dark blocks with a light top
+	_fbox(img, ox, u, 13.0, 94.0, 17.0, 6.0, "hair_mid")
+	_fbox(img, ox, u, 13.0, 94.0, 17.0, 1.6, "hair_light")
+	_fbox(img, ox, u, 13.0, 98.0, 17.0, 2.0, "hair_dark")
+	_fbox(img, ox, u, 30.0, 94.0, 20.0, 6.0, "hair_mid")
+	_fbox(img, ox, u, 30.0, 94.0, 20.0, 1.6, "hair_light")
+	_fbox(img, ox, u, 30.0, 98.0, 20.0, 2.0, "hair_dark")
+	# torso: role colour, lit top left, dark bottom right
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 25.0, 34.0, shirt_mid)
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 25.0, 3.0, shirt_hi)
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 3.0, 34.0, shirt_light)
+	_fbox(img, ox, u, 20.0 + lean, 28.0 + drop, 12.0, 2.0, shirt_light)
+	_fbox(img, ox, u, 39.0 + lean, 28.0 + drop, 6.0, 34.0, shirt_dark)
+	_fbox(img, ox, u, 20.0 + lean, 58.0 + drop, 25.0, 4.0, shirt_dark)
+	_fbox(img, ox, u, 23.0 + lean, 36.0 + drop, 8.0, 10.0, shirt_light, 0.7)
+	# belt
+	_fbox(img, ox, u, 20.0 + lean, 60.0 + drop, 25.0, 4.0, "trouser_dark")
+	_fbox(img, ox, u, 20.0 + lean, 60.0 + drop, 25.0, 1.2, "trouser_light")
+	_fbox(img, ox, u, 29.0 + lean, 60.0 + drop, 5.0, 4.0, "bench_metal_hi")
+	# far arm behind the torso
+	if stance == "open":
+		_fbox(img, ox, u, 14.0 + lean, 34.0 + drop, 8.0, 22.0, shirt_dark)
+		_fbox(img, ox, u, 12.0 + lean, 54.0 + drop, 9.0, 9.0, "skin_dark")
+	else:
+		_fbox(img, ox, u, 14.0 + lean, 32.0 + drop, 8.0, 22.0, shirt_dark)
+		_fbox(img, ox, u, 12.0 + lean, 52.0 + drop, 9.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, 12.0 + lean, 52.0 + drop, 9.0, 2.0, "skin_light")
+	# near arm: sleeve and a skin fist toward the enemy
+	if stance == "brace":
+		_fbox(img, ox, u, 40.0 + lean, 30.0 + drop, 8.0, 14.0, shirt_mid)
+		_fbox(img, ox, u, 40.0 + lean, 30.0 + drop, 8.0, 2.0, shirt_hi)
+		_fbox(img, ox, u, 42.0, 25.0 + drop, 16.0, 9.0, shirt_light)
+		_fbox(img, ox, u, 52.0, 26.0 + drop, 9.0, 10.0, "skin_mid")
+		_fbox(img, ox, u, 52.0, 26.0 + drop, 9.0, 2.5, "skin_hi")
+		_fbox(img, ox, u, 59.0, 30.0 + drop, 3.0, 6.0, "skin_dark")
+	elif stance == "open":
+		_fbox(img, ox, u, 40.0 + lean, 34.0 + drop, 8.0, 20.0, shirt_mid)
+		_fbox(img, ox, u, 40.0 + lean, 34.0 + drop, 8.0, 2.0, shirt_hi)
+		_fbox(img, ox, u, 36.0, 52.0 + drop, 10.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, 36.0, 52.0 + drop, 10.0, 2.0, "skin_light")
+	else:
+		_fbox(img, ox, u, 40.0 + lean, 32.0 + drop, 8.0, 18.0, shirt_mid)
+		_fbox(img, ox, u, 40.0 + lean, 32.0 + drop, 8.0, 2.0, shirt_hi)
+		_fbox(img, ox, u, 42.0, 42.0 + drop, 15.0, 8.0, shirt_light)
+		_fbox(img, ox, u, 53.0, 42.0 + drop, 9.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, 53.0, 42.0 + drop, 9.0, 2.0, "skin_hi")
+		_fbox(img, ox, u, 60.0, 45.0 + drop, 3.0, 5.0, "skin_dark")
+	# neck
+	_fbox(img, ox, u, 29.0 + lean, 23.0 + drop, 7.0, 6.0, "skin_dark")
+	# head: stepped skin block, light top left, dark bottom right
+	_fbox(img, ox, u, 27.0 + lean, 8.0 + drop, 11.0, 24.0, "skin_mid")
+	_fbox(img, ox, u, 24.0 + lean, 11.0 + drop, 17.0, 18.0, "skin_mid")
+	_fbox(img, ox, u, 27.0 + lean, 8.0 + drop, 11.0, 2.0, "skin_hi")
+	_fbox(img, ox, u, 24.0 + lean, 11.0 + drop, 3.0, 15.0, "skin_light")
+	_fbox(img, ox, u, 39.0 + lean, 12.0 + drop, 2.0, 15.0, "skin_dark")
+	_fbox(img, ox, u, 27.0 + lean, 27.0 + drop, 13.0, 2.0, "skin_dark")
+	# nose, eye, brow, mouth, ear
+	_fbox(img, ox, u, 41.0 + lean, 16.0 + drop, 3.0, 6.0, "skin_mid")
+	_fbox(img, ox, u, 41.0 + lean, 16.0 + drop, 3.0, 1.5, "skin_light")
+	_fbox(img, ox, u, 41.0 + lean, 20.0 + drop, 3.0, 2.0, "skin_dark")
+	_fbox(img, ox, u, 34.0 + lean, 14.0 + drop, 4.0, 3.0, "outline_dark")
+	_fbox(img, ox, u, 33.0 + lean, 12.0 + drop, 6.0, 2.0, "hair_dark")
+	_fbox(img, ox, u, 33.0 + lean, 22.0 + drop, 6.0, 2.0, "skin_dark")
+	_fbox(img, ox, u, 24.0 + lean, 17.0 + drop, 3.0, 4.0, "skin_dark")
+	# hair: top and back, with a light top edge
+	_fbox(img, ox, u, 26.0 + lean, 4.0 + drop, 16.0, 8.0, "hair_mid")
+	_fbox(img, ox, u, 23.0 + lean, 8.0 + drop, 4.0, 16.0, "hair_mid")
+	_fbox(img, ox, u, 37.0 + lean, 9.0 + drop, 5.0, 5.0, "hair_mid")
+	_fbox(img, ox, u, 26.0 + lean, 4.0 + drop, 16.0, 2.0, "hair_hi")
+	_fbox(img, ox, u, 26.0 + lean, 6.0 + drop, 12.0, 1.6, "hair_light")
+	_fbox(img, ox, u, 23.0 + lean, 8.0 + drop, 2.0, 14.0, "hair_light")
+	_fbox(img, ox, u, 40.0 + lean, 10.0 + drop, 2.0, 4.0, "hair_dark")
+	if staggered:
+		_fbox(img, ox, u, 32.0 + lean, 18.0 + drop, 8.0, 2.0, "skin_dark")
+		_fbox(img, ox, u, 36.0 + lean, 13.0 + drop, 4.0, 1.0, "skin_dark")
+	_outline(img, "outline_dark", "outline_light")
+	if facing < 0:
+		img.flip_x()
+	return img
+
+
+func _fbox(
+	img: Image,
+	ox: int,
+	u: float,
+	x: float,
+	y: float,
+	w: float,
+	h: float,
+	name: String,
+	alpha := 1.0
+) -> void:
+	var px := ox + int(round(x * u))
+	var py := int(round(y * u))
+	var pw := maxi(1, int(round(w * u)))
+	var ph := maxi(1, int(round(h * u)))
+	_fill(img, px, py, pw, ph, name, alpha)
+
+
+## The selective outline: dark on the lit side, light on the dark side. It only
+## touches a solid pixel that meets empty space, so it is never a ring.
+func _outline(img: Image, dark: String, light: String) -> void:
+	var solid: Array = []
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.9:
+				solid.append(Vector2i(x, y))
+	for p: Vector2i in solid:
+		if _empty(img, p.x, p.y - 1) or _empty(img, p.x - 1, p.y):
+			img.set_pixel(p.x, p.y, ink.color(dark))
+		elif _empty(img, p.x, p.y + 1) or _empty(img, p.x + 1, p.y):
+			img.set_pixel(p.x, p.y, ink.color(light))
+
+
+func _empty(img: Image, x: int, y: int) -> bool:
+	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+		return true
+	return img.get_pixel(x, y).a < 0.5
+
+
+# --- light and HUD ---------------------------------------------------------
+
+
+func _ambient(time: String) -> void:
+	var name := "day"
+	var alpha := 0.05
+	if time == "dusk":
+		name = "dusk"
+		alpha = 0.32
+	elif time == "night":
+		name = "dusk"
+		alpha = 0.50
+	var over := Image.create_empty(W, H, false, Image.FORMAT_RGBA8)
+	over.fill(ink.faded(name, alpha))
+	_img.blend_rect(over, Rect2i(0, 0, W, H), Vector2i.ZERO)
+
+
+func _lamp_glow(lanterns: Array) -> void:
+	for spot: Vector2 in lanterns:
+		var centre := Vector2(spot.x, float(GROUND_Y) - 8.0)
+		var steps := [
+			{"r": 176.0, "name": "lamp_glow_4", "alpha": 0.14},
+			{"r": 132.0, "name": "lamp_glow_3", "alpha": 0.17},
+			{"r": 90.0, "name": "lamp_glow_2", "alpha": 0.20},
+			{"r": 50.0, "name": "lamp_glow_1", "alpha": 0.23},
+		]
+		for step: Dictionary in steps:
+			_disc(centre, float(step["r"]), String(step["name"]), float(step["alpha"]))
+		_disc(spot, 30.0, "lamp_glass_light", 0.32)
+
+
+func _disc(centre: Vector2, radius: float, name: String, alpha: float) -> void:
+	var r2 := radius * radius
+	var x0 := maxi(0, int(centre.x - radius))
+	var x1 := mini(W - 1, int(centre.x + radius))
+	var y0 := maxi(0, int(centre.y - radius))
+	var y1 := mini(H - 1, int(centre.y + radius))
+	var over: Color = ink.faded(name, alpha)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var dx := float(x) - centre.x
+			var dy := float(y) - centre.y
+			if dx * dx + dy * dy <= r2:
+				_img.set_pixel(x, y, _over(_img.get_pixel(x, y), over))
+
+
+func _hud(state: Dictionary) -> void:
+	var table: Dictionary = state.get("fighters", {})
+	_hud_panel(table.get("left", {}), 36, 28)
+	_hud_panel(table.get("right", {}), W - 36 - 340, 28)
+	# round pips, top centre
+	var max_rounds := int(state.get("max_rounds", 20))
+	var current := clampi(int(state.get("round", 1)), 1, max_rounds)
+	var total_w := max_rounds * 14
+	var x0 := (W - total_w) / 2
+	for i in max_rounds:
+		rect(x0 + i * 14, 30, 11, 11, "outline_dark")
+		var pip := "now" if i < current else "shadow_dark"
+		rect(x0 + i * 14 + 2, 32, 7, 7, pip)
+	# distance pips, 0 to 6, above the ground line
+	for i in 7:
+		var xx := W / 2 - 7 * 15 / 2 + i * 15
+		rect(xx, GROUND_Y - 48, 11, 11, "outline_dark")
+		var pip := "now" if i <= clampi(int(state.get("distance", 0)), 0, 6) else "road_dark"
+		rect(xx + 2, GROUND_Y - 46, 7, 7, pip)
+
+
+func _hud_panel(f: Dictionary, x: int, y: int) -> void:
+	if f.is_empty():
+		return
+	var colour := String(f.get("colour", "vanguard"))
+	var health := int(f.get("health", 0))
+	var health_max := maxi(1, int(f.get("health_max", 10)))
+	var poise := int(f.get("poise", 0))
+	var poise_max := maxi(1, int(f.get("poise_max", 6)))
+	var staggered := bool(f.get("staggered", false))
+	rect(x, y, 340, 56, "outline_dark")
+	rect(x + 3, y + 3, 334, 50, "shadow_dark")
+	var hx := x + 10
+	var hy := y + 8
+	var hw := 300
+	var hh := 20
+	rect(hx, hy, hw, hh, "outline_light")
+	rect(hx + 2, hy + 2, hw - 4, hh - 4, "shadow_mid")
+	var fillw := int(float(hw - 4) * clampf(float(health) / float(health_max), 0.0, 1.0))
+	if fillw > 0:
+		rect(hx + 2, hy + 2, fillw, hh - 4, "car_body_mid")
+		rect(hx + 2, hy + 2, fillw, 4, "car_body_hi")
+		rect(hx + 2, hy + hh - 4, fillw, 2, "car_body_dark")
+	var px := x + 10
+	var py := y + 34
+	var pw := 220
+	var ph := 12
+	rect(px, py, pw, ph, "outline_light")
+	rect(px + 2, py + 2, pw - 4, ph - 4, "shadow_mid")
+	var pfill := int(float(pw - 4) * clampf(float(poise) / float(poise_max), 0.0, 1.0))
+	if pfill > 0:
+		rect(px + 2, py + 2, pfill, ph - 4, "lamp_glow_1" if staggered else "lamp_glass_mid")
+		rect(px + 2, py + 2, pfill, 3, "lamp_glass_hi")
+	# role colour chip on the right of the panel
+	var cx := x + 300
+	rect(cx, y + 30, 34, 18, "outline_light")
+	rect(cx + 2, y + 32, 30, 14, colour + "_mid")
+	rect(cx + 2, y + 32, 30, 4, colour + "_hi")
+	rect(cx + 28, y + 32, 4, 14, colour + "_dark")
+	if staggered:
+		rect(cx + 8, y + 36, 18, 6, "now")
