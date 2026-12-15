@@ -77,7 +77,10 @@ func _ready() -> void:
 	_town.clicked.connect(_on_town_clicked)
 	_town.cancelled.connect(_on_town_cancel)
 	_back.pressed.connect(send.bind("close", {}))
-	_fight.action.connect(_on_fight_action)
+	_fight.picked.connect(_on_fight_pick)
+	_fight.moved.connect(_on_fight_move)
+	_fight.pressed.connect(_on_fight_press)
+	_fight.ticked.connect(_on_fight_tick)
 	_fight.closed.connect(_on_fight_close)
 	_town.load_town()
 	_show_login()
@@ -297,8 +300,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _on_fight_action(id: String) -> void:
-	send("fight_action", {"id": id})
+func _on_fight_pick(id: String) -> void:
+	send("fight_pick", {"id": id})
+
+
+func _on_fight_move(id: String, parts: Dictionary) -> void:
+	if id.begins_with("move:") and not parts.is_empty():
+		send("fight_move", {"id": id, "parts": parts})
+	else:
+		send("fight_move", {"id": id})
+
+
+func _on_fight_press() -> void:
+	send("fight_press", {})
+
+
+func _on_fight_tick() -> void:
+	send("fight_tick", {})
 
 
 func _on_fight_close() -> void:
