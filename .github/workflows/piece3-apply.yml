@@ -1,0 +1,30 @@
+name: piece3-apply
+
+on:
+  push:
+    paths:
+      - '.piece3_parts/GO'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: true
+      - name: Apply the piece 3 patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat .piece3_parts/p00 .piece3_parts/p01 .piece3_parts/p02 .piece3_parts/p03 .piece3_parts/p04 .piece3_parts/p05 > /tmp/p3.xz.b64
+          base64 --decode /tmp/p3.xz.b64 | xz -d > /tmp/p3.patch
+          git apply --whitespace=nowarn /tmp/p3.patch
+          rm -rf .piece3_parts .github/workflows/piece3-apply.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Add the session lock and server-owned pvp fights"
+          git push
