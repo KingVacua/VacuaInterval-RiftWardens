@@ -1,4 +1,5 @@
 extends RefCounted
+# gdlint: disable=max-file-lines
 ## The authoritative world: one chapter, one party, many players.
 ##
 ## Every rule that decides an outcome runs here, on the server. A client sends a
@@ -20,6 +21,7 @@ const Skills := preload("res://rpg/skills.gd")
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const MapLoader := preload("res://world/map.gd")
 const PathFinder := preload("res://world/path.gd")
+const Fight := preload("res://fight/fight.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -44,6 +46,11 @@ var finished := false
 var advanced_beat := ""
 ## Tests set a die to make the server's roll repeatable. -1 rolls a real one.
 var fixed_die := -1
+## Tests set a fight seed to replay one setup and its rolls. -1 picks a real one.
+var fixed_fight_seed := -1
+## The fights the server is running, by id. This job only makes one at a time.
+var fights: Dictionary = {}
+var fight_seq := 0
 ## name -> {role, peer, seq, acted, online}
 var players: Dictionary = {}
 var order: Array = []
@@ -87,6 +94,8 @@ func start(path: String, save_path := "") -> bool:
 	advanced_beat = ""
 	players = {}
 	order = []
+	fights = {}
+	fight_seq = 0
 	return true
 
 
@@ -117,6 +126,9 @@ func join(name: String, peer := 0) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"fight_id": "",
+		"fight_log": [],
+		"last_fight": {},
 	}
 	order.append(clean)
 	_add_role(role)
@@ -169,6 +181,7 @@ func view(name: String) -> Dictionary:
 		"offer": _offer_of(character),
 		"players": _players_line(),
 		"log": party.get("log", []).duplicate(),
+		"fight": _fight_view(name),
 	}
 
 
@@ -230,6 +243,9 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"fight_id": "",
+		"fight_log": doc.get("fight_log", []).duplicate(true),
+		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	order.append(name)
 	_skip_turn_to_a_seat()
@@ -257,6 +273,9 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"fight_id": "",
+		"fight_log": doc.get("fight_log", []).duplicate(true),
+		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	order.append(name)
 	_add_role(role)
@@ -281,8 +300,12 @@ func _save_one(name: String) -> void:
 	var id := String(p.get("character", ""))
 	if id.is_empty():
 		return
+	# Keep the account that owns this character, so a saved character still
+	# belongs to its account after a restart.
+	var owned: Dictionary = store.load_character(id)
 	var doc := {
 		"id": id,
+		"account": String(owned.get("account", "")),
 		"name": name,
 		"role": String(p.get("role", "")),
 		"chapter": chapter_path,
@@ -292,6 +315,8 @@ func _save_one(name: String) -> void:
 		"check": check,
 		"seq": int(p.get("seq", 0)),
 		"party": party,
+		"fight_log": p.get("fight_log", []),
+		"last_fight": p.get("last_fight", {}),
 		"updated": Time.get_datetime_string_from_system(true),
 	}
 	store.save_character(doc)
@@ -327,7 +352,52 @@ func _hello(name: String, seq: int) -> Dictionary:
 
 func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	var answer := {"view": view(name), "changed": false, "ignored": "unknown action"}
+	if action in ["move", "teleport", "position", "set_position"]:
+		return _no_change(name, "the server moves you")
+	if (
+		action
+		in [
+			"fight_result",
+			"fight_health",
+			"fight_position",
+			"fight_roll",
+			"set_result",
+			"set_health",
+			"set_roll",
+			"set_fight_seed",
+		]
+	):
+		return _no_change(name, Fight.SERVER_OWNS)
+	if action == "roll" and _in_fight(name):
+		return _no_change(name, Fight.SERVER_OWNS)
+	if (
+		_in_fight(name)
+		and (
+			action
+			in [
+				"choose",
+				"advance",
+				"use_item",
+				"rest",
+				"act",
+				"take_offer",
+				"pass_offer",
+				"raise",
+				"walk",
+				"stop",
+				"press",
+				"close",
+			]
+		)
+	):
+		return _no_change(name, "the fight is open")
 	match action:
+		"start_fight":
+			answer = _start_fight(name, payload)
+		"fight_action":
+			answer = _fight_action(name, payload)
+		"fight_close":
+			answer = _fight_close(name)
 		"choose":
 			answer = _choose(name, payload)
 		"roll":
@@ -354,8 +424,6 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _press(name)
 		"close":
 			answer = _close(name)
-		"move", "teleport", "position", "set_position":
-			answer = _no_change(name, "the server moves you")
 	return answer
 
 
@@ -423,6 +491,118 @@ func _close(name: String) -> Dictionary:
 	players[name]["page"] = false
 	players[name]["line"] = ""
 	return {"view": view(name), "changed": true}
+
+
+## F on the marked tile starts a fight against the opponent in npc.json. It is
+## the server that picks the seed, makes the setup and keeps every number.
+# gdlint: disable=max-returns
+func _start_fight(name: String, payload: Dictionary) -> Dictionary:
+	for key: Variant in payload:
+		if not ["target", "mode"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var target := String(payload.get("target", ""))
+	var wanted_mode := String(payload.get("mode", ""))
+	if wanted_mode == "pvp" or target == "pvp":
+		return _no_change(name, Fight.PVP_REFUSED)
+	if not target.is_empty():
+		if players.has(target) and target != name:
+			return _no_change(name, Fight.PVP_REFUSED)
+		if target != "npc" and target != "PLACEHOLDER: Foe":
+			return _no_change(name, "no such target")
+	var p: Dictionary = players[name]
+	if _in_fight(name):
+		return _no_change(name, "already in a fight")
+	if bool(p.get("page", false)):
+		return _no_change(name, "the chapter is open")
+	var here := Vector2i(int(p["x"]), int(p["y"]))
+	if map == null or here != map.mark:
+		return _no_change(name, "stand on the marked tile to start a fight")
+	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
+	var fight = Fight.new()
+	if not fight.start_npc(pick, name, String(p["role"]), party, roles, skills):
+		return _no_change(name, "the fight cannot start")
+	fight_seq += 1
+	var fight_id := "fight-" + str(fight_seq)
+	fights[fight_id] = fight
+	p["fight_id"] = fight_id
+	p["path"] = []
+	p["line"] = ""
+	var opening: Array = fight.run_brain_turns()
+	if not opening.is_empty():
+		fight.last_lines = opening.duplicate()
+		if fight.finished:
+			_record_fight(fight)
+	return {"view": view(name), "changed": true}
+
+
+## One fight action. The client sends only the action id and, when it needs
+## one, the target. Any other key is a claimed number and is refused.
+func _fight_action(name: String, payload: Dictionary) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	for key: Variant in payload:
+		if not ["id", "target"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var action_id := String(payload.get("id", ""))
+	if action_id.is_empty():
+		return _no_change(name, "no action")
+	var target := String(payload.get("target", ""))
+	var p: Dictionary = players[name]
+	var fight = fights.get(String(p["fight_id"]), null)
+	if fight == null:
+		return _no_change(name, "no fight")
+	var answer: Dictionary = fight.act(fight.fighter_of(name), action_id, target)
+	if not bool(answer.get("ok", false)):
+		return _no_change(name, String(answer.get("line", "the action cannot work")))
+	var lines: Array = answer.get("lines", []).duplicate()
+	if not fight.finished:
+		lines.append_array(fight.run_brain_turns())
+	fight.last_lines = lines.duplicate()
+	if fight.finished:
+		_record_fight(fight)
+	var out: Dictionary = view(name)
+	out["fight_lines"] = lines.duplicate()
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+## After a finished fight the log and the last result are saved with every
+## character in the fight.
+func _record_fight(fight) -> void:
+	for fid: String in fight.fighters:
+		var owner := String(fight.fighters[fid].get("owner", ""))
+		if owner.is_empty() or not players.has(owner):
+			continue
+		players[owner]["fight_log"] = fight.log.duplicate()
+		players[owner]["last_fight"] = fight.result.duplicate(true)
+
+
+func _fight_close(name: String) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	var fid := String(players[name]["fight_id"])
+	var fight = fights.get(fid, null)
+	if fight != null and not bool(fight.finished):
+		return _no_change(name, "the fight is not over")
+	players[name]["fight_id"] = ""
+	var kept := false
+	for other: String in players:
+		if String(players[other].get("fight_id", "")) == fid:
+			kept = true
+	if not kept:
+		fights.erase(fid)
+	return {"view": view(name), "changed": true}
+
+
+func _in_fight(name: String) -> bool:
+	return not String(players.get(name, {}).get("fight_id", "")).is_empty()
+
+
+func _fight_view(name: String) -> Dictionary:
+	var fid := String(players.get(name, {}).get("fight_id", ""))
+	if fid.is_empty() or not fights.has(fid):
+		return {}
+	var fight = fights[fid]
+	return fight.state_for(name)
 
 
 func _players_at() -> Array:
