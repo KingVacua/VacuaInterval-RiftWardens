@@ -1,0 +1,73 @@
+{
+  "note": "PLACEHOLDER: The seven props. Each gives exactly one action, usable only when that prop is in the setup, and every action names its prop.",
+  "props": [
+    {
+      "id": "car",
+      "name": "PLACEHOLDER: Car",
+      "action": "PLACEHOLDER: Shove into the car",
+      "bands": ["close", "near"],
+      "effect": "strike",
+      "stat": "might",
+      "bonus": 2,
+      "damage": 2
+    },
+    {
+      "id": "bench",
+      "name": "PLACEHOLDER: Bench",
+      "action": "PLACEHOLDER: Jump up on the bench",
+      "bands": ["close", "near", "mid"],
+      "effect": "guard",
+      "defence": 2
+    },
+    {
+      "id": "bin",
+      "name": "PLACEHOLDER: Bin",
+      "action": "PLACEHOLDER: Throw the bin",
+      "bands": ["near", "mid", "far"],
+      "effect": "strike",
+      "stat": "might",
+      "bonus": 1,
+      "damage": 2
+    },
+    {
+      "id": "lamp",
+      "name": "PLACEHOLDER: Lamp post",
+      "action": "PLACEHOLDER: Swing from the lamp post",
+      "bands": ["close", "near"],
+      "effect": "strike",
+      "stat": "might",
+      "bonus": 2,
+      "damage": 1
+    },
+    {
+      "id": "fence",
+      "name": "PLACEHOLDER: Fence",
+      "action": "PLACEHOLDER: Put the fence between you",
+      "bands": ["close", "near", "mid", "far"],
+      "effect": "guard",
+      "defence": 2
+    },
+    {
+      "id": "hedge",
+      "name": "PLACEHOLDER: Hedge",
+      "action": "PLACEHOLDER: Pull them into the hedge",
+      "bands": ["close", "near"],
+      "effect": "strike",
+      "stat": "might",
+      "bonus": 1,
+      "damage": 1,
+      "poise": 2
+    },
+    {
+      "id": "pond",
+      "name": "PLACEHOLDER: Pond",
+      "action": "PLACEHOLDER: Push them toward the pond",
+      "bands": ["close", "near"],
+      "effect": "strike",
+      "stat": "might",
+      "bonus": 1,
+      "damage": 1,
+      "push": 2
+    }
+  ]
+}

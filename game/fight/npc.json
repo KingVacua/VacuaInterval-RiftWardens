@@ -1,0 +1,20 @@
+{
+  "note": "PLACEHOLDER: One simple opponent. The name and every word are placeholders. The brain follows the lines in fight.gd: item at health 5 or lower, a prop action when hurt, back off at health 3 or lower, close from far, strike at close or near.",
+  "id": "npc-placeholder",
+  "name": "PLACEHOLDER: Foe",
+  "colour": "sentinel",
+  "health": 8,
+  "poise": 6,
+  "notice": 3,
+  "stats": {"might": 3, "wits": 2, "nerve": 3},
+  "skills": [{"id": "fight hand to hand", "level": 2}],
+  "item": "item-might",
+  "brain": {
+    "close_far": true,
+    "strike_close_or_near": true,
+    "back_off_health": 3,
+    "item_health": 5,
+    "use_prop_when_hurt": true,
+    "hurt_health": 5
+  }
+}

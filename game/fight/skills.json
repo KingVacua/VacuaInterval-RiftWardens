@@ -1,0 +1,29 @@
+{
+  "note": "PLACEHOLDER: The skills a fighter can use in a fight, each with the band it works in. Stats come from the fighter, levels from game/rpg/skills.gd for a player or from npc.json for the opponent.",
+  "skills": [
+    {
+      "id": "fight hand to hand",
+      "name": "PLACEHOLDER: Fight Hand to Hand",
+      "stat": "might",
+      "effect": "strike",
+      "damage": 1,
+      "bands": ["close", "near"]
+    },
+    {
+      "id": "shoot",
+      "name": "PLACEHOLDER: Shoot",
+      "stat": "wits",
+      "effect": "strike",
+      "damage": 1,
+      "bands": ["near", "mid", "far"]
+    },
+    {
+      "id": "first aid",
+      "name": "PLACEHOLDER: First Aid",
+      "stat": "wits",
+      "effect": "mend",
+      "heal": 1,
+      "bands": ["close", "near", "mid", "far"]
+    }
+  ]
+}

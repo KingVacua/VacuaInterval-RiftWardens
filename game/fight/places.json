@@ -1,0 +1,14 @@
+{
+  "note": "PLACEHOLDER: Every fight is set in a real place from game/world/maps/town.txt. The seed picks the time of day and two props. The place is where the first prop stands in the town: car 29,15; bench 10,18; bin 13,18; lamp 16,18; fence 6,20; hedge in the walled garden at 7,21; pond 32,21.",
+  "times": ["day", "dusk", "night"],
+  "town_map": "res://world/maps/town.txt",
+  "props": {
+    "car": {"town_at": [29, 15], "ground": "road"},
+    "bench": {"town_at": [10, 18], "ground": "pavement"},
+    "bin": {"town_at": [13, 18], "ground": "pavement"},
+    "lamp": {"town_at": [16, 18], "ground": "pavement"},
+    "fence": {"town_at": [6, 20], "ground": "pavement"},
+    "hedge": {"town_at": [7, 21], "ground": "grass"},
+    "pond": {"town_at": [32, 21], "ground": "grass"}
+  }
+}

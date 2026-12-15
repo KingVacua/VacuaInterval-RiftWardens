@@ -30,6 +30,41 @@
 		"dusk": "#0e1226",
 		"day": "#000000",
 
+		"vanguard_hi": "#f4907a",
+		"vanguard_light": "#ec7862",
+		"vanguard_mid": "#e0604a",
+		"vanguard_dark": "#a84436",
+
+		"weaver_hi": "#8abcf0",
+		"weaver_light": "#72aae8",
+		"weaver_mid": "#5a9ae0",
+		"weaver_dark": "#3f70a8",
+
+		"sentinel_hi": "#9ae09a",
+		"sentinel_light": "#82d482",
+		"sentinel_mid": "#6ac86a",
+		"sentinel_dark": "#4c944c",
+
+		"cipher_hi": "#dca8f0",
+		"cipher_light": "#ce90e8",
+		"cipher_mid": "#c07ae0",
+		"cipher_dark": "#8c58a8",
+
+		"sky_day_hi": "#c8dce8",
+		"sky_day_light": "#aecadc",
+		"sky_day_mid": "#92b4cc",
+		"sky_day_dark": "#7498b4",
+
+		"sky_dusk_hi": "#e8a878",
+		"sky_dusk_light": "#c8826a",
+		"sky_dusk_mid": "#8a5668",
+		"sky_dusk_dark": "#4e3a5c",
+
+		"sky_night_hi": "#3a4468",
+		"sky_night_light": "#2a3252",
+		"sky_night_mid": "#1e2540",
+		"sky_night_dark": "#131a30",
+
 		"ground_hi": "#9a8a6e",
 		"ground_light": "#857659",
 		"ground_mid": "#6f6249",

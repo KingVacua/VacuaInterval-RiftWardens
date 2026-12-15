@@ -1,0 +1,28 @@
+{
+  "note": "PLACEHOLDER: One fight effect for each item in game/rpg/items.json. The item keeps its own line and adds this effect in a fight. Each item is used once per fight. The repo holds three items, not four: item-might, item-wits and item-rest. No item is added here.",
+  "items": {
+    "item-might": {
+      "effect": "throw",
+      "stat": "might",
+      "bonus": 2,
+      "damage": 1,
+      "bands": ["close", "near", "mid", "far"],
+      "label": "PLACEHOLDER: Throw item-might"
+    },
+    "item-wits": {
+      "effect": "throw",
+      "stat": "wits",
+      "bonus": 1,
+      "damage": 1,
+      "bands": ["close", "near", "mid", "far"],
+      "label": "PLACEHOLDER: Throw item-wits"
+    },
+    "item-rest": {
+      "effect": "steady",
+      "health": 2,
+      "poise": 2,
+      "bands": ["close", "near", "mid", "far"],
+      "label": "PLACEHOLDER: Use item-rest"
+    }
+  }
+}
