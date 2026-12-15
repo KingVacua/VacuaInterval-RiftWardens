@@ -360,6 +360,10 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			"fight_result",
 			"fight_health",
 			"fight_position",
+			"fight_stamina",
+			"fight_percent",
+			"fight_clock",
+			"fight_seed",
 			"fight_roll",
 			"set_result",
 			"set_health",
@@ -396,6 +400,14 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _start_fight(name, payload)
 		"fight_action":
 			answer = _fight_action(name, payload)
+		"fight_pick":
+			answer = _fight_pick(name, payload)
+		"fight_move":
+			answer = _fight_move(name, payload)
+		"fight_press":
+			answer = _fight_press(name, payload)
+		"fight_tick":
+			answer = _fight_tick(name, payload)
 		"fight_close":
 			answer = _fight_close(name)
 		"choose":
@@ -519,7 +531,8 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, "stand on the marked tile to start a fight")
 	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
 	var fight = Fight.new()
-	if not fight.start_npc(pick, name, String(p["role"]), party, roles, skills):
+	var style_in: Dictionary = p.get("last_fight", {}).get("style", {}).get("left", {})
+	if not fight.start_npc(pick, name, String(p["role"]), party, roles, skills, style_in):
 		return _no_change(name, "the fight cannot start")
 	fight_seq += 1
 	var fight_id := "fight-" + str(fight_seq)
@@ -527,16 +540,11 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 	p["fight_id"] = fight_id
 	p["path"] = []
 	p["line"] = ""
-	var opening: Array = fight.run_brain_turns()
-	if not opening.is_empty():
-		fight.last_lines = opening.duplicate()
-		if fight.finished:
-			_record_fight(fight)
 	return {"view": view(name), "changed": true}
 
 
-## One fight action. The client sends only the action id and, when it needs
-## one, the target. Any other key is a claimed number and is refused.
+## One fight action, kept for the old action ids. The client sends only the
+## action id and, when it needs one, the target. Any other key is refused.
 func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
 		return _no_change(name, "no fight")
@@ -551,16 +559,110 @@ func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 	var fight = fights.get(String(p["fight_id"]), null)
 	if fight == null:
 		return _no_change(name, "no fight")
+	if not target.is_empty() and not fight.fighters.has(target):
+		var known := false
+		for fid: String in fight.fighters:
+			if (
+				String(fight.fighters[fid].get("owner", "")) == target
+				or String(fight.fighters[fid].get("name", "")) == target
+			):
+				known = true
+		if not known:
+			return _no_change(name, "no such target")
 	var answer: Dictionary = fight.act(fight.fighter_of(name), action_id, target)
 	if not bool(answer.get("ok", false)):
 		return _no_change(name, String(answer.get("line", "the action cannot work")))
-	var lines: Array = answer.get("lines", []).duplicate()
-	if not fight.finished:
-		lines.append_array(fight.run_brain_turns())
+	return _fight_result(name, fight, answer.get("lines", []).duplicate())
+
+
+## A pick of one offered move. The client sends only the move id.
+func _fight_pick(name: String, payload: Dictionary) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	for key: Variant in payload:
+		if not ["id"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var move_id := String(payload.get("id", ""))
+	if move_id.is_empty():
+		return _no_change(name, "no pick")
+	var fight = fights.get(String(players[name]["fight_id"]), null)
+	if fight == null:
+		return _no_change(name, "no fight")
+	var answer: Dictionary = fight.pick_move(fight.fighter_of(name), move_id)
+	if not bool(answer.get("ok", false)):
+		return _no_change(name, String(answer.get("line", "that move cannot be picked")))
+	return _fight_result(name, fight, answer.get("lines", []).duplicate())
+
+
+## A move built from its parts. The client sends only an action id, and the
+## parts for a chosen move. No number, percent or result is accepted.
+func _fight_move(name: String, payload: Dictionary) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	for key: Variant in payload:
+		if not ["id", "parts"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var action_id := String(payload.get("id", ""))
+	if action_id.is_empty():
+		return _no_change(name, "no move")
+	var fight = fights.get(String(players[name]["fight_id"]), null)
+	if fight == null:
+		return _no_change(name, "no fight")
+	if action_id.begins_with("move:") and payload.has("parts"):
+		var parts: Variant = payload.get("parts")
+		if typeof(parts) != TYPE_DICTIONARY or not fight.valid_parts(parts):
+			return _no_change(name, "unknown move")
+		var built: Dictionary = fight.build_move(parts)
+		if String(built.get("id", "")) != action_id.trim_prefix("move:"):
+			return _no_change(name, "that move is not yours")
+	var answer: Dictionary = fight.begin_move(fight.fighter_of(name), action_id)
+	if not bool(answer.get("ok", false)):
+		return _no_change(name, String(answer.get("line", "the move cannot start")))
+	return _fight_result(name, fight, answer.get("lines", []).duplicate())
+
+
+## A timed press. It lands only inside the parry window the tell shows.
+func _fight_press(name: String, payload: Dictionary) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	if not payload.is_empty():
+		return _no_change(name, Fight.SERVER_OWNS)
+	var fight = fights.get(String(players[name]["fight_id"]), null)
+	if fight == null:
+		return _no_change(name, "no fight")
+	var answer: Dictionary = fight.timed_press(fight.fighter_of(name))
+	if not bool(answer.get("ok", false)):
+		return _no_change(name, String(answer.get("line", "the press does not land")))
+	return _fight_result(name, fight, answer.get("lines", []).duplicate())
+
+
+## One tick of the real-time clock. The server advances it; the client sends
+## no number.
+func _fight_tick(name: String, payload: Dictionary) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	if not payload.is_empty():
+		return _no_change(name, Fight.SERVER_OWNS)
+	var fight = fights.get(String(players[name]["fight_id"]), null)
+	if fight == null:
+		return _no_change(name, "no fight")
+	var lines: Array = fight.advance(1)
+	return _fight_result(name, fight, lines)
+
+
+func _fight_result(name: String, fight, lines: Array) -> Dictionary:
+	var fid := String(players[name]["fight_id"])
 	fight.last_lines = lines.duplicate()
 	if fight.finished:
 		_record_fight(fight)
 	var out: Dictionary = view(name)
+	var shared := false
+	for other: String in players:
+		if String(players[other].get("fight_id", "")) == fid:
+			shared = true
+			break
+	if shared:
+		out["fight_shared"] = true
 	out["fight_lines"] = lines.duplicate()
 	return {"view": out, "changed": true, "ignored": ""}
 
@@ -1053,29 +1155,6 @@ func _button(label: String, action: String, payload: Dictionary, disabled: bool)
 ## pass or the fail. The local solo game calls this too, so there is one rule.
 static func resolve_check(
 	party: Dictionary, role_id: String, check: Dictionary, skills: Dictionary, die := -1
-) -> Dictionary:
-	var skill_id := String(check.get("skill", ""))
-	var skill_bonus := 0
-	var penalty := 0
-	if not skill_id.is_empty():
-		var character := Method.character(party, role_id)
-		var level := Skills.level_of(character, skill_id, skills)
-		skill_bonus = level - 1
-		if level < int(check.get("skill_level", 1)):
-			penalty = Skills.PENALTY
-	return Rules.roll_check(party, role_id, check, die, skill_bonus, penalty)
-
-
-## Rolls one check and applies everything it does: the turn, the log line, the
-## die on the method and the health cost. Returns the result, or an error.
-static func apply_check(
-	party: Dictionary,
-	role_id: String,
-	beat: Dictionary,
-	check: Dictionary,
-	skills: Dictionary,
-	traits: Dictionary,
-	die := -1
 ) -> Dictionary:
 	var result := resolve_check(party, role_id, check, skills, die)
 	if result.has("error"):
