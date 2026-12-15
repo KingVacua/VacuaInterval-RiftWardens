@@ -150,19 +150,41 @@ func start_fight() -> bool:
 	_fight_view = FightViewScene.instantiate()
 	add_child(_fight_view)
 	_fight_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_fight_view.action.connect(_on_fight_action)
+	_fight_view.picked.connect(_on_fight_pick)
+	_fight_view.moved.connect(_on_fight_move)
+	_fight_view.pressed.connect(_on_fight_press)
+	_fight_view.ticked.connect(_on_fight_tick)
 	_fight_view.closed.connect(_on_fight_close)
 	_fight_view.show_state(_fight.state_for("you"))
 	_say("PLACEHOLDER: A fight starts.")
 	return true
 
 
-func _on_fight_action(id: String) -> void:
+func _on_fight_pick(id: String) -> void:
 	if _fight == null:
 		return
-	var answer: Dictionary = _fight.act(_fight.fighter_of("you"), id)
-	if bool(answer.get("ok", false)):
-		_fight.run_brain_turns()
+	_fight.pick_move(_fight.fighter_of("you"), id)
+	_fight_view.show_state(_fight.state_for("you"))
+
+
+func _on_fight_move(id: String, _parts: Dictionary) -> void:
+	if _fight == null:
+		return
+	_fight.begin_move(_fight.fighter_of("you"), id)
+	_fight_view.show_state(_fight.state_for("you"))
+
+
+func _on_fight_press() -> void:
+	if _fight == null:
+		return
+	_fight.timed_press(_fight.fighter_of("you"))
+	_fight_view.show_state(_fight.state_for("you"))
+
+
+func _on_fight_tick() -> void:
+	if _fight == null:
+		return
+	_fight.advance(1)
 	_fight_view.show_state(_fight.state_for("you"))
 
 
