@@ -48,6 +48,8 @@ client in the map gets every position. Press E on the marked tile and the
 chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
+Fight: stand on the marked tile and press F to fight the opponent in the side-view fight scene (E still opens the chapter), and to run two clients that fight each other later start this one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777` (this job answers `"two players cannot fight yet"`).
+
 Walkable: ground, road, pavement, grass, door. Blocked: wall, wall_top, water,
 window, lamp, car, bench, bin, fence, sign, void.
 
@@ -82,10 +84,18 @@ A client sends only these, each with its own sequence number:
 | `stop` | stop walking |
 | `press` | press the key: a door, or the marked tile |
 | `close` | close the chapter page and go back to the town |
+| `start_fight` | start a fight on the marked tile (F); only a target or a mode may come with it |
+| `fight_action` | one fight action by id, and a target when it needs one |
+| `fight_close` | close a finished fight and go back to the town |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
 `set_position`) is ignored: the server moves the character, never the client.
+In a fight the server owns every roll and every number: any other key on
+`fight_action` (a result, health, poise, position, roll or die), the actions
+`fight_result`, `fight_health`, `fight_position` and `fight_roll`, and `roll`
+are refused with one line, `the server rolls and keeps every number`. A fight
+against another player is refused with `"two players cannot fight yet"`.
 A repeated sequence number changes nothing. A stale one gets the state back. A
 choice from a player whose turn it is not changes nothing.
 
@@ -108,7 +118,9 @@ whole server, ignoring case.
 Everything the server owns, in one file per character: the role, health, stat
 raises, items, experience, skills with uses, the weight table, talents, traits,
 characteristics, marks, bonds, the journal, the reflection history and the
-chapter position, with the party turn and the sequence number.
+chapter position, with the party turn and the sequence number. The fight log
+and the last fight result are saved with the character too; an old save without
+them loads with an empty log and no last result.
 
 A save is written to a temporary file and then renamed over the old one, so a
 crash in the middle of a write cannot leave a half-written character. A save

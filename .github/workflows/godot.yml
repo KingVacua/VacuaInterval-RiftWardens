@@ -272,3 +272,21 @@ jobs:
             exit 1
           fi
           echo "The sample draws at both sizes, every colour comes from the palette, and the depth order shows."
+      - name: Fight check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_check.gd > fight.log 2>&1
+          code=$?
+          set -e
+          cat fight.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT OK" fight.log; then
+            echo "::error title=Fight check failed::the log has no FIGHT OK"
+            exit 1
+          fi
+          echo "The fight engine, the scene, the server and the save hold."
