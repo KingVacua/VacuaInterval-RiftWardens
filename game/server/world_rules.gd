@@ -1156,6 +1156,29 @@ func _button(label: String, action: String, payload: Dictionary, disabled: bool)
 static func resolve_check(
 	party: Dictionary, role_id: String, check: Dictionary, skills: Dictionary, die := -1
 ) -> Dictionary:
+	var skill_id := String(check.get("skill", ""))
+	var skill_bonus := 0
+	var penalty := 0
+	if not skill_id.is_empty():
+		var character := Method.character(party, role_id)
+		var level := Skills.level_of(character, skill_id, skills)
+		skill_bonus = level - 1
+		if level < int(check.get("skill_level", 1)):
+			penalty = Skills.PENALTY
+	return Rules.roll_check(party, role_id, check, die, skill_bonus, penalty)
+
+
+## Rolls one check and applies everything it does: the turn, the log line, the
+## die on the method and the health cost. Returns the result, or an error.
+static func apply_check(
+	party: Dictionary,
+	role_id: String,
+	beat: Dictionary,
+	check: Dictionary,
+	skills: Dictionary,
+	traits: Dictionary,
+	die := -1
+) -> Dictionary:
 	var result := resolve_check(party, role_id, check, skills, die)
 	if result.has("error"):
 		return result
