@@ -1,19 +1,15 @@
 extends RefCounted
+# gdlint: disable=max-file-lines
 ## Draws one side-view fight picture at 1280 by 720, pixel by pixel, from the
 ## palette alone. No art file, no filter, no blur, no colour written in code.
 ##
-## The scene is a town edge in side view: sky, far buildings, a far ground
-## band, a ground line, a near foreground band, the two props of the setup,
-## and the two fighters on the ground line. The light comes from the top left:
-## every top and left edge catches the highlight, every bottom and right edge
-## and every shadow falls to the dark, and shadows fall to the bottom right.
-##
-## Both fighters are placed by the distance: close is larger and nearer the
-## middle, far is smaller and further apart.
+## The picture follows the numbers the engine already settled: the clock, the
+## phase windows (wind-up, active, recovery), the move parts, the camera and
+## the environment. A frame is never drawn past the maths' window: progress is
+## held to 0..1 and a finished window falls back to the idle pose.
 ##
 ## Every colour goes through Ink (res://art/ink.gd), which writes down every
-## name and reports any name the palette does not hold. The fight check fails
-## on a missing name or on a colour literal in game/fight/*.gd.
+## name and reports any name the palette does not hold.
 
 const Ink := preload("res://art/ink.gd")
 
@@ -30,6 +26,67 @@ const SKY := {
 	"night": ["sky_night_dark", "sky_night_mid", "sky_night_light", "sky_night_hi"],
 }
 
+const CATEGORY_COLOUR := {
+	"offence_high": "car_body_mid",
+	"offence_low": "car_body_light",
+	"defence_high": "water_mid",
+	"defence_low": "water_light",
+	"magic": "weaver_mid",
+	"sacred": "lamp_glow_1",
+	"powerful": "car_body_dark",
+	"weapon": "fence_mid",
+	"surroundings": "hedge_mid",
+}
+
+const GLYPHS := {
+	" ": ["000", "000", "000", "000", "000"],
+	"A": ["010", "101", "111", "101", "101"],
+	"B": ["110", "101", "110", "101", "110"],
+	"C": ["011", "100", "100", "100", "011"],
+	"D": ["110", "101", "101", "101", "110"],
+	"E": ["111", "100", "110", "100", "111"],
+	"F": ["111", "100", "110", "100", "100"],
+	"G": ["011", "100", "101", "101", "011"],
+	"H": ["101", "101", "111", "101", "101"],
+	"I": ["111", "010", "010", "010", "111"],
+	"J": ["001", "001", "001", "101", "010"],
+	"K": ["101", "101", "110", "101", "101"],
+	"L": ["100", "100", "100", "100", "111"],
+	"M": ["101", "111", "111", "101", "101"],
+	"N": ["101", "111", "111", "111", "101"],
+	"O": ["010", "101", "101", "101", "010"],
+	"P": ["110", "101", "110", "100", "100"],
+	"Q": ["010", "101", "101", "111", "011"],
+	"R": ["110", "101", "110", "101", "101"],
+	"S": ["011", "100", "010", "001", "110"],
+	"T": ["111", "010", "010", "010", "010"],
+	"U": ["101", "101", "101", "101", "111"],
+	"V": ["101", "101", "101", "101", "010"],
+	"W": ["101", "101", "111", "111", "101"],
+	"X": ["101", "101", "010", "101", "101"],
+	"Y": ["101", "101", "010", "010", "010"],
+	"Z": ["111", "001", "010", "100", "111"],
+	"0": ["111", "101", "101", "101", "111"],
+	"1": ["010", "110", "010", "010", "111"],
+	"2": ["110", "001", "010", "100", "111"],
+	"3": ["110", "001", "010", "001", "110"],
+	"4": ["101", "101", "111", "001", "001"],
+	"5": ["111", "100", "110", "001", "110"],
+	"6": ["011", "100", "110", "101", "010"],
+	"7": ["111", "001", "010", "010", "010"],
+	"8": ["010", "101", "010", "101", "010"],
+	"9": ["010", "101", "011", "001", "110"],
+	"%": ["101", "001", "010", "100", "101"],
+	".": ["000", "000", "000", "000", "010"],
+	",": ["000", "000", "000", "010", "100"],
+	"-": ["000", "000", "111", "000", "000"],
+	"+": ["000", "010", "111", "010", "000"],
+	":": ["000", "010", "000", "010", "000"],
+	"/": ["001", "001", "010", "100", "100"],
+	"(": ["010", "100", "100", "100", "010"],
+	")": ["010", "001", "001", "001", "010"],
+}
+
 var ink
 var errors: Array = []
 var _img: Image
@@ -44,22 +101,31 @@ func render(state: Dictionary) -> Image:
 	_img = Image.create_empty(W, H, false, Image.FORMAT_RGBA8)
 	_img.fill(ink.color("sky_day_mid"))
 	var setup: Dictionary = state.get("setup", {})
+	var env: Dictionary = state.get("env", {})
 	var time := String(setup.get("time", "day"))
 	var props: Array = setup.get("props", [])
 	var place: Dictionary = setup.get("place", {})
 	var ground := String(place.get("ground", "pavement"))
+	if env.has("ground"):
+		ground = String(env["ground"].get("base", ground))
 	_sky(time)
 	_backdrop(time)
 	_far_band(ground)
 	_near_band(ground)
+	_env_ground(env)
 	_ground_line()
+	_crowd(env)
 	var lanterns: Array = []
 	_props(props, lanterns)
+	_env_weather(env)
 	_fighter_shadows(state)
 	_fighters(state)
-	_ambient(time)
+	_env_light(time, env, lanterns)
 	_lamp_glow(lanterns)
+	_ambient(time)
+	_stop_flash(state)
 	_hud(state)
+	_fight_panels(state)
 	return _img
 
 
@@ -115,9 +181,6 @@ func _over(under: Color, over: Color) -> Color:
 	out.b = under.b * (1.0 - a) + over.b * a
 	out.a = 1.0
 	return out
-
-
-# --- sky, town and ground --------------------------------------------------
 
 
 func _sky(time: String) -> void:
@@ -499,9 +562,174 @@ func _prop_pond(x: int, y: int) -> void:
 
 # --- the two fighters ------------------------------------------------------
 
+# --- environment on the picture --------------------------------------------
+
+
+func _env_ground(env: Dictionary) -> void:
+	var g: Dictionary = env.get("ground", {})
+	var condition := String(g.get("condition", "dry"))
+	var base := String(g.get("base", "pavement"))
+	if condition == "wet":
+		for i in 6:
+			var y := FAR_TOP + 22 + i * 14
+			rect(60 + (i % 2) * 420, y, 260, 4, "water_light", 0.35)
+			rect(80 + (i % 2) * 420, y + 4, 160, 2, "sky_day_light", 0.45)
+			rect(680 - (i % 2) * 80, y + 6, 180, 3, "road_hi", 0.45)
+		for i in 5:
+			var y2 := NEAR_TOP + 40 + i * 36
+			rect(90 + i * 220, y2, 210, 8, "water_mid", 0.22)
+			var shine := "sky_day_light" if base == "road" else "pavement_hi"
+			rect(110 + i * 220, y2, 130, 3, shine, 0.35)
+	elif condition == "mud":
+		for i in 7:
+			var y3 := FAR_TOP + 24 + i * 12
+			rect(40 + (i * 173) % 1100, y3, 120, 5, "ground_dark", 0.6)
+			rect(70 + (i * 211) % 1000, y3 + 3, 70, 2, "ground_mid", 0.5)
+	elif condition == "gravel":
+		for i in 40:
+			var gx := (i * 97 + 31) % W
+			var gy := FAR_TOP + 20 + (i * 37) % 84
+			rect(gx, gy, 7, 3, "pavement_light", 0.55)
+			rect(gx + 2, gy + 2, 5, 2, "pavement_dark", 0.55)
+	elif condition == "slope":
+		for i in 4:
+			rect(0, FAR_TOP + 12 + i * 22, W, 6, "ground_light", 0.35)
+			rect(0, FAR_TOP + 18 + i * 22, W, 3, "ground_dark", 0.35)
+	elif condition == "stairs":
+		for i in 5:
+			rect(0, FAR_TOP + 10 + i * 18, W, 7, "curb_mid", 0.5)
+			rect(0, FAR_TOP + 10 + i * 18, W, 2, "curb_hi", 0.6)
+			rect(0, FAR_TOP + 17 + i * 18, W, 2, "curb_dark", 0.6)
+
+
+func _crowd(env: Dictionary) -> void:
+	if String(env.get("crowd", "quiet")) != "noisy":
+		return
+	for i in 20:
+		var x := 20 + i * 64
+		var h := 34 + (i % 3) * 12
+		rect(x, FAR_TOP - h, 26, h, "shadow_mid", 0.65)
+		rect(x + 4, FAR_TOP - h - 12, 18, 12, "shadow_dark", 0.7)
+		rect(x + 30, FAR_TOP - h + 6, 22, h - 6, "shadow_dark", 0.55)
+		rect(x + 34, FAR_TOP - h - 8, 14, 10, "shadow_mid", 0.6)
+
+
+func _env_weather(env: Dictionary) -> void:
+	var weather := String(env.get("weather", "clear"))
+	if weather == "rain":
+		for i in 90:
+			var x := (i * 131 + 17) % W
+			var y := (i * 73 + 29) % (H - 80)
+			rect(x, y, 3, 22, "sky_day_light", 0.42)
+			rect(x + 3, y + 6, 2, 12, "water_light", 0.35)
+		for i in 12:
+			var px := (i * 109 + 53) % (W - 80)
+			var py := NEAR_TOP + 20 + (i * 43) % 180
+			rect(px, py, 46, 3, "water_light", 0.5)
+			rect(px + 10, py + 3, 24, 2, "sky_day_light", 0.4)
+	elif weather == "wind":
+		for i in 40:
+			var x2 := (i * 149 + 5) % W
+			var y2 := 120 + (i * 59) % 340
+			rect(x2, y2, 34, 2, "grass_light", 0.5)
+			rect(x2 + 8, y2 - 3, 18, 2, "pavement_hi", 0.4)
+	elif weather == "cold":
+		for i in 5:
+			rect(0, 80 + i * 90, W, 18, "sky_day_hi", 0.12)
+
+
+func _env_light(time: String, env: Dictionary, _lanterns: Array) -> void:
+	var light := String(env.get("light", "day"))
+	if light == "shadow":
+		for i in 6:
+			rect(0, 110 + i * 62, W, 32, "shadow_dark", 0.30)
+	elif light == "glare":
+		for i in 5:
+			rect(W - 260 - i * 60, 0, 260 + i * 60, 34, "lamp_glass_hi", 0.10)
+		for i in 4:
+			rect(120 + i * 220, 100 + i * 40, 180, 18, "lamp_glow_1", 0.14)
+	elif light == "lamp_pool":
+		for i in 3:
+			_disc(Vector2(W * 0.5, float(GROUND_Y) - 10.0), 170.0 - i * 40.0, "lamp_glow_3", 0.12)
+	if time == "night":
+		for i in 10:
+			rect(40 + (i * 127) % 1180, 40 + (i * 53) % 150, 3, 3, "lamp_glass_light", 0.7)
+
+
+func _stop_flash(state: Dictionary) -> void:
+	if int(state.get("stop_flash", 0)) <= 0:
+		return
+	var table: Dictionary = state.get("fighters", {})
+	var p := _fighter_layout(state)
+	for fid: String in ["left", "right"]:
+		var f: Dictionary = table.get(fid, {})
+		if int(f.get("read_edge", 0)) > 0:
+			var cx := int(p["left_x"]) if fid == "left" else int(p["right_x"])
+			var top := GROUND_Y - int(p["height"]) - 46
+			rect(cx - 70, top, 140, 4, "now")
+			rect(cx - 58, top + 4, 116, 3, "lamp_glow_1")
+			_text(cx - 44, top - 16, "READ", "now", 2)
+
+
+# --- camera, frames and the two fighters -----------------------------------
+
+
+func _fighter_layout(state: Dictionary) -> Dictionary:
+	var d := int(state.get("distance", 4))
+	var p := placement(d)
+	var cam: Dictionary = state.get("camera", {})
+	var zoom := clampf(float(cam.get("zoom", 1.0)), 0.8, 1.6)
+	var center := float(cam.get("center", float(d) * 0.5))
+	var shift := (center - float(d) * 0.5) * 70.0
+	var mid := (int(p["left_x"]) + int(p["right_x"])) / 2.0
+	var half := (int(p["right_x"]) - mid) * zoom * 0.92
+	return {
+		"height": int(float(p["height"]) * (0.86 + zoom * 0.14)),
+		"left_x": int(W / 2.0 - half + shift),
+		"right_x": int(W / 2.0 + half + shift),
+		"feet_y": GROUND_Y,
+		"zoom": zoom,
+	}
+
+
+## The drawn frame of one fighter, locked to the engine's phase window.
+func fighter_frame(f: Dictionary, state: Dictionary) -> Dictionary:
+	if f.is_empty():
+		return {}
+	var phase := String(f.get("phase", "idle"))
+	var move: Dictionary = f.get("move", {})
+	var parts: Dictionary = move.get("parts", {})
+	var start := int(f.get("phase_start", 0))
+	var finish := int(f.get("phase_end", 0))
+	var clock := int(state.get("clock", 0))
+	var span := maxi(1, finish - start)
+	var raw := float(clock - start) / float(span)
+	var progress := clampf(raw, 0.0, 1.0)
+	var in_window := phase == "idle" or (clock >= start and clock <= finish)
+	if phase != "idle" and clock >= finish:
+		progress = 1.0
+	if phase == "idle":
+		progress = 0.0
+	return {
+		"phase": phase,
+		"line": String(parts.get("line", "high")),
+		"angle": String(parts.get("angle", "straight")),
+		"distance": String(parts.get("distance", "close")),
+		"when": String(parts.get("when", "during")),
+		"weight": String(parts.get("weight", "normal")),
+		"effect": String(move.get("effect", "")),
+		"progress": progress,
+		"in_window": in_window,
+		"phase_start": start,
+		"phase_end": finish,
+		"down": bool(f.get("down", false)),
+		"staggered": bool(f.get("staggered", false)),
+		"colour": String(f.get("colour", "vanguard")),
+	}
+
 
 func _fighter_shadows(state: Dictionary) -> void:
-	var p := placement(int(state.get("distance", 4)))
+	var p := _fighter_layout(state)
 	for cx in [int(p["left_x"]), int(p["right_x"])]:
 		var w := int(float(p["height"]) * 0.34)
 		for i in 9:
@@ -513,32 +741,70 @@ func _fighter_shadows(state: Dictionary) -> void:
 
 
 func _fighters(state: Dictionary) -> void:
-	var p := placement(int(state.get("distance", 4)))
+	var p := _fighter_layout(state)
 	var table: Dictionary = state.get("fighters", {})
-	_draw_fighter(table.get("left", {}), true, int(p["left_x"]), int(p["height"]))
-	_draw_fighter(table.get("right", {}), false, int(p["right_x"]), int(p["height"]))
+	var left: Dictionary = table.get("left", {})
+	var right: Dictionary = table.get("right", {})
+	_draw_fighter(left, true, int(p["left_x"]), int(p["height"]), state)
+	_draw_fighter(right, false, int(p["right_x"]), int(p["height"]), state)
 
 
-func _draw_fighter(f: Dictionary, is_left: bool, cx: int, height: int) -> void:
+func _draw_fighter(f: Dictionary, is_left: bool, cx: int, height: int, state: Dictionary) -> void:
 	if f.is_empty():
 		return
+	var fr := fighter_frame(f, state)
+	if bool(fr.get("down", false)):
+		_draw_down_fighter(f, is_left, cx, height)
+		return
+	var img := _fighter_image(
+		height,
+		String(fr["colour"]),
+		1 if is_left else -1,
+		String(f.get("stance", "normal")),
+		bool(f.get("staggered", false)),
+		String(fr["line"]),
+		String(fr["phase"]),
+		float(fr["progress"])
+	)
+	_blit(_img, img, cx - img.get_width() / 2, GROUND_Y - height + 6)
+
+
+func _draw_down_fighter(f: Dictionary, is_left: bool, cx: int, height: int) -> void:
 	var colour := String(f.get("colour", "vanguard"))
-	var stance := String(f.get("stance", "normal"))
-	var staggered := bool(f.get("staggered", false))
-	var img := _fighter_image(height, colour, 1 if is_left else -1, stance, staggered)
-	var x := cx - img.get_width() / 2
-	var y := GROUND_Y - height + 6
-	_blit(_img, img, x, y)
+	var facing := 1 if is_left else -1
+	var w := int(float(height) * 0.72)
+	var h := int(float(height) * 0.24)
+	var x0 := cx - w / 2
+	var y0 := GROUND_Y - h + 2
+	rect(x0, y0, w, h, colour + "_mid")
+	rect(x0, y0, w, 4, colour + "_hi")
+	rect(x0, y0, 4, h, colour + "_light")
+	rect(x0, y0 + h - 4, w, 4, colour + "_dark")
+	var head_x := x0 - 12 if facing > 0 else x0 + w + 2
+	rect(head_x, y0 - 6, 22, 22, "skin_mid")
+	rect(head_x, y0 - 6, 22, 3, "skin_hi")
+	rect(head_x, y0 - 6, 4, 22, "skin_light")
+	rect(head_x + 18, y0 - 6, 4, 22, "skin_dark")
+	rect(head_x + 2, y0 - 12, 18, 7, "hair_mid")
+	rect(head_x + 2, y0 - 12, 18, 2, "hair_hi")
+	rect(x0 + 6, y0 + h - 3, 18, 7, "trouser_mid")
+	rect(x0 + w - 22, y0 + h - 3, 18, 7, "trouser_mid")
+	rect(x0 + w - 22, y0 + h - 3, 18, 2, "trouser_light")
+	rect(x0 - 8, GROUND_Y + 2, w + 16, 6, "shadow_mid", 0.4)
 
 
-## Draws one fighter facing right in a 100-unit tall box, then mirrors it for
-## the right-hand side. The light is from the top left: the top and left of
-## every shape take the hi and light step, the bottom and right take the dark.
 func _fighter_image(
-	height: int, colour: String, facing: int, stance: String, staggered: bool
+	height: int,
+	colour: String,
+	facing: int,
+	stance: String,
+	staggered: bool,
+	line := "high",
+	phase := "idle",
+	progress := 0.0
 ) -> Image:
 	var u := float(height) / 100.0
-	var img := Image.create_empty(int(ceil(68.0 * u)), height, false, Image.FORMAT_RGBA8)
+	var img := Image.create_empty(int(ceil(76.0 * u)), height, false, Image.FORMAT_RGBA8)
 	img.fill(ink.faded("void", 0.0))
 	var ox := int(round(5.0 * u))
 	var drop := 0.0
@@ -548,6 +814,17 @@ func _fighter_image(
 	elif stance == "open":
 		lean = -4.0
 	if staggered:
+		drop += 2.0
+	if phase == "windup":
+		lean -= 3.0 + 2.0 * progress
+		if line == "high":
+			drop -= 1.0
+	elif phase == "active":
+		lean += 5.0 + 3.0 * progress
+	elif phase == "recovery":
+		lean -= 2.0 + 2.0 * progress
+		drop += 3.0 * progress
+	if line == "low":
 		drop += 2.0
 	var shirt_mid := colour + "_mid"
 	var shirt_hi := colour + "_hi"
@@ -588,7 +865,21 @@ func _fighter_image(
 		_fbox(img, ox, u, 14.0 + lean, 32.0 + drop, 8.0, 22.0, shirt_dark)
 		_fbox(img, ox, u, 12.0 + lean, 52.0 + drop, 9.0, 9.0, "skin_mid")
 		_fbox(img, ox, u, 12.0 + lean, 52.0 + drop, 9.0, 2.0, "skin_light")
-	# near arm: sleeve and a skin fist toward the enemy
+	# near arm: sleeve and fist. Line, phase and progress move the arm.
+	var arm_y := 42.0 + drop
+	if line == "low":
+		arm_y = 53.0 + drop
+	if phase == "windup":
+		arm_y -= 8.0 + 5.0 * progress
+	elif phase == "active":
+		arm_y += 2.0 + 2.0 * progress
+	elif phase == "recovery":
+		arm_y += 9.0 * progress
+	var reach := 15.0
+	if phase == "active":
+		reach = 18.0 + 10.0 * progress
+	elif phase == "windup":
+		reach = 11.0 - 3.0 * progress
 	if stance == "brace":
 		_fbox(img, ox, u, 40.0 + lean, 30.0 + drop, 8.0, 14.0, shirt_mid)
 		_fbox(img, ox, u, 40.0 + lean, 30.0 + drop, 8.0, 2.0, shirt_hi)
@@ -604,10 +895,12 @@ func _fighter_image(
 	else:
 		_fbox(img, ox, u, 40.0 + lean, 32.0 + drop, 8.0, 18.0, shirt_mid)
 		_fbox(img, ox, u, 40.0 + lean, 32.0 + drop, 8.0, 2.0, shirt_hi)
-		_fbox(img, ox, u, 42.0, 42.0 + drop, 15.0, 8.0, shirt_light)
-		_fbox(img, ox, u, 53.0, 42.0 + drop, 9.0, 9.0, "skin_mid")
-		_fbox(img, ox, u, 53.0, 42.0 + drop, 9.0, 2.0, "skin_hi")
-		_fbox(img, ox, u, 60.0, 45.0 + drop, 3.0, 5.0, "skin_dark")
+		_fbox(img, ox, u, 42.0, arm_y, reach, 8.0, shirt_light)
+		_fbox(img, ox, u, 42.0, arm_y, reach, 2.0, shirt_hi)
+		var fist_x := 42.0 + reach - 4.0
+		_fbox(img, ox, u, fist_x, arm_y, 9.0, 9.0, "skin_mid")
+		_fbox(img, ox, u, fist_x, arm_y, 9.0, 2.0, "skin_hi")
+		_fbox(img, ox, u, fist_x + 7.0, arm_y + 3.0, 3.0, 5.0, "skin_dark")
 	# neck
 	_fbox(img, ox, u, 29.0 + lean, 23.0 + drop, 7.0, 6.0, "skin_dark")
 	# head: stepped skin block, light top left, dark bottom right
@@ -727,25 +1020,45 @@ func _disc(centre: Vector2, radius: float, name: String, alpha: float) -> void:
 				_img.set_pixel(x, y, _over(_img.get_pixel(x, y), over))
 
 
+# --- HUD, text and panels ---------------------------------------------------
+
+
+func _text(x: int, y: int, text: String, name: String, scale := 2) -> void:
+	var cx := x
+	for i in text.length():
+		var ch := text.substr(i, 1).to_upper()
+		var rows: Array = GLYPHS.get(ch, GLYPHS[" "])
+		for row in 5:
+			var bits := String(rows[row])
+			for col in 3:
+				if bits[col] == "1":
+					rect(cx + col * scale, y + row * scale, scale, scale, name)
+		cx += 4 * scale
+
+
+func _text_width(text: String, scale := 2) -> int:
+	return text.length() * 4 * scale
+
+
 func _hud(state: Dictionary) -> void:
 	var table: Dictionary = state.get("fighters", {})
-	_hud_panel(table.get("left", {}), 36, 28)
-	_hud_panel(table.get("right", {}), W - 36 - 340, 28)
-	# round pips, top centre
+	_hud_panel(table.get("left", {}), 36, 22)
+	_hud_panel(table.get("right", {}), W - 36 - 340, 22)
 	var max_rounds := int(state.get("max_rounds", 20))
 	var current := clampi(int(state.get("round", 1)), 1, max_rounds)
 	var total_w := max_rounds * 14
 	var x0 := (W - total_w) / 2
 	for i in max_rounds:
-		rect(x0 + i * 14, 30, 11, 11, "outline_dark")
+		rect(x0 + i * 14, 22, 11, 11, "outline_dark")
 		var pip := "now" if i < current else "shadow_dark"
-		rect(x0 + i * 14 + 2, 32, 7, 7, pip)
-	# distance pips, 0 to 6, above the ground line
+		rect(x0 + i * 14 + 2, 24, 7, 7, pip)
+	_text(x0, 42, "CLOCK %.1f" % float(state.get("time", 0.0)), "text", 2)
+	_text(x0, 58, "ROUND %d / %d" % [current, max_rounds], "text_dim", 2)
 	for i in 7:
 		var xx := W / 2 - 7 * 15 / 2 + i * 15
 		rect(xx, GROUND_Y - 48, 11, 11, "outline_dark")
-		var pip := "now" if i <= clampi(int(state.get("distance", 0)), 0, 6) else "road_dark"
-		rect(xx + 2, GROUND_Y - 46, 7, 7, pip)
+		var pip2 := "now" if i <= clampi(int(state.get("distance", 0)), 0, 6) else "road_dark"
+		rect(xx + 2, GROUND_Y - 46, 7, 7, pip2)
 
 
 func _hud_panel(f: Dictionary, x: int, y: int) -> void:
@@ -756,35 +1069,218 @@ func _hud_panel(f: Dictionary, x: int, y: int) -> void:
 	var health_max := maxi(1, int(f.get("health_max", 10)))
 	var poise := int(f.get("poise", 0))
 	var poise_max := maxi(1, int(f.get("poise_max", 6)))
+	var stamina := int(f.get("stamina", 0))
+	var stamina_max := maxi(1, int(f.get("stamina_max", 10)))
+	var balance := int(f.get("balance", 0))
+	var balance_max := maxi(1, int(f.get("balance_max", 6)))
 	var staggered := bool(f.get("staggered", false))
-	rect(x, y, 340, 56, "outline_dark")
-	rect(x + 3, y + 3, 334, 50, "shadow_dark")
-	var hx := x + 10
-	var hy := y + 8
-	var hw := 300
-	var hh := 20
-	rect(hx, hy, hw, hh, "outline_light")
-	rect(hx + 2, hy + 2, hw - 4, hh - 4, "shadow_mid")
-	var fillw := int(float(hw - 4) * clampf(float(health) / float(health_max), 0.0, 1.0))
-	if fillw > 0:
-		rect(hx + 2, hy + 2, fillw, hh - 4, "car_body_mid")
-		rect(hx + 2, hy + 2, fillw, 4, "car_body_hi")
-		rect(hx + 2, hy + hh - 4, fillw, 2, "car_body_dark")
-	var px := x + 10
-	var py := y + 34
-	var pw := 220
-	var ph := 12
-	rect(px, py, pw, ph, "outline_light")
-	rect(px + 2, py + 2, pw - 4, ph - 4, "shadow_mid")
-	var pfill := int(float(pw - 4) * clampf(float(poise) / float(poise_max), 0.0, 1.0))
-	if pfill > 0:
-		rect(px + 2, py + 2, pfill, ph - 4, "lamp_glow_1" if staggered else "lamp_glass_mid")
-		rect(px + 2, py + 2, pfill, 3, "lamp_glass_hi")
-	# role colour chip on the right of the panel
+	rect(x, y, 340, 78, "outline_dark")
+	rect(x + 3, y + 3, 334, 72, "shadow_dark")
+	_bar(x + 10, y + 8, 300, 16, health, health_max, "car_body_mid", "car_body_hi", "car_body_dark")
+	_bar(
+		x + 10,
+		y + 30,
+		220,
+		10,
+		poise,
+		poise_max,
+		"lamp_glow_1" if staggered else "lamp_glass_mid",
+		"lamp_glass_hi",
+		"lamp_glass_dark"
+	)
+	_bar(x + 10, y + 46, 220, 8, stamina, stamina_max, "weaver_mid", "weaver_hi", "weaver_dark")
+	_bar(x + 10, y + 60, 160, 8, balance, balance_max, "grass_mid", "grass_hi", "grass_dark")
 	var cx := x + 300
 	rect(cx, y + 30, 34, 18, "outline_light")
 	rect(cx + 2, y + 32, 30, 14, colour + "_mid")
 	rect(cx + 2, y + 32, 30, 4, colour + "_hi")
 	rect(cx + 28, y + 32, 4, 14, colour + "_dark")
+	_text(cx - 8, y + 54, "H P ST BL", "text_dim", 1)
 	if staggered:
 		rect(cx + 8, y + 36, 18, 6, "now")
+
+
+func _bar(
+	x: int, y: int, w: int, h: int, value: int, maximum: int, mid: String, hi: String, dark: String
+) -> void:
+	rect(x, y, w, h, "outline_light")
+	rect(x + 2, y + 2, w - 4, h - 4, "shadow_mid")
+	var fillw := int(float(w - 4) * clampf(float(value) / float(maximum), 0.0, 1.0))
+	if fillw > 0:
+		rect(x + 2, y + 2, fillw, h - 4, mid)
+		rect(x + 2, y + 2, fillw, 3, hi)
+		rect(x + 2, y + h - 4, fillw, 2, dark)
+
+
+func _panel(x: int, y: int, w: int, h: int) -> void:
+	rect(x, y, w, h, "outline_dark", 0.88)
+	rect(x + 2, y + 2, w - 4, h - 4, "shadow_dark", 0.88)
+	rect(x + 2, y + 2, w - 4, 2, "outline_hi")
+
+
+func _fight_panels(state: Dictionary) -> void:
+	var table: Dictionary = state.get("fighters", {})
+	var layout := _fighter_layout(state)
+	for fid: String in ["left", "right"]:
+		var f: Dictionary = table.get(fid, {})
+		if f.is_empty():
+			continue
+		var cx := int(layout["left_x"]) if fid == "left" else int(layout["right_x"])
+		var fr := fighter_frame(f, state)
+		var phase := String(fr["phase"])
+		var top := GROUND_Y - int(layout["height"]) - 72
+		var label := "IDLE"
+		var bar_name := "shadow_dark"
+		if bool(fr["down"]):
+			label = "DOWN"
+			bar_name = "now"
+		elif phase == "windup":
+			label = "WIND-UP"
+			bar_name = "lamp_glow_1"
+		elif phase == "active":
+			label = "ACTIVE"
+			bar_name = "car_body_hi"
+		elif phase == "recovery":
+			label = "RECOVERY"
+			bar_name = "weaver_mid"
+		elif bool(f.get("staggered", false)):
+			label = "STAGGERED"
+			bar_name = "now"
+		_text(cx - _text_width(label, 2) / 2, top, label, "text", 2)
+		if phase != "idle":
+			var bar_w := 150
+			rect(cx - bar_w / 2, top + 14, bar_w, 8, "outline_dark")
+			var fillw := int(float(bar_w - 4) * float(fr["progress"]))
+			rect(cx - bar_w / 2 + 2, top + 16, fillw, 4, bar_name)
+		var tell := String(f.get("tell", ""))
+		if not tell.is_empty():
+			var short_tell := tell.to_upper()
+			if short_tell.length() > 30:
+				short_tell = short_tell.substr(0, 30)
+			_text(cx - _text_width(short_tell, 1) / 2, top + 26, short_tell, "text_dim", 1)
+	var env_lines: Array = state.get("env_lines", [])
+	var ey := H - 176
+	_panel(16, ey, 610, 164)
+	_text(26, ey + 8, "PLACE", "now", 2)
+	for i in env_lines.size():
+		var line := String(env_lines[i]).trim_prefix("PLACEHOLDER: ").to_upper()
+		if line.length() > 62:
+			line = line.substr(0, 62)
+		_text(26, ey + 26 + i * 20, line, "text", 2)
+	var pct: Dictionary = state.get("percent", {})
+	var px := 644
+	_panel(px, ey, W - px - 16, 164)
+	var move_label := String(
+		state.get("fighters", {}).get(String(state.get("you", "left")), {}).get("move", {}).get(
+			"label", ""
+		)
+	)
+	if move_label.is_empty():
+		move_label = "STRIKE"
+	move_label = move_label.trim_prefix("PLACEHOLDER: ").to_upper()
+	if move_label.length() > 42:
+		move_label = move_label.substr(0, 42)
+	_text(px + 10, ey + 8, move_label, "text", 2)
+	_text(px + 10, ey + 28, "HIT %d%%" % int(pct.get("hit", 0)), "lamp_glow_1", 2)
+	_text(px + 130, ey + 28, "BLOCK %d%%" % int(pct.get("block", 0)), "water_light", 2)
+	_text(px + 290, ey + 28, "PARRY %d%%" % int(pct.get("parry", 0)), "weaver_light", 2)
+	var link_line := String(pct.get("link_line", "first move +0")).to_upper()
+	_text(px + 10, ey + 48, "LINK " + link_line, "text_dim", 2)
+	var lines: Array = pct.get("lines", [])
+	var shown := 0
+	for raw: Variant in lines:
+		if shown >= 4:
+			break
+		var one := String(raw).to_upper()
+		if one.length() > 38:
+			one = one.substr(0, 38)
+		_text(px + 10 + (shown % 2) * 280, ey + 68 + (shown / 2) * 18, one, "text_dim", 2)
+		shown += 1
+	var parry: Dictionary = state.get("parry", {})
+	if bool(parry.get("windup", false)):
+		var win_text := (
+			"PARRY WINDOW %d-%d" % [int(parry.get("open", 0)), int(parry.get("close", 0))]
+		)
+		_text(px + 10, ey + 108, win_text, "now", 2)
+		var now_text := "PRESS NOW"
+		if (
+			int(state.get("clock", 0)) < int(parry.get("open", 0))
+			or int(state.get("clock", 0)) > int(parry.get("close", 0))
+		):
+			now_text = "WAIT"
+		if bool(parry.get("ready", false)):
+			now_text = "PARRY READY"
+		_text(px + 10, ey + 124, now_text, "lamp_glow_1", 2)
+	if not String(state.get("picks", {}).get("stage", "")).is_empty():
+		_pick_panel(state)
+
+
+func _pick_panel(state: Dictionary) -> void:
+	var picks: Dictionary = state.get("picks", {})
+	var offers: Array = picks.get("offers", [])
+	var stage := String(picks.get("stage", ""))
+	_panel(20, 100, W - 40, 500)
+	var title := "PICK %d - %s - CLOCK RUNS" % [int(picks.get("need", 0)), stage.to_upper()]
+	_text(36, 112, title, "now", 2)
+	_text(
+		36,
+		130,
+		"HAVE %d / %d" % [int(picks.get("have", 0)), int(picks.get("need", 0))],
+		"text_dim",
+		2
+	)
+	var cols := 3
+	var cw := (W - 72) / cols
+	var ch := 104
+	for i in offers.size():
+		if i >= 12:
+			break
+		var card: Dictionary = offers[i]
+		var cx := 35 + (i % cols) * cw
+		var cy := 156 + (i / cols) * (ch + 8)
+		var disabled := bool(card.get("disabled", false))
+		rect(cx, cy, cw - 12, ch, "outline_light")
+		rect(cx + 2, cy + 2, cw - 16, ch - 4, "shadow_dark" if disabled else "shadow_light")
+		var cat := String(card.get("category", ""))
+		var chip := String(CATEGORY_COLOUR.get(cat, "shadow_light"))
+		rect(cx + 6, cy + 6, 12, ch - 12, chip)
+		rect(cx + 6, cy + 6, 12, 4, "frame_hi")
+		var cat_name := (
+			String(card.get("category_name", cat)).trim_prefix("PLACEHOLDER: ").to_upper()
+		)
+		_text(cx + 26, cy + 8, cat_name, "now" if not disabled else "text_dim", 2)
+		var parts: Dictionary = card.get("parts", {})
+		var short := (
+			"%s %s %s %s %s %s"
+			% [
+				String(parts.get("line", "")).to_upper(),
+				String(parts.get("angle", "")).to_upper(),
+				String(parts.get("distance", "")).to_upper(),
+				String(parts.get("when", "")).to_upper(),
+				String(parts.get("weight", "")).to_upper(),
+				String(parts.get("link", "")).to_upper(),
+			]
+		)
+		_text(cx + 26, cy + 28, short, "text", 2)
+		var pct: Dictionary = card.get("percents", {})
+		var pct_line := (
+			"HIT %d BLK %d PAR %d"
+			% [
+				int(pct.get("hit", 0)),
+				int(pct.get("block", 0)),
+				int(pct.get("parry", 0)),
+			]
+		)
+		_text(cx + 26, cy + 48, pct_line, "lamp_glow_1" if not disabled else "text_dim", 2)
+		var bottom_line := String(card.get("reason", "")).to_upper() if disabled else "OPEN"
+		_text(cx + 26, cy + 68, bottom_line, "car_body_hi" if disabled else "grass_hi", 2)
+		var stats_line := (
+			"W%d A%d R%d ST%d"
+			% [
+				int(card.get("windup", 0)),
+				int(card.get("active", 0)),
+				int(card.get("recovery", 0)),
+				int(card.get("stamina", 0)),
+			]
+		)
+		_text(cx + 26, cy + 86, stats_line, "text_dim", 1)

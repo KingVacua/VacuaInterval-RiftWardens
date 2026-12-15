@@ -1,22 +1,26 @@
+# gdlint: disable=max-public-methods
+# gdlint: disable=max-file-lines
 extends RefCounted
 ## The fight engine. Pure rules: no node, no renderer, no network.
 ##
-## A fight is two fighters on a line, 0 to 6 steps apart, in four bands:
-## close (0), near (1 to 2), mid (3 to 4) and far (5 to 6). One fighter acts,
-## then the other. Every round rolls who goes first as notice + 1d6 (plus any
-## bonus); a tie is re-rolled. A round is one action each. After 20 rounds the
-## fighter with more health left wins.
+## A fight runs on a clock in real time, in tenths of a second (one tick).
+## The dice are gone. Each fighter is a body on a line with a position, health,
+## poise, stamina and balance. A move has a wind-up, an active moment and a
+## recovery. A fighter is open during wind-up, and the other fighter can read
+## the tell and answer with a timed press inside the parry window.
 ##
-## Every roll and every number comes from this file. A client sends an action
-## id (and a target only when it needs one); it never sends a die, a health
-## value, a position or a result.
+## Before the fight the player picks 10 moves, at the middle 5 more and at the
+## end the last 5. Picks run on the same clock and cost a moment. A move is
+## never taken from a stored list: it is built from its parts (where, when,
+## weight, link) plus a category, and its plain name comes from those parts.
 ##
-## The setup (time of day and two props) and every roll come from one seed, so
-## the same seed and the same actions always give the same fight.
+## Every percent comes from the read edge, the skill, the band, the environment,
+## stamina, link and lateness. Every result is settled by distance, reach,
+## mass, speed, balance, stamina and the ground before a frame is drawn. The
+## same seed and the same inputs always replay to the same result.
 ##
-## The engine has two modes: "npc", one player against the opponent in
-## npc.json, and "pvp", two players. The server refuses a pvp fight this job;
-## the engine already holds both sides and both owners, so piece 3 can use it.
+## The engine has two modes: "npc" and "pvp". The server refuses a pvp fight
+## this job; the engine holds both sides and both owners for piece 3.
 
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
@@ -26,6 +30,8 @@ const SKILLS_PATH := "res://fight/skills.json"
 const PROPS_PATH := "res://fight/props.json"
 const PLACES_PATH := "res://fight/places.json"
 const NPC_PATH := "res://fight/npc.json"
+const CATEGORIES_PATH := "res://fight/categories.json"
+const ENV_PATH := "res://fight/environment.json"
 
 const MODES := ["npc", "pvp"]
 const PVP_REFUSED := "two players cannot fight yet"
@@ -33,72 +39,121 @@ const SERVER_OWNS := "the server rolls and keeps every number"
 
 const BANDS := ["close", "near", "mid", "far"]
 const BAND_DEFENCE := {"close": 0, "near": 1, "mid": 2, "far": 3}
-const STANCE_MOD := {"normal": 0, "brace": 2, "open": -2}
+const BAND_HIT := {"close": 10, "near": 5, "mid": -5, "far": -15}
+const BAND_BLOCK := {"close": 10, "near": 5, "mid": -5, "far": -15}
+const BAND_PARRY := {"close": 5, "near": 0, "mid": -10, "far": -20}
+const REACH := {"close": 0, "near": 2, "mid": 4, "far": 6}
+
 const STRIKE_BANDS := ["close", "near"]
 const STRIKE_SKILL := "fight hand to hand"
 const START_DISTANCE := 4
 const MAX_DISTANCE := 6
 const MAX_ROUNDS := 20
+const ROUND_TICKS := 30
+const MAX_CLOCK := MAX_ROUNDS * ROUND_TICKS
+const MID_AT := 180
+const END_AT := 360
+const PICK_START := 10
+const PICK_MID := 5
+const PICK_END := 5
+const PICK_TICKS := 2
 const POISE_START := 6
 const POISE_MAX := 6
 const POISE_REFILL := 3
-const STRONG_MARGIN := 2
-const OPEN_MARGIN := -3
+const STAMINA_START := 10
+const STAMINA_MAX := 10
+const STAMINA_REGEN_EVERY := 20
+const BALANCE_START := 4
+const BALANCE_MAX := 6
+const STAGGER_TICKS := 12
+const FALL_TICKS := 12
+const DOWN_REFILL := 2
+const OPEN_REFILL := 4
+
+const CATEGORY_IDS := [
+	"offence_high",
+	"offence_low",
+	"defence_high",
+	"defence_low",
+	"magic",
+	"sacred",
+	"powerful",
+	"weapon",
+	"surroundings",
+]
+const PART_VALUES := {
+	"line": ["high", "low"],
+	"angle": ["straight", "side", "arc"],
+	"distance": ["close", "near", "mid", "far"],
+	"ground": ["planted", "step", "slide"],
+	"when": ["before", "during", "after"],
+	"weight": ["light", "normal", "heavy"],
+	"link": ["start", "follow", "reset"],
+}
+const WEIGHT_TIER := {"light": 0, "normal": 1, "heavy": 2}
+const WEIGHT_MASS := {"light": 1, "normal": 2, "heavy": 3}
 const STATS := ["might", "wits", "nerve"]
 
 var seed_value := 1
 var mode := "npc"
 var setup: Dictionary = {}
-var distance := START_DISTANCE
-var round := 1
-var turn := ""
-var acted_this_round := 0
-var order: Array = []
-var initiative: Dictionary = {}
-## "left" is always you on the left of the picture, "right" the enemy.
-var fighters: Dictionary = {}
-## One plain line per action, in order: who, what, the roll, the result.
-var log: Array = []
-## The lines written by the latest call, so the server sends the new line too.
-var last_lines: Array = []
+var env: Dictionary = {}
+var clock := 0
 var finished := false
 var result: Dictionary = {}
-## Tests push dice here to force rolls. Normal play leaves it empty.
-var dice: Array = []
+var log: Array = []
+var last_lines: Array = []
+var fighters: Dictionary = {}
 var items_data: Dictionary = {}
 var skills_data: Dictionary = {}
 var props_data: Dictionary = {}
 var places_data: Dictionary = {}
 var npc_data: Dictionary = {}
+var categories_data: Dictionary = {}
+var env_data: Dictionary = {}
 var errors: Array = []
-
+## Tests can turn the opponent's brain off and drive both bodies by hand.
+var auto_npc := true
+## The record of external inputs, for an identical replay.
+var journal: Array = []
+var stop_flash := 0
+## Set for the non-player side in pvp: both sides send their own moves.
 var _rng := RandomNumberGenerator.new()
 var _loaded := false
+var _replaying := false
+var _start_args: Dictionary = {}
 
 
-## Starts a fight against the opponent in npc.json. `owner` is the player's
-## name, `role` is the role id, `party` the character party.
+## Starts a fight against the opponent in npc.json.
 func start_npc(
 	seed_in: int,
 	owner: String,
 	role: String,
 	party: Dictionary,
 	roles: Array,
-	rpg_skills: Dictionary
+	rpg_skills: Dictionary,
+	style_in := {}
 ) -> bool:
 	_load_data()
 	if not errors.is_empty():
 		return false
 	seed_value = seed_in
 	mode = "npc"
-	_rng = RandomNumberGenerator.new()
-	_rng.seed = seed_value
-	dice = []
-	setup = _pick_setup()
+	_begin_common()
 	fighters = {}
-	fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills)
-	fighters["right"] = _npc_fighter("right", "", owner)
-	_begin()
+	fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills, style_in)
+	fighters["right"] = _npc_fighter("right", "", owner, {})
+	_start_args = {
+		"kind": "npc",
+		"seed": seed_in,
+		"owner": owner,
+		"role": role,
+		"party": party.duplicate(true),
+		"roles": roles,
+		"skills": rpg_skills,
+		"style": style_in.duplicate(true),
+	}
+	_after_start()
 	return true
 
 
@@ -120,15 +175,45 @@ func start_pvp(
 		return false
 	seed_value = seed_in
 	mode = "pvp"
+	_begin_common()
+	fighters = {}
+	fighters["left"] = _player_fighter("left", owner_a, role_a, party_a, roles, rpg_skills, {})
+	fighters["right"] = _player_fighter("right", owner_b, role_b, party_b, roles, rpg_skills, {})
+	_start_args = {
+		"kind": "pvp",
+		"seed": seed_in,
+		"owner_a": owner_a,
+		"role_a": role_a,
+		"party_a": party_a.duplicate(true),
+		"owner_b": owner_b,
+		"role_b": role_b,
+		"party_b": party_b.duplicate(true),
+		"roles": roles,
+		"skills": rpg_skills,
+	}
+	_after_start()
+	return true
+
+
+func _begin_common() -> void:
 	_rng = RandomNumberGenerator.new()
 	_rng.seed = seed_value
-	dice = []
+	journal = []
+	_replaying = false
+	clock = 0
+	stop_flash = 0
+	finished = false
+	result = {}
+	log = []
+	last_lines = []
 	setup = _pick_setup()
-	fighters = {}
-	fighters["left"] = _player_fighter("left", owner_a, role_a, party_a, roles, rpg_skills)
-	fighters["right"] = _player_fighter("right", owner_b, role_b, party_b, roles, rpg_skills)
-	_begin()
-	return true
+	env = setup.get("env", {}).duplicate(true)
+
+
+func _after_start() -> void:
+	fighters["left"]["pos"] = 0.0
+	fighters["right"]["pos"] = float(START_DISTANCE)
+	_npc_autopick()
 
 
 func _load_data() -> void:
@@ -141,7 +226,11 @@ func _load_data() -> void:
 	props_data = _read(PROPS_PATH)
 	places_data = _read(PLACES_PATH)
 	npc_data = _read(NPC_PATH)
-	for path: String in [ITEMS_PATH, SKILLS_PATH, PROPS_PATH, PLACES_PATH, NPC_PATH]:
+	categories_data = _read(CATEGORIES_PATH)
+	env_data = _read(ENV_PATH)
+	for path: String in [
+		ITEMS_PATH, SKILLS_PATH, PROPS_PATH, PLACES_PATH, NPC_PATH, CATEGORIES_PATH, ENV_PATH
+	]:
 		if not FileAccess.file_exists(path):
 			errors.append("no fight data at " + path)
 
@@ -156,15 +245,14 @@ func _read(path: String) -> Dictionary:
 	return data
 
 
-## The setup one seed makes: the time of day and two different props near the
-## ground line. The place is where the first prop stands in the town.
+## The setup one seed makes: time of day, two props, and the environment.
 func _pick_setup() -> Dictionary:
 	var times: Array = places_data.get("times", ["day", "dusk", "night"])
 	var prop_ids: Array = []
 	for prop: Dictionary in props_data.get("props", []):
 		prop_ids.append(String(prop.get("id", "")))
 	if times.is_empty() or prop_ids.is_empty():
-		return {"time": "day", "props": [], "place": {}}
+		return {"time": "day", "props": [], "place": {}, "env": {}}
 	var time := String(times[_rng.randi_range(0, times.size() - 1)])
 	var first := _rng.randi_range(0, prop_ids.size() - 1)
 	var second := first
@@ -174,6 +262,33 @@ func _pick_setup() -> Dictionary:
 	var places: Dictionary = places_data.get("props", {})
 	var here: Dictionary = places.get(chosen[0], {})
 	var at: Array = here.get("town_at", [0, 0])
+	var base_ground := String(here.get("ground", "pavement"))
+	var light_pool: Array = ["day"]
+	if time == "dusk":
+		light_pool = ["dusk", "lamp_pool", "shadow"]
+	elif time == "night":
+		light_pool = ["night", "lamp_pool", "shadow"]
+	var light := String(light_pool[_rng.randi_range(0, light_pool.size() - 1)])
+	var ground_defs: Dictionary = env_data.get("ground", {})
+	var ground_keys: Array = ground_defs.keys()
+	var ground := "dry"
+	if not ground_keys.is_empty():
+		ground = String(ground_keys[_rng.randi_range(0, ground_keys.size() - 1)])
+	var weather_defs: Dictionary = env_data.get("weather", {})
+	var weather_keys: Array = weather_defs.keys()
+	var weather := "clear"
+	if not weather_keys.is_empty():
+		weather = String(weather_keys[_rng.randi_range(0, weather_keys.size() - 1)])
+	var space_defs: Dictionary = env_data.get("space", {})
+	var space_keys: Array = space_defs.keys()
+	var space := "open_road"
+	if not space_keys.is_empty():
+		space = String(space_keys[_rng.randi_range(0, space_keys.size() - 1)])
+	var crowd_defs: Dictionary = env_data.get("crowd", {})
+	var crowd_keys: Array = crowd_defs.keys()
+	var crowd := "quiet"
+	if not crowd_keys.is_empty():
+		crowd = String(crowd_keys[_rng.randi_range(0, crowd_keys.size() - 1)])
 	return {
 		"time": time,
 		"props": chosen,
@@ -181,13 +296,28 @@ func _pick_setup() -> Dictionary:
 		{
 			"x": int(at[0]) if at.size() > 0 else 0,
 			"y": int(at[1]) if at.size() > 1 else 0,
-			"ground": String(here.get("ground", "ground")),
+			"ground": base_ground,
+		},
+		"env":
+		{
+			"ground": {"base": base_ground, "condition": ground},
+			"light": light,
+			"cover": chosen.duplicate(),
+			"weather": weather,
+			"space": space,
+			"crowd": crowd,
 		},
 	}
 
 
 func _player_fighter(
-	id: String, owner: String, role: String, party: Dictionary, roles: Array, rpg_skills: Dictionary
+	id: String,
+	owner: String,
+	role: String,
+	party: Dictionary,
+	roles: Array,
+	rpg_skills: Dictionary,
+	style_in: Dictionary
 ) -> Dictionary:
 	var stats := {}
 	for stat: String in STATS:
@@ -207,32 +337,28 @@ func _player_fighter(
 	for item: String in party.get("items", []):
 		if table.has(item) and not held.has(item):
 			held.append(item)
-	return {
-		"id": id,
-		"owner": owner,
-		"npc": false,
-		"name": role,
-		"colour": role,
-		"health": Rules.start_health(),
-		"health_max": Rules.HEALTH_MAX,
-		"poise": POISE_START,
-		"poise_max": POISE_MAX,
-		"notice": int(stats.get("wits", 0)),
-		"init_bonus": 0,
-		"stats": stats,
-		"skills": skills,
-		"talk_level": Skills.level_of(character, "talk", rpg_skills),
-		"items": held,
-		"used_items": [],
-		"stance": "normal",
-		"guard_defence": 0,
-		"defence_bonus": 0,
-		"next_attack_bonus": 0,
-		"staggered": false,
-	}
+	var weapon := String(character.get("weapon", party.get("weapon", "")))
+	var conditions: Array = []
+	for kind: String in ["marks", "bonds"]:
+		for held_id: Variant in character.get(kind, []):
+			conditions.append(kind + ":" + String(held_id))
+	for trait_id: Variant in character.get("traits", []):
+		conditions.append("trait:" + String(trait_id))
+	for ritual_id: Variant in character.get("rituals", {}).keys():
+		conditions.append("ritual:" + String(ritual_id))
+	if String(party.get("sacred", "")) != "":
+		conditions.append(String(party.get("sacred", "")))
+	for prop_id: String in setup.get("props", []):
+		if prop_id == "lamp" or prop_id == "pond":
+			conditions.append("place:" + prop_id)
+	return _fighter_base(
+		id, owner, false, role, role, stats, skills, held, weapon, conditions, style_in
+	)
 
 
-func _npc_fighter(id: String, owner: String, _owner_name: String) -> Dictionary:
+func _npc_fighter(
+	_id: String, owner: String, _owner_name: String, style_in: Dictionary = {}
+) -> Dictionary:
 	var stats := {}
 	for stat: String in STATS:
 		stats[stat] = int(npc_data.get("stats", {}).get(stat, 0))
@@ -247,46 +373,94 @@ func _npc_fighter(id: String, owner: String, _owner_name: String) -> Dictionary:
 	var item_id := String(npc_data.get("item", ""))
 	if not item_id.is_empty():
 		items.append(item_id)
+	var weapon := String(npc_data.get("weapon", ""))
+	var conditions: Array = []
+	for one: Variant in npc_data.get("conditions", []):
+		conditions.append(String(one))
+	return _fighter_base(
+		"right",
+		owner,
+		true,
+		String(npc_data.get("name", "PLACEHOLDER: Foe")),
+		String(npc_data.get("colour", "sentinel")),
+		stats,
+		skills,
+		items,
+		weapon,
+		conditions,
+		style_in
+	)
+
+
+# gdlint: disable=function-arguments-number
+func _fighter_base(
+	id: String,
+	owner: String,
+	npc: bool,
+	display_name: String,
+	colour: String,
+	stats: Dictionary,
+	skills: Dictionary,
+	items: Array,
+	weapon: String,
+	conditions: Array,
+	style_in: Dictionary
+) -> Dictionary:
+	var health := Rules.start_health() if not npc else int(npc_data.get("health", 8))
+	var poise := POISE_START if not npc else int(npc_data.get("poise", POISE_START))
+	var style := {}
+	for key: String in [
+		"line", "angle", "distance", "ground", "when", "weight", "link", "category"
+	]:
+		style[key] = {}
+		var saved: Dictionary = style_in.get(key, {}) if typeof(style_in) == TYPE_DICTIONARY else {}
+		for value: String in saved:
+			style[key][value] = int(saved[value])
 	return {
 		"id": id,
 		"owner": owner,
-		"npc": true,
-		"name": String(npc_data.get("name", "PLACEHOLDER: Foe")),
-		"colour": String(npc_data.get("colour", "sentinel")),
-		"health": int(npc_data.get("health", 8)),
+		"npc": npc,
+		"name": display_name,
+		"colour": colour,
+		"health": health,
 		"health_max": Rules.HEALTH_MAX,
-		"poise": int(npc_data.get("poise", POISE_START)),
+		"poise": poise,
 		"poise_max": POISE_MAX,
-		"notice": int(npc_data.get("notice", 0)),
-		"init_bonus": 0,
+		"stamina": STAMINA_START,
+		"stamina_max": STAMINA_MAX,
+		"balance": BALANCE_START,
+		"balance_max": BALANCE_MAX,
+		"pos": 0.0,
+		"facing": 1 if id == "left" else -1,
+		"notice": int(stats.get("wits", 0)),
 		"stats": stats,
 		"skills": skills,
-		"talk_level": 1,
+		"talk_level": int(skills.get("talk", 1)) if npc else maxi(1, int(skills.get("talk", 1))),
 		"items": items,
 		"used_items": [],
+		"weapon": weapon,
+		"conditions": conditions,
+		"phase": "idle",
+		"phase_start": 0,
+		"phase_end": 0,
+		"move": {},
+		"action_id": "",
+		"last_move": {},
+		"tell": "",
+		"read_edge": 0,
+		"read_against": "",
+		"parry_ready": false,
+		"staggered": false,
+		"stagger_until": 0,
+		"down": false,
+		"down_until": 0,
+		"open": false,
 		"stance": "normal",
 		"guard_defence": 0,
-		"defence_bonus": 0,
-		"next_attack_bonus": 0,
-		"staggered": false,
+		"style": style,
+		"chosen": {"start": [], "middle": [], "end": []},
+		"chosen_moves": {},
 	}
-
-
-func _begin() -> void:
-	distance = START_DISTANCE
-	round = 1
-	acted_this_round = 0
-	log = []
-	last_lines = []
-	finished = false
-	result = {}
-	order = ["left", "right"]
-	initiative = {}
-	_roll_initiative()
-	for fid: String in fighters:
-		if bool(fighters[fid]["staggered"]):
-			fighters[fid]["staggered"] = false
-	_skip_staggered()
 
 
 static func band_of(value: int) -> String:
@@ -317,38 +491,1285 @@ func fighter_of(owner: String) -> String:
 	return ""
 
 
-func defence_of(fid: String) -> int:
-	var f: Dictionary = fighters[fid]
+func distance() -> float:
+	if not fighters.has("left") or not fighters.has("right"):
+		return float(START_DISTANCE)
+	return absf(float(fighters["right"]["pos"]) - float(fighters["left"]["pos"]))
+
+
+func distance_int() -> int:
+	return int(round(distance()))
+
+
+func band() -> String:
+	return band_of(distance_int())
+
+
+## A test helper: moves the right fighter so the distance is a whole number.
+func set_distance(value: int) -> void:
+	var d := clampi(value, 0, MAX_DISTANCE)
+	fighters["left"]["pos"] = 0.0
+	fighters["right"]["pos"] = float(d)
+
+
+func round_of() -> int:
+	return clampi(clock / ROUND_TICKS + 1, 1, MAX_ROUNDS)
+
+
+func _signed(value: int) -> String:
+	if value > 0:
+		return "+" + str(value)
+	return str(value)
+
+
+func _event(who: Dictionary, what: String, detail: String) -> String:
+	return "t=%.1f: %s: %s. No roll. %s" % [float(clock) / 10.0, String(who["name"]), what, detail]
+
+
+func _label(who: Dictionary, text: String) -> String:
+	return "PLACEHOLDER: %s: %s" % [String(who["name"]), text]
+
+
+# --- environment -----------------------------------------------------------
+
+
+func _env_factor(kind: String, key: String) -> Dictionary:
+	var group: Dictionary = env_data.get(kind, {})
+	var def: Dictionary = group.get(key, {})
+	return {
+		"hit": int(def.get("hit", 0)),
+		"block": int(def.get("block", 0)),
+		"parry": int(def.get("parry", 0)),
+		"text": String(def.get("text", key)),
+	}
+
+
+func _factor_line(label: String, text: String, def: Dictionary) -> String:
 	return (
-		band_defence(band_of(distance))
-		+ int(STANCE_MOD.get(String(f.get("stance", "normal")), 0))
-		+ int(f.get("guard_defence", 0))
-		+ int(f.get("defence_bonus", 0))
+		"PLACEHOLDER: %s: %s. Hit %s, block %s, parry %s."
+		% [
+			label,
+			text,
+			_signed(int(def.get("hit", 0))),
+			_signed(int(def.get("block", 0))),
+			_signed(int(def.get("parry", 0))),
+		]
 	)
 
 
-func _die() -> int:
-	if not dice.is_empty():
-		return int(dice.pop_front())
-	return _rng.randi_range(1, 6)
+## One plain line per environment factor: ground, light, cover, weather, space,
+## crowd and noise. Every line says what the factor does to hit, block, parry.
+func env_lines() -> Array:
+	var out: Array = []
+	var ground: Dictionary = env.get("ground", {})
+	var ground_base := String(ground.get("base", "pavement"))
+	var ground_key := String(ground.get("condition", "dry"))
+	var g := _env_factor("ground", ground_key)
+	out.append(_factor_line("ground", String(g["text"]) + " " + ground_base, g))
+	var light_key := String(env.get("light", "day"))
+	var l := _env_factor("light", light_key)
+	out.append(_factor_line("light", String(l["text"]), l))
+	for prop_id: Variant in env.get("cover", []):
+		var pid := String(prop_id)
+		var c := _env_factor("cover", pid)
+		out.append(_factor_line("cover", String(c["text"]), c))
+	var weather_key := String(env.get("weather", "clear"))
+	var w := _env_factor("weather", weather_key)
+	out.append(_factor_line("weather", String(w["text"]), w))
+	var space_key := String(env.get("space", "open_road"))
+	var s := _env_factor("space", space_key)
+	out.append(_factor_line("space", String(s["text"]), s))
+	var crowd_key := String(env.get("crowd", "quiet"))
+	var cr := _env_factor("crowd", crowd_key)
+	out.append(_factor_line("crowd and noise", String(cr["text"]), cr))
+	return out
 
 
-func _roll_initiative() -> void:
-	var left := 0
-	var right := 0
+func env_sum() -> Dictionary:
+	var total := {"hit": 0, "block": 0, "parry": 0}
+	var ground_key := String(env.get("ground", {}).get("condition", "dry"))
+	for pair: Array in [["ground", ground_key], ["light", String(env.get("light", "day"))]]:
+		var def := _env_factor(String(pair[0]), String(pair[1]))
+		for key: String in total:
+			total[key] += int(def[key])
+	for prop_id: Variant in env.get("cover", []):
+		var def := _env_factor("cover", String(prop_id))
+		for key: String in total:
+			total[key] += int(def[key])
+	for pair: Array in [
+		["weather", String(env.get("weather", "clear"))],
+		["space", String(env.get("space", "open_road"))],
+		["crowd", String(env.get("crowd", "quiet"))],
+	]:
+		var def := _env_factor(String(pair[0]), String(pair[1]))
+		for key: String in total:
+			total[key] += int(def[key])
+	return total
+
+
+# --- moves built from parts ------------------------------------------------
+
+
+func base_parts(category := "offence_high") -> Dictionary:
+	return {
+		"line": "high",
+		"angle": "straight",
+		"distance": "close",
+		"ground": "planted",
+		"when": "during",
+		"weight": "normal",
+		"link": "start",
+		"category": category,
+	}
+
+
+func valid_parts(parts: Dictionary) -> bool:
+	if not CATEGORY_IDS.has(String(parts.get("category", ""))):
+		return false
+	for key: String in PART_VALUES:
+		if not (PART_VALUES[key] as Array).has(String(parts.get(key, ""))):
+			return false
+	return true
+
+
+static func move_id_for(parts: Dictionary) -> String:
+	return (
+		"|"
+		. join(
+			PackedStringArray(
+				[
+					String(parts.get("category", "")),
+					String(parts.get("line", "")),
+					String(parts.get("angle", "")),
+					String(parts.get("distance", "")),
+					String(parts.get("ground", "")),
+					String(parts.get("when", "")),
+					String(parts.get("weight", "")),
+					String(parts.get("link", "")),
+				]
+			)
+		)
+	)
+
+
+## Builds one move from its parts. No move is ever read from a stored list.
+## The plain name comes from the same parts, so two moves with one part changed
+## have different names and different ids.
+func build_move(parts: Dictionary) -> Dictionary:
+	if not valid_parts(parts):
+		return {}
+	var category := String(parts["category"])
+	var def: Dictionary = categories_data.get("categories", {}).get(category, {})
+	if def.is_empty():
+		return {}
+	var name := (
+		"PLACEHOLDER: %s - %s %s %s %s, %s, %s, %s"
+		% [
+			String(def.get("name", category)).trim_prefix("PLACEHOLDER: "),
+			String(parts["line"]),
+			String(parts["angle"]),
+			String(parts["distance"]),
+			String(parts["ground"]),
+			String(parts["when"]),
+			String(parts["weight"]),
+			String(parts["link"]),
+		]
+	)
+	var bands: Array = def.get("bands", BANDS)
+	var reach_key := "close"
+	var far_band := String(bands[bands.size() - 1]) if not bands.is_empty() else "close"
+	reach_key = far_band
+	return {
+		"id": move_id_for(parts),
+		"name": name,
+		"label": name,
+		"category": category,
+		"category_name": String(def.get("name", category)),
+		"parts": parts.duplicate(true),
+		"windup": int(def.get("windup", 6)),
+		"active": int(def.get("active", 3)),
+		"recovery": int(def.get("recovery", 5)),
+		"stamina": int(def.get("stamina", 1)),
+		"damage": int(def.get("damage", 1)),
+		"poise": int(def.get("poise", 1)),
+		"stat": String(def.get("stat", "might")),
+		"skill": String(def.get("skill", STRIKE_SKILL)),
+		"bands": bands.duplicate(),
+		"effect": String(def.get("effect", "strike")),
+		"requires": String(def.get("requires", "")),
+		"reach": int(REACH.get(reach_key, 0)),
+		"mods": def.get("mods", {"hit": 0, "block": 0, "parry": 0}).duplicate(),
+	}
+
+
+func _offer_bases(fid: String, stage: String) -> Array:
+	var line_top := style_top(fid, "line")
+	var alt_line := "low" if line_top != "low" else "high"
+	var bases: Array = []
+	if stage == "start":
+		bases = [
+			{
+				"line": "high",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "before",
+				"weight": "normal",
+				"link": "follow",
+				"category": "offence_high"
+			},
+			{
+				"line": "low",
+				"angle": "side",
+				"distance": "close",
+				"ground": "step",
+				"when": "during",
+				"weight": "light",
+				"link": "start",
+				"category": "offence_low"
+			},
+			{
+				"line": "high",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "before",
+				"weight": "light",
+				"link": "reset",
+				"category": "defence_high"
+			},
+			{
+				"line": "low",
+				"angle": "side",
+				"distance": "close",
+				"ground": "planted",
+				"when": "during",
+				"weight": "normal",
+				"link": "follow",
+				"category": "defence_low"
+			},
+			{
+				"line": "high",
+				"angle": "arc",
+				"distance": "mid",
+				"ground": "planted",
+				"when": "during",
+				"weight": "normal",
+				"link": "start",
+				"category": "magic"
+			},
+			{
+				"line": "low",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "after",
+				"weight": "heavy",
+				"link": "start",
+				"category": "powerful"
+			},
+			{
+				"line": "high",
+				"angle": "side",
+				"distance": "near",
+				"ground": "step",
+				"when": "during",
+				"weight": "normal",
+				"link": "follow",
+				"category": "surroundings"
+			},
+			{
+				"line": alt_line,
+				"angle": "straight",
+				"distance": "near",
+				"ground": "step",
+				"when": "after",
+				"weight": "normal",
+				"link": "follow",
+				"category": "offence_high"
+			},
+			{
+				"line": alt_line,
+				"angle": "arc",
+				"distance": "near",
+				"ground": "planted",
+				"when": "before",
+				"weight": "light",
+				"link": "reset",
+				"category": "offence_low"
+			},
+			{
+				"line": "low",
+				"angle": "arc",
+				"distance": "close",
+				"ground": "slide",
+				"when": "during",
+				"weight": "light",
+				"link": "follow",
+				"category": "defence_low"
+			},
+			{
+				"line": "high",
+				"angle": "arc",
+				"distance": "close",
+				"ground": "planted",
+				"when": "before",
+				"weight": "normal",
+				"link": "start",
+				"category": "sacred"
+			},
+			{
+				"line": "high",
+				"angle": "straight",
+				"distance": "near",
+				"ground": "planted",
+				"when": "during",
+				"weight": "normal",
+				"link": "follow",
+				"category": "weapon"
+			},
+		]
+	elif stage == "middle":
+		bases = [
+			{
+				"line": "low",
+				"angle": "side",
+				"distance": "close",
+				"ground": "step",
+				"when": "during",
+				"weight": "light",
+				"link": "follow",
+				"category": "offence_high"
+			},
+			{
+				"line": "low",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "after",
+				"weight": "normal",
+				"link": "follow",
+				"category": "offence_low"
+			},
+			{
+				"line": "high",
+				"angle": "side",
+				"distance": "near",
+				"ground": "planted",
+				"when": "during",
+				"weight": "light",
+				"link": "reset",
+				"category": "defence_high"
+			},
+			{
+				"line": "low",
+				"angle": "straight",
+				"distance": "near",
+				"ground": "step",
+				"when": "before",
+				"weight": "normal",
+				"link": "follow",
+				"category": "defence_low"
+			},
+			{
+				"line": "high",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "during",
+				"weight": "heavy",
+				"link": "follow",
+				"category": "powerful"
+			},
+			{
+				"line": "low",
+				"angle": "arc",
+				"distance": "mid",
+				"ground": "planted",
+				"when": "after",
+				"weight": "normal",
+				"link": "start",
+				"category": "sacred"
+			},
+			{
+				"line": "low",
+				"angle": "side",
+				"distance": "close",
+				"ground": "planted",
+				"when": "before",
+				"weight": "normal",
+				"link": "reset",
+				"category": "weapon"
+			},
+		]
+	else:
+		bases = [
+			{
+				"line": "high",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "after",
+				"weight": "heavy",
+				"link": "follow",
+				"category": "offence_high"
+			},
+			{
+				"line": "low",
+				"angle": "side",
+				"distance": "close",
+				"ground": "step",
+				"when": "before",
+				"weight": "normal",
+				"link": "follow",
+				"category": "offence_low"
+			},
+			{
+				"line": "high",
+				"angle": "straight",
+				"distance": "close",
+				"ground": "planted",
+				"when": "during",
+				"weight": "light",
+				"link": "follow",
+				"category": "defence_high"
+			},
+			{
+				"line": "low",
+				"angle": "arc",
+				"distance": "near",
+				"ground": "planted",
+				"when": "after",
+				"weight": "light",
+				"link": "reset",
+				"category": "defence_low"
+			},
+			{
+				"line": "low",
+				"angle": "arc",
+				"distance": "far",
+				"ground": "planted",
+				"when": "during",
+				"weight": "heavy",
+				"link": "start",
+				"category": "magic"
+			},
+		]
+	return bases
+
+
+## Offers are generated from parts and shaped a little by the fighter's style.
+func offers_for(fid: String, stage: String) -> Array:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty():
+		return []
+	var out: Array = []
+	var seen := {}
+	var style_line := style_top(fid, "line")
+	var style_dist := style_top(fid, "distance")
+	var style_weight := style_top(fid, "weight")
+	var bases := _offer_bases(fid, stage)
+	for i in bases.size():
+		var parts: Dictionary = (bases[i] as Dictionary).duplicate(true)
+		if i % 2 == 1:
+			if style_line != "":
+				parts["line"] = style_line
+			if style_dist != "":
+				parts["distance"] = style_dist
+			if style_weight != "":
+				parts["weight"] = style_weight
+		if not valid_parts(parts):
+			parts = (bases[i] as Dictionary).duplicate(true)
+		var move := build_move(parts)
+		if move.is_empty():
+			continue
+		var mid := String(move["id"])
+		if seen.has(mid):
+			parts["angle"] = "arc" if String(parts["angle"]) != "arc" else "side"
+			move = build_move(parts)
+			mid = String(move["id"])
+		seen[mid] = true
+		var card := _move_card(fid, move, _picked_ids(fid).has(mid))
+		card["stage"] = stage
+		card["action"] = "fight_pick"
+		card["payload"] = {"id": mid}
+		out.append(card)
+	return out
+
+
+func _offer_card(fid: String, stage: String, move_id: String) -> Dictionary:
+	for card: Dictionary in offers_for(fid, stage):
+		if String(card.get("id", "")) == move_id:
+			return card
+	return {}
+
+
+func _requirement_reason(fid: String, move: Dictionary) -> String:
+	var f: Dictionary = fighters.get(fid, {})
+	var requires := String(move.get("requires", ""))
+	if requires == "weapon" and String(f.get("weapon", "")).is_empty():
+		return "needs a weapon"
+	if requires == "sacred":
+		var has_condition := not (f.get("conditions", []) as Array).is_empty()
+		if not has_condition:
+			return "needs a sacred condition"
+	return ""
+
+
+# gdlint: disable=max-returns
+func _move_check(fid: String, move: Dictionary) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	if finished:
+		return {"ok": false, "reason": "the fight is over"}
+	if f.is_empty():
+		return {"ok": false, "reason": "no such fighter"}
+	if bool(f["staggered"]):
+		return {"ok": false, "reason": "staggered"}
+	if bool(f["down"]):
+		return {"ok": false, "reason": "down"}
+	if String(f["phase"]) != "idle":
+		return {"ok": false, "reason": "busy"}
+	var require := _requirement_reason(fid, move)
+	if not require.is_empty():
+		return {"ok": false, "reason": require}
+	if int(f["stamina"]) < int(move.get("stamina", 0)):
+		return {"ok": false, "reason": "not enough stamina"}
+	if int(move.get("reach", 0)) < distance_int():
+		return {"ok": false, "reason": "out of reach"}
+	return {"ok": true, "reason": ""}
+
+
+func _move_card(fid: String, move: Dictionary, picked: bool) -> Dictionary:
+	var pct := percent_for_move(fid, move)
+	var reason := _requirement_reason(fid, move)
+	var ok := reason.is_empty()
+	if finished:
+		ok = false
+		reason = "the fight is over"
+	if picked:
+		ok = false
+		reason = "already picked"
+	return {
+		"id": String(move["id"]),
+		"name": String(move["name"]),
+		"label": String(move["label"]),
+		"category": String(move["category"]),
+		"category_name": String(move["category_name"]),
+		"parts": move["parts"].duplicate(true),
+		"windup": int(move["windup"]),
+		"active": int(move["active"]),
+		"recovery": int(move["recovery"]),
+		"stamina": int(move["stamina"]),
+		"percents": pct,
+		"percent_line": percent_line(pct),
+		"disabled": not ok,
+		"reason": reason,
+	}
+
+
+static func percent_line(pct: Dictionary) -> String:
+	return (
+		"Hit %d%% / block %d%% / parry %d%%"
+		% [
+			int(pct.get("hit", 0)),
+			int(pct.get("block", 0)),
+			int(pct.get("parry", 0)),
+		]
+	)
+
+
+# --- percents --------------------------------------------------------------
+
+
+func _skill_level(fid: String, sid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	return int(f.get("skills", {}).get(sid, 0))
+
+
+# gdlint: disable=max-returns
+func _action_info(fid: String, action_id: String) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	var info := {
+		"kind": "unknown",
+		"category": "",
+		"move": {},
+		"stat": "might",
+		"skill": STRIKE_SKILL,
+		"skill_level": 0,
+		"effect": "none",
+		"damage": 0,
+		"poise": 0,
+		"stamina": 0,
+		"reach": 0,
+		"bands": BANDS,
+		"mods": {"hit": 0, "block": 0, "parry": 0},
+		"label": action_id,
+		"requires": "",
+	}
+	if action_id == "close" or action_id == "back_off":
+		info["kind"] = "move"
+		info["effect"] = "close" if action_id == "close" else "back_off"
+		info["label"] = "close" if action_id == "close" else "back off"
+		info["move"] = build_move(base_parts("surroundings"))
+		info["move"]["effect"] = "close" if action_id == "close" else "back_off"
+		info["move"]["name"] = "PLACEHOLDER: " + String(info["label"])
+		info["move"]["label"] = String(info["label"])
+		info["move"]["windup"] = 2
+		info["move"]["active"] = 2
+		info["move"]["recovery"] = 2
+		info["move"]["stamina"] = 0
+		info["move"]["reach"] = MAX_DISTANCE
+		return info
+	if action_id == "brace":
+		info["kind"] = "guard"
+		info["effect"] = "guard"
+		info["label"] = "brace"
+		info["move"] = build_move(base_parts("defence_high"))
+		info["move"]["effect"] = "guard"
+		info["move"]["name"] = "PLACEHOLDER: brace"
+		info["move"]["label"] = "brace"
+		info["move"]["windup"] = 2
+		info["move"]["active"] = 4
+		info["move"]["recovery"] = 4
+		info["move"]["stamina"] = 0
+		info["move"]["reach"] = MAX_DISTANCE
+		info["mods"] = {"hit": 0, "block": 10, "parry": 8}
+		return info
+	if action_id == "talk":
+		info["kind"] = "talk"
+		info["effect"] = "talk"
+		info["stat"] = "nerve"
+		info["skill"] = "talk"
+		info["skill_level"] = maxi(1, int(f.get("talk_level", 1)))
+		info["label"] = "talk"
+		info["move"] = build_move(base_parts("sacred"))
+		info["move"]["requires"] = ""
+		info["move"]["effect"] = "talk"
+		info["move"]["name"] = "PLACEHOLDER: talk"
+		info["move"]["label"] = "talk"
+		info["move"]["windup"] = 4
+		info["move"]["active"] = 2
+		info["move"]["recovery"] = 6
+		info["move"]["stamina"] = 1
+		info["move"]["damage"] = 0
+		info["move"]["reach"] = MAX_DISTANCE
+		return info
+	if action_id == "strike":
+		var move := build_move(base_parts("offence_high"))
+		info["kind"] = "attack"
+		info["category"] = "offence_high"
+		info["move"] = move
+		info["effect"] = "strike"
+		info["stat"] = "might"
+		info["skill"] = STRIKE_SKILL
+		info["skill_level"] = _skill_level(fid, STRIKE_SKILL)
+		info["damage"] = int(move["damage"])
+		info["poise"] = int(move["poise"])
+		info["stamina"] = int(move["stamina"])
+		info["reach"] = int(move["reach"])
+		info["bands"] = move["bands"]
+		info["mods"] = move["mods"]
+		info["label"] = String(move["name"])
+		return info
+	if action_id.begins_with("skill:"):
+		var sid := action_id.trim_prefix("skill:")
+		var def := _skill_def(sid)
+		if def.is_empty() or not f.get("skills", {}).has(sid):
+			return info
+		var level := _skill_level(fid, sid)
+		info["kind"] = "attack" if String(def.get("effect", "strike")) == "strike" else "mend"
+		info["effect"] = String(def.get("effect", "strike"))
+		info["stat"] = String(def.get("stat", "might"))
+		info["skill"] = sid
+		info["skill_level"] = level
+		info["damage"] = int(def.get("damage", 1))
+		info["poise"] = 1
+		info["stamina"] = 1
+		info["bands"] = def.get("bands", BANDS)
+		info["reach"] = int(REACH.get(String((def.get("bands", BANDS) as Array)[-1]), 0))
+		info["mods"] = {"hit": 5, "block": 0, "parry": 0}
+		info["label"] = String(def.get("name", sid))
+		info["category"] = "magic" if sid == "shoot" else "offence_low"
+		info["move"] = build_move(base_parts(String(info["category"])))
+		info["move"]["requires"] = ""
+		info["move"]["name"] = "PLACEHOLDER: " + sid
+		info["move"]["label"] = String(info["label"])
+		info["move"]["effect"] = String(info["effect"])
+		info["move"]["windup"] = 7
+		info["move"]["active"] = 3
+		info["move"]["recovery"] = 5
+		info["move"]["skill"] = sid
+		info["move"]["stat"] = String(info["stat"])
+		info["move"]["bands"] = (info["bands"] as Array).duplicate()
+		info["move"]["reach"] = int(info["reach"])
+		info["move"]["stamina"] = 1
+		return info
+	if action_id.begins_with("item:"):
+		var iid := action_id.trim_prefix("item:")
+		var def: Dictionary = items_data.get("items", {}).get(iid, {})
+		if def.is_empty():
+			return info
+		info["label"] = String(def.get("label", iid))
+		info["move"] = build_move(base_parts("surroundings"))
+		info["move"]["name"] = "PLACEHOLDER: use " + iid
+		info["move"]["label"] = String(info["label"])
+		info["move"]["effect"] = String(def.get("effect", "steady"))
+		info["move"]["windup"] = 4
+		info["move"]["active"] = 2
+		info["move"]["recovery"] = 4
+		info["move"]["stamina"] = 0
+		info["move"]["reach"] = MAX_DISTANCE
+		if String(def.get("effect", "")) == "throw":
+			info["kind"] = "attack"
+			info["effect"] = "throw"
+			info["stat"] = String(def.get("stat", "might"))
+			info["skill"] = STRIKE_SKILL
+			info["skill_level"] = 1
+			info["damage"] = int(def.get("damage", 1))
+			info["poise"] = 1
+			info["bands"] = def.get("bands", BANDS)
+			info["reach"] = MAX_DISTANCE
+			info["mods"] = {"hit": int(def.get("bonus", 0)) * 4, "block": 0, "parry": 0}
+			info["category"] = "surroundings"
+			info["move"]["damage"] = int(info["damage"])
+			info["move"]["bands"] = BANDS.duplicate()
+		else:
+			info["kind"] = "steady"
+			info["effect"] = "steady"
+		return info
+	if action_id.begins_with("prop:"):
+		var pid := action_id.trim_prefix("prop:")
+		var def := _prop_def(pid)
+		if def.is_empty():
+			return info
+		info["label"] = String(def.get("action", pid))
+		info["move"] = build_move(base_parts("surroundings"))
+		info["move"]["name"] = "PLACEHOLDER: " + String(info["label"]).trim_prefix("PLACEHOLDER: ")
+		info["move"]["label"] = String(info["label"])
+		info["move"]["windup"] = 6
+		info["move"]["active"] = 3
+		info["move"]["recovery"] = 5
+		info["move"]["stamina"] = 1
+		info["move"]["reach"] = int(REACH.get(String((def.get("bands", BANDS) as Array)[-1]), 0))
+		info["move"]["band"] = def.get("bands", BANDS)
+		if String(def.get("effect", "strike")) == "guard":
+			info["kind"] = "guard"
+			info["effect"] = "guard"
+			info["move"]["effect"] = "guard"
+			info["mods"] = {
+				"hit": 0,
+				"block": int(def.get("defence", 2)) * 4,
+				"parry": int(def.get("defence", 2)) * 2
+			}
+		else:
+			info["kind"] = "attack"
+			info["effect"] = "prop"
+			info["category"] = "surroundings"
+			info["stat"] = String(def.get("stat", "might"))
+			info["skill"] = STRIKE_SKILL
+			info["skill_level"] = _skill_level(fid, STRIKE_SKILL)
+			info["damage"] = int(def.get("damage", 1))
+			info["poise"] = int(def.get("poise", 1))
+			info["bands"] = def.get("bands", BANDS)
+			info["reach"] = int(REACH.get(String((def.get("bands", BANDS) as Array)[-1]), 0))
+			info["mods"] = {"hit": int(def.get("bonus", 0)) * 4, "block": 0, "parry": 0}
+			info["move"]["damage"] = int(info["damage"])
+			info["move"]["bands"] = (def.get("bands", BANDS) as Array).duplicate()
+		return info
+	if action_id.begins_with("move:"):
+		var mid := action_id.trim_prefix("move:")
+		var move: Dictionary = f.get("chosen_moves", {}).get(mid, {})
+		if move.is_empty():
+			return info
+		info["kind"] = "guard" if String(move.get("effect", "strike")) == "guard" else "attack"
+		info["category"] = String(move.get("category", ""))
+		info["move"] = move
+		info["effect"] = String(move.get("effect", "strike"))
+		info["stat"] = String(move.get("stat", "might"))
+		info["skill"] = String(move.get("skill", STRIKE_SKILL))
+		info["skill_level"] = _skill_level(fid, String(info["skill"]))
+		info["damage"] = int(move.get("damage", 1))
+		info["poise"] = int(move.get("poise", 1))
+		info["stamina"] = int(move.get("stamina", 1))
+		info["reach"] = int(move.get("reach", 0))
+		info["bands"] = move.get("bands", BANDS)
+		info["mods"] = move.get("mods", {"hit": 0, "block": 0, "parry": 0})
+		info["label"] = String(move.get("name", mid))
+		info["requires"] = String(move.get("requires", ""))
+		if String(move.get("category", "")) == "surroundings":
+			info["damage"] = maxi(1, int(info["damage"]))
+		return info
+	return info
+
+
+## How much the previous move changes this one. A good link raises the percent;
+## a repeated line or the same beat lowers it. One plain line for the button.
+func link_delta(fid: String, move: Dictionary) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	var prev: Dictionary = f.get("last_move", {})
+	if prev.is_empty() or move.is_empty():
+		return {"hit": 0, "text": "first move +0"}
+	var prev_parts: Dictionary = prev.get("parts", {})
+	var parts: Dictionary = move.get("parts", {})
+	var delta := 0
+	var bits: Array = []
+	if String(parts.get("line", "")) == String(prev_parts.get("line", "")):
+		delta -= 10
+		bits.append("repeated line -10")
+	if String(parts.get("when", "")) == String(prev_parts.get("when", "")):
+		delta -= 8
+		bits.append("same beat -8")
+	var follows := String(parts.get("link", "")) == "follow"
+	var good_link := (
+		follows
+		and (
+			String(parts.get("category", "")) == String(prev_parts.get("category", ""))
+			or String(parts.get("distance", "")) == String(prev_parts.get("distance", ""))
+		)
+	)
+	if good_link:
+		delta += 8
+		bits.append("follow +8")
+	if bits.is_empty():
+		bits.append("link +0")
+	return {"hit": delta, "text": ", ".join(PackedStringArray(bits))}
+
+
+func _lateness() -> int:
+	return 0
+
+
+func _lateness_for(fid: String) -> int:
+	var other: Dictionary = fighters.get(opponent_of(fid), {})
+	if String(other.get("phase", "idle")) != "windup":
+		return 0
+	var span := maxi(1, int(other["phase_end"]) - int(other["phase_start"]))
+	var ratio := clampf(float(clock - int(other["phase_start"])) / float(span), 0.0, 1.0)
+	return int(ratio * 10.0)
+
+
+func _timing_mod(move: Dictionary, other_phase: String) -> int:
+	if move.is_empty():
+		return 0
+	var when := String(move.get("parts", {}).get("when", "during"))
+	if when == "before":
+		return 5 if other_phase == "windup" else -20
+	if when == "after":
+		return 5 if other_phase == "recovery" else -20
+	return 5 if (other_phase == "idle" or other_phase == "active") else -8
+
+
+func _timing_ok(move: Dictionary, other_phase: String) -> bool:
+	var when := String(move.get("parts", {}).get("when", "during"))
+	if when == "before":
+		return other_phase == "windup"
+	if when == "after":
+		return other_phase == "recovery"
+	return other_phase == "idle" or other_phase == "active"
+
+
+func _percent_core(fid: String, info: Dictionary) -> Dictionary:
+	var f: Dictionary = fighters[fid]
+	var other: Dictionary = fighters[opponent_of(fid)]
+	var band_name := band()
+	var env_s := env_sum()
+	var stamina_adj := (int(f["stamina"]) - 5) * 2
+	var hit := 0
+	var block := 30
+	var parry := 20
+	block += int(BAND_BLOCK.get(band_name, 0))
+	parry += int(BAND_PARRY.get(band_name, 0))
+	block += int(info["skill_level"]) * 3
+	parry += int(info["skill_level"]) * 6
+	block += int(f["stamina"]) - 5
+	parry += int(f["stamina"]) - 5
+	block += int(env_s["block"])
+	parry += int(env_s["parry"])
+	block += int(info["mods"].get("block", 0))
+	parry += int(info["mods"].get("parry", 0))
+	if String(f.get("stance", "normal")) == "brace" or int(f.get("guard_defence", 0)) > 0:
+		block += 8
+		parry += 8
+	var late := _lateness_for(fid)
+	parry -= late
+	var lines: Array = []
+	var kind := String(info["kind"])
+	if kind == "attack" or kind == "talk":
+		hit = 50
+		lines.append("base 50")
+		var band_hit := int(BAND_HIT.get(band_name, 0))
+		hit += band_hit
+		lines.append("band %s %s" % [band_name, _signed(band_hit)])
+		var skill_hit := int(info["skill_level"]) * 4
+		hit += skill_hit
+		lines.append("skill %s" % _signed(skill_hit))
+		hit += int(info["mods"].get("hit", 0))
+		if int(info["mods"].get("hit", 0)) != 0:
+			lines.append("category %s" % _signed(int(info["mods"].get("hit", 0))))
+		if int(info["reach"]) < distance_int():
+			hit -= 30
+			lines.append("out of reach -30")
+		var read := 0
+		if int(f.get("read_edge", 0)) > 0 and String(f.get("read_against", "")) == opponent_of(fid):
+			read = int(f.get("read_edge", 0))
+		hit += read
+		if read != 0:
+			lines.append("read %s" % _signed(read))
+		hit += stamina_adj
+		lines.append("stamina %s" % _signed(stamina_adj))
+		hit += int(env_s["hit"])
+		lines.append("environment %s" % _signed(int(env_s["hit"])))
+		var link := link_delta(fid, info.get("move", {}))
+		hit += int(link["hit"])
+		lines.append(String(link["text"]))
+		var tmod := _timing_mod(info.get("move", {}), String(other.get("phase", "idle")))
+		hit += tmod
+		lines.append("timing %s" % _signed(tmod))
+		if late != 0:
+			hit -= late
+			lines.append("late answer %s" % _signed(-late))
+		if bool(other.get("open", false)):
+			hit += 10
+			lines.append("defender open +10")
+		var guard := int(other.get("guard_defence", 0))
+		if guard > 0:
+			hit -= guard * 3
+			lines.append("guard %s" % _signed(-guard * 3))
+		hit = clampi(hit, 5, 95)
+	else:
+		hit = 0
+		lines.append("no hit chance")
+	block = clampi(block, 5, 95)
+	parry = clampi(parry, 5, 95)
+	return {
+		"hit": hit,
+		"block": block,
+		"parry": parry,
+		"lines": lines,
+		"lateness": late,
+		"env": env_s,
+	}
+
+
+func percent_for_action(fid: String, action_id: String) -> Dictionary:
+	if not fighters.has(fid):
+		return {"hit": 0, "block": 0, "parry": 0, "lines": []}
+	var info := _action_info(fid, action_id)
+	return _percent_core(fid, info)
+
+
+func percent_for_move(fid: String, move: Dictionary) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty() or move.is_empty():
+		return {"hit": 0, "block": 0, "parry": 0, "lines": []}
+	var mid := String(move["id"])
+	var fake: Dictionary = f.get("chosen_moves", {}).get(mid, {})
+	if fake.is_empty():
+		fake = move
+	var info := {
+		"kind": "guard" if String(fake.get("effect", "strike")) == "guard" else "attack",
+		"category": String(fake.get("category", "")),
+		"move": fake,
+		"stat": String(fake.get("stat", "might")),
+		"skill": String(fake.get("skill", STRIKE_SKILL)),
+		"skill_level": _skill_level(fid, String(fake.get("skill", STRIKE_SKILL))),
+		"effect": String(fake.get("effect", "strike")),
+		"damage": int(fake.get("damage", 1)),
+		"poise": int(fake.get("poise", 1)),
+		"stamina": int(fake.get("stamina", 1)),
+		"reach": int(fake.get("reach", 0)),
+		"bands": fake.get("bands", BANDS),
+		"mods": fake.get("mods", {"hit": 0, "block": 0, "parry": 0}),
+		"label": String(fake.get("label", mid)),
+		"requires": String(fake.get("requires", "")),
+	}
+	return _percent_core(fid, info)
+
+
+func percent_breakdown(fid: String, action_id: String) -> Array:
+	var pct := percent_for_action(fid, action_id)
+	return pct.get("lines", [])
+
+
+# --- reads and tells -------------------------------------------------------
+
+
+func read_percent(fid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	var skill := int(f.get("skills", {}).get(STRIKE_SKILL, 0))
+	var wits := int(f.get("stats", {}).get("wits", 0))
+	return clampi(35 + skill * 18 + wits * 4, 10, 90)
+
+
+func _read_value(fid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	var skill := int(f.get("skills", {}).get(STRIKE_SKILL, 0))
+	return 15 + skill * 3
+
+
+func _tell_for(move: Dictionary) -> String:
+	if move.is_empty():
+		return ""
+	var parts: Dictionary = move.get("parts", {})
+	var cat := String(move.get("category", ""))
+	var bits: Array = []
+	if cat == "defence_high" or cat == "defence_low" or String(move.get("effect", "")) == "guard":
+		bits.append("turns a shoulder")
+	if cat == "magic":
+		bits.append("raises a hand, long breath")
+	elif cat == "powerful" or String(parts.get("weight", "")) == "heavy":
+		bits.append("plants a foot, heavy step")
+	elif String(parts.get("line", "high")) == "high":
+		bits.append("shifts weight high, raised arm")
+	else:
+		bits.append("drops a shoulder low")
+	if String(move.get("effect", "")) == "close":
+		bits.append("steps in")
+	elif String(move.get("effect", "")) == "back_off":
+		bits.append("steps back")
+	elif String(parts.get("link", "")) == "follow":
+		bits.append("leans on the last step")
+	return ", ".join(PackedStringArray(bits))
+
+
+func _attempt_read(reader_id: String, target_id: String, move: Dictionary) -> bool:
+	var reader: Dictionary = fighters[reader_id]
+	reader["read_edge"] = 0
+	reader["read_against"] = ""
+	if bool(reader["down"]) or bool(reader["staggered"]):
+		return false
+	var chance := read_percent(reader_id)
+	var roll := _rng.randi_range(1, 100)
+	if roll <= chance:
+		reader["read_edge"] = _read_value(reader_id)
+		reader["read_against"] = target_id
+		stop_flash = 3
+		var detail := (
+			"Read chance %d%%. Edge +%d hit. Tell: %s."
+			% [
+				chance,
+				int(reader["read_edge"]),
+				_tell_for(move),
+			]
+		)
+		log.append(_event(reader, "reads the tell", detail))
+		return true
+	log.append(
+		_event(
+			reader,
+			"reads nothing",
+			"Read chance %d%%. Tell: %s. Target %s." % [chance, _tell_for(move), target_id]
+		)
+	)
+	return false
+
+
+# --- picking 10, then 5, then 5 --------------------------------------------
+
+
+func _clinch() -> bool:
+	if not fighters.has("left") or not fighters.has("right"):
+		return false
+	return (
+		distance() <= 1.0
+		and int(fighters["left"]["health"]) <= 3
+		and int(fighters["right"]["health"]) <= 3
+	)
+
+
+## Which pick stage is open for this fighter now: "start", "middle", "end" or "".
+# gdlint: disable=max-returns
+func pick_stage_for(fid: String) -> String:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty() or finished:
+		return ""
+	var picked: Dictionary = f.get("chosen", {})
+	if (picked.get("start", []) as Array).size() < PICK_START:
+		return "start"
+	if clock < MID_AT:
+		return ""
+	if (picked.get("middle", []) as Array).size() < PICK_MID:
+		return "middle"
+	if clock < END_AT and not _clinch():
+		return ""
+	if (picked.get("end", []) as Array).size() < PICK_END:
+		return "end"
+	return ""
+
+
+func _need_for(stage: String) -> int:
+	if stage == "start":
+		return PICK_START
+	if stage == "middle":
+		return PICK_MID
+	return PICK_END
+
+
+func _picked_ids(fid: String) -> Array:
+	var f: Dictionary = fighters.get(fid, {})
+	var out: Array = []
+	for stage: String in ["start", "middle", "end"]:
+		out.append_array(f["chosen"].get(stage, []))
+	return out
+
+
+## Picks one offered move. The clock does not stop: each pick costs PICK_TICKS.
+# gdlint: disable=max-returns
+func pick_move(fid: String, move_id: String) -> Dictionary:
+	if _replaying == false:
+		journal.append({"kind": "pick", "fid": fid, "id": move_id})
+	var before := log.size()
+	if finished:
+		return {"ok": false, "line": "the fight is over"}
+	if not fighters.has(fid):
+		return {"ok": false, "line": "no such fighter"}
+	var f: Dictionary = fighters[fid]
+	var stage := pick_stage_for(fid)
+	if stage.is_empty():
+		return {"ok": false, "line": "no picks are open"}
+	var need := _need_for(stage)
+	if (f["chosen"][stage] as Array).size() >= need:
+		return {"ok": false, "line": "no picks are open"}
+	var card := _offer_card(fid, stage, move_id)
+	if card.is_empty():
+		return {"ok": false, "line": "that move is not offered"}
+	if bool(card.get("disabled", false)):
+		return {"ok": false, "line": String(card.get("reason", "that move cannot be picked"))}
+	if _picked_ids(fid).has(move_id):
+		return {"ok": false, "line": "already picked"}
+	var move := build_move(card.get("parts", {}))
+	f["chosen"][stage].append(move_id)
+	f["chosen_moves"][move_id] = move
+	var count := (f["chosen"][stage] as Array).size()
+	log.append(
+		_event(
+			f,
+			"picks " + stage + " " + str(count) + "/" + str(need),
+			"%s. Clock costs %d ticks." % [String(move["name"]), PICK_TICKS]
+		)
+	)
+	_advance_ticks(PICK_TICKS)
+	if clock >= MAX_CLOCK and not finished:
+		_finish_by_rounds()
+	last_lines = log.slice(before)
+	return {
+		"ok": true,
+		"line": String(last_lines[-1]) if not last_lines.is_empty() else "",
+		"lines": last_lines.duplicate(),
+		"stage": stage
+	}
+
+
+func _npc_autopick() -> void:
+	if not fighters.has("right") or not bool(fighters["right"].get("npc", false)):
+		return
+	var fid := "right"
 	var guard := 0
-	while guard < 1000:
-		left = int(fighters["left"]["notice"]) + int(fighters["left"]["init_bonus"]) + _die()
-		right = int(fighters["right"]["notice"]) + int(fighters["right"]["init_bonus"]) + _die()
+	while guard < 40:
 		guard += 1
-		if left != right:
+		var stage := pick_stage_for(fid)
+		if stage.is_empty():
+			return
+		var need := _need_for(stage)
+		if (fighters[fid]["chosen"][stage] as Array).size() >= need:
+			return
+		var picked_one := false
+		for card: Dictionary in offers_for(fid, stage):
+			if bool(card.get("disabled", false)):
+				continue
+			if _picked_ids(fid).has(String(card["id"])):
+				continue
+			var mid := String(card["id"])
+			var move := build_move(card["parts"])
+			fighters[fid]["chosen"][stage].append(mid)
+			fighters[fid]["chosen_moves"][mid] = move
+			picked_one = true
 			break
-	initiative = {"left": left, "right": right}
-	var first := "left"
-	if right > left:
-		first = "right"
-	order = [first, opponent_of(first)]
-	turn = first
+		if not picked_one:
+			return
+
+
+# --- actions and checks ----------------------------------------------------
+
+
+func action_check(fid: String, action_id: String) -> Dictionary:
+	if fighters.is_empty():
+		return {"ok": false, "reason": "no fight"}
+	if finished:
+		return {"ok": false, "reason": "the fight is over"}
+	if not fighters.has(fid):
+		return {"ok": false, "reason": "no such fighter"}
+	var f: Dictionary = fighters[fid]
+	if bool(f["staggered"]):
+		return {"ok": false, "reason": "staggered"}
+	if bool(f["down"]):
+		return {"ok": false, "reason": "down"}
+	if action_id == "close":
+		if band() == "close":
+			return {"ok": false, "reason": "already close"}
+		return {"ok": true, "reason": ""}
+	if action_id == "back_off":
+		if band() == "far":
+			return {"ok": false, "reason": "already far"}
+		return {"ok": true, "reason": ""}
+	if action_id == "brace" or action_id == "talk" or action_id == "strike":
+		if action_id == "strike" and not STRIKE_BANDS.has(band()):
+			return {"ok": false, "reason": "needs close or near"}
+		if String(f["phase"]) != "idle":
+			return {"ok": false, "reason": "busy"}
+		if action_id == "talk" and int(f["stamina"]) < 1:
+			return {"ok": false, "reason": "not enough stamina"}
+		if action_id == "strike" and int(f["stamina"]) < 1:
+			return {"ok": false, "reason": "not enough stamina"}
+		return {"ok": true, "reason": ""}
+	if action_id.begins_with("skill:"):
+		var sid := action_id.trim_prefix("skill:")
+		if not f["skills"].has(sid):
+			return {"ok": false, "reason": "unknown skill"}
+		var def := _skill_def(sid)
+		if def.is_empty():
+			return {"ok": false, "reason": "unknown skill"}
+		var bands: Array = def.get("bands", BANDS)
+		if not bands.has(band()):
+			return {"ok": false, "reason": "needs " + _bands_text(bands)}
+		if String(f["phase"]) != "idle":
+			return {"ok": false, "reason": "busy"}
+		return {"ok": true, "reason": ""}
+	if action_id.begins_with("item:"):
+		var iid := action_id.trim_prefix("item:")
+		if f["used_items"].has(iid):
+			return {"ok": false, "reason": "already used this fight"}
+		if not f["items"].has(iid):
+			return {"ok": false, "reason": "not held"}
+		var table: Dictionary = items_data.get("items", {})
+		if not table.has(iid):
+			return {"ok": false, "reason": "unknown item"}
+		var bands: Array = table[iid].get("bands", BANDS)
+		if not bands.has(band()):
+			return {"ok": false, "reason": "needs " + _bands_text(bands)}
+		if String(f["phase"]) != "idle":
+			return {"ok": false, "reason": "busy"}
+		return {"ok": true, "reason": ""}
+	if action_id.begins_with("prop:"):
+		var pid := action_id.trim_prefix("prop:")
+		var def := _prop_def(pid)
+		if def.is_empty():
+			return {"ok": false, "reason": "unknown prop"}
+		if not setup.get("props", []).has(pid):
+			return {"ok": false, "reason": "that prop is not in this setup"}
+		var bands: Array = def.get("bands", BANDS)
+		if not bands.has(band()):
+			return {"ok": false, "reason": "needs " + _bands_text(bands)}
+		if String(f["phase"]) != "idle":
+			return {"ok": false, "reason": "busy"}
+		return {"ok": true, "reason": ""}
+	if action_id.begins_with("move:"):
+		var mid := action_id.trim_prefix("move:")
+		var move: Dictionary = f.get("chosen_moves", {}).get(mid, {})
+		if move.is_empty():
+			return {"ok": false, "reason": "not a chosen move"}
+		return _move_check(fid, move)
+	return {"ok": false, "reason": "unknown action"}
 
 
 func _bands_text(bands: Array) -> String:
@@ -378,78 +1799,31 @@ func _prop_def(pid: String) -> Dictionary:
 	return {}
 
 
-## What one action would do for one fighter now. Returns {ok, reason}.
-# gdlint: disable=max-returns
-func action_check(fid: String, action_id: String) -> Dictionary:
-	if fighters.is_empty():
-		return {"ok": false, "reason": "no fight"}
-	var f: Dictionary = fighters[fid]
-	if action_id == "close":
-		if band_of(distance) == "close":
-			return {"ok": false, "reason": "already close"}
-		return {"ok": true, "reason": ""}
-	if action_id == "back_off":
-		if band_of(distance) == "far":
-			return {"ok": false, "reason": "already far"}
-		return {"ok": true, "reason": ""}
-	if action_id == "strike":
-		if not STRIKE_BANDS.has(band_of(distance)):
-			return {"ok": false, "reason": "needs close or near"}
-		return {"ok": true, "reason": ""}
-	if action_id == "brace" or action_id == "talk":
-		return {"ok": true, "reason": ""}
-	if action_id.begins_with("skill:"):
-		var sid := action_id.trim_prefix("skill:")
-		if not f["skills"].has(sid):
-			return {"ok": false, "reason": "unknown skill"}
-		var def := _skill_def(sid)
-		if def.is_empty():
-			return {"ok": false, "reason": "unknown skill"}
-		var bands: Array = def.get("bands", BANDS)
-		if not bands.has(band_of(distance)):
-			return {"ok": false, "reason": "needs " + _bands_text(bands)}
-		return {"ok": true, "reason": ""}
-	if action_id.begins_with("item:"):
-		var iid := action_id.trim_prefix("item:")
-		if f["used_items"].has(iid):
-			return {"ok": false, "reason": "already used this fight"}
-		if not f["items"].has(iid):
-			return {"ok": false, "reason": "not held"}
-		var table: Dictionary = items_data.get("items", {})
-		if not table.has(iid):
-			return {"ok": false, "reason": "unknown item"}
-		var bands: Array = table[iid].get("bands", BANDS)
-		if not bands.has(band_of(distance)):
-			return {"ok": false, "reason": "needs " + _bands_text(bands)}
-		return {"ok": true, "reason": ""}
-	if action_id.begins_with("prop:"):
-		var pid := action_id.trim_prefix("prop:")
-		var def := _prop_def(pid)
-		if def.is_empty():
-			return {"ok": false, "reason": "unknown prop"}
-		if not setup.get("props", []).has(pid):
-			return {"ok": false, "reason": "that prop is not in this setup"}
-		var bands: Array = def.get("bands", BANDS)
-		if not bands.has(band_of(distance)):
-			return {"ok": false, "reason": "needs " + _bands_text(bands)}
-		return {"ok": true, "reason": ""}
-	return {"ok": false, "reason": "unknown action"}
-
-
 func _button_def(fid: String, action_id: String, label: String) -> Dictionary:
 	var check := action_check(fid, action_id)
+	var info := _action_info(fid, action_id)
+	var pct := percent_for_action(fid, action_id)
+	var link_text: String = String(
+		link_delta(fid, info.get("move", {})).get("text", "first move +0")
+	)
+	var move: Dictionary = info.get("move", {})
 	return {
 		"id": action_id,
 		"label": label,
-		"action": "fight_action",
+		"action": "fight_move",
 		"payload": {"id": action_id},
 		"disabled": not bool(check.get("ok", false)),
 		"reason": String(check.get("reason", "")),
+		"category": String(info.get("category", "")),
+		"parts": move.get("parts", {}).duplicate(true) if not move.is_empty() else {},
+		"percents": pct,
+		"percent_line": percent_line(pct),
+		"link_line": link_text,
 	}
 
 
-## Every button this fighter can have now. A prop not in the setup has no
-## button at all. An action that cannot work is greyed with its reason.
+## Every button this fighter can have now. Chosen moves carry their percents
+## and their link line. An action that cannot work is greyed with its reason.
 func button_defs(fid: String) -> Array:
 	var out: Array = []
 	if not fighters.has(fid):
@@ -473,356 +1847,564 @@ func button_defs(fid: String) -> Array:
 		out.append(_button_def(fid, "prop:" + prop_id, String(def.get("action", prop_id))))
 	out.append(_button_def(fid, "brace", "Brace"))
 	out.append(_button_def(fid, "talk", "Talk"))
+	for stage: String in ["start", "middle", "end"]:
+		for mid: Variant in f["chosen"].get(stage, []):
+			var key := "move:" + String(mid)
+			var move: Dictionary = f["chosen_moves"].get(String(mid), {})
+			out.append(_button_def(fid, key, String(move.get("name", String(mid)))))
 	return out
 
 
-## One action. Returns {ok, line, lines, state} or {ok: false, line: why}.
-# gdlint: disable=max-returns
-func act(fid: String, action_id: String, target := "") -> Dictionary:
-	if fighters.is_empty():
-		return {"ok": false, "line": "no fight"}
+# --- the clock -------------------------------------------------------------
+
+
+func _style_count(fid: String, parts: Dictionary) -> void:
+	var f: Dictionary = fighters[fid]
+	var style: Dictionary = f["style"]
+	for key: String in [
+		"line", "angle", "distance", "ground", "when", "weight", "link", "category"
+	]:
+		var value := String(parts.get(key, ""))
+		if value.is_empty():
+			continue
+		if not style[key].has(value):
+			style[key][value] = 0
+		style[key][value] = int(style[key][value]) + 1
+
+
+func style_top(fid: String, key: String) -> String:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty():
+		return ""
+	var table: Dictionary = f.get("style", {}).get(key, {})
+	var best := ""
+	var best_count := 0
+	for value: String in table:
+		if int(table[value]) > best_count:
+			best_count = int(table[value])
+			best = value
+	return best
+
+
+func style_label(fid: String) -> String:
+	var parts := PackedStringArray()
+	for key: String in ["line", "distance", "weight", "when"]:
+		var top := style_top(fid, key)
+		if not top.is_empty():
+			parts.append(key + " " + top)
+	if parts.is_empty():
+		return "PLACEHOLDER: no style yet"
+	return "PLACEHOLDER: " + ", ".join(parts)
+
+
+func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictionary:
+	var f: Dictionary = fighters[fid]
+	var move: Dictionary = info.get("move", {})
+	if move.is_empty():
+		return {"ok": false, "line": "unknown action"}
+	f["stamina"] = maxi(0, int(f["stamina"]) - int(info.get("stamina", 0)))
+	if action_id.begins_with("item:"):
+		var used_id := action_id.trim_prefix("item:")
+		if not f["used_items"].has(used_id):
+			f["used_items"].append(used_id)
+	f["phase"] = "windup"
+	f["phase_start"] = clock
+	f["phase_end"] = clock + int(move.get("windup", 1))
+	f["move"] = move.duplicate(true)
+	f["move"]["action_id"] = action_id
+	f["move"]["label"] = String(info.get("label", action_id))
+	f["action_id"] = action_id
+	f["tell"] = _tell_for(move)
+	f["guard_defence"] = 0
+	f["stance"] = "normal"
+	f["open"] = false
+	f["recovery_extra"] = 0
+	_style_count(fid, move.get("parts", {}))
+	var line := _event(
+		f,
+		"begins " + String(info.get("label", action_id)),
+		(
+			"Wind-up %d, active %d, recovery %d. Stamina is %d. Tell: %s."
+			% [
+				int(move.get("windup", 0)),
+				int(move.get("active", 0)),
+				int(move.get("recovery", 0)),
+				int(f["stamina"]),
+				String(f["tell"]),
+			]
+		)
+	)
+	log.append(line)
+	var other_id := opponent_of(fid)
+	if fighters.has(other_id):
+		var other: Dictionary = fighters[other_id]
+		other["open"] = false
+		_attempt_read(other_id, fid, move)
+	return {"ok": true, "line": line}
+
+
+## Starts a move. The clock runs; the wind-up, active and recovery windows
+## settle on later ticks. `act` below runs one action to its end for tests.
+func begin_move(fid: String, action_id: String, record := true) -> Dictionary:
+	if record and _replaying == false:
+		journal.append({"kind": "move", "fid": fid, "id": action_id})
+	var before := log.size()
+	var check := action_check(fid, action_id)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "line": String(check.get("reason", "the action cannot work"))}
+	var info := _action_info(fid, action_id)
+	if String(info.get("kind", "unknown")) == "unknown":
+		return {"ok": false, "line": "unknown action"}
+	var started := _start_windup(fid, action_id, info)
+	if not bool(started.get("ok", false)):
+		return started
+	last_lines = log.slice(before)
+	return {"ok": true, "line": String(started.get("line", "")), "lines": last_lines.duplicate()}
+
+
+## One action, driven to its end. Used by tests, the solo client and the brain.
+func act(fid: String, action_id: String, _target := "") -> Dictionary:
+	if _replaying == false:
+		journal.append({"kind": "act", "fid": fid, "id": action_id})
+	var before := log.size()
+	var answer := begin_move(fid, action_id)
+	if (
+		not _replaying
+		and not journal.is_empty()
+		and String(journal[-1].get("kind", "")) == "move"
+		and String(journal[-1].get("fid", "")) == fid
+		and String(journal[-1].get("id", "")) == action_id
+	):
+		journal.pop_back()
+	if not bool(answer.get("ok", false)):
+		return {"ok": false, "line": String(answer.get("line", ""))}
+	var guard := 0
+	while not finished and guard < 120:
+		var f: Dictionary = fighters.get(fid, {})
+		if (
+			f.is_empty()
+			or (String(f["phase"]) == "idle" and not bool(f["staggered"]) and not bool(f["down"]))
+		):
+			break
+		_advance_one()
+		guard += 1
+	last_lines = log.slice(before)
+	return {
+		"ok": true,
+		"line": String(last_lines[-1]) if not last_lines.is_empty() else "",
+		"lines": last_lines.duplicate(),
+		"state": {},
+	}
+
+
+## Advances the clock by a number of ticks. Returns the new log lines.
+func advance(ticks: int) -> Array:
+	if _replaying == false:
+		journal.append({"kind": "advance", "ticks": ticks})
+	var before := log.size()
+	_advance_ticks(ticks)
+	last_lines = log.slice(before)
+	return last_lines.duplicate()
+
+
+func _advance_ticks(ticks: int) -> void:
+	for i in maxi(0, ticks):
+		if finished:
+			break
+		_advance_one()
+
+
+func _advance_one() -> void:
+	clock += 1
+	if stop_flash > 0:
+		stop_flash -= 1
+	if clock % STAMINA_REGEN_EVERY == 0:
+		for fid: String in ["left", "right"]:
+			var f: Dictionary = fighters[fid]
+			if String(f["phase"]) == "idle" or String(f["phase"]) == "recovery":
+				if not bool(f["down"]) and not bool(f["staggered"]):
+					f["stamina"] = mini(int(f["stamina_max"]), int(f["stamina"]) + 1)
+	for fid: String in ["left", "right"]:
+		if finished:
+			break
+		_tick_fighter(fid)
+	if not finished:
+		_npc_autopick()
+		_npc_autopick()
+		if auto_npc:
+			_npc_think()
+	if not finished and clock >= MAX_CLOCK:
+		_finish_by_rounds()
+
+
+func _tick_fighter(fid: String) -> void:
+	var f: Dictionary = fighters[fid]
+	if bool(f["staggered"]) and clock >= int(f["stagger_until"]):
+		f["staggered"] = false
+		f["poise"] = maxi(int(f["poise"]), POISE_REFILL)
+	if bool(f["down"]) and clock >= int(f["down_until"]):
+		f["down"] = false
+		f["balance"] = DOWN_REFILL
+		log.append(_event(f, "rises", "Balance is %d." % int(f["balance"])))
+	var phase := String(f["phase"])
+	if phase == "idle":
+		return
+	if clock < int(f["phase_end"]):
+		return
+	if phase == "windup":
+		f["phase"] = "active"
+		f["phase_start"] = clock
+		var move: Dictionary = f["move"]
+		var active_len := maxi(1, int(move.get("active", 1)))
+		f["phase_end"] = clock + active_len
+		_resolve_active(fid)
+		if finished:
+			return
+		_tick_fighter(fid)
+		return
+	if phase == "active":
+		f["phase"] = "recovery"
+		f["phase_start"] = clock
+		var move2: Dictionary = f["move"]
+		var extra := int(f.get("recovery_extra", 0))
+		f["recovery_extra"] = 0
+		f["phase_end"] = clock + maxi(1, int(move2.get("recovery", 1)) + extra)
+		_tick_fighter(fid)
+		return
+	if phase == "recovery":
+		f["phase"] = "idle"
+		f["phase_start"] = clock
+		f["phase_end"] = clock
+		var done: Dictionary = f["move"]
+		if (
+			not done.is_empty()
+			and String(done.get("effect", "")) != "close"
+			and String(done.get("effect", "")) != "back_off"
+		):
+			f["last_move"] = done.duplicate(true)
+		f["move"] = {}
+		f["action_id"] = ""
+		f["tell"] = ""
+		f["read_edge"] = 0
+		f["read_against"] = ""
+
+
+func _parry_window_for(defender_id: String, attacker_id: String) -> Dictionary:
+	var attacker: Dictionary = fighters.get(attacker_id, {})
+	if attacker.is_empty() or String(attacker.get("phase", "idle")) != "windup":
+		return {"open": -1, "close": -1}
+	var start := int(attacker["phase_start"])
+	var finish := int(attacker["phase_end"])
+	var span := maxi(1, finish - start)
+	var open := start + int(float(span) * 0.35)
+	var close := finish - maxi(1, int(float(span) * 0.10))
+	var defender: Dictionary = fighters.get(defender_id, {})
+	if (
+		int(defender.get("read_edge", 0)) > 0
+		and String(defender.get("read_against", "")) == attacker_id
+	):
+		open -= 1
+		close += 1
+	open = clampi(open, start, finish - 1)
+	close = clampi(close, open, finish - 1)
+	return {"open": open, "close": close}
+
+
+## A timed press. Only a press inside the parry window the tell shows lands.
+func timed_press(fid: String) -> Dictionary:
+	if _replaying == false:
+		journal.append({"kind": "press", "fid": fid})
+	var before := log.size()
 	if finished:
 		return {"ok": false, "line": "the fight is over"}
 	if not fighters.has(fid):
 		return {"ok": false, "line": "no such fighter"}
-	if fid != turn:
-		return {"ok": false, "line": "not your turn"}
-	var check := action_check(fid, action_id)
-	if not bool(check.get("ok", false)):
-		return {"ok": false, "line": String(check.get("reason", "the action cannot work"))}
-	if not target.is_empty():
-		var other_id := opponent_of(fid)
-		if target != other_id and target != String(fighters[other_id]["name"]):
-			return {"ok": false, "line": "no such target"}
-	var before := log.size()
-	var attacker: Dictionary = fighters[fid]
-	var defender: Dictionary = fighters[opponent_of(fid)]
-	# The stance from the last turn protects until this action starts.
-	attacker["stance"] = "normal"
-	attacker["guard_defence"] = 0
-	var line := ""
-	if action_id == "close":
-		distance = maxi(0, distance - 2)
-		line = _plain_line(
-			attacker, "close", "Distance is now %d (%s)." % [distance, band_of(distance)]
+	var f: Dictionary = fighters[fid]
+	if bool(f["staggered"]) or bool(f["down"]):
+		return {"ok": false, "line": "cannot answer"}
+	var other_id := opponent_of(fid)
+	var other: Dictionary = fighters[other_id]
+	if String(other["phase"]) != "windup":
+		return {"ok": false, "line": "no tell to answer"}
+	var win := _parry_window_for(fid, other_id)
+	if clock < int(win["open"]):
+		return {"ok": false, "line": "press is too early"}
+	if clock > int(win["close"]):
+		return {"ok": false, "line": "press is too late"}
+	f["parry_ready"] = true
+	(
+		log
+		. append(
+			_event(
+				f,
+				"timed press",
+				(
+					"Parry window %d to %d answered at %d. Parry is ready."
+					% [
+						int(win["open"]),
+						int(win["close"]),
+						clock,
+					]
+				)
+			)
 		)
-	elif action_id == "back_off":
-		distance = mini(MAX_DISTANCE, distance + 2)
-		line = _plain_line(
-			attacker, "back off", "Distance is now %d (%s)." % [distance, band_of(distance)]
-		)
-	elif action_id == "brace":
-		attacker["stance"] = "brace"
-		line = _plain_line(attacker, "brace", "Stance is brace, defence +2 until the next action.")
-	elif action_id == "talk":
-		var talk_level := int(attacker.get("talk_level", 1))
-		line = _roll_line(attacker, defender, "nerve", talk_level, 0, 0, 0, 0, "talk", true, 0)
-	elif action_id == "strike":
-		var level := int(attacker["skills"].get(STRIKE_SKILL, 1))
-		line = _roll_line(attacker, defender, "might", level, 0, 1, 0, 0, "strike", false, 0)
-	elif action_id.begins_with("skill:"):
-		var sid := action_id.trim_prefix("skill:")
-		var def := _skill_def(sid)
-		var level := int(attacker["skills"].get(sid, 1))
-		var verb := "skill " + sid
-		if String(def.get("effect", "strike")) == "mend":
-			line = _roll_line(
-				attacker,
-				defender,
-				String(def.get("stat", "wits")),
-				level,
-				0,
-				0,
-				0,
-				0,
-				verb,
-				false,
-				int(def.get("heal", 1))
-			)
-		else:
-			line = _roll_line(
-				attacker,
-				defender,
-				String(def.get("stat", "might")),
-				level,
-				0,
-				int(def.get("damage", 1)),
-				0,
-				0,
-				verb,
-				false,
-				0
-			)
-	elif action_id.begins_with("item:"):
-		var iid := action_id.trim_prefix("item:")
-		attacker["used_items"].append(iid)
-		var def: Dictionary = items_data.get("items", {}).get(iid, {})
-		if String(def.get("effect", "")) == "throw":
-			line = _roll_line(
-				attacker,
-				defender,
-				String(def.get("stat", "might")),
-				1,
-				int(def.get("bonus", 0)),
-				int(def.get("damage", 1)),
-				0,
-				0,
-				"throw " + iid,
-				false,
-				0
-			)
-		else:
-			var before_health := int(attacker["health"])
-			var before_poise := int(attacker["poise"])
-			attacker["health"] = mini(
-				int(attacker["health_max"]), before_health + int(def.get("health", 0))
-			)
-			attacker["poise"] = mini(
-				int(attacker["poise_max"]), before_poise + int(def.get("poise", 0))
-			)
-			line = _plain_line(
-				attacker,
-				"use " + iid,
-				"Health is %d, poise is %d." % [int(attacker["health"]), int(attacker["poise"])]
-			)
-	elif action_id.begins_with("prop:"):
-		var pid := action_id.trim_prefix("prop:")
-		var def := _prop_def(pid)
-		var verb := String(def.get("action", pid))
-		if String(def.get("effect", "strike")) == "guard":
-			attacker["guard_defence"] = int(def.get("defence", 2))
-			line = _plain_line(
-				attacker, verb, "Defence +%d until the next action." % int(def.get("defence", 2))
-			)
-		else:
-			line = _roll_line(
-				attacker,
-				defender,
-				String(def.get("stat", "might")),
-				1,
-				int(def.get("bonus", 0)),
-				int(def.get("damage", 1)),
-				int(def.get("poise", 0)),
-				int(def.get("push", 0)),
-				verb,
-				false,
-				0
-			)
-	log.append(line)
-	_advance_after_action(attacker, defender)
+	)
 	last_lines = log.slice(before)
-	return {"ok": true, "line": line, "lines": last_lines.duplicate(), "state": {}}
+	return {"ok": true, "line": String(last_lines[-1]), "lines": last_lines.duplicate()}
 
 
-func _plain_line(who: Dictionary, what: String, result_text: String) -> String:
-	return "%s: %s. No roll. %s" % [String(who["name"]), what, result_text]
+# --- physical resolution ---------------------------------------------------
 
 
-## Resolves one roll. `is_talk` is a social check; `heal` above 0 mends.
-# gdlint: disable=function-arguments-number
-func _roll_line(
-	attacker: Dictionary,
-	defender: Dictionary,
-	stat: String,
-	skill_level: int,
-	bonus_extra: int,
-	base_damage: int,
-	extra_poise: int,
-	push: int,
-	verb: String,
-	is_talk: bool,
-	heal: int
-) -> String:
-	var bonus := bonus_extra
-	if not is_talk:
-		bonus += int(attacker.get("next_attack_bonus", 0))
-		attacker["next_attack_bonus"] = 0
-	var stat_value := int(attacker["stats"].get(stat, 0))
-	var die := _die()
-	var skill_bonus := skill_level - 1
-	var total := stat_value + die + skill_bonus + bonus
-	var defence := defence_of(String(defender["id"]))
-	var target_number := 9 + defence
-	var margin := total - target_number
-	var hit := false
-	var strong := false
-	if die == 1:
-		hit = false
-	elif die == 6:
-		hit = true
-		strong = margin >= STRONG_MARGIN
-	else:
-		hit = margin >= 0
-		strong = margin >= STRONG_MARGIN
-	var roll_text := "Roll: %s %d + die %d + skill %d" % [stat, stat_value, die, skill_bonus]
-	if bonus != 0:
-		roll_text += " + bonus %d" % bonus
-	roll_text += " = %d against %d." % [total, target_number]
-	var result_text := ""
-	if is_talk:
-		if hit:
-			defender["stance"] = "open"
-			result_text = "Success. The defender is open: defence -2 until their next action."
-		else:
-			result_text = "Miss (natural 1)." if die == 1 else "Miss."
-			if margin <= OPEN_MARGIN:
-				attacker["stance"] = "open"
-				defender["next_attack_bonus"] = int(defender.get("next_attack_bonus", 0)) + 2
-				result_text += (
-					" The attacker is open: defence -2 and "
-					+ "the defender gets +2 on the next attack."
-				)
-		return "%s: %s. %s %s" % [String(attacker["name"]), verb, roll_text, result_text]
-	if heal > 0:
-		if hit:
-			var before := int(attacker["health"])
-			attacker["health"] = mini(int(attacker["health_max"]), before + heal)
-			result_text = (
-				"Success. Mends %d health. Health is %d."
-				% [int(attacker["health"]) - before, int(attacker["health"])]
-			)
-		else:
-			result_text = "Miss (natural 1)." if die == 1 else "Miss."
-			if margin <= OPEN_MARGIN:
-				attacker["stance"] = "open"
-				defender["next_attack_bonus"] = int(defender.get("next_attack_bonus", 0)) + 2
-				result_text += (
-					" The attacker is open: defence -2 and "
-					+ "the defender gets +2 on the next attack."
-				)
-		return "%s: %s. %s %s" % [String(attacker["name"]), verb, roll_text, result_text]
-	if hit:
-		var damage := base_damage + (1 if strong else 0)
-		defender["health"] = clampi(
-			int(defender["health"]) - damage, 0, int(defender["health_max"])
-		)
-		var poise_loss := 1 + maxi(margin, 0) + (2 if strong else 0) + extra_poise
-		defender["poise"] = int(defender["poise"]) - poise_loss
-		var staggered := false
-		if int(defender["poise"]) <= 0:
-			defender["poise"] = POISE_REFILL
-			defender["staggered"] = true
-			staggered = true
-		if push != 0:
-			distance = clampi(distance + push, 0, MAX_DISTANCE)
-		result_text = ("Strong hit" if strong else "Hit") + " for %d damage." % damage
-		if die == 6:
-			result_text = "Natural 6: " + result_text
-		result_text += (
-			" Health is %d, poise is %d." % [int(defender["health"]), int(defender["poise"])]
-		)
-		if staggered:
-			result_text += " Staggered: the next action is lost."
-		if push != 0:
-			result_text += " Distance is now %d (%s)." % [distance, band_of(distance)]
-		if int(defender["health"]) <= 0:
-			result_text += " %s wins." % String(attacker["name"])
-	else:
-		result_text = "Miss (natural 1)." if die == 1 else "Miss."
-		if margin <= OPEN_MARGIN:
-			attacker["stance"] = "open"
-			defender["next_attack_bonus"] = int(defender.get("next_attack_bonus", 0)) + 2
-			result_text += (
-				" The attacker is open: defence -2 and "
-				+ "the defender gets +2 on the next attack."
-			)
-	return "%s: %s. %s %s" % [String(attacker["name"]), verb, roll_text, result_text]
-
-
-func _advance_after_action(attacker: Dictionary, defender: Dictionary) -> void:
-	if int(defender["health"]) <= 0:
-		_finish(String(attacker["id"]), String(defender["id"]), "health")
+func _resolve_active(fid: String) -> void:
+	var f: Dictionary = fighters[fid]
+	var other: Dictionary = fighters[opponent_of(fid)]
+	var move: Dictionary = f.get("move", {})
+	if move.is_empty():
 		return
-	acted_this_round += 1
-	if acted_this_round >= 2:
-		round += 1
-		acted_this_round = 0
-		if round > MAX_ROUNDS:
-			_finish_by_rounds()
-			return
-		_roll_initiative()
-	else:
-		turn = opponent_of(String(attacker["id"]))
-	_skip_staggered()
-
-
-func _skip_staggered() -> void:
-	var guard := 0
-	while not finished and guard < 10:
-		var f: Dictionary = fighters[turn]
-		if not bool(f["staggered"]):
-			return
-		f["staggered"] = false
-		f["poise"] = maxi(int(f["poise"]), POISE_REFILL)
+	var action_id := String(f.get("action_id", ""))
+	var info := _action_info(fid, action_id)
+	var effect := String(info.get("effect", "strike"))
+	var label := String(info.get("label", action_id))
+	if effect == "guard":
+		f["stance"] = "brace"
+		f["guard_defence"] = maxi(2, int(info.get("mods", {}).get("block", 8)) / 4)
+		log.append(_event(f, label, "Guard is up. Block and parry rise until the next move."))
+		return
+	if effect == "mend":
+		var before_h := int(f["health"])
+		f["health"] = mini(int(f["health_max"]), before_h + 1)
 		log.append(
-			(
-				"%s: staggered. No roll. The next action is lost. Poise is %d."
-				% [String(f["name"]), int(f["poise"])]
+			_event(
+				f,
+				label,
+				"Mends %d health. Health is %d." % [int(f["health"]) - before_h, int(f["health"])]
 			)
 		)
-		guard += 1
-		acted_this_round += 1
-		if acted_this_round >= 2:
-			round += 1
-			acted_this_round = 0
-			if round > MAX_ROUNDS:
-				_finish_by_rounds()
-				return
-			_roll_initiative()
+		return
+	if effect == "steady":
+		var iid := action_id.trim_prefix("item:")
+		var def: Dictionary = items_data.get("items", {}).get(iid, {})
+		f["health"] = mini(int(f["health_max"]), int(f["health"]) + int(def.get("health", 0)))
+		f["poise"] = mini(int(f["poise_max"]), int(f["poise"]) + int(def.get("poise", 0)))
+		log.append(
+			_event(f, label, "Health is %d, poise is %d." % [int(f["health"]), int(f["poise"])])
+		)
+		return
+	if effect == "close":
+		_move_close(fid)
+		log.append(_event(f, "close", "Distance is now %d (%s)." % [distance_int(), band()]))
+		return
+	if effect == "back_off":
+		_move_back(fid)
+		log.append(_event(f, "back off", "Distance is now %d (%s)." % [distance_int(), band()]))
+		return
+	if effect == "talk":
+		var pct := _percent_core(fid, info)
+		var chance := int(pct["hit"])
+		var roll := _rng.randi_range(1, 100)
+		if roll <= chance:
+			other["open"] = true
+			log.append(
+				_event(
+					f,
+					"talk",
+					"Chance: hit %d%%. Success. The defender is open (+10 to hit)." % chance
+				)
+			)
 		else:
-			turn = opponent_of(turn)
+			log.append(_event(f, "talk", "Chance: hit %d%%. No opening." % chance))
+		return
+	# An attack or a throw. Physics decides: distance, timing, parry, percent.
+	var dist_now := distance_int()
+	if dist_now > int(info.get("reach", 0)):
+		log.append(_event(f, label, "Miss: out of reach at %d steps." % dist_now))
+		_widen_recovery(f, 2)
+		return
+	if not _timing_ok(move, String(other.get("phase", "idle"))):
+		log.append(
+			_event(
+				f,
+				label,
+				(
+					"Miss: timing. Needed %s, the other body was %s."
+					% [
+						String(move.get("parts", {}).get("when", "during")),
+						String(other.get("phase", "idle"))
+					]
+				)
+			)
+		)
+		_widen_recovery(f, 2)
+		f["open"] = true
+		return
+	if (
+		bool(other.get("parry_ready", false))
+		and not bool(other.get("staggered", false))
+		and not bool(other.get("down", false))
+	):
+		other["parry_ready"] = false
+		f["open"] = true
+		_widen_recovery(f, 4)
+		log.append(
+			_event(
+				f,
+				label,
+				"Parried by %s. The attacker is off balance and open." % String(other["name"])
+			)
+		)
+		return
+	var pct2 := _percent_core(fid, info)
+	var hit_chance := int(pct2["hit"])
+	var roll2 := _rng.randi_range(1, 100)
+	var chance_text := "Chance: hit %d%%." % hit_chance
+	if roll2 > hit_chance:
+		f["open"] = true
+		_widen_recovery(f, 2)
+		log.append(_event(f, label, chance_text + " Miss."))
+		return
+	if info.get("kind") == "guard":
+		return
+	var parts: Dictionary = move.get("parts", {})
+	var weight_key := String(parts.get("weight", "normal"))
+	var tier := int(WEIGHT_TIER.get(weight_key, 1))
+	var mass := float(WEIGHT_MASS.get(weight_key, 2))
+	var damage := maxi(1, int(info.get("damage", 1)))
+	if weight_key == "heavy":
+		damage += 1
+	var base_poise := maxi(1, int(info.get("poise", 1)))
+	var poise_loss := base_poise + (1 if tier >= 2 else 0)
+	other["health"] = clampi(int(other["health"]) - damage, 0, int(other["health_max"]))
+	other["poise"] = int(other["poise"]) - poise_loss
+	var staggered := false
+	if int(other["poise"]) <= 0:
+		other["poise"] = POISE_REFILL
+		other["staggered"] = true
+		other["stagger_until"] = clock + STAGGER_TICKS
+		other["parry_ready"] = false
+		staggered = true
+		if String(other["phase"]) != "idle":
+			other["phase"] = "idle"
+			other["move"] = {}
+			other["action_id"] = ""
+			other["tell"] = ""
+	# Balance and momentum: a heavy move carries and a wet or muddy ground slides.
+	var slip := 0
+	var ground_key := String(env.get("ground", {}).get("condition", "dry"))
+	if ground_key == "wet" or ground_key == "mud":
+		slip = 1
+	var balance_loss := tier + (1 if bool(other.get("down", false)) else 0)
+	if weight_key == "heavy":
+		balance_loss += 1
+	other["balance"] = int(other["balance"]) - balance_loss
+	var push_steps := int(round(mass * 0.5 + float(slip) * mass * 0.4))
+	var fell := false
+	if int(other["balance"]) <= 0:
+		other["balance"] = DOWN_REFILL
+		other["down"] = true
+		other["down_until"] = clock + FALL_TICKS
+		other["staggered"] = false
+		other["parry_ready"] = false
+		fell = true
+		other["phase"] = "idle"
+		other["move"] = {}
+		other["action_id"] = ""
+		other["tell"] = ""
+	_push_apart(fid, push_steps)
+	other["read_edge"] = 0
+	other["read_against"] = ""
+	f["open"] = false
+	var detail := ""
+	if chance_text.find("Chance:") >= 0:
+		detail = chance_text
+	detail += " Hit for %d damage." % damage
+	detail += (
+		" Health is %d, poise is %d, stamina is %d, balance is %d."
+		% [
+			int(other["health"]),
+			int(other["poise"]),
+			int(other["stamina"]),
+			int(other["balance"]),
+		]
+	)
+	if push_steps > 0:
+		detail += " Pushed %d steps; distance is %d (%s)." % [push_steps, distance_int(), band()]
+	if staggered:
+		detail += " Staggered: the next action is lost."
+	if fell:
+		detail += " Falls: balance is gone, down for %d ticks." % FALL_TICKS
+	if int(other["health"]) <= 0:
+		detail += " %s wins." % String(f["name"])
+	log.append(_event(f, label, detail))
+	_check_health_end()
 
 
-func _finish(winner_id: String, loser_id: String, reason: String) -> void:
-	finished = true
-	result = {
-		"winner": winner_id,
-		"loser": loser_id,
-		"reason": reason,
-		"rounds": mini(round, MAX_ROUNDS),
-		"health":
-		{
-			"left": int(fighters["left"]["health"]),
-			"right": int(fighters["right"]["health"]),
-		},
-		"seed": seed_value,
-		"mode": mode,
-		"setup": setup.duplicate(true),
-	}
+func _widen_recovery(f: Dictionary, ticks: int) -> void:
+	var phase := String(f["phase"])
+	if phase == "active":
+		f["recovery_extra"] = int(f.get("recovery_extra", 0)) + ticks
+	elif phase == "recovery" or phase == "windup":
+		f["phase_end"] = int(f["phase_end"]) + ticks
 
 
-func _finish_by_rounds() -> void:
-	finished = true
-	var left_health := int(fighters["left"]["health"])
-	var right_health := int(fighters["right"]["health"])
-	var winner := ""
-	var loser := ""
-	if left_health > right_health:
-		winner = "left"
-		loser = "right"
-	elif right_health > left_health:
-		winner = "right"
-		loser = "left"
-	result = {
-		"winner": winner,
-		"loser": loser,
-		"reason": "rounds",
-		"rounds": MAX_ROUNDS,
-		"health": {"left": left_health, "right": right_health},
-		"seed": seed_value,
-		"mode": mode,
-		"setup": setup.duplicate(true),
-	}
+func _push_apart(attacker_id: String, steps: int) -> void:
+	if steps <= 0:
+		return
+	var attacker: Dictionary = fighters[attacker_id]
+	var other: Dictionary = fighters[opponent_of(attacker_id)]
+	if attacker_id == "left":
+		other["pos"] = clampf(
+			float(other["pos"]) + float(steps), float(attacker["pos"]), float(MAX_DISTANCE)
+		)
+	else:
+		other["pos"] = clampf(float(other["pos"]) - float(steps), 0.0, float(attacker["pos"]))
 
 
-## The opponent's simple brain. Only the npc.json opponent uses it.
+func _move_close(fid: String) -> void:
+	var f: Dictionary = fighters[fid]
+	var other: Dictionary = fighters[opponent_of(fid)]
+	if fid == "left":
+		f["pos"] = clampf(float(f["pos"]) + 2.0, 0.0, float(other["pos"]))
+	else:
+		f["pos"] = clampf(float(f["pos"]) - 2.0, float(other["pos"]), float(MAX_DISTANCE))
+
+
+func _move_back(fid: String) -> void:
+	var f: Dictionary = fighters[fid]
+	var other: Dictionary = fighters[opponent_of(fid)]
+	if fid == "left":
+		var new_left := float(f["pos"]) - 2.0
+		if new_left < 0.0:
+			other["pos"] = clampf(float(other["pos"]) - new_left, 0.0, float(MAX_DISTANCE))
+			f["pos"] = 0.0
+		else:
+			f["pos"] = new_left
+	else:
+		var new_right := float(f["pos"]) + 2.0
+		if new_right > float(MAX_DISTANCE):
+			other["pos"] = clampf(
+				float(other["pos"]) - (new_right - float(MAX_DISTANCE)), 0.0, float(MAX_DISTANCE)
+			)
+			f["pos"] = float(MAX_DISTANCE)
+		else:
+			f["pos"] = new_right
+
+
+# --- the opponent's brain --------------------------------------------------
+
+
+## The opponent's simple brain, now on the real-time clock: item when hurt,
+## a prop when hurt, back off at health 3 or lower, close from far, strike in
+## band. Returns an action id or "".
 # gdlint: disable=max-returns
 func brain_choice() -> String:
 	if fighters.is_empty() or finished:
 		return ""
-	var fid := turn
-	var f: Dictionary = fighters.get(fid, {})
-	if f.is_empty() or not bool(f.get("npc", false)):
+	if not fighters.has("right") or not bool(fighters["right"].get("npc", false)):
+		return ""
+	var fid := "right"
+	var f: Dictionary = fighters[fid]
+	if String(f["phase"]) != "idle" or bool(f["staggered"]) or bool(f["down"]):
 		return ""
 	var brain: Dictionary = npc_data.get("brain", {})
 	var health := int(f["health"])
@@ -844,9 +2426,9 @@ func brain_choice() -> String:
 		and bool(action_check(fid, "back_off").get("ok", false))
 	):
 		return "back_off"
-	if band_of(distance) == "far" and bool(action_check(fid, "close").get("ok", false)):
+	if band() == "far" and bool(action_check(fid, "close").get("ok", false)):
 		return "close"
-	if band_of(distance) in STRIKE_BANDS:
+	if band() in STRIKE_BANDS:
 		if bool(action_check(fid, "strike").get("ok", false)):
 			return "strike"
 	if bool(action_check(fid, "close").get("ok", false)):
@@ -854,27 +2436,264 @@ func brain_choice() -> String:
 	return "brace"
 
 
-## Runs the opponent's turns until it is the player's turn again or the fight
-## ends. Returns every log line written along the way.
+func _brain_action() -> String:
+	var choice := brain_choice()
+	if choice != "strike":
+		return choice
+	var f: Dictionary = fighters["right"]
+	var best := "strike"
+	var best_hit := -1
+	for stage: String in ["start", "middle", "end"]:
+		for mid: Variant in f["chosen"].get(stage, []):
+			var move: Dictionary = f["chosen_moves"].get(String(mid), {})
+			if move.is_empty():
+				continue
+			var cat := String(move.get("category", ""))
+			if not ["offence_high", "offence_low", "powerful", "weapon", "surroundings"].has(cat):
+				continue
+			var action_id := "move:" + String(mid)
+			if not bool(action_check("right", action_id).get("ok", false)):
+				continue
+			var pct := percent_for_action("right", action_id)
+			if int(pct["hit"]) > best_hit:
+				best_hit = int(pct["hit"])
+				best = action_id
+	return best
+
+
+func _npc_think() -> void:
+	if finished:
+		return
+	if not fighters.has("right") or not bool(fighters["right"].get("npc", false)):
+		return
+	var choice := _brain_action()
+	if choice.is_empty():
+		return
+	begin_move("right", choice, false)
+
+
+## Runs the opponent until it is idle again, for tests and the old flow.
 func run_brain_turns() -> Array:
 	var lines: Array = []
+	if finished or not fighters.has("right") or not bool(fighters["right"].get("npc", false)):
+		return lines
+	var f: Dictionary = fighters["right"]
+	if String(f["phase"]) == "idle" and not bool(f["staggered"]) and not bool(f["down"]):
+		_npc_think()
 	var guard := 0
-	while not finished and guard < 100:
-		var f: Dictionary = fighters.get(turn, {})
-		if not bool(f.get("npc", false)):
-			break
-		var choice := brain_choice()
-		if choice.is_empty():
-			break
-		var answer := act(turn, choice)
-		if not bool(answer.get("ok", false)):
-			break
-		lines.append_array(answer.get("lines", []))
+	while not finished and guard < 120 and String(fighters["right"]["phase"]) != "idle":
 		guard += 1
+		_advance_one()
+	lines = log.duplicate()
 	return lines
 
 
+# --- finish and replay -----------------------------------------------------
+
+
+func _finish(winner_id: String, loser_id: String, reason: String) -> void:
+	finished = true
+	result = {
+		"winner": winner_id,
+		"loser": loser_id,
+		"reason": reason,
+		"rounds": mini(round_of(), MAX_ROUNDS),
+		"clock": clock,
+		"health":
+		{
+			"left": int(fighters["left"]["health"]),
+			"right": int(fighters["right"]["health"]),
+		},
+		"seed": seed_value,
+		"mode": mode,
+		"setup": setup.duplicate(true),
+		"style":
+		{
+			"left": fighters["left"]["style"].duplicate(true),
+			"right": fighters["right"]["style"].duplicate(true),
+		},
+		"replay": _replay_record(),
+	}
+
+
+func _finish_by_rounds() -> void:
+	finished = true
+	var left_health := int(fighters["left"]["health"])
+	var right_health := int(fighters["right"]["health"])
+	var winner := ""
+	var loser := ""
+	if left_health > right_health:
+		winner = "left"
+		loser = "right"
+	elif right_health > left_health:
+		winner = "right"
+		loser = "left"
+	result = {
+		"winner": winner,
+		"loser": loser,
+		"reason": "rounds",
+		"rounds": MAX_ROUNDS,
+		"clock": clock,
+		"health": {"left": left_health, "right": right_health},
+		"seed": seed_value,
+		"mode": mode,
+		"setup": setup.duplicate(true),
+		"style":
+		{
+			"left": fighters["left"]["style"].duplicate(true),
+			"right": fighters["right"]["style"].duplicate(true),
+		},
+		"replay": _replay_record(),
+	}
+
+
+func _replay_record() -> Dictionary:
+	if _replaying:
+		return {}
+	return {
+		"journal": journal.duplicate(true),
+		"log_hash": _hash_lines(log),
+		"clock": clock,
+		"finished": finished,
+	}
+
+
+func _hash_lines(lines: Array) -> String:
+	var text := "\n".join(PackedStringArray(lines))
+	return str(text.hash())
+
+
+## Replays the recorded inputs on a fresh fight with the same seed. The same
+## inputs always give the same log and the same result.
+func replay() -> Dictionary:
+	if _start_args.is_empty():
+		return {"ok": false, "line": "no start to replay"}
+	var again = get_script().new()
+	var args: Dictionary = _start_args
+	if String(args.get("kind", "npc")) == "npc":
+		again.start_npc(
+			int(args["seed"]),
+			String(args["owner"]),
+			String(args["role"]),
+			(args["party"] as Dictionary).duplicate(true),
+			args["roles"],
+			args["skills"],
+			(args.get("style", {}) as Dictionary).duplicate(true)
+		)
+	else:
+		again.start_pvp(
+			int(args["seed"]),
+			String(args["owner_a"]),
+			String(args["role_a"]),
+			(args["party_a"] as Dictionary).duplicate(true),
+			String(args["owner_b"]),
+			String(args["role_b"]),
+			(args["party_b"] as Dictionary).duplicate(true),
+			args["roles"],
+			args["skills"]
+		)
+	again.auto_npc = auto_npc
+	again._replaying = true
+	for entry: Dictionary in journal:
+		var kind := String(entry.get("kind", ""))
+		if kind == "pick":
+			again.pick_move(String(entry["fid"]), String(entry["id"]))
+		elif kind == "move":
+			again.begin_move(String(entry["fid"]), String(entry["id"]))
+		elif kind == "press":
+			again.timed_press(String(entry["fid"]))
+		elif kind == "advance":
+			again.advance(int(entry["ticks"]))
+		elif kind == "act":
+			again.act(String(entry["fid"]), String(entry["id"]))
+	var same_log: bool = again.log == log
+	var core_now: Dictionary = result.duplicate(true)
+	core_now.erase("replay")
+	var core_again: Dictionary = again.result.duplicate(true)
+	core_again.erase("replay")
+	var same_result: bool = core_now == core_again
+	return {
+		"ok": same_log and same_result,
+		"same_log": same_log,
+		"same_result": same_result,
+		"log": again.log.duplicate(),
+		"result": again.result.duplicate(true),
+		"state": "idle" if String(again.result.get("reason", "")) != "" else "",
+	}
+
+
+func _finish_by_health_if_needed(attacker_id: String) -> void:
+	if finished:
+		return
+	var other_id := opponent_of(attacker_id)
+	if int(fighters[other_id]["health"]) <= 0:
+		_finish(attacker_id, other_id, "health")
+
+
+func _check_health_end() -> void:
+	if finished:
+		return
+	if int(fighters["right"]["health"]) <= 0:
+		_finish("left", "right", "health")
+	elif int(fighters["left"]["health"]) <= 0:
+		_finish("right", "left", "health")
+
+
+# --- public state ----------------------------------------------------------
+
+
+func camera_state() -> Dictionary:
+	var left: Dictionary = fighters.get("left", {})
+	var right: Dictionary = fighters.get("right", {})
+	if left.is_empty() or right.is_empty():
+		return {"center": 3.0, "zoom": 1.0, "focus": "line"}
+	var lp := float(left.get("pos", 0.0))
+	var rp := float(right.get("pos", START_DISTANCE))
+	var center := (lp + rp) * 0.5
+	var zoom := 1.0 + clampf(float(MAX_DISTANCE) - distance(), 0.0, 6.0) * 0.06
+	var focus := "line"
+	if bool(left.get("down", false)):
+		center = lp
+		zoom += 0.15
+		focus = "left fall"
+	elif bool(right.get("down", false)):
+		center = rp
+		zoom += 0.15
+		focus = "right fall"
+	elif bool(left.get("parry_ready", false)):
+		focus = "left parry"
+	elif bool(right.get("parry_ready", false)):
+		focus = "right parry"
+	return {"center": center, "zoom": zoom, "focus": focus}
+
+
+func _public_move(move: Dictionary) -> Dictionary:
+	if move.is_empty():
+		return {}
+	return {
+		"id": String(move.get("id", "")),
+		"name": String(move.get("name", "")),
+		"label": String(move.get("label", move.get("name", ""))),
+		"category": String(move.get("category", "")),
+		"parts": move.get("parts", {}).duplicate(true),
+		"windup": int(move.get("windup", 0)),
+		"active": int(move.get("active", 0)),
+		"recovery": int(move.get("recovery", 0)),
+		"effect": String(move.get("effect", "strike")),
+	}
+
+
 func _public_fighter(f: Dictionary, mine: String) -> Dictionary:
+	var phase := String(f["phase"])
+	var span := maxi(1, int(f["phase_end"]) - int(f["phase_start"]))
+	var phase_t := 0.0
+	if phase != "idle":
+		phase_t = clampf(float(clock - int(f["phase_start"])) / float(span), 0.0, 1.0)
+	var style_top_values := {}
+	for key: String in [
+		"line", "angle", "distance", "ground", "when", "weight", "link", "category"
+	]:
+		style_top_values[key] = style_top(String(f["id"]), key)
 	return {
 		"id": String(f["id"]),
 		"name": String(f["name"]),
@@ -885,44 +2704,97 @@ func _public_fighter(f: Dictionary, mine: String) -> Dictionary:
 		"health_max": int(f["health_max"]),
 		"poise": int(f["poise"]),
 		"poise_max": int(f["poise_max"]),
+		"stamina": int(f["stamina"]),
+		"stamina_max": int(f["stamina_max"]),
+		"balance": int(f["balance"]),
+		"balance_max": int(f["balance_max"]),
+		"pos": float(f["pos"]),
+		"facing": int(f["facing"]),
 		"staggered": bool(f["staggered"]),
+		"down": bool(f["down"]),
+		"open": bool(f["open"]),
 		"stance": String(f["stance"]),
-		"next_attack_bonus": int(f["next_attack_bonus"]),
+		"guard_defence": int(f["guard_defence"]),
+		"phase": phase,
+		"phase_start": int(f["phase_start"]),
+		"phase_end": int(f["phase_end"]),
+		"phase_t": phase_t,
+		"move": _public_move(f.get("move", {})),
+		"tell": String(f.get("tell", "")),
+		"read_edge": int(f.get("read_edge", 0)),
+		"parry_ready": bool(f.get("parry_ready", false)),
+		"style": style_label(String(f["id"])),
+		"style_top": style_top_values,
+		"style_counts": f["style"].duplicate(true),
+		"picks":
+		{
+			"start": (f["chosen"]["start"] as Array).size(),
+			"middle": (f["chosen"]["middle"] as Array).size(),
+			"end": (f["chosen"]["end"] as Array).size(),
+		},
 	}
 
 
-## What one client may see. It holds the state and the buttons, never a die.
+## What one client may see. It holds the state, the percents and the buttons,
+## never a die and never the other fighter's coming pick.
 func state_for(owner: String) -> Dictionary:
 	var me := fighter_of(owner)
 	if me.is_empty() and not fighters.is_empty():
 		me = "left"
 	var buttons: Array = []
+	var offers: Array = []
+	var pct_current: Dictionary = {}
+	var parry: Dictionary = {"open": -1, "close": -1, "ready": false, "windup": false}
+	var stage := ""
+	var need := 0
+	var have := 0
 	if not me.is_empty():
 		buttons = button_defs(me)
 		for button: Dictionary in buttons:
 			if finished:
 				button["disabled"] = true
 				button["reason"] = "the fight is over"
-			elif turn != me:
-				button["disabled"] = true
-				button["reason"] = "not your turn"
+		stage = pick_stage_for(me)
+		if not stage.is_empty():
+			need = _need_for(stage)
+			have = (fighters[me]["chosen"][stage] as Array).size()
+			offers = offers_for(me, stage)
+		var f: Dictionary = fighters[me]
+		var action_id := String(f.get("action_id", ""))
+		if action_id.is_empty():
+			action_id = "strike"
+		pct_current = percent_for_action(me, action_id)
+		pct_current["lines"] = _percent_core(me, _action_info(me, action_id)).get("lines", [])
+		pct_current["percent_line"] = percent_line(pct_current)
+		pct_current["link_line"] = link_delta(me, _action_info(me, action_id).get("move", {})).get(
+			"text", "first move +0"
+		)
+		var other_id := opponent_of(me)
+		if fighters.has(other_id):
+			var win := _parry_window_for(me, other_id)
+			parry = {
+				"open": int(win["open"]),
+				"close": int(win["close"]),
+				"ready": bool(f["parry_ready"]),
+				"windup": String(fighters[other_id]["phase"]) == "windup",
+			}
 	var view_fighters := {}
 	for fid: String in fighters:
 		view_fighters[fid] = _public_fighter(fighters[fid], me)
+	var tells := {}
+	for fid: String in fighters:
+		if String(fighters[fid]["phase"]) == "windup":
+			tells[fid] = String(fighters[fid]["tell"])
+		else:
+			tells[fid] = ""
 	return {
 		"mode": mode,
 		"seed": seed_value,
 		"setup": setup.duplicate(true),
-		"round": round,
+		"env": env.duplicate(true),
+		"env_lines": env_lines(),
+		"clock": clock,
+		"time": float(clock) / 10.0,
+		"round": round_of(),
 		"max_rounds": MAX_ROUNDS,
-		"distance": distance,
-		"band": band_of(distance),
-		"you": me,
-		"turn": turn,
-		"finished": finished,
-		"result": result.duplicate(true),
-		"log": log.duplicate(),
-		"last_log": last_lines.duplicate(),
-		"fighters": view_fighters,
-		"buttons": buttons,
-	}
+		"max_clock": MAX_CLOCK,
