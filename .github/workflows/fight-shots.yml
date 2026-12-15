@@ -18,19 +18,17 @@ jobs:
     container: barichello/godot-ci:4.4
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Put the fight code together and commit it
-        if: hashFiles('.fight_parts/ready') != ''
+      - name: Append the missing fight engine tail
+        if: hashFiles('.fight_parts/fight.gd.04') != ''
         run: |
           set -e
-          cat .fight_parts/fight.gd.00 .fight_parts/fight.gd.01 .fight_parts/fight.gd.02 .fight_parts/fight.gd.03 .fight_parts/fight.gd.04 > game/fight/fight.gd
-          cat .fight_parts/fight_draw.gd.00 .fight_parts/fight_draw.gd.01 > game/fight/fight_draw.gd
-          cat .fight_parts/fight_check.gd.00 .fight_parts/fight_check.gd.01 .fight_parts/fight_check.gd.02 > game/tests/fight_check.gd
+          cat .fight_parts/fight.gd.04 >> game/fight/fight.gd
           rm -rf .fight_parts
           git config --global --add safe.directory "$PWD"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A game/fight/fight.gd game/fight/fight_draw.gd game/tests/fight_check.gd .fight_parts
-          git commit -m "Put the real-time fight code together"
+          git add -A game/fight/fight.gd .fight_parts
+          git commit -m "Append the missing fight engine tail"
           git push
       - name: Draw the fight pictures
         if: hashFiles('game/fight/fight.gd') != ''
