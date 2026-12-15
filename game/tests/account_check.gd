@@ -31,6 +31,10 @@ func _run() -> void:
 	_test_the_party_keeps_a_seat_and_refuses_a_full_party()
 	_test_an_interrupted_save_keeps_the_old_file()
 	_test_a_failed_login_logs_no_secret()
+	_test_a_second_login_is_refused_and_ticks_refresh_the_claim()
+	_test_an_expired_lock_allows_login()
+	_test_logout_frees_the_character()
+	_test_a_stale_lock_does_not_block_after_sixty_seconds()
 	_test_the_client_starts_on_a_login_page()
 	_remove(base)
 	if failures.is_empty():
@@ -279,6 +283,114 @@ func _test_a_failed_login_logs_no_secret() -> void:
 		_fail("a log line holds the hash")
 	if joined.contains(String(account.get("salt", ""))):
 		_fail("a log line holds the salt")
+	world.queue_free()
+
+
+func _test_a_second_login_is_refused_and_ticks_refresh_the_claim() -> void:
+	var world = _world(base + "/lock_second")
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var doc: Dictionary = world.store.load_character(id)
+	if String(doc.get("session_id", "")).is_empty():
+		_fail("the character save has no session id after login")
+	if float(doc.get("login_time", 0.0)) != 1000.0:
+		_fail("the character save has the wrong login time: " + str(doc.get("login_time", 0)))
+	if float(doc.get("last_seen", 0.0)) != 1000.0:
+		_fail("the character save has the wrong last-seen time: " + str(doc.get("last_seen", 0)))
+	var session_id := String(doc.get("session_id", ""))
+	# a tick or turn refreshes last_seen
+	world.now_override = 1010.0
+	a.send("stop", {})
+	doc = world.store.load_character(id)
+	if float(doc.get("last_seen", 0.0)) != 1010.0:
+		_fail("a request did not refresh last_seen: " + str(doc.get("last_seen", 0)))
+	if String(doc.get("session_id", "")) != session_id:
+		_fail("a request changed the session id")
+	# a second login for the same live character is refused with the exact line
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if bool(b.login_result.get("ok", false)):
+		_fail("a second login for the same live character was allowed")
+	if String(b.login_result.get("line", "")) != "this character is already in play":
+		_fail(
+			"the second login did not say the exact line: " + String(b.login_result.get("line", ""))
+		)
+	if world.rules.players.get("Rook", {}).get("peer", 0) != 1:
+		_fail("a refused second login moved the character to the other peer")
+	world.queue_free()
+
+
+func _test_an_expired_lock_allows_login() -> void:
+	var world = _world(base + "/lock_expired")
+	world.now_override = 2000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var first_session := String(world.store.load_character(id).get("session_id", ""))
+	# 61 seconds later, with no action from the player, the claim is free.
+	world.now_override = 2061.0
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("login after the lock expired failed: " + String(b.login_result.get("line", "")))
+		world.queue_free()
+		return
+	var doc: Dictionary = world.store.load_character(id)
+	if (
+		String(doc.get("session_id", "")) == first_session
+		or String(doc.get("session_id", "")).is_empty()
+	):
+		_fail("the expired claim was not given to the new session")
+	if float(doc.get("last_seen", 0.0)) != 2061.0:
+		_fail("the new claim has the wrong last-seen time: " + str(doc.get("last_seen", 0)))
+	world.queue_free()
+
+
+func _test_logout_frees_the_character() -> void:
+	var world = _world(base + "/lock_logout")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	a.send("logout", {})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("logout failed: " + String(a.login_result.get("line", "")))
+	var doc: Dictionary = world.store.load_character(id)
+	if not String(doc.get("session_id", "")).is_empty():
+		_fail("logout left the session id on the save")
+	if float(doc.get("last_seen", 0.0)) != 0.0:
+		_fail("logout left the last-seen time on the save: " + str(doc.get("last_seen", 0)))
+	if world.rules.players.get("Rook", {}).get("online", true):
+		_fail("logout left the character seated and online")
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("login after logout was refused: " + String(b.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_a_stale_lock_does_not_block_after_sixty_seconds() -> void:
+	var world = _world(base + "/lock_stale")
+	world.now_override = 4000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	# A dropped phone leaves an old session id and a last-seen 61 seconds back.
+	var doc: Dictionary = world.store.load_character(id)
+	doc["session_id"] = "sess-dropped"
+	doc["login_time"] = 3900.0
+	doc["last_seen"] = 3939.0
+	world.store.save_character(doc)
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail(
+			"a stale lock blocked login after 60 seconds: " + String(b.login_result.get("line", ""))
+		)
+	if String(world.store.load_character(id).get("session_id", "")) == "sess-dropped":
+		_fail("the stale lock was not replaced")
 	world.queue_free()
 
 

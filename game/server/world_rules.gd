@@ -26,6 +26,8 @@ const Fight := preload("res://fight/fight.gd")
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
 const TOWN := "res://world/maps/town.txt"
+## A challenge that nobody answers in this many seconds expires.
+const CHALLENGE_SECONDS := 20.0
 ## Where a new character stands in the town, in seat order.
 const START_TILES := [Vector2i(16, 14), Vector2i(17, 14), Vector2i(15, 14), Vector2i(16, 15)]
 
@@ -51,6 +53,11 @@ var fixed_fight_seed := -1
 ## The fights the server is running, by id. This job only makes one at a time.
 var fights: Dictionary = {}
 var fight_seq := 0
+## Pending pvp challenges, by id.
+var challenges: Dictionary = {}
+var challenge_seq := 0
+## Seconds on the server clock, set by world.gd before each request.
+var now_time := 0.0
 ## name -> {role, peer, seq, acted, online}
 var players: Dictionary = {}
 var order: Array = []
@@ -96,6 +103,8 @@ func start(path: String, save_path := "") -> bool:
 	order = []
 	fights = {}
 	fight_seq = 0
+	challenges = {}
+	challenge_seq = 0
 	return true
 
 
@@ -182,6 +191,7 @@ func view(name: String) -> Dictionary:
 		"players": _players_line(),
 		"log": party.get("log", []).duplicate(),
 		"fight": _fight_view(name),
+		"challenge": _challenge_for(name),
 	}
 
 
@@ -317,6 +327,9 @@ func _save_one(name: String) -> void:
 		"party": party,
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
+		"session_id": String(owned.get("session_id", "")),
+		"login_time": owned.get("login_time", 0),
+		"last_seen": owned.get("last_seen", 0),
 		"updated": Time.get_datetime_string_from_system(true),
 	}
 	store.save_character(doc)
@@ -398,6 +411,18 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	match action:
 		"start_fight":
 			answer = _start_fight(name, payload)
+		"fight_challenge":
+			answer = _challenge(name, payload)
+		"challenge":
+			answer = _challenge(name, payload)
+		"fight_answer":
+			answer = _challenge_answer(name, payload)
+		"fight_respond":
+			answer = _challenge_answer(name, payload)
+		"fight_accept":
+			answer = _challenge_answer(name, payload, "accept")
+		"fight_decline":
+			answer = _challenge_answer(name, payload, "decline")
 		"fight_action":
 			answer = _fight_action(name, payload)
 		"fight_pick":
@@ -505,8 +530,9 @@ func _close(name: String) -> Dictionary:
 	return {"view": view(name), "changed": true}
 
 
-## F on the marked tile starts a fight against the opponent in npc.json. It is
-## the server that picks the seed, makes the setup and keeps every number.
+## F on the marked tile starts a fight against the opponent in npc.json. A
+## target player instead receives a challenge, which that player accepts or
+## declines. The server picks the seed, makes the setup and keeps every number.
 # gdlint: disable=max-returns
 func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 	for key: Variant in payload:
@@ -515,12 +541,13 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 	var target := String(payload.get("target", ""))
 	var wanted_mode := String(payload.get("mode", ""))
 	if wanted_mode == "pvp" or target == "pvp":
-		return _no_change(name, Fight.PVP_REFUSED)
-	if not target.is_empty():
-		if players.has(target) and target != name:
-			return _no_change(name, Fight.PVP_REFUSED)
-		if target != "npc" and target != "PLACEHOLDER: Foe":
-			return _no_change(name, "no such target")
+		if target.is_empty() or target == "pvp":
+			return _no_change(name, "name a player to challenge")
+		return _challenge(name, {"target": target})
+	if not target.is_empty() and target != "npc" and target != "PLACEHOLDER: Foe":
+		if target == name:
+			return _no_change(name, "you cannot challenge yourself")
+		return _challenge(name, {"target": target})
 	var p: Dictionary = players[name]
 	if _in_fight(name):
 		return _no_change(name, "already in a fight")
@@ -541,6 +568,230 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 	p["path"] = []
 	p["line"] = ""
 	return {"view": view(name), "changed": true}
+
+
+## Challenges another player by player name or character id. The challenge
+## waits for an answer and expires after CHALLENGE_SECONDS.
+func _challenge(name: String, payload: Dictionary) -> Dictionary:
+	for key: Variant in payload:
+		if not ["target"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	expire_challenges()
+	var target := String(payload.get("target", ""))
+	if target.is_empty():
+		return _no_change(name, "name a player to challenge")
+	if target == name:
+		return _no_change(name, "you cannot challenge yourself")
+	var to := _player_by_id(target)
+	if to.is_empty():
+		return _no_change(name, "no such player")
+	if to == name:
+		return _no_change(name, "you cannot challenge yourself")
+	if _in_fight(name):
+		return _no_change(name, "already in a fight")
+	if _in_fight(to):
+		return _no_change(name, "the other fighter is busy")
+	for cid: String in challenges:
+		var open: Dictionary = challenges[cid]
+		if String(open.get("from", "")) == name or String(open.get("to", "")) == name:
+			return _no_change(name, "a challenge is already open")
+		if String(open.get("from", "")) == to or String(open.get("to", "")) == to:
+			return _no_change(name, "the other fighter is busy")
+	if not _in_fight_band(name, to):
+		return _no_change(name, "too far to fight")
+	challenge_seq += 1
+	var cid := "challenge-" + str(challenge_seq)
+	challenges[cid] = {
+		"id": cid,
+		"from": name,
+		"to": to,
+		"created": now_time,
+		"expires": now_time + CHALLENGE_SECONDS,
+	}
+	return {"view": view(name), "changed": true, "ignored": "", "challenge": cid}
+
+
+## Finds an online player by player name or by character id.
+func _player_by_id(id: String) -> String:
+	if players.has(id) and bool(players[id].get("online", false)):
+		return id
+	for other: String in players:
+		if not bool(players[other].get("online", false)):
+			continue
+		if String(players[other].get("character", "")) == id:
+			return other
+	return ""
+
+
+## Same place and within the widest fighting band.
+func _in_fight_band(a: String, b: String) -> bool:
+	if not players.has(a) or not players.has(b):
+		return false
+	var pa: Dictionary = players[a]
+	var pb: Dictionary = players[b]
+	var dx := absi(int(pa.get("x", 0)) - int(pb.get("x", 0)))
+	var dy := absi(int(pa.get("y", 0)) - int(pb.get("y", 0)))
+	return dx + dy <= Fight.MAX_DISTANCE
+
+
+## The challenge that names one player, as the client list needs it.
+func _challenge_for(name: String) -> Dictionary:
+	for cid: String in challenges:
+		var ch: Dictionary = challenges[cid]
+		if String(ch.get("from", "")) == name or String(ch.get("to", "")) == name:
+			var remaining := CHALLENGE_SECONDS - (now_time - float(ch.get("created", 0.0)))
+			if remaining <= 0.0:
+				return {}
+			return {
+				"id": cid,
+				"from": String(ch.get("from", "")),
+				"to": String(ch.get("to", "")),
+				"remaining": remaining,
+			}
+	return {}
+
+
+## Ends every challenge older than CHALLENGE_SECONDS. Returns true when one
+## ended, so the caller can broadcast the new lines.
+func expire_challenges() -> bool:
+	var changed := false
+	for cid: Variant in challenges.keys():
+		var ch: Dictionary = challenges[cid]
+		if now_time - float(ch.get("created", 0.0)) < CHALLENGE_SECONDS:
+			continue
+		challenges.erase(cid)
+		for who: String in [String(ch.get("from", "")), String(ch.get("to", ""))]:
+			if players.has(who):
+				players[who]["line"] = "challenge expired"
+		changed = true
+	return changed
+
+
+## Accepts or declines the challenge that names this player.
+# gdlint: disable=max-returns
+func _challenge_answer(name: String, payload: Dictionary, forced := "") -> Dictionary:
+	for key: Variant in payload:
+		if not ["accept", "decline", "id"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var wanted := String(payload.get("id", ""))
+	var found := ""
+	for cid: String in challenges:
+		var ch: Dictionary = challenges[cid]
+		if String(ch.get("to", "")) != name:
+			continue
+		if not wanted.is_empty() and cid != wanted:
+			continue
+		found = cid
+		break
+	if found.is_empty():
+		return _no_change(name, "no challenge")
+	var ch: Dictionary = challenges[found]
+	var from := String(ch.get("from", ""))
+	if now_time - float(ch.get("created", 0.0)) >= CHALLENGE_SECONDS:
+		challenges.erase(found)
+		for who: String in [from, name]:
+			if players.has(who):
+				players[who]["line"] = "challenge expired"
+		return {"view": view(name), "changed": true, "ignored": "challenge expired"}
+	var accept := false
+	if forced == "accept":
+		accept = true
+	elif forced == "decline":
+		accept = false
+	elif payload.has("accept"):
+		accept = bool(payload.get("accept", false))
+	elif payload.has("decline"):
+		accept = not bool(payload.get("decline", false))
+	else:
+		return _no_change(name, "say accept or decline")
+	if not accept:
+		challenges.erase(found)
+		for who: String in [from, name]:
+			if players.has(who):
+				players[who]["line"] = "challenge declined"
+		return {"view": view(name), "changed": true, "ignored": "challenge declined"}
+	if not _in_fight_band(from, name):
+		challenges.erase(found)
+		for who: String in [from, name]:
+			if players.has(who):
+				players[who]["line"] = "too far to fight"
+		return {"view": view(name), "changed": true, "ignored": "too far to fight"}
+	challenges.erase(found)
+	var problem := _start_pvp_fight(from, name)
+	if not problem.is_empty():
+		return _no_change(name, problem)
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
+## Builds one fighter's party from that character's own saved file: skills by
+## use, stats and items all come from the character, never from the challenger.
+func _pvp_party(name: String) -> Dictionary:
+	var role := String(players[name].get("role", ""))
+	var source: Dictionary = party
+	if store != null:
+		var character_id := String(players[name].get("character", ""))
+		if not character_id.is_empty():
+			var doc: Dictionary = store.load_character(character_id)
+			if not doc.is_empty() and typeof(doc.get("party", {})) == TYPE_DICTIONARY:
+				var saved: Dictionary = doc.get("party", {})
+				if not saved.is_empty():
+					source = saved
+	var out := Rules.new_party([role], roles, {})
+	out["roles"] = [role]
+	if source.get("stats", {}).has(role):
+		out["stats"][role] = (source["stats"][role] as Dictionary).duplicate(true)
+	if source.get("characters", {}).has(role):
+		out["characters"][role] = (source["characters"][role] as Dictionary).duplicate(true)
+	if source.get("health", {}).has(role):
+		out["health"][role] = int(source["health"][role])
+	out["items"] = (source.get("items", []) as Array).duplicate()
+	return out
+
+
+## Starts one pvp fight on the server. Both sides are players; both own their
+## picks and their own moves. Returns "" or the reason it could not start.
+func _start_pvp_fight(a: String, b: String) -> String:
+	if not players.has(a) or not players.has(b):
+		return "no such player"
+	if _in_fight(a) or _in_fight(b):
+		return "already in a fight"
+	if not _in_fight_band(a, b):
+		return "too far to fight"
+	var role_a := String(players[a].get("role", ""))
+	var role_b := String(players[b].get("role", ""))
+	var party_a := _pvp_party(a)
+	var party_b := _pvp_party(b)
+	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
+	var fight = Fight.new()
+	if not fight.start_pvp(pick, a, role_a, party_a, b, role_b, party_b, roles, skills):
+		return "the fight cannot start"
+	fight_seq += 1
+	var fight_id := "fight-" + str(fight_seq)
+	fights[fight_id] = fight
+	for who: String in [a, b]:
+		players[who]["fight_id"] = fight_id
+		players[who]["path"] = []
+		players[who]["page"] = false
+		players[who]["line"] = ""
+	return ""
+
+
+## True when a pick or press names the other fighter instead of the sender.
+func _claims_other_side(fight, name: String, payload: Dictionary) -> bool:
+	var mine: String = fight.fighter_of(name)
+	if mine.is_empty():
+		return false
+	for key: String in ["side", "fid", "fighter", "owner", "target", "for"]:
+		if not payload.has(key):
+			continue
+		var value := String(payload.get(key, ""))
+		if value.is_empty() or value == mine or value == name:
+			continue
+		var other: String = fight.opponent_of(mine)
+		var other_owner := String(fight.fighters.get(other, {}).get("owner", ""))
+		if value == other or (value == other_owner and other_owner != name):
+			return true
+	return false
 
 
 ## One fight action, kept for the old action ids. The client sends only the
@@ -575,19 +826,22 @@ func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 	return _fight_result(name, fight, answer.get("lines", []).duplicate())
 
 
-## A pick of one offered move. The client sends only the move id.
+## A pick of one offered move. The client sends only the move id. Naming the
+## other side is refused: a player moves only his own fighter.
 func _fight_pick(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
 		return _no_change(name, "no fight")
 	for key: Variant in payload:
-		if not ["id"].has(String(key)):
+		if not ["id", "side", "fid", "fighter", "owner", "target", "for"].has(String(key)):
 			return _no_change(name, Fight.SERVER_OWNS)
-	var move_id := String(payload.get("id", ""))
-	if move_id.is_empty():
-		return _no_change(name, "no pick")
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
 		return _no_change(name, "no fight")
+	if _claims_other_side(fight, name, payload):
+		return _no_change(name, "you move only your own fighter")
+	var move_id := String(payload.get("id", ""))
+	if move_id.is_empty():
+		return _no_change(name, "no pick")
 	var answer: Dictionary = fight.pick_move(fight.fighter_of(name), move_id)
 	if not bool(answer.get("ok", false)):
 		return _no_change(name, String(answer.get("line", "that move cannot be picked")))
@@ -600,14 +854,16 @@ func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
 		return _no_change(name, "no fight")
 	for key: Variant in payload:
-		if not ["id", "parts"].has(String(key)):
+		if not ["id", "parts", "side", "fid", "fighter", "owner", "target", "for"].has(String(key)):
 			return _no_change(name, Fight.SERVER_OWNS)
-	var action_id := String(payload.get("id", ""))
-	if action_id.is_empty():
-		return _no_change(name, "no move")
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
 		return _no_change(name, "no fight")
+	if _claims_other_side(fight, name, payload):
+		return _no_change(name, "you move only your own fighter")
+	var action_id := String(payload.get("id", ""))
+	if action_id.is_empty():
+		return _no_change(name, "no move")
 	if action_id.begins_with("move:") and payload.has("parts"):
 		var parts: Variant = payload.get("parts")
 		if typeof(parts) != TYPE_DICTIONARY or not fight.valid_parts(parts):
@@ -625,11 +881,14 @@ func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 func _fight_press(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
 		return _no_change(name, "no fight")
-	if not payload.is_empty():
-		return _no_change(name, Fight.SERVER_OWNS)
+	for key: Variant in payload:
+		if not ["side", "fid", "fighter", "owner", "target", "for"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
 		return _no_change(name, "no fight")
+	if _claims_other_side(fight, name, payload):
+		return _no_change(name, "you move only your own fighter")
 	var answer: Dictionary = fight.timed_press(fight.fighter_of(name))
 	if not bool(answer.get("ok", false)):
 		return _no_change(name, String(answer.get("line", "the press does not land")))
@@ -667,15 +926,36 @@ func _fight_result(name: String, fight, lines: Array) -> Dictionary:
 	return {"view": out, "changed": true, "ignored": ""}
 
 
-## After a finished fight the log and the last result are saved with every
-## character in the fight.
+## After a finished fight the result is saved with each character. In a pvp
+## fight only the winner keeps the fight log; the loser gets the last result
+## and his health never falls below 0.
 func _record_fight(fight) -> void:
+	if bool(fight.get("recorded")):
+		return
+	fight.recorded = true
+	var pvp := String(fight.mode) == "pvp"
+	var winner_owner := ""
+	if pvp:
+		var winner_id := String(fight.result.get("winner", ""))
+		if not winner_id.is_empty() and fight.fighters.has(winner_id):
+			winner_owner = String(fight.fighters[winner_id].get("owner", ""))
 	for fid: String in fight.fighters:
 		var owner := String(fight.fighters[fid].get("owner", ""))
 		if owner.is_empty() or not players.has(owner):
 			continue
-		players[owner]["fight_log"] = fight.log.duplicate()
-		players[owner]["last_fight"] = fight.result.duplicate(true)
+		var result_copy: Dictionary = fight.result.duplicate(true)
+		var health: Dictionary = result_copy.get("health", {})
+		for side: String in ["left", "right"]:
+			health[side] = maxi(0, int(health.get(side, 0)))
+		result_copy["health"] = health
+		players[owner]["last_fight"] = result_copy
+		if pvp:
+			if not winner_owner.is_empty() and owner == winner_owner:
+				var joined: Array = (players[owner].get("fight_log", []) as Array).duplicate()
+				joined.append_array(fight.log.duplicate())
+				players[owner]["fight_log"] = joined
+		else:
+			players[owner]["fight_log"] = fight.log.duplicate()
 
 
 func _fight_close(name: String) -> Dictionary:

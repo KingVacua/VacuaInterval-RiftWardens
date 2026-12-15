@@ -48,7 +48,7 @@ client in the map gets every position. Press E on the marked tile and the
 chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
-Fight: stand on the marked tile and press F to fight the opponent in the side-view fight scene (E still opens the chapter), and to run two clients that fight each other later start this one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777` (this job answers `"two players cannot fight yet"`).
+Fight: stand on the marked tile and press F to fight the opponent in the side-view fight scene (E still opens the chapter). For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
 
 Walkable: ground, road, pavement, grass, door. Blocked: wall, wall_top, water,
 window, lamp, car, bench, bin, fence, sign, void.
@@ -71,6 +71,7 @@ A client sends only these, each with its own sequence number:
 | `create_account` | make an account |
 | `create_character` | make a character on this account |
 | `enter` | play this character |
+| `logout` | release the character lock and leave the town |
 | `choose` | pick a way on a choice page |
 | `roll` | roll the check with this role |
 | `advance` | move on from the page |
@@ -84,7 +85,9 @@ A client sends only these, each with its own sequence number:
 | `stop` | stop walking |
 | `press` | press the key: a door, or the marked tile |
 | `close` | close the chapter page and go back to the town |
-| `start_fight` | start a fight on the marked tile (F); only a target or a mode may come with it |
+| `start_fight` | start a fight on the marked tile (F); a player target starts a challenge, `npc` fights the opponent |
+| `fight_challenge` | challenge another player by player name or character id (`target`) |
+| `fight_answer` | accept or decline a challenge (`accept`: true or false; aliases `fight_respond`, `fight_accept`, `fight_decline`) |
 | `fight_pick` | pick one offered move by id; the pick costs a moment on the clock |
 | `fight_move` | begin one move by id, with its parts when it is a chosen move |
 | `fight_press` | one timed press; it lands only inside the parry window |
@@ -96,13 +99,16 @@ A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
 `set_position`) is ignored: the server moves the character, never the client.
 In a fight the server owns the seed, the tells, the clock, the positions, the
-picks, the percents and the log: any other key on `fight_pick`, `fight_move`,
-`fight_press`, `fight_tick` or `fight_action` (a result, health, poise, stamina,
-percent, position, clock, seed, roll or die), the actions `fight_result`,
-`fight_health`, `fight_position`, `fight_stamina`, `fight_percent`,
-`fight_clock`, `fight_seed` and `fight_roll`, and `roll` are refused with one
-line, `the server rolls and keeps every number`. A fight against another player
-is refused with `"two players cannot fight yet"`.
+picks, the percents and the log for both sides: any other key on `fight_pick`,
+`fight_move`, `fight_press`, `fight_tick` or `fight_action` (a result, health,
+poise, stamina, percent, position, clock, seed, roll or die), the actions
+`fight_result`, `fight_health`, `fight_position`, `fight_stamina`,
+`fight_percent`, `fight_clock`, `fight_seed` and `fight_roll`, and `roll` are
+refused with one line, `the server rolls and keeps every number`.
+A player who sends a pick, move or press naming the other side is refused with
+`you move only your own fighter`. A declined challenge says `challenge declined`;
+a challenge unanswered for 20 seconds expires with `challenge expired`; a
+challenge outside fighting distance is refused with `too far to fight`.
 A repeated sequence number changes nothing. A stale one gets the state back. A
 choice from a player whose turn it is not changes nothing.
 
@@ -120,14 +126,26 @@ hash. A line names the account and nothing else.
 One account holds several characters. A character name is unique across the
 whole server, ignoring case.
 
+One character plays in one place at a time. On entering a character the server
+gives it a claim: a session id, the login time and a last-seen time in the
+character save. Every request from the client refreshes last-seen. A second
+login for a character already claimed by a live session is refused with
+`this character is already in play`. Logout releases the claim, a disconnect
+releases it, and a claim whose last-seen time is older than 60 seconds expires,
+so the same account can log in again with no action from the player. An old
+save without the lock fields loads unchanged as a free character.
+
 ## What is saved
 
 Everything the server owns, in one file per character: the role, health, stat
 raises, items, experience, skills with uses, the weight table, talents, traits,
 characteristics, marks, bonds, the journal, the reflection history and the
-chapter position, with the party turn and the sequence number. The fight log
-and the last fight result are saved with the character too; an old save without
-them loads with an empty log and no last result.
+chapter position, with the party turn and the sequence number, the session lock
+fields (session id, login time, last-seen), the fight log and the last fight
+result. In a pvp fight only the winner keeps the new fight log; the loser gets
+`last_fight` with the result and health never below 0. An old save without the
+fight or lock fields loads with an empty log, no last result and a free
+character.
 
 A save is written to a temporary file and then renamed over the old one, so a
 crash in the middle of a write cannot leave a half-written character. A save

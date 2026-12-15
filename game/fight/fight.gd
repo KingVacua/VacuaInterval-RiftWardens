@@ -19,8 +19,8 @@ extends RefCounted
 ## mass, speed, balance, stamina and the ground before a frame is drawn. The
 ## same seed and the same inputs always replay to the same result.
 ##
-## The engine has two modes: "npc" and "pvp". The server refuses a pvp fight
-## this job; the engine holds both sides and both owners for piece 3.
+## The engine has two modes: "npc" and "pvp". In pvp the engine holds both
+## sides and both owners; each owner sends only his own pick and his own press.
 
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
@@ -100,6 +100,8 @@ var setup: Dictionary = {}
 var env: Dictionary = {}
 var clock := 0
 var finished := false
+## Set once the server has recorded a finished fight, so it records it once.
+var recorded := false
 var result: Dictionary = {}
 var log: Array = []
 var last_lines: Array = []
@@ -119,6 +121,7 @@ var journal: Array = []
 var stop_flash := 0
 ## Set for the non-player side in pvp: both sides send their own moves.
 var _rng := RandomNumberGenerator.new()
+var _auto_picking := false
 var _loaded := false
 var _replaying := false
 var _start_args: Dictionary = {}
@@ -157,8 +160,8 @@ func start_npc(
 	return true
 
 
-## Starts a fight between two players. The engine holds both sides; this job
-## uses only start_npc, because the server refuses a pvp fight.
+## Starts a fight between two players. The engine holds both sides; both
+## sides send their own picks and their own presses.
 func start_pvp(
 	seed_in: int,
 	owner_a: String,
@@ -203,6 +206,8 @@ func _begin_common() -> void:
 	clock = 0
 	stop_flash = 0
 	finished = false
+	recorded = false
+	_auto_picking = false
 	result = {}
 	log = []
 	last_lines = []
@@ -1368,12 +1373,23 @@ func _timing_ok(move: Dictionary, other_phase: String) -> bool:
 	return other_phase == "idle" or other_phase == "active"
 
 
+## One point to hit, block and parry for every carried item still in hand.
+func _carried_item_bonus(fid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	var bonus := 0
+	for item_id: Variant in f.get("items", []):
+		if not (f.get("used_items", []) as Array).has(item_id):
+			bonus += 1
+	return bonus
+
+
 func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	var f: Dictionary = fighters[fid]
 	var other: Dictionary = fighters[opponent_of(fid)]
 	var band_name := band()
 	var env_s := env_sum()
 	var stamina_adj := (int(f["stamina"]) - 5) * 2
+	var item_adj := _carried_item_bonus(fid)
 	var hit := 0
 	var block := 30
 	var parry := 20
@@ -1383,6 +1399,8 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	parry += int(info["skill_level"]) * 6
 	block += int(f["stamina"]) - 5
 	parry += int(f["stamina"]) - 5
+	block += item_adj
+	parry += item_adj
 	block += int(env_s["block"])
 	parry += int(env_s["parry"])
 	block += int(info["mods"].get("block", 0))
@@ -1417,6 +1435,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 			lines.append("read %s" % _signed(read))
 		hit += stamina_adj
 		lines.append("stamina %s" % _signed(stamina_adj))
+		if item_adj != 0:
+			hit += item_adj
+			lines.append("carried items %s" % _signed(item_adj))
 		hit += int(env_s["hit"])
 		lines.append("environment %s" % _signed(int(env_s["hit"])))
 		var link := link_delta(fid, info.get("move", {}))
@@ -1658,6 +1679,71 @@ func pick_move(fid: String, move_id: String) -> Dictionary:
 		"lines": last_lines.duplicate(),
 		"stage": stage
 	}
+
+
+## The cheapest available move of one stage: lowest stamina cost first, then
+## the shorter wind-up. Used when a pvp player makes no pick in the window.
+func _cheapest_offer(fid: String, stage: String) -> Dictionary:
+	var picked := _picked_ids(fid)
+	var best: Dictionary = {}
+	for card: Dictionary in offers_for(fid, stage):
+		if bool(card.get("disabled", false)):
+			continue
+		if picked.has(String(card.get("id", ""))):
+			continue
+		if best.is_empty():
+			best = card
+			continue
+		var cost := int(card.get("stamina", 0))
+		var best_cost := int(best.get("stamina", 0))
+		if cost < best_cost:
+			best = card
+		elif cost == best_cost and int(card.get("windup", 0)) < int(best.get("windup", 0)):
+			best = card
+	return best
+
+
+func _auto_fill_stage(fid: String, stage: String) -> void:
+	if not fighters.has(fid):
+		return
+	var f: Dictionary = fighters[fid]
+	var need := _need_for(stage)
+	var guard := 0
+	while (f["chosen"][stage] as Array).size() < need and guard < 20:
+		guard += 1
+		var card := _cheapest_offer(fid, stage)
+		if card.is_empty():
+			return
+		var mid := String(card.get("id", ""))
+		var move := build_move(card.get("parts", {}))
+		f["chosen"][stage].append(mid)
+		f["chosen_moves"][mid] = move
+		log.append(
+			_event(
+				f,
+				"no pick, so the fight took the quickest option",
+				"Chose %s. Clock costs %d ticks." % [String(move.get("name", mid)), PICK_TICKS]
+			)
+		)
+		_advance_ticks(PICK_TICKS)
+
+
+## A pvp player who made no pick inside his window gets the cheapest moves.
+func _auto_fill_for_clock() -> void:
+	if _auto_picking or String(mode) != "pvp" or finished:
+		return
+	_auto_picking = true
+	for fid: String in ["left", "right"]:
+		if not fighters.has(fid) or bool(fighters[fid].get("npc", false)):
+			continue
+		var chosen: Dictionary = fighters[fid]["chosen"]
+		if clock >= MID_AT and (chosen["start"] as Array).size() < PICK_START:
+			_auto_fill_stage(fid, "start")
+		if clock >= END_AT and (chosen["middle"] as Array).size() < PICK_MID:
+			_auto_fill_stage(fid, "middle")
+		if clock >= MAX_CLOCK and (chosen["end"] as Array).size() < PICK_END:
+			_auto_fill_stage(fid, "end")
+	_auto_picking = false
 
 
 func _npc_autopick() -> void:
@@ -2018,6 +2104,8 @@ func _advance_one() -> void:
 	clock += 1
 	if stop_flash > 0:
 		stop_flash -= 1
+	if not finished and not _auto_picking:
+		_auto_fill_for_clock()
 	if clock % STAMINA_REGEN_EVERY == 0:
 		for fid: String in ["left", "right"]:
 			var f: Dictionary = fighters[fid]
@@ -2033,7 +2121,7 @@ func _advance_one() -> void:
 		_npc_autopick()
 		if auto_npc:
 			_npc_think()
-	if not finished and clock >= MAX_CLOCK:
+	if not finished and not _auto_picking and clock >= MAX_CLOCK:
 		_finish_by_rounds()
 
 
