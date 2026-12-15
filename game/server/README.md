@@ -85,17 +85,24 @@ A client sends only these, each with its own sequence number:
 | `press` | press the key: a door, or the marked tile |
 | `close` | close the chapter page and go back to the town |
 | `start_fight` | start a fight on the marked tile (F); only a target or a mode may come with it |
-| `fight_action` | one fight action by id, and a target when it needs one |
+| `fight_pick` | pick one offered move by id; the pick costs a moment on the clock |
+| `fight_move` | begin one move by id, with its parts when it is a chosen move |
+| `fight_press` | one timed press; it lands only inside the parry window |
+| `fight_tick` | one tick of the real-time clock (the server advances it) |
+| `fight_action` | old action id form, kept for compatibility |
 | `fight_close` | close a finished fight and go back to the town |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
 `set_position`) is ignored: the server moves the character, never the client.
-In a fight the server owns every roll and every number: any other key on
-`fight_action` (a result, health, poise, position, roll or die), the actions
-`fight_result`, `fight_health`, `fight_position` and `fight_roll`, and `roll`
-are refused with one line, `the server rolls and keeps every number`. A fight
-against another player is refused with `"two players cannot fight yet"`.
+In a fight the server owns the seed, the tells, the clock, the positions, the
+picks, the percents and the log: any other key on `fight_pick`, `fight_move`,
+`fight_press`, `fight_tick` or `fight_action` (a result, health, poise, stamina,
+percent, position, clock, seed, roll or die), the actions `fight_result`,
+`fight_health`, `fight_position`, `fight_stamina`, `fight_percent`,
+`fight_clock`, `fight_seed` and `fight_roll`, and `roll` are refused with one
+line, `the server rolls and keeps every number`. A fight against another player
+is refused with `"two players cannot fight yet"`.
 A repeated sequence number changes nothing. A stale one gets the state back. A
 choice from a player whose turn it is not changes nothing.
 
