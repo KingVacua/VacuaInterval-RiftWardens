@@ -24,7 +24,7 @@ const RESET_SECONDS := 1800
 const RESET_BYTES := 32
 
 var store: Store
-## Lines the server may print. They name an account or a character, never a
+## Lines the server prints. They name an account or a character, never a
 ## password, a password hash or a reset token hash.
 var log: Array = []
 ## Empty means no mail sender is set up, so the reset token goes to the log.
@@ -70,7 +70,7 @@ func create(email: String, password: String) -> Dictionary:
 	}
 	if not store.save_account(account):
 		return {"ok": false, "line": "The account could not be saved."}
-	log.append("account created: " + clean)
+	_note("account created: " + clean)
 	return {"ok": true, "id": String(account["id"]), "line": ""}
 
 
@@ -80,15 +80,15 @@ func login(email: String, password: String) -> Dictionary:
 	var clean := email.strip_edges().to_lower()
 	var account := store.load_account(clean)
 	if account.is_empty():
-		log.append("login failed: " + clean)
+		_note("login failed: " + clean)
 		return {"ok": false, "line": "No account with that email and password."}
 	var salt := String(account.get("salt", "")).hex_decode()
 	var rounds := int(account.get("rounds", ROUNDS))
 	var stored := String(account.get("hash", "")).hex_decode()
 	if not same(hash_password(password, salt, rounds), stored):
-		log.append("login failed: " + clean)
+		_note("login failed: " + clean)
 		return {"ok": false, "line": "No account with that email and password."}
-	log.append("login: " + clean)
+	_note("login: " + clean)
 	return {"ok": true, "id": String(account["id"]), "line": ""}
 
 
@@ -127,7 +127,7 @@ func create_character(account_id: String, name: String, email := "") -> Dictiona
 	}
 	if not store.save_character(doc):
 		return {"ok": false, "line": "The character could not be saved."}
-	log.append("character created: " + clean)
+	_note("character created: " + clean)
 	return {"ok": true, "id": String(doc["id"]), "line": ""}
 
 
@@ -146,7 +146,7 @@ func set_email(account_id: String, character_id: String, email: String) -> Dicti
 		doc["email"] = ""
 		if not store.save_character(doc):
 			return {"ok": false, "line": "The character could not be saved."}
-		log.append("email cleared: " + name)
+		_note("email cleared: " + name)
 		return {"ok": true, "line": "Email cleared."}
 	if not _email_problem(clean).is_empty():
 		return {"ok": false, "line": _email_refusal()}
@@ -158,7 +158,7 @@ func set_email(account_id: String, character_id: String, email: String) -> Dicti
 	doc["email"] = clean
 	if not store.save_character(doc):
 		return {"ok": false, "line": "The character could not be saved."}
-	log.append("email saved: " + name)
+	_note("email saved: " + name)
 	return {"ok": true, "line": "Email saved."}
 
 
@@ -193,9 +193,9 @@ func request_reset(name: String, email: String) -> Dictionary:
 	if not store.save_account(account):
 		return {"ok": false, "reset": true, "line": "The account could not be saved."}
 	if mail_sender.is_empty():
-		log.append("reset token for " + String(doc.get("name", "")) + ": " + token)
+		_note("reset token for " + String(doc.get("name", "")) + ": " + token)
 	else:
-		log.append("reset token for " + String(doc.get("name", "")) + ": sent")
+		_note("reset token for " + String(doc.get("name", "")) + ": sent")
 	return _reset_reply()
 
 
@@ -227,7 +227,7 @@ func reset_password(token: String, password: String) -> Dictionary:
 	_clear_reset(account)
 	if not store.save_account(account):
 		return {"ok": false, "reset": true, "line": "The account could not be saved."}
-	log.append("password reset: " + name)
+	_note("password reset: " + name)
 	return {
 		"ok": true,
 		"reset": true,
@@ -312,6 +312,13 @@ static func same(left: PackedByteArray, right: PackedByteArray) -> bool:
 		var b := right[i] if i < right.size() else 0
 		difference |= a ^ b
 	return difference == 0
+
+
+## Adds one line to `log` and prints it, so a real server keeps the line in its
+## own log.
+func _note(line: String) -> void:
+	log.append(line)
+	print(line)
 
 
 func _reset_reply() -> Dictionary:

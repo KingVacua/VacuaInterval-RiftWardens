@@ -26,8 +26,8 @@ func _run() -> void:
 	base = "user://account_check_" + str(Time.get_ticks_usec())
 	_test_a_password_is_hashed_and_never_stored()
 	_test_one_account_holds_two_characters_and_names_are_unique()
-	_test_a_character_survives_a_restart()
-	_test_a_character_resumes_mid_chapter()
+	await _test_a_character_survives_a_restart()
+	await _test_a_character_resumes_mid_chapter()
 	_test_the_party_keeps_a_seat_and_refuses_a_full_party()
 	_test_an_interrupted_save_keeps_the_old_file()
 	_test_a_failed_login_logs_no_secret()
@@ -40,6 +40,7 @@ func _run() -> void:
 	_test_a_reused_reset_token_is_refused()
 	_test_a_bad_email_is_refused()
 	_test_a_reset_ends_a_live_session()
+	await _test_a_real_server_prints_the_reset_token()
 	_test_the_client_starts_on_a_login_page()
 	_remove(base)
 	if failures.is_empty():
@@ -193,7 +194,10 @@ func _test_a_character_survives_a_restart() -> void:
 		_fail("the character did not come back: " + String(b.login_result.get("line", "")))
 		again.queue_free()
 		return
-	if JSON.stringify(again.rules.party) != before:
+	# Loaded numbers come back as floats, so compare the party by JSON content.
+	var before_party: Variant = JSON.parse_string(before)
+	var after_party: Variant = JSON.parse_string(JSON.stringify(again.rules.party))
+	if JSON.stringify(after_party) != JSON.stringify(before_party):
 		_fail("the party changed across the restart")
 	if String(again.rules.beat_id) != beat:
 		_fail("the beat changed across the restart")
@@ -592,6 +596,209 @@ func _test_a_reset_ends_a_live_session() -> void:
 	if not bool(a.login_result.get("ok", false)):
 		_fail("the character did not come back after the reset")
 	world.queue_free()
+
+
+## Starts the real server as its own process, joins it with the real client, and
+## reads the reset token from the server's printed log. The token then resets the
+## password, so the printed line is the one a server keeper would pass on.
+func _test_a_real_server_prints_the_reset_token() -> void:
+	# Free the clients the other tests left in the tree, so the real client keeps
+	# the RPC path `/root/World/Net` that the server expects.
+	for child: Node in root.get_children():
+		child.queue_free()
+	await process_frame
+	var data_dir := ProjectSettings.globalize_path(base + "/real_server")
+	var server: Dictionary = await _start_real_server(data_dir)
+	if server.is_empty():
+		return
+	var client = ClientScene.instantiate()
+	client.address = "127.0.0.1"
+	client.port = int(server["port"])
+	root.add_child(client)
+	await _check_real_token(client, server)
+	client.queue_free()
+	await process_frame
+	_stop_real_server(server)
+
+
+# gdlint: disable=max-returns
+func _check_real_token(client, server: Dictionary) -> void:
+	if not await _wait_real_connected(client):
+		_fail("the client did not connect to the real server")
+		return
+	var made: Dictionary = await _real_ask(
+		client, server, "create_account", {"email": "real@example.com", "password": "correct horse"}
+	)
+	if not bool(made.get("ok", false)):
+		_fail("the real server did not make the account: " + String(made.get("line", "")))
+		return
+	var character: Dictionary = await _real_ask(
+		client, server, "create_character", {"name": "RealRook"}
+	)
+	if not bool(character.get("ok", false)):
+		_fail("the real server did not make the character: " + String(character.get("line", "")))
+		return
+	var asked: Dictionary = await _real_ask(client, server, "request_reset", {"name": "RealRook"})
+	if String(asked.get("line", "")) != "If that name has an account, a reset token is ready.":
+		_fail(
+			"the real server did not give the generic reset line: " + String(asked.get("line", ""))
+		)
+	var token := await _real_token(server, "RealRook")
+	if token.is_empty():
+		_fail("the real server printed no reset token")
+		return
+	if token.length() != 64:
+		_fail("the printed reset token is not 64 characters: " + str(token.length()))
+		return
+	var done: Dictionary = await _real_ask(
+		client, server, "reset_password", {"token": token, "password": "new horse"}
+	)
+	if not bool(done.get("ok", false)):
+		_fail("the token from the real server log did not reset: " + String(done.get("line", "")))
+		return
+	if String(done.get("line", "")) != "Password reset. Log in with the new password.":
+		_fail("the real reset did not give the exact line: " + String(done.get("line", "")))
+	var back: Dictionary = await _real_ask(
+		client, server, "login", {"email": "real@example.com", "password": "new horse"}
+	)
+	if not bool(back.get("ok", false)):
+		_fail("the new password did not log in on the real server: " + String(back.get("line", "")))
+
+
+## Starts the real world server as its own process and waits for WORLD READY.
+func _start_real_server(data_dir: String) -> Dictionary:
+	var game_dir := ProjectSettings.globalize_path("res://").trim_suffix("/")
+	var last := ""
+	for attempt: int in 4:
+		var port := 20000 + int((Time.get_ticks_usec() / 13 + attempt * 7919) % 20000)
+		var info: Dictionary = (
+			OS
+			. execute_with_pipe(
+				OS.get_executable_path(),
+				[
+					"--headless",
+					"--path",
+					game_dir,
+					"res://server/world.tscn",
+					"--port=" + str(port),
+					"--data=" + data_dir,
+				],
+				false
+			)
+		)
+		if info.is_empty():
+			_fail("the real server process did not start")
+			return {}
+		var server := {
+			"pid": int(info["pid"]),
+			"port": port,
+			"stdio": info["stdio"],
+			"stderr": info["stderr"],
+			"lines": [],
+			"errors": [],
+		}
+		if await _wait_real_ready(server):
+			return server
+		last = "\n".join(PackedStringArray(server["lines"] + server["errors"]))
+		_stop_real_server(server)
+	_fail("the real server did not become ready: " + last)
+	return {}
+
+
+func _wait_real_ready(server: Dictionary) -> bool:
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 15000:
+		_pump_real(server)
+		for line: String in server["lines"]:
+			if line.begins_with("WORLD READY "):
+				return true
+		for line: String in server["errors"]:
+			if line.contains("cannot listen"):
+				return false
+		if not OS.is_process_running(int(server["pid"])):
+			return false
+		await create_timer(0.05).timeout
+	return false
+
+
+## Stops the server process and closes its pipes.
+func _stop_real_server(server: Dictionary) -> void:
+	var pid := int(server.get("pid", -1))
+	if pid > 0 and OS.is_process_running(pid):
+		OS.kill(pid)
+	var start := Time.get_ticks_msec()
+	while pid > 0 and OS.is_process_running(pid) and Time.get_ticks_msec() - start < 2000:
+		OS.delay_msec(20)
+	for key: String in ["stdio", "stderr"]:
+		var pipe: FileAccess = server.get(key)
+		if pipe != null:
+			pipe.close()
+
+
+## Reads whatever the server process printed since the last call.
+func _pump_real(server: Dictionary) -> void:
+	for key: String in ["stdio", "stderr"]:
+		var pipe: FileAccess = server[key]
+		var into: Array = server["lines"] if key == "stdio" else server["errors"]
+		while true:
+			var line := pipe.get_line()
+			if line.is_empty():
+				break
+			into.append(line)
+
+
+func _wait_real_connected(client) -> bool:
+	var state := {"done": false, "ok": false}
+	var api: MultiplayerAPI = client.multiplayer
+	var on_connected := func() -> void:
+		state["done"] = true
+		state["ok"] = true
+	var on_failed := func() -> void: state["done"] = true
+	api.connected_to_server.connect(on_connected)
+	api.connection_failed.connect(on_failed)
+	var start := Time.get_ticks_msec()
+	while not bool(state["done"]) and Time.get_ticks_msec() - start < 10000:
+		await create_timer(0.05).timeout
+	api.connected_to_server.disconnect(on_connected)
+	api.connection_failed.disconnect(on_failed)
+	return bool(state["ok"])
+
+
+## Sends one request over the real network and waits for the server's answer.
+func _real_ask(client, server: Dictionary, action: String, payload: Dictionary) -> Dictionary:
+	var box := {"done": false, "answer": {}}
+	var net: Node = client.get_node("Net")
+	var take := func(result: Dictionary) -> void:
+		if bool(box["done"]):
+			return
+		box["done"] = true
+		box["answer"] = result
+	net.login_received.connect(take)
+	client.send(action, payload)
+	var start := Time.get_ticks_msec()
+	while not bool(box["done"]) and Time.get_ticks_msec() - start < 10000:
+		_pump_real(server)
+		await create_timer(0.02).timeout
+	net.login_received.disconnect(take)
+	if not bool(box["done"]):
+		_fail("the real server did not answer " + action)
+	return box["answer"]
+
+
+## Waits for the server process to print the reset token line and returns the
+## token from it.
+func _real_token(server: Dictionary, name: String) -> String:
+	var prefix := "reset token for " + name + ": "
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 10000:
+		_pump_real(server)
+		for line: String in server["lines"]:
+			if line.begins_with(prefix):
+				return line.trim_prefix(prefix)
+		if not OS.is_process_running(int(server["pid"])):
+			break
+		await create_timer(0.05).timeout
+	return ""
 
 
 func _remove(path: String) -> void:
