@@ -102,21 +102,27 @@ func render(state: Dictionary) -> Image:
 	_img.fill(ink.color("sky_day_mid"))
 	var setup: Dictionary = state.get("setup", {})
 	var env: Dictionary = state.get("env", {})
-	var time := String(setup.get("time", "day"))
+	var time := String(state.get("time_of_day", setup.get("time", "day")))
+	var spot: Dictionary = state.get("spot", {})
+	var spot_index := int(state.get("spot_index", int(spot.get("index", 0))))
 	var props: Array = setup.get("props", [])
+	if not spot.is_empty() and spot.has("props"):
+		props = spot.get("props", props)
+	var prop_states: Dictionary = state.get("prop_states", {})
 	var place: Dictionary = setup.get("place", {})
 	var ground := String(place.get("ground", "pavement"))
 	if env.has("ground"):
 		ground = String(env["ground"].get("base", ground))
 	_sky(time)
 	_backdrop(time)
+	_spot_sign(spot_index)
 	_far_band(ground)
 	_near_band(ground)
 	_env_ground(env)
 	_ground_line()
 	_crowd(env)
 	var lanterns: Array = []
-	_props(props, lanterns)
+	_props(props, lanterns, prop_states)
 	_env_weather(env)
 	_fighter_shadows(state)
 	_fighters(state)
@@ -349,12 +355,25 @@ func _ground_line() -> void:
 # --- props near the ground line --------------------------------------------
 
 
-func _props(props: Array, lanterns: Array) -> void:
+func _spot_sign(spot_index: int) -> void:
+	if spot_index <= 0:
+		return
+	rect(118, HORIZON - 190, 10, 170, "lamp_metal_mid")
+	rect(118, HORIZON - 190, 10, 4, "lamp_metal_hi")
+	rect(128, HORIZON - 196, 104, 42, "fence_mid")
+	rect(128, HORIZON - 196, 104, 5, "fence_hi")
+	rect(128, HORIZON - 162, 104, 4, "fence_dark")
+	_text(140, HORIZON - 186, "SPOT 2", "text", 2)
+
+
+func _props(props: Array, lanterns: Array, prop_states: Dictionary = {}) -> void:
 	var xs := [212, 1068]
 	for i in props.size():
 		if i >= xs.size():
 			break
-		_prop(String(props[i]), int(xs[i]), GROUND_Y, lanterns)
+		var pid := String(props[i])
+		var state := String((prop_states.get(pid, {}) as Dictionary).get("state", "standing"))
+		_prop(pid, int(xs[i]), GROUND_Y, lanterns, state)
 
 
 func _prop_shadow(x: int, y: int, w: int, h: int) -> void:
@@ -365,22 +384,40 @@ func _prop_shadow(x: int, y: int, w: int, h: int) -> void:
 		rect(x - w / 2 + 8 + i * 3, y - 4 + i, ww, 2, "shadow_mid", 0.34)
 
 
-func _prop(pid: String, x: int, y: int, lanterns: Array) -> void:
-	match pid:
-		"car":
-			_prop_car(x, y)
-		"bench":
-			_prop_bench(x, y)
-		"bin":
-			_prop_bin(x, y)
-		"lamp":
-			_prop_lamp(x, y, lanterns)
-		"fence":
-			_prop_fence(x, y)
-		"hedge":
-			_prop_hedge(x, y)
-		"pond":
-			_prop_pond(x, y)
+func _prop(pid: String, x: int, y: int, lanterns: Array, state := "standing") -> void:
+	if state == "moved" and pid == "bin":
+		_prop_bin_moved(x, y)
+	elif state == "broken" and pid == "lamp":
+		_prop_lamp_broken(x, y)
+	elif state == "moved" and pid == "bench":
+		_prop_bench_moved(x, y)
+	elif state == "moved" and pid == "car":
+		_prop_car_moved(x, y)
+	elif state == "broken" and pid == "fence":
+		_prop_fence_broken(x, y)
+	elif state == "moved" and pid == "hedge":
+		_prop_hedge(x + 28, y)
+	elif state == "moved" and pid == "pond":
+		_prop_pond(x, y)
+		for i in 4:
+			rect(x - 90 + i * 54, y - 34 + i * 4, 38, 3, "water_hi")
+			rect(x - 74 + i * 54, y - 28 + i * 4, 24, 2, "water_light")
+	else:
+		match pid:
+			"car":
+				_prop_car(x, y)
+			"bench":
+				_prop_bench(x, y)
+			"bin":
+				_prop_bin(x, y)
+			"lamp":
+				_prop_lamp(x, y, lanterns)
+			"fence":
+				_prop_fence(x, y)
+			"hedge":
+				_prop_hedge(x, y)
+			"pond":
+				_prop_pond(x, y)
 
 
 func _prop_car(x: int, y: int) -> void:
@@ -560,6 +597,75 @@ func _prop_pond(x: int, y: int) -> void:
 		rect(rx + 12, ry + 3, rw - 30, 2, "water_dark", 0.6)
 
 
+func _prop_bin_moved(x: int, y: int) -> void:
+	_prop_shadow(x, y, 104, 8)
+	rect(x - 52, y - 34, 104, 30, "bin_mid")
+	rect(x - 46, y - 40, 92, 8, "bin_light")
+	rect(x - 46, y - 40, 92, 3, "bin_hi")
+	rect(x - 52, y - 34, 8, 30, "bin_light")
+	rect(x + 44, y - 34, 8, 30, "bin_dark")
+	rect(x - 40, y - 34, 80, 3, "bin_hi")
+	rect(x - 40, y - 10, 80, 6, "bin_dark")
+	for i in 3:
+		rect(x - 28 + i * 24, y - 30, 4, 24, "bin_dark")
+
+
+func _prop_lamp_broken(x: int, y: int) -> void:
+	_prop_shadow(x, y, 84, 12)
+	rect(x - 26, y - 20, 52, 18, "lamp_metal_mid")
+	rect(x - 26, y - 20, 52, 4, "lamp_metal_hi")
+	rect(x - 26, y - 20, 4, 18, "lamp_metal_light")
+	rect(x + 20, y - 20, 6, 18, "lamp_metal_dark")
+	rect(x - 7, y - 152, 14, 136, "lamp_metal_mid")
+	rect(x - 7, y - 152, 4, 136, "lamp_metal_hi")
+	rect(x + 4, y - 152, 3, 136, "lamp_metal_dark")
+	for i in 5:
+		rect(x - 2 + i * 10, y - 160 + i * 6, 12, 10, "lamp_metal_mid")
+		rect(x - 2 + i * 10, y - 160 + i * 6, 12, 3, "lamp_metal_hi")
+	rect(x + 46, y - 30, 44, 22, "lamp_metal_dark")
+	rect(x + 52, y - 26, 24, 14, "lamp_glass_dark")
+	rect(x + 58, y - 22, 8, 6, "lamp_glass_mid")
+	rect(x + 30, y - 6, 10, 4, "lamp_glass_dark")
+	rect(x + 96, y - 4, 8, 3, "lamp_glass_dark")
+
+
+func _prop_bench_moved(x: int, y: int) -> void:
+	_prop_shadow(x, y, 220, 10)
+	for i in 3:
+		rect(x - 110 + i * 8, y - 34 - i * 4, 220 - i * 16, 10, "bench_wood_mid")
+		rect(x - 110 + i * 8, y - 34 - i * 4, 220 - i * 16, 4, "bench_wood_hi")
+		rect(x - 110 + i * 8, y - 28 - i * 4, 220 - i * 16, 3, "bench_wood_dark")
+	for lx in [x - 98, x + 74]:
+		rect(lx, y - 48, 14, 44, "bench_metal_mid")
+		rect(lx, y - 48, 14, 4, "bench_metal_hi")
+		rect(lx, y - 48, 4, 44, "bench_metal_light")
+		rect(lx + 11, y - 48, 3, 44, "bench_metal_dark")
+
+
+func _prop_car_moved(x: int, y: int) -> void:
+	_prop_car(x + 34, y)
+	rect(x + 60, y - 20, 12, 6, "car_body_hi")
+	rect(x + 150, y - 44, 14, 8, "car_glass_dark")
+
+
+func _prop_fence_broken(x: int, y: int) -> void:
+	_prop_shadow(x, y, 190, 10)
+	for i in 5:
+		if i == 2:
+			continue
+		var px := x - 108 + i * 54
+		rect(px, y - 72 + (i % 2) * 14, 14, 72 - (i % 2) * 14, "fence_mid")
+		rect(px, y - 72 + (i % 2) * 14, 14, 4, "fence_hi")
+		rect(px, y - 72 + (i % 2) * 14, 4, 72, "fence_light")
+		rect(px + 11, y - 72, 3, 72, "fence_dark")
+	rect(x - 116, y - 78, 96, 10, "fence_mid")
+	rect(x - 116, y - 78, 96, 3, "fence_hi")
+	rect(x + 20, y - 34, 96, 10, "fence_mid")
+	rect(x + 20, y - 34, 96, 3, "fence_hi")
+	rect(x - 30, y - 8, 90, 6, "fence_dark")
+	rect(x + 44, y - 12, 54, 5, "fence_mid")
+
+
 # --- the two fighters ------------------------------------------------------
 
 # --- environment on the picture --------------------------------------------
@@ -603,7 +709,8 @@ func _env_ground(env: Dictionary) -> void:
 
 
 func _crowd(env: Dictionary) -> void:
-	if String(env.get("crowd", "quiet")) != "noisy":
+	var key := String(env.get("crowd", "quiet"))
+	if not key in ["noisy", "gathered", "shouting"]:
 		return
 	for i in 20:
 		var x := 20 + i * 64
@@ -612,30 +719,50 @@ func _crowd(env: Dictionary) -> void:
 		rect(x + 4, FAR_TOP - h - 12, 18, 12, "shadow_dark", 0.7)
 		rect(x + 30, FAR_TOP - h + 6, 22, h - 6, "shadow_dark", 0.55)
 		rect(x + 34, FAR_TOP - h - 8, 14, 10, "shadow_mid", 0.6)
+	if key == "shouting":
+		for i in 12:
+			var sx := 26 + i * 106
+			rect(sx, FAR_TOP - 74, 8, 18, "shadow_dark", 0.6)
+			rect(sx + 4, FAR_TOP - 80, 12, 8, "shadow_mid", 0.6)
 
 
 func _env_weather(env: Dictionary) -> void:
 	var weather := String(env.get("weather", "clear"))
-	if weather == "rain":
-		for i in 90:
+	if weather in ["rain", "rain_heavy", "downpour"]:
+		var drops := 90
+		if weather == "rain_heavy":
+			drops = 140
+		elif weather == "downpour":
+			drops = 190
+		for i in drops:
 			var x := (i * 131 + 17) % W
 			var y := (i * 73 + 29) % (H - 80)
 			rect(x, y, 3, 22, "sky_day_light", 0.42)
 			rect(x + 3, y + 6, 2, 12, "water_light", 0.35)
-		for i in 12:
+		for i in 12 + (drops - 90) / 10:
 			var px := (i * 109 + 53) % (W - 80)
 			var py := NEAR_TOP + 20 + (i * 43) % 180
 			rect(px, py, 46, 3, "water_light", 0.5)
 			rect(px + 10, py + 3, 24, 2, "sky_day_light", 0.4)
-	elif weather == "wind":
-		for i in 40:
+	elif weather in ["wind", "wind_gust", "gale"]:
+		var gusts := 40
+		if weather == "wind_gust":
+			gusts = 70
+		elif weather == "gale":
+			gusts = 100
+		for i in gusts:
 			var x2 := (i * 149 + 5) % W
 			var y2 := 120 + (i * 59) % 340
 			rect(x2, y2, 34, 2, "grass_light", 0.5)
 			rect(x2 + 8, y2 - 3, 18, 2, "pavement_hi", 0.4)
-	elif weather == "cold":
+	elif weather in ["cold", "sleet"]:
 		for i in 5:
 			rect(0, 80 + i * 90, W, 18, "sky_day_hi", 0.12)
+		if weather == "sleet":
+			for i in 60:
+				var sx := (i * 97 + 11) % W
+				var sy := (i * 61 + 23) % (H - 80)
+				rect(sx, sy, 4, 4, "sky_day_hi", 0.55)
 
 
 func _env_light(time: String, env: Dictionary, _lanterns: Array) -> void:
@@ -1054,6 +1181,8 @@ func _hud(state: Dictionary) -> void:
 		rect(x0 + i * 14 + 2, 24, 7, 7, pip)
 	_text(x0, 42, "CLOCK %.1f" % float(state.get("time", 0.0)), "text", 2)
 	_text(x0, 58, "ROUND %d / %d" % [current, max_rounds], "text_dim", 2)
+	var spot_index := int(state.get("spot_index", 0))
+	_text(x0, 74, "SPOT %d" % (spot_index + 1), "text_dim", 2)
 	for i in 7:
 		var xx := W / 2 - 7 * 15 / 2 + i * 15
 		rect(xx, GROUND_Y - 48, 11, 11, "outline_dark")
@@ -1162,11 +1291,16 @@ func _fight_panels(state: Dictionary) -> void:
 	var ey := H - 176
 	_panel(16, ey, 610, 164)
 	_text(26, ey + 8, "PLACE", "now", 2)
+	var line_scale := 2 if env_lines.size() <= 7 else 1
+	var line_gap := 20 if line_scale == 2 else 12
+	var max_chars := 62 if line_scale == 2 else 120
 	for i in env_lines.size():
+		if i >= 11:
+			break
 		var line := String(env_lines[i]).trim_prefix("PLACEHOLDER: ").to_upper()
-		if line.length() > 62:
-			line = line.substr(0, 62)
-		_text(26, ey + 26 + i * 20, line, "text", 2)
+		if line.length() > max_chars:
+			line = line.substr(0, max_chars)
+		_text(26, ey + 26 + i * line_gap, line, "text", line_scale)
 	var pct: Dictionary = state.get("percent", {})
 	var px := 644
 	_panel(px, ey, W - px - 16, 164)

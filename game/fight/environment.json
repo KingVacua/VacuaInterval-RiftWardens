@@ -28,7 +28,12 @@
     "clear": {"hit": 0, "block": 0, "parry": 0, "text": "clear"},
     "rain": {"hit": -4, "block": -4, "parry": -6, "text": "rain"},
     "wind": {"hit": -5, "block": -2, "parry": -3, "text": "wind"},
-    "cold": {"hit": -2, "block": -3, "parry": -5, "text": "cold"}
+    "cold": {"hit": -2, "block": -3, "parry": -5, "text": "cold"},
+    "rain_heavy": {"hit": -7, "block": -7, "parry": -10, "text": "heavy rain"},
+    "downpour": {"hit": -10, "block": -9, "parry": -13, "text": "downpour"},
+    "wind_gust": {"hit": -7, "block": -4, "parry": -5, "text": "gusting wind"},
+    "gale": {"hit": -9, "block": -5, "parry": -7, "text": "gale"},
+    "sleet": {"hit": -6, "block": -6, "parry": -9, "text": "sleet"}
   },
   "space": {
     "open_road": {"hit": 2, "block": 0, "parry": 0, "text": "open road"},
@@ -36,6 +41,9 @@
   },
   "crowd": {
     "quiet": {"hit": 0, "block": 0, "parry": 0, "text": "quiet"},
-    "noisy": {"hit": -3, "block": -2, "parry": -5, "text": "noisy"}
+    "noisy": {"hit": -3, "block": -2, "parry": -5, "text": "noisy"},
+    "gathered": {"hit": -3, "block": -2, "parry": -5, "text": "gathered crowd"},
+    "shouting": {"hit": -5, "block": -4, "parry": -7, "text": "shouting crowd"},
+    "scattered": {"hit": 0, "block": 0, "parry": 0, "text": "scattered crowd"}
   }
 }

@@ -63,6 +63,12 @@ func _run() -> void:
 	_test_pvp_auto_pick_replay_and_result_save()
 	_test_pvp_only_the_winner_keeps_the_log()
 	_test_pvp_skill_and_items_change_percents()
+	_test_a_prop_state_changes_a_percent()
+	_test_a_crowd_changes_a_percent()
+	_test_a_weather_step_changes_a_percent()
+	_test_the_fight_moves_to_a_second_spot()
+	_test_replay_with_props_crowd_and_weather()
+	_test_drawn_frames_match_the_numbers()
 	await _test_the_client_and_the_start_keys()
 	_remove(base)
 	if failures.is_empty():
@@ -2120,6 +2126,402 @@ func _test_pvp_skill_and_items_change_percents() -> void:
 				)
 			)
 	_free_pvp(item_pair)
+
+
+# --- 22. the street changes the fight -----------------------------------
+
+
+func _log_has(f: Fight, text: String) -> bool:
+	for line: Variant in f.log:
+		if String(line).contains(text):
+			return true
+	return false
+
+
+func _test_a_prop_state_changes_a_percent() -> void:
+	var draw := FightDraw.new()
+	var f := _fight(7)
+	f.setup["props"] = ["bin"]
+	f.prop_states = {}
+	_reset(f, 3)
+	_clean_env(f)
+	f.fighters["left"]["stamina"] = 10
+	f.fighters["left"]["read_edge"] = 0
+	var before: Dictionary = f.percent_for_action("left", "strike")
+	var line_before := Fight.percent_line(before)
+	var image_before: Image = draw.render(f.state_for("you"))
+	f._use_prop("left", "bin")
+	var after: Dictionary = f.percent_for_action("left", "strike")
+	var line_after := Fight.percent_line(after)
+	if f._prop_state("bin") != "moved":
+		_fail("the bin did not move to its moved state: " + f._prop_state("bin"))
+	if int(after.get("hit", 0)) >= int(before.get("hit", 0)):
+		_fail("a moved bin did not lower the hit percent: " + str(before) + " vs " + str(after))
+	if line_before == line_after or not line_after.contains("bin"):
+		_fail("the moved bin did not show in the percent line: " + line_after)
+	if not _log_has(f, "the bin rolls"):
+		_fail("the bin move is not in the log")
+	var image_after: Image = draw.render(f.state_for("you"))
+	if image_before.get_data() == image_after.get_data():
+		_fail("the moved bin did not change the picture")
+	if String(f.action_check("left", "prop:bin").get("reason", "")) != "that prop is already down":
+		_fail("a moved prop was offered again")
+	# a broken lamp darkens the street and changes the percent
+	var g := _fight(7)
+	g.setup["props"] = ["lamp"]
+	g.prop_states = {}
+	_reset(g, 0)
+	_clean_env(g)
+	g.fighters["left"]["stamina"] = 10
+	g.fighters["left"]["read_edge"] = 0
+	before = g.percent_for_action("left", "strike")
+	g._use_prop("left", "lamp")
+	after = g.percent_for_action("left", "strike")
+	if g._prop_state("lamp") != "broken":
+		_fail("the lamp did not break")
+	if int(after.get("hit", 0)) >= int(before.get("hit", 0)):
+		_fail("a broken lamp did not lower the hit percent: " + str(before) + " vs " + str(after))
+	if not Fight.percent_line(after).contains("lamp"):
+		_fail("the broken lamp did not show in the percent line: " + Fight.percent_line(after))
+	if not _log_has(g, "the lamp breaks"):
+		_fail("the broken lamp is not in the log")
+	# bench cover protects one side and leaves the other side alone
+	var h := _fight(7)
+	h.setup["props"] = ["bench"]
+	h.prop_states = {}
+	_reset(h, 0)
+	_clean_env(h)
+	var left_before: Dictionary = h.percent_for_action("left", "strike")
+	var right_before: Dictionary = h.percent_for_action("right", "strike")
+	h._use_prop("left", "bench")
+	var left_after: Dictionary = h.percent_for_action("left", "strike")
+	var right_after: Dictionary = h.percent_for_action("right", "strike")
+	if int(right_after.get("hit", 0)) >= int(right_before.get("hit", 0)):
+		_fail("bench cover did not lower the other side's hit percent")
+	if int(left_after.get("hit", 0)) != int(left_before.get("hit", 0)):
+		_fail("bench cover lowered the protected side's own hit percent")
+	if not Fight.percent_line(right_after).contains("bench"):
+		_fail("bench cover did not show in the other side's percent line")
+
+
+func _test_a_crowd_changes_a_percent() -> void:
+	var draw := FightDraw.new()
+	var f := _fight(7)
+	_reset(f, 0)
+	_clean_env(f)
+	f.fighters["left"]["stamina"] = 10
+	f.fighters["left"]["read_edge"] = 0
+	var before: Dictionary = f.percent_for_action("left", "strike")
+	var read_before := f.read_percent("left")
+	var line_before := Fight.percent_line(before)
+	var image_before: Image = draw.render(f.state_for("you"))
+	f._crowd_transition("gathered", f.fighters["left"])
+	var after: Dictionary = f.percent_for_action("left", "strike")
+	var read_after := f.read_percent("left")
+	if int(after.get("hit", 0)) >= int(before.get("hit", 0)):
+		_fail("a gathered crowd did not lower the hit percent")
+	if read_after >= read_before:
+		_fail("a gathered crowd did not lower the read percent")
+	if line_before == Fight.percent_line(after) or not Fight.percent_line(after).contains("crowd"):
+		_fail("the crowd did not show in the percent line: " + Fight.percent_line(after))
+	if not _log_has(f, "the crowd gathers"):
+		_fail("the crowd gather is not in the log")
+	var image_after: Image = draw.render(f.state_for("you"))
+	if image_before.get_data() == image_after.get_data():
+		_fail("the gathered crowd did not change the picture")
+	f._crowd_transition("shouting", f.fighters["left"])
+	if f.read_percent("left") >= read_after:
+		_fail("a shouting crowd did not lower the read percent again")
+	f._crowd_transition("scattered", f.fighters["left"])
+	if String(f.env.get("crowd", "")) != "scattered" or int(f.crowd_state.get("count", -1)) != 0:
+		_fail("the scattered crowd did not leave the server state: " + str(f.crowd_state))
+	if not _log_has(f, "the crowd scatters"):
+		_fail("the crowd scatter is not in the log")
+	# heavy moves gather, shout and scatter the crowd
+	var g := _fight(7)
+	_reset(g, 0)
+	_clean_env(g)
+	g._crowd_on_heavy("left", false, false)
+	if String(g.env.get("crowd", "")) != "gathered":
+		_fail("a heavy move did not gather the crowd")
+	g._crowd_on_heavy("left", false, false)
+	if String(g.env.get("crowd", "")) != "shouting":
+		_fail("a second heavy move did not make the crowd shout")
+	g._crowd_on_heavy("left", true, false)
+	if String(g.env.get("crowd", "")) != "scattered":
+		_fail("a knock into the crowd did not scatter it")
+
+
+func _test_a_weather_step_changes_a_percent() -> void:
+	var draw := FightDraw.new()
+	var f := _fight(7)
+	_reset(f, 0)
+	_clean_env(f)
+	f.env["weather"] = "rain"
+	f.env["crowd"] = "scattered"
+	f.crowd_state = {"state": "scattered", "count": 0}
+	f.fighters["left"]["stamina"] = 10
+	f.fighters["left"]["read_edge"] = 0
+	var before: Dictionary = f.percent_for_action("left", "strike")
+	var line_before := Fight.percent_line(before)
+	var image_before: Image = draw.render(f.state_for("you"))
+	f.clock = Fight.WEATHER_STEP_AT - 1
+	f.advance(1)
+	var after: Dictionary = f.percent_for_action("left", "strike")
+	if String(f.env.get("weather", "")) != "rain_heavy":
+		_fail("rain did not get heavier at the weather step: " + String(f.env.get("weather", "")))
+	if int(after.get("hit", 0)) >= int(before.get("hit", 0)):
+		_fail("heavier rain did not lower the hit percent")
+	if line_before == Fight.percent_line(after) or not Fight.percent_line(after).contains("rain"):
+		_fail("heavy rain did not show in the percent line: " + Fight.percent_line(after))
+	if not _log_has(f, "the rain gets heavier"):
+		_fail("the heavier rain line is not in the log")
+	var env_text := "\n".join(PackedStringArray(f.state_for("you").get("env_lines", [])))
+	if not env_text.contains("heavy rain"):
+		_fail("heavy rain is not listed in the environment lines: " + env_text)
+	var image_after: Image = draw.render(f.state_for("you"))
+	if image_before.get_data() == image_after.get_data():
+		_fail("heavier rain did not change the picture")
+	# wind changes to gusting wind and changes the percent
+	var g := _fight(7)
+	_reset(g, 0)
+	_clean_env(g)
+	g.env["weather"] = "wind"
+	g.env["crowd"] = "scattered"
+	g.crowd_state = {"state": "scattered", "count": 0}
+	g.fighters["left"]["stamina"] = 10
+	g.fighters["left"]["read_edge"] = 0
+	before = g.percent_for_action("left", "strike")
+	g.clock = Fight.WEATHER_STEP_AT - 1
+	g.advance(1)
+	after = g.percent_for_action("left", "strike")
+	if String(g.env.get("weather", "")) != "wind_gust":
+		_fail("wind did not change at the weather step: " + String(g.env.get("weather", "")))
+	if int(after.get("hit", 0)) >= int(before.get("hit", 0)):
+		_fail("changing wind did not lower the hit percent")
+	if not Fight.percent_line(after).contains("wind") or not _log_has(g, "the wind changes"):
+		_fail("the wind change is not shown")
+	# dusk goes to night and changes the percent
+	var h := _fight(7)
+	_reset(h, 0)
+	_clean_env(h)
+	h.time_of_day = "dusk"
+	h.env["light"] = "dusk"
+	h.env["crowd"] = "scattered"
+	h.crowd_state = {"state": "scattered", "count": 0}
+	h.fighters["left"]["stamina"] = 10
+	h.fighters["left"]["read_edge"] = 0
+	before = h.percent_for_action("left", "strike")
+	h.clock = Fight.TIME_STEP_AT - 1
+	h.advance(1)
+	after = h.percent_for_action("left", "strike")
+	if String(h.time_of_day) != "night" or String(h.env.get("light", "")) != "night":
+		_fail("the light did not go from dusk to night: " + str(h.world_state()))
+	if int(after.get("hit", 0)) >= int(before.get("hit", 0)):
+		_fail("night did not lower the hit percent from dusk")
+	if not Fight.percent_line(after).contains("night") or not _log_has(h, "dusk to night"):
+		_fail("the light change is not shown")
+
+
+func _test_the_fight_moves_to_a_second_spot() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	_clean_env(f)
+	if f.spots.size() < 2:
+		_fail("the fight setup has no second spot")
+		return
+	var first_props: Array = f._active_props().duplicate()
+	var draw := FightDraw.new()
+	var before_state: Dictionary = f.state_for("you")
+	var before_image: Image = draw.render(before_state)
+	f.fighters["right"]["poise"] = 1
+	f.fighters["left"]["stats"]["might"] = 4
+	f.fighters["left"]["skills"]["fight hand to hand"] = 4
+	if not _hit_once(f, "strike"):
+		_fail("the second spot test strike never landed")
+		return
+	if f.spot_index != 1 or not f.spot_moved:
+		_fail("the stagger did not move the fight to the second spot")
+		return
+	var after_state: Dictionary = f.state_for("you")
+	if (
+		int(after_state.get("spot_index", -1)) != 1
+		or String(after_state["spot"].get("name", "")) != "second spot"
+	):
+		_fail("the state does not name the second spot: " + str(after_state.get("spot", {})))
+	if String(f.env.get("spot", "")) != "second spot":
+		_fail("the environment did not move to the second spot")
+	var second_props: Array = f._active_props()
+	if second_props.is_empty() or second_props == first_props:
+		_fail("the second spot did not bring its own clutter: " + str(second_props))
+	for pid: Variant in second_props:
+		if first_props.has(pid):
+			_fail("a prop came back in the second spot: " + String(pid))
+	if after_state["spot"].get("ground", {}) == before_state["spot"].get("ground", {}):
+		_fail("the second spot has the same ground")
+	if (
+		String(after_state["spot"].get("light", ""))
+		== String(before_state["spot"].get("light", ""))
+	):
+		_fail("the second spot has the same light")
+	if not _log_has(f, "moves to the second spot"):
+		_fail("the move to the second spot is not in the log")
+	if not Fight.percent_line(f.percent_for_action("left", "strike")).contains("second spot"):
+		_fail("the second spot is not in the percent line")
+	var after_image: Image = draw.render(after_state)
+	if after_image.get_data() == before_image.get_data():
+		_fail("the move to the second spot did not change the picture")
+	if not draw.errors.is_empty():
+		_fail("the second spot picture failed: " + str(draw.errors))
+	# pvp fights move to the second spot too
+	var party_a := _party()
+	var party_b := Rules.new_party(["weaver"], roles, {})
+	var p := Fight.new()
+	p.start_pvp(7, "A", "vanguard", party_a, "B", "weaver", party_b, roles, rpg_skills)
+	p.auto_npc = false
+	_reset(p, 0)
+	_clean_env(p)
+	p.fighters["right"]["poise"] = 1
+	p.fighters["left"]["stats"]["might"] = 4
+	p.fighters["left"]["skills"]["fight hand to hand"] = 4
+	if not _hit_once(p, "strike") or p.spot_index != 1:
+		_fail("a pvp fight did not move to the second spot")
+
+
+func _test_replay_with_props_crowd_and_weather() -> void:
+	var f: Fight = null
+	var chosen_prop := ""
+	for seed_value in range(1, 120):
+		var one := _fight(seed_value, [], "vanguard", false)
+		if String(one.setup.get("time", "day")) == "night":
+			continue
+		if String(one.env.get("crowd", "quiet")) != "quiet":
+			continue
+		for pid: Variant in one._active_props():
+			if bool(one.action_check("left", "prop:" + String(pid)).get("ok", false)):
+				chosen_prop = String(pid)
+				f = one
+				break
+		if f != null:
+			break
+	if f == null:
+		_fail("no seed gave a mid-band prop and a quiet crowd")
+		return
+	var used: Dictionary = f.act("left", "prop:" + chosen_prop)
+	if not bool(used.get("ok", false)):
+		_fail("the replay test could not use its prop: " + str(used))
+		return
+	if f._prop_state(chosen_prop) == "standing":
+		_fail("the replay test prop did not change state")
+	f.advance(Fight.MAX_CLOCK - f.clock)
+	if not f.finished:
+		_fail("the replay test fight did not finish")
+		return
+	if not _log_has(f, "the crowd gathers"):
+		_fail("the replay test has no crowd change in the log")
+	if not (
+		_log_has(f, "the rain gets heavier")
+		or _log_has(f, "the wind changes")
+		or _log_has(f, "the cold turns to sleet")
+		or _log_has(f, "the weather changes")
+	):
+		_fail("the replay test has no weather change in the log")
+	if not _log_has(f, "the light changes"):
+		_fail("the replay test has no light change in the log")
+	var world: Dictionary = f.result.get("world", {})
+	if world.is_empty() or int(world.get("spot", -1)) < 0:
+		_fail("the replay test result has no world state")
+	var check: Dictionary = f.replay()
+	if not bool(check.get("ok", false)):
+		_fail("the fight with props, crowd and weather did not replay identically: " + str(check))
+		return
+	if not bool(check.get("same_log", false)) or not bool(check.get("same_result", false)):
+		_fail("the replay with props, crowd and weather differs")
+	if (check.get("log", []) as Array) != f.log:
+		_fail("the replay log with props, crowd and weather is not the same list")
+
+
+func _test_drawn_frames_match_the_numbers() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	var move_id := _inject(f, "left", f.base_parts("powerful"))
+	f.begin_move("left", "move:" + move_id)
+	var draw := FightDraw.new()
+	var checked := 0
+	var guard := 0
+	while String(f.fighters["left"]["phase"]) != "idle" and guard < 120:
+		guard += 1
+		var state: Dictionary = f.state_for("you")
+		var clock := int(state.get("clock", 0))
+		for fid: String in ["left", "right"]:
+			var sf: Dictionary = state["fighters"][fid]
+			var fr: Dictionary = draw.fighter_frame(sf, state)
+			checked += 1
+			var phase := String(sf.get("phase", "idle"))
+			var start := int(sf.get("phase_start", 0))
+			var finish := int(sf.get("phase_end", 0))
+			var mv: Dictionary = sf.get("move", {})
+			var parts: Dictionary = mv.get("parts", {})
+			if String(fr.get("phase", "")) != phase:
+				_fail("the drawn frame phase differs from the numbers at " + str(clock))
+			if int(fr.get("phase_start", -1)) != start or int(fr.get("phase_end", -1)) != finish:
+				_fail("the drawn frame window differs from the numbers at " + str(clock))
+			var span := maxi(1, finish - start)
+			var want_progress := clampf(float(clock - start) / float(span), 0.0, 1.0)
+			if phase != "idle" and clock >= finish:
+				want_progress = 1.0
+			if phase == "idle":
+				want_progress = 0.0
+			if absf(float(fr.get("progress", 0.0)) - want_progress) > 0.0001:
+				_fail(
+					(
+						"the drawn frame progress disagrees at "
+						+ str(clock)
+						+ ": "
+						+ str(fr.get("progress", 0.0))
+						+ " vs "
+						+ str(want_progress)
+					)
+				)
+			var want_in := phase == "idle" or (clock >= start and clock <= finish)
+			if bool(fr.get("in_window", false)) != want_in:
+				_fail("the drawn frame window flag disagrees at " + str(clock))
+			if bool(fr.get("down", false)) != bool(sf.get("down", false)):
+				_fail("the drawn frame down flag disagrees at " + str(clock))
+			if bool(fr.get("staggered", false)) != bool(sf.get("staggered", false)):
+				_fail("the drawn frame stagger flag disagrees at " + str(clock))
+			for key: String in ["line", "angle", "distance", "when", "weight"]:
+				var fallback := "high"
+				if key == "angle":
+					fallback = "straight"
+				elif key == "distance":
+					fallback = "close"
+				elif key == "when":
+					fallback = "during"
+				elif key == "weight":
+					fallback = "normal"
+				if String(fr.get(key, "")) != String(parts.get(key, fallback)):
+					_fail("the drawn frame " + key + " disagrees with the parts at " + str(clock))
+			if String(fr.get("effect", "")) != String(mv.get("effect", "")):
+				_fail("the drawn frame effect disagrees with the move at " + str(clock))
+		var image: Image = draw.render(state)
+		if image == null or image.get_width() != 1280 or image.get_height() != 720:
+			_fail("a frame picture is not 1280x720")
+			break
+		f.advance(1)
+	if checked == 0:
+		_fail("the frame test never checked a frame")
+	# a state clock past the window must clamp to the end and report outside
+	var late_state: Dictionary = f.state_for("you")
+	late_state["clock"] = int(late_state.get("clock", 0)) + 100
+	for fid: String in ["left", "right"]:
+		var sf2: Dictionary = late_state["fighters"][fid]
+		var fr2: Dictionary = draw.fighter_frame(sf2, late_state)
+		if String(fr2.get("phase", "idle")) != "idle":
+			if float(fr2.get("progress", 0.0)) > 1.0 or float(fr2.get("progress", 0.0)) < 0.0:
+				_fail("a late drawn frame left 0..1")
+			if bool(fr2.get("in_window", true)):
+				_fail("a late drawn frame said it was still in the window")
 
 
 # --- 22. the client, F and E, and the solo town -------------------------
