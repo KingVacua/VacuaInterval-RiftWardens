@@ -70,6 +70,78 @@ const FALL_TICKS := 12
 const DOWN_REFILL := 2
 const OPEN_REFILL := 4
 
+const WEATHER_STEP_AT := 120
+const WEATHER_STEP_2_AT := 300
+const TIME_STEP_AT := 240
+const TIME_STEP_2_AT := 420
+const CROWD_GATHER_AT := 90
+const INITIAL_WEATHERS := ["clear", "rain", "wind", "cold"]
+const INITIAL_CROWDS := ["quiet", "noisy"]
+const CROWD_READ := {"noisy": 10, "gathered": 10, "shouting": 18}
+const PROP_EFFECTS := {
+	"bin":
+	{
+		"state": "moved",
+		"band": "mid",
+		"hit": -6,
+		"block": 4,
+		"parry": 2,
+		"text": "bin blocks mid",
+	},
+	"lamp":
+	{
+		"state": "broken",
+		"hit": -4,
+		"block": -4,
+		"parry": -6,
+		"text": "broken lamp dark",
+	},
+	"bench":
+	{
+		"state": "moved",
+		"side": true,
+		"hit": -6,
+		"block": 0,
+		"parry": 0,
+		"text": "bench cover",
+	},
+	"car":
+	{
+		"state": "moved",
+		"side": true,
+		"hit": -6,
+		"block": 0,
+		"parry": 0,
+		"text": "car cover",
+	},
+	"fence":
+	{
+		"state": "broken",
+		"band": "close",
+		"hit": -4,
+		"block": 3,
+		"parry": 1,
+		"text": "broken fence blocks close",
+	},
+	"hedge":
+	{
+		"state": "moved",
+		"side": true,
+		"hit": -4,
+		"block": 1,
+		"parry": 0,
+		"text": "hedge cover",
+	},
+	"pond":
+	{
+		"state": "moved",
+		"hit": 0,
+		"block": 0,
+		"parry": 0,
+		"text": "pond mud",
+	},
+}
+
 const CATEGORY_IDS := [
 	"offence_high",
 	"offence_low",
@@ -119,6 +191,14 @@ var auto_npc := true
 ## The record of external inputs, for an identical replay.
 var journal: Array = []
 var stop_flash := 0
+var spots: Array = []
+var spot_index := 0
+var spot_moved := false
+var prop_states: Dictionary = {}
+var crowd_state: Dictionary = {}
+var time_of_day := "day"
+var weather_step := 0
+var time_step := 0
 ## Set for the non-player side in pvp: both sides send their own moves.
 var _rng := RandomNumberGenerator.new()
 var _auto_picking := false
@@ -213,6 +293,18 @@ func _begin_common() -> void:
 	last_lines = []
 	setup = _pick_setup()
 	env = setup.get("env", {}).duplicate(true)
+	spots = setup.get("spots", []).duplicate(true)
+	spot_index = 0
+	spot_moved = false
+	prop_states = {}
+	time_of_day = String(setup.get("time", "day"))
+	weather_step = 0
+	time_step = 0
+	for pid: Variant in _active_props():
+		prop_states[String(pid)] = {"state": "standing", "band": "", "side": ""}
+	var crowd_key := String(env.get("crowd", "quiet"))
+	crowd_state = {"state": crowd_key, "count": 8 if crowd_key == "noisy" else 0}
+	env["spot"] = "first spot"
 
 
 func _after_start() -> void:
@@ -280,7 +372,10 @@ func _pick_setup() -> Dictionary:
 	if not ground_keys.is_empty():
 		ground = String(ground_keys[_rng.randi_range(0, ground_keys.size() - 1)])
 	var weather_defs: Dictionary = env_data.get("weather", {})
-	var weather_keys: Array = weather_defs.keys()
+	var weather_keys: Array = []
+	for key: String in INITIAL_WEATHERS:
+		if weather_defs.has(key):
+			weather_keys.append(key)
 	var weather := "clear"
 	if not weather_keys.is_empty():
 		weather = String(weather_keys[_rng.randi_range(0, weather_keys.size() - 1)])
@@ -290,10 +385,32 @@ func _pick_setup() -> Dictionary:
 	if not space_keys.is_empty():
 		space = String(space_keys[_rng.randi_range(0, space_keys.size() - 1)])
 	var crowd_defs: Dictionary = env_data.get("crowd", {})
-	var crowd_keys: Array = crowd_defs.keys()
+	var crowd_keys: Array = []
+	for key: String in INITIAL_CROWDS:
+		if crowd_defs.has(key):
+			crowd_keys.append(key)
 	var crowd := "quiet"
 	if not crowd_keys.is_empty():
 		crowd = String(crowd_keys[_rng.randi_range(0, crowd_keys.size() - 1)])
+	var first_spot := {
+		"index": 0,
+		"name": "first spot",
+		"place":
+		{
+			"x": int(at[0]) if at.size() > 0 else 0,
+			"y": int(at[1]) if at.size() > 1 else 0,
+			"ground": base_ground,
+		},
+		"ground": {"base": base_ground, "condition": ground},
+		"light": light,
+		"props": chosen.duplicate(),
+		"cover": chosen.duplicate(),
+		"clutter": chosen.duplicate(),
+		"space": space,
+	}
+	var second_spot := _make_second_spot(
+		chosen, time, base_ground, ground, light, space, prop_ids, at
+	)
 	return {
 		"time": time,
 		"props": chosen,
@@ -312,6 +429,83 @@ func _pick_setup() -> Dictionary:
 			"space": space,
 			"crowd": crowd,
 		},
+		"spots": [first_spot, second_spot],
+	}
+
+
+## The second spot in the same street: its own ground, light, cover and clutter.
+func _make_second_spot(
+	first_props: Array,
+	time: String,
+	first_base: String,
+	first_ground: String,
+	first_light: String,
+	first_space: String,
+	prop_ids: Array,
+	at: Array
+) -> Dictionary:
+	var local := RandomNumberGenerator.new()
+	local.seed = seed_value * 7919 + 131
+	var ground_defs: Dictionary = env_data.get("ground", {})
+	var ground_keys: Array = ground_defs.keys()
+	var ground := first_ground
+	if ground_keys.size() > 1:
+		var guard := 0
+		while ground == first_ground and guard < 12:
+			guard += 1
+			ground = String(ground_keys[local.randi_range(0, ground_keys.size() - 1)])
+	var bases := ["pavement", "road", "grass"]
+	var base := first_base
+	if bases.size() > 1:
+		var guard_base := 0
+		while base == first_base and guard_base < 12:
+			guard_base += 1
+			base = String(bases[local.randi_range(0, bases.size() - 1)])
+	var light_pool: Array = ["day", "lamp_pool", "shadow", "glare"]
+	if time == "dusk":
+		light_pool = ["dusk", "lamp_pool", "shadow", "glare"]
+	elif time == "night":
+		light_pool = ["night", "lamp_pool", "shadow"]
+	var light := first_light
+	if light_pool.size() > 1:
+		var guard_light := 0
+		while light == first_light and guard_light < 12:
+			guard_light += 1
+			light = String(light_pool[local.randi_range(0, light_pool.size() - 1)])
+	var clutter: Array = []
+	for pid: Variant in prop_ids:
+		if not first_props.has(pid):
+			clutter.append(String(pid))
+	var second_props: Array = []
+	while clutter.size() > 0 and second_props.size() < 2:
+		var pick_at := local.randi_range(0, clutter.size() - 1)
+		second_props.append(String(clutter[pick_at]))
+		clutter.remove_at(pick_at)
+	if second_props.is_empty():
+		second_props = first_props.duplicate()
+	var space_defs: Dictionary = env_data.get("space", {})
+	var space_keys: Array = space_defs.keys()
+	var space := first_space
+	if space_keys.size() > 1:
+		var guard_space := 0
+		while space == first_space and guard_space < 12:
+			guard_space += 1
+			space = String(space_keys[local.randi_range(0, space_keys.size() - 1)])
+	return {
+		"index": 1,
+		"name": "second spot",
+		"place":
+		{
+			"x": (int(at[0]) if at.size() > 0 else 0) + 3,
+			"y": int(at[1]) if at.size() > 1 else 0,
+			"ground": base,
+		},
+		"ground": {"base": base, "condition": ground},
+		"light": light,
+		"props": second_props,
+		"cover": second_props.duplicate(),
+		"clutter": second_props.duplicate(),
+		"space": space,
 	}
 
 
@@ -562,54 +756,501 @@ func _factor_line(label: String, text: String, def: Dictionary) -> String:
 	)
 
 
-## One plain line per environment factor: ground, light, cover, weather, space,
-## crowd and noise. Every line says what the factor does to hit, block, parry.
-func env_lines() -> Array:
+func _active_props() -> Array:
+	if spot_index == 0 or spots.is_empty() or spot_index >= spots.size():
+		return setup.get("props", [])
+	return spots[spot_index].get("props", [])
+
+
+func _prop_state(pid: String) -> String:
+	var info: Dictionary = prop_states.get(pid, {})
+	return String(info.get("state", "standing"))
+
+
+func _prop_factor(
+	pid: String, attacker: String, band_name: String, for_display: bool
+) -> Dictionary:
+	var state := _prop_state(pid)
+	if state == "standing":
+		return {}
+	var eff: Dictionary = PROP_EFFECTS.get(pid, {})
+	if eff.is_empty() or String(eff.get("state", "")) != state:
+		return {}
+	var need_band := String(eff.get("band", ""))
+	if not need_band.is_empty() and band_name != need_band:
+		if not for_display:
+			return {}
+		return {
+			"kind": "prop",
+			"text": String(eff.get("text", pid)),
+			"hit": 0,
+			"block": 0,
+			"parry": 0,
+			"read": 0,
+		}
+	var info: Dictionary = prop_states.get(pid, {})
+	var side := String(info.get("side", ""))
+	if (
+		bool(eff.get("side", false))
+		and not for_display
+		and not attacker.is_empty()
+		and side == attacker
+	):
+		return {}
+	return {
+		"kind": "prop",
+		"text": String(eff.get("text", pid)),
+		"hit": int(eff.get("hit", 0)),
+		"block": int(eff.get("block", 0)),
+		"parry": int(eff.get("parry", 0)),
+		"read": 0,
+	}
+
+
+func _env_factors(attacker := "", for_display := false) -> Array:
 	var out: Array = []
 	var ground: Dictionary = env.get("ground", {})
 	var ground_base := String(ground.get("base", "pavement"))
 	var ground_key := String(ground.get("condition", "dry"))
 	var g := _env_factor("ground", ground_key)
-	out.append(_factor_line("ground", String(g["text"]) + " " + ground_base, g))
+	(
+		out
+		. append(
+			{
+				"kind": "ground",
+				"text": String(g["text"]) + " " + ground_base,
+				"hit": int(g["hit"]),
+				"block": int(g["block"]),
+				"parry": int(g["parry"]),
+				"read": 0,
+			}
+		)
+	)
 	var light_key := String(env.get("light", "day"))
 	var l := _env_factor("light", light_key)
-	out.append(_factor_line("light", String(l["text"]), l))
+	(
+		out
+		. append(
+			{
+				"kind": "light",
+				"text": String(l["text"]),
+				"hit": int(l["hit"]),
+				"block": int(l["block"]),
+				"parry": int(l["parry"]),
+				"read": 0,
+			}
+		)
+	)
 	for prop_id: Variant in env.get("cover", []):
 		var pid := String(prop_id)
 		var c := _env_factor("cover", pid)
-		out.append(_factor_line("cover", String(c["text"]), c))
+		(
+			out
+			. append(
+				{
+					"kind": "cover",
+					"text": String(c["text"]),
+					"hit": int(c["hit"]),
+					"block": int(c["block"]),
+					"parry": int(c["parry"]),
+					"read": 0,
+				}
+			)
+		)
 	var weather_key := String(env.get("weather", "clear"))
 	var w := _env_factor("weather", weather_key)
-	out.append(_factor_line("weather", String(w["text"]), w))
+	(
+		out
+		. append(
+			{
+				"kind": "weather",
+				"text": String(w["text"]),
+				"hit": int(w["hit"]),
+				"block": int(w["block"]),
+				"parry": int(w["parry"]),
+				"read": 0,
+			}
+		)
+	)
 	var space_key := String(env.get("space", "open_road"))
 	var s := _env_factor("space", space_key)
-	out.append(_factor_line("space", String(s["text"]), s))
+	(
+		out
+		. append(
+			{
+				"kind": "space",
+				"text": String(s["text"]),
+				"hit": int(s["hit"]),
+				"block": int(s["block"]),
+				"parry": int(s["parry"]),
+				"read": 0,
+			}
+		)
+	)
 	var crowd_key := String(env.get("crowd", "quiet"))
 	var cr := _env_factor("crowd", crowd_key)
-	out.append(_factor_line("crowd and noise", String(cr["text"]), cr))
+	(
+		out
+		. append(
+			{
+				"kind": "crowd",
+				"text": String(cr["text"]),
+				"hit": int(cr["hit"]),
+				"block": int(cr["block"]),
+				"parry": int(cr["parry"]),
+				"read": int(CROWD_READ.get(crowd_key, 0)),
+			}
+		)
+	)
+	if spot_index > 0 or String(env.get("spot", "")) == "second spot":
+		(
+			out
+			. append(
+				{
+					"kind": "spot",
+					"text": "second spot",
+					"hit": 0,
+					"block": 0,
+					"parry": 0,
+					"read": 0,
+				}
+			)
+		)
+	for pid: Variant in _active_props():
+		var pf := _prop_factor(String(pid), attacker, band(), for_display)
+		if not pf.is_empty():
+			out.append(pf)
 	return out
 
 
-func env_sum() -> Dictionary:
+func env_tags(attacker: String) -> Array:
+	var tags: Array = []
+	for factor: Dictionary in _env_factors(attacker, false):
+		var kind := String(factor.get("kind", ""))
+		var text := String(factor.get("text", ""))
+		var hit := int(factor.get("hit", 0))
+		var block := int(factor.get("block", 0))
+		var parry := int(factor.get("parry", 0))
+		var read := int(factor.get("read", 0))
+		if (
+			hit == 0
+			and block == 0
+			and parry == 0
+			and read == 0
+			and kind != "spot"
+			and kind != "prop"
+		):
+			continue
+		if kind == "spot":
+			tags.append(text)
+			continue
+		var tag := "%s %s %s/%s/%s" % [kind, text, _signed(hit), _signed(block), _signed(parry)]
+		if read > 0:
+			tag += " read " + _signed(-read)
+		tags.append(tag)
+	return tags
+
+
+## One plain line per environment factor: spot, ground, light, cover, weather,
+## space, crowd and noise, and a moved or broken prop. Every line says what the
+## factor does to hit, block, parry and read.
+func env_lines() -> Array:
+	var out: Array = []
+	for factor: Dictionary in _env_factors("", true):
+		var kind := String(factor.get("kind", ""))
+		var label := kind
+		if kind == "crowd":
+			label = "crowd and noise"
+		var def := {
+			"hit": int(factor.get("hit", 0)),
+			"block": int(factor.get("block", 0)),
+			"parry": int(factor.get("parry", 0)),
+		}
+		var line := _factor_line(label, String(factor.get("text", "")), def)
+		var read := int(factor.get("read", 0))
+		if read > 0:
+			line = line.trim_suffix(".") + " Read %s." % _signed(-read)
+		out.append(line)
+	return out
+
+
+func env_sum(attacker := "") -> Dictionary:
 	var total := {"hit": 0, "block": 0, "parry": 0}
-	var ground_key := String(env.get("ground", {}).get("condition", "dry"))
-	for pair: Array in [["ground", ground_key], ["light", String(env.get("light", "day"))]]:
-		var def := _env_factor(String(pair[0]), String(pair[1]))
+	for factor: Dictionary in _env_factors(attacker, false):
 		for key: String in total:
-			total[key] += int(def[key])
-	for prop_id: Variant in env.get("cover", []):
-		var def := _env_factor("cover", String(prop_id))
-		for key: String in total:
-			total[key] += int(def[key])
-	for pair: Array in [
-		["weather", String(env.get("weather", "clear"))],
-		["space", String(env.get("space", "open_road"))],
-		["crowd", String(env.get("crowd", "quiet"))],
-	]:
-		var def := _env_factor(String(pair[0]), String(pair[1]))
-		for key: String in total:
-			total[key] += int(def[key])
+			total[key] += int(factor.get(key, 0))
 	return total
+
+
+func _world_who(fid: String) -> Dictionary:
+	if fighters.has(fid):
+		return fighters[fid]
+	if fighters.has("left"):
+		return fighters["left"]
+	return {"name": "the street"}
+
+
+func _use_prop(fid: String, pid: String) -> void:
+	if not _active_props().has(pid):
+		return
+	var eff: Dictionary = PROP_EFFECTS.get(pid, {})
+	if eff.is_empty() or _prop_state(pid) != "standing":
+		return
+	var state := String(eff.get("state", "moved"))
+	var band_req := String(eff.get("band", ""))
+	var side := ""
+	if bool(eff.get("side", false)):
+		side = fid
+	prop_states[pid] = {"state": state, "band": band_req, "side": side}
+	if pid == "pond":
+		var ground: Dictionary = env.get("ground", {})
+		if typeof(ground) == TYPE_DICTIONARY:
+			ground["condition"] = "mud"
+			env["ground"] = ground
+	var who := _world_who(fid)
+	var what := "the " + pid + " moves"
+	var detail := "The %s is %s." % [pid, state]
+	match pid:
+		"bin":
+			what = "the bin rolls"
+			detail = "The bin is moved. It blocks the mid band."
+		"lamp":
+			what = "the lamp breaks"
+			detail = "The lamp is broken. Part of the street is dark."
+		"bench":
+			what = "the bench tips"
+			detail = "The bench is moved. It gives cover to %s." % String(who["name"])
+		"car":
+			what = "the car shifts"
+			detail = "The car is moved. It gives cover to %s." % String(who["name"])
+		"fence":
+			what = "the fence breaks"
+			detail = "The fence is broken. It blocks the close band."
+		"hedge":
+			what = "the hedge is pulled"
+			detail = "The hedge is moved. It gives cover to %s." % String(who["name"])
+		"pond":
+			what = "the pond is stirred"
+			detail = "The pond is moved. The ground turns to mud."
+	log.append(_event(who, what, detail))
+
+
+## Moves the fight to the second spot in the same street. Both fighters keep
+## their distance; the second spot brings its own ground, light, cover and
+## clutter. A prop already moved or broken never comes back.
+func _move_to_second_spot(fid: String) -> void:
+	if spot_moved or spots.size() < 2:
+		return
+	spot_moved = true
+	spot_index = 1
+	var spot: Dictionary = spots[1]
+	var first_props: Array = spots[0].get("props", [])
+	var second_props: Array = []
+	for pid: Variant in spot.get("props", []):
+		var one := String(pid)
+		if first_props.has(one) or _prop_state(one) != "standing":
+			continue
+		second_props.append(one)
+	if second_props.is_empty():
+		second_props = (spot.get("props", []) as Array).duplicate()
+	spot["props"] = second_props
+	spot["cover"] = second_props.duplicate()
+	env["ground"] = (spot.get("ground", {}) as Dictionary).duplicate(true)
+	env["light"] = String(spot.get("light", "day"))
+	env["cover"] = second_props.duplicate()
+	env["space"] = String(spot.get("space", env.get("space", "open_road")))
+	env["spot"] = "second spot"
+	env["clutter"] = second_props.duplicate()
+	for pid: String in second_props:
+		if not prop_states.has(pid):
+			prop_states[pid] = {"state": "standing", "band": "", "side": ""}
+	var keep_distance := clampi(distance_int(), 0, MAX_DISTANCE)
+	fighters["left"]["pos"] = 0.0
+	fighters["right"]["pos"] = float(keep_distance)
+	var who := _world_who(fid)
+	var ground: Dictionary = env.get("ground", {})
+	var ground_text := (
+		String(ground.get("condition", "dry")) + " " + String(ground.get("base", "pavement"))
+	)
+	var cover_text := ", ".join(PackedStringArray(second_props))
+	log.append(
+		_event(
+			who,
+			"the fight moves",
+			(
+				"The fight moves to the %s. Ground %s, light %s, cover %s."
+				% [
+					String(spot.get("name", "second spot")),
+					ground_text,
+					String(env.get("light", "day")),
+					cover_text
+				]
+			)
+		)
+	)
+
+
+func _maybe_move_spot(
+	fid: String, staggered: bool, fell: bool, weight_key: String, pushed_edge: bool
+) -> void:
+	if spot_moved or spots.size() < 2:
+		return
+	if not (
+		staggered or fell or weight_key == "heavy" or pushed_edge or distance_int() >= MAX_DISTANCE
+	):
+		return
+	_move_to_second_spot(fid)
+
+
+func _crowd_key() -> String:
+	return String(env.get("crowd", "quiet"))
+
+
+func _crowd_transition(new_state: String, who: Dictionary) -> void:
+	if _crowd_key() == new_state:
+		return
+	env["crowd"] = new_state
+	var count := 8 if new_state in ["gathered", "shouting", "noisy"] else 0
+	crowd_state = {"state": new_state, "count": count}
+	var cr := _env_factor("crowd", new_state)
+	var read := int(CROWD_READ.get(new_state, 0))
+	var what := "the crowd changes"
+	var detail := "The crowd is %s." % new_state
+	match new_state:
+		"gathered":
+			what = "the crowd gathers"
+			detail = (
+				"A crowd gathers. Hit %s, block %s, parry %s."
+				% [_signed(int(cr["hit"])), _signed(int(cr["block"])), _signed(int(cr["parry"]))]
+			)
+		"shouting":
+			what = "the crowd shouts"
+			detail = (
+				"The crowd shouts. Hit %s, block %s, parry %s."
+				% [_signed(int(cr["hit"])), _signed(int(cr["block"])), _signed(int(cr["parry"]))]
+			)
+		"scattered":
+			what = "the crowd scatters"
+			detail = (
+				"The crowd scatters and leaves. Hit %s, block %s, parry %s."
+				% [_signed(int(cr["hit"])), _signed(int(cr["block"])), _signed(int(cr["parry"]))]
+			)
+	if read > 0:
+		detail += " Read %s." % _signed(-read)
+	log.append(_event(who, what, detail))
+
+
+func _crowd_on_heavy(fid: String, fell: bool, pushed_edge: bool) -> void:
+	var key := _crowd_key()
+	var who := _world_who(fid)
+	if fell or pushed_edge:
+		if key in ["noisy", "gathered", "shouting"]:
+			_crowd_transition("scattered", who)
+		return
+	if key == "quiet" or key == "scattered" or key == "":
+		_crowd_transition("gathered", who)
+	elif key == "noisy" or key == "gathered":
+		_crowd_transition("shouting", who)
+
+
+func _weather_next(key: String) -> String:
+	var next := ""
+	match key:
+		"clear":
+			next = "wind"
+		"wind":
+			next = "wind_gust"
+		"wind_gust":
+			next = "gale"
+		"rain":
+			next = "rain_heavy"
+		"rain_heavy":
+			next = "downpour"
+		"cold":
+			next = "sleet"
+	return next
+
+
+func _change_weather(who: Dictionary) -> void:
+	var before := String(env.get("weather", "clear"))
+	var after := _weather_next(before)
+	if after.is_empty() or after == before:
+		return
+	env["weather"] = after
+	var w := _env_factor("weather", after)
+	var what := "the weather changes"
+	if before in ["rain", "rain_heavy"]:
+		what = "the rain gets heavier"
+	elif before in ["wind", "wind_gust"] or after in ["wind", "wind_gust", "gale"]:
+		what = "the wind changes"
+	elif before == "cold":
+		what = "the cold turns to sleet"
+	var detail := (
+		"Weather is now %s. Hit %s, block %s, parry %s."
+		% [
+			String(w["text"]),
+			_signed(int(w["hit"])),
+			_signed(int(w["block"])),
+			_signed(int(w["parry"])),
+		]
+	)
+	log.append(_event(who, what, detail))
+
+
+func _change_time(who: Dictionary) -> void:
+	var before := time_of_day
+	var after := before
+	if before == "day":
+		after = "dusk"
+	elif before == "dusk":
+		after = "night"
+	if after == before:
+		return
+	time_of_day = after
+	env["light"] = after
+	var l := _env_factor("light", after)
+	var detail := (
+		"The light goes from %s to %s. Hit %s, block %s, parry %s."
+		% [
+			before,
+			after,
+			_signed(int(l["hit"])),
+			_signed(int(l["block"])),
+			_signed(int(l["parry"])),
+		]
+	)
+	log.append(_event(who, "the light changes", detail))
+
+
+func _tick_world() -> void:
+	var who := _world_who("left")
+	if clock >= CROWD_GATHER_AT and _crowd_key() == "quiet":
+		_crowd_transition("gathered", who)
+	if clock >= WEATHER_STEP_AT and weather_step == 0:
+		weather_step = 1
+		_change_weather(who)
+	if clock >= WEATHER_STEP_2_AT and weather_step == 1:
+		weather_step = 2
+		_change_weather(who)
+	if clock >= TIME_STEP_AT and time_step == 0:
+		time_step = 1
+		_change_time(who)
+	if clock >= TIME_STEP_2_AT and time_step == 1:
+		time_step = 2
+		_change_time(who)
+
+
+func world_state() -> Dictionary:
+	return {
+		"spot": spot_index,
+		"spot_name": "second spot" if spot_index > 0 else "first spot",
+		"ground": (env.get("ground", {}) as Dictionary).duplicate(true),
+		"light": String(env.get("light", "day")),
+		"props": prop_states.duplicate(true),
+		"crowd": crowd_state.duplicate(true),
+		"weather": String(env.get("weather", "clear")),
+		"time_of_day": time_of_day,
+	}
 
 
 # --- moves built from parts ------------------------------------------------
@@ -1073,7 +1714,7 @@ func _move_card(fid: String, move: Dictionary, picked: bool) -> Dictionary:
 
 
 static func percent_line(pct: Dictionary) -> String:
-	return (
+	var line := (
 		"Hit %d%% / block %d%% / parry %d%%"
 		% [
 			int(pct.get("hit", 0)),
@@ -1081,6 +1722,10 @@ static func percent_line(pct: Dictionary) -> String:
 			int(pct.get("parry", 0)),
 		]
 	)
+	var tags: Array = pct.get("env_tags", [])
+	if not tags.is_empty():
+		line += " | " + ", ".join(PackedStringArray(tags))
+	return line
 
 
 # --- percents --------------------------------------------------------------
@@ -1387,7 +2032,7 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	var f: Dictionary = fighters[fid]
 	var other: Dictionary = fighters[opponent_of(fid)]
 	var band_name := band()
-	var env_s := env_sum()
+	var env_s := env_sum(fid)
 	var stamina_adj := (int(f["stamina"]) - 5) * 2
 	var item_adj := _carried_item_bonus(fid)
 	var hit := 0
@@ -1462,6 +2107,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		lines.append("no hit chance")
 	block = clampi(block, 5, 95)
 	parry = clampi(parry, 5, 95)
+	var tags: Array = env_tags(fid)
+	for tag: Variant in tags:
+		lines.append("env " + String(tag))
 	return {
 		"hit": hit,
 		"block": block,
@@ -1469,6 +2117,7 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		"lines": lines,
 		"lateness": late,
 		"env": env_s,
+		"env_tags": tags,
 	}
 
 
@@ -1519,7 +2168,8 @@ func read_percent(fid: String) -> int:
 	var f: Dictionary = fighters.get(fid, {})
 	var skill := int(f.get("skills", {}).get(STRIKE_SKILL, 0))
 	var wits := int(f.get("stats", {}).get("wits", 0))
-	return clampi(35 + skill * 18 + wits * 4, 10, 90)
+	var crowd_penalty := int(CROWD_READ.get(_crowd_key(), 0))
+	return clampi(35 + skill * 18 + wits * 4 - crowd_penalty, 10, 90)
 
 
 func _read_value(fid: String) -> int:
@@ -1841,8 +2491,10 @@ func action_check(fid: String, action_id: String) -> Dictionary:
 		var def := _prop_def(pid)
 		if def.is_empty():
 			return {"ok": false, "reason": "unknown prop"}
-		if not setup.get("props", []).has(pid):
+		if not _active_props().has(pid):
 			return {"ok": false, "reason": "that prop is not in this setup"}
+		if _prop_state(pid) != "standing":
+			return {"ok": false, "reason": "that prop is already down"}
 		var bands: Array = def.get("bands", BANDS)
 		if not bands.has(band()):
 			return {"ok": false, "reason": "needs " + _bands_text(bands)}
@@ -1926,11 +2578,13 @@ func button_defs(fid: String) -> Array:
 	for item_id: String in f["items"]:
 		var label := String(table.get(item_id, {}).get("label", "PLACEHOLDER: Use " + item_id))
 		out.append(_button_def(fid, "item:" + item_id, label))
-	for prop_id: String in setup.get("props", []):
-		var def := _prop_def(prop_id)
+	for prop_id: Variant in _active_props():
+		var def := _prop_def(String(prop_id))
 		if def.is_empty():
 			continue
-		out.append(_button_def(fid, "prop:" + prop_id, String(def.get("action", prop_id))))
+		out.append(
+			_button_def(fid, "prop:" + String(prop_id), String(def.get("action", String(prop_id))))
+		)
 	out.append(_button_def(fid, "brace", "Brace"))
 	out.append(_button_def(fid, "talk", "Talk"))
 	for stage: String in ["start", "middle", "end"]:
@@ -2104,6 +2758,7 @@ func _advance_one() -> void:
 	clock += 1
 	if stop_flash > 0:
 		stop_flash -= 1
+	_tick_world()
 	if not finished and not _auto_picking:
 		_auto_fill_for_clock()
 	if clock % STAMINA_REGEN_EVERY == 0:
@@ -2254,6 +2909,8 @@ func _resolve_active(fid: String) -> void:
 	var info := _action_info(fid, action_id)
 	var effect := String(info.get("effect", "strike"))
 	var label := String(info.get("label", action_id))
+	if action_id.begins_with("prop:"):
+		_use_prop(fid, action_id.trim_prefix("prop:"))
 	if effect == "guard":
 		f["stance"] = "brace"
 		f["guard_defence"] = maxi(2, int(info.get("mods", {}).get("block", 8)) / 4)
@@ -2424,6 +3081,10 @@ func _resolve_active(fid: String) -> void:
 	if int(other["health"]) <= 0:
 		detail += " %s wins." % String(f["name"])
 	log.append(_event(f, label, detail))
+	var pushed_edge := push_steps > 0 and distance_int() >= MAX_DISTANCE
+	if weight_key == "heavy" or fell or pushed_edge:
+		_crowd_on_heavy(fid, fell, pushed_edge)
+	_maybe_move_spot(fid, staggered, fell, weight_key, pushed_edge)
 	_check_health_end()
 
 
@@ -2505,8 +3166,8 @@ func brain_choice() -> String:
 	):
 		return "item:" + item_id
 	if health <= int(brain.get("hurt_health", 5)):
-		for prop_id: String in setup.get("props", []):
-			var prop_action := "prop:" + prop_id
+		for prop_id: Variant in _active_props():
+			var prop_action := "prop:" + String(prop_id)
 			if bool(action_check(fid, prop_action).get("ok", false)):
 				return prop_action
 	if (
@@ -2595,6 +3256,7 @@ func _finish(winner_id: String, loser_id: String, reason: String) -> void:
 		"seed": seed_value,
 		"mode": mode,
 		"setup": setup.duplicate(true),
+		"world": world_state(),
 		"style":
 		{
 			"left": fighters["left"]["style"].duplicate(true),
@@ -2626,6 +3288,7 @@ func _finish_by_rounds() -> void:
 		"seed": seed_value,
 		"mode": mode,
 		"setup": setup.duplicate(true),
+		"world": world_state(),
 		"style":
 		{
 			"left": fighters["left"]["style"].duplicate(true),
@@ -2881,6 +3544,22 @@ func state_for(owner: String) -> Dictionary:
 		"setup": setup.duplicate(true),
 		"env": env.duplicate(true),
 		"env_lines": env_lines(),
+		"time_of_day": time_of_day,
+		"spot_index": spot_index,
+		"spot":
+		{
+			"index": spot_index,
+			"name": "second spot" if spot_index > 0 else "first spot",
+			"ground": (env.get("ground", {}) as Dictionary).duplicate(true),
+			"light": String(env.get("light", "day")),
+			"props": _active_props().duplicate(),
+			"cover": (env.get("cover", []) as Array).duplicate(),
+			"clutter": _active_props().duplicate(),
+		},
+		"prop_states": prop_states.duplicate(true),
+		"crowd_state": crowd_state.duplicate(true),
+		"weather": String(env.get("weather", "clear")),
+		"world": world_state(),
 		"clock": clock,
 		"time": float(clock) / 10.0,
 		"round": round_of(),
