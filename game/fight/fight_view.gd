@@ -1,19 +1,22 @@
 extends Control
-## The fight scene. It shows the picture made by FightDraw from the server's
-## state, the numbers the server sent, the log, and one button per action.
-## A button that cannot work is greyed out with its reason in one line.
+## The real-time fight scene. It shows the picture made by FightDraw from the
+## server's state, the clock, the tells, the percents, the log, the pick cards
+## and the buttons. A button that cannot work is greyed out with its reason in
+## one line.
 ##
-## The scene never rolls, never adds a bonus and never decides a result. The
-## client and the solo town send an action id and show the state that comes
-## back. Every colour in the picture and the picture's HUD comes from the
-## palette through FightDraw.
+## The scene never rolls, never adds a bonus and never decides a result. It
+## sends only a pick id, a move id with its parts, a timed press or a tick.
 
-signal action(id: String)
+signal picked(id: String)
+signal moved(id: String, parts: Dictionary)
+signal pressed
+signal ticked
 signal closed
 
 const FightDraw := preload("res://fight/fight_draw.gd")
 
 var state: Dictionary = {}
+var _timer: Timer
 
 @onready var _picture: TextureRect = $Picture
 @onready var _title: Label = $Panel/Margin/Rows/Title
@@ -26,6 +29,18 @@ var state: Dictionary = {}
 
 func _ready() -> void:
 	_back.pressed.connect(func() -> void: closed.emit())
+	_timer = Timer.new()
+	_timer.wait_time = 0.2
+	_timer.autostart = false
+	_timer.timeout.connect(_on_tick)
+	add_child(_timer)
+
+
+func _on_tick() -> void:
+	if state.is_empty() or bool(state.get("finished", false)):
+		_timer.stop()
+		return
+	ticked.emit()
 
 
 ## Shows one state from Fight.state_for. The server sends this state.
@@ -43,21 +58,101 @@ func show_state(new_state: Dictionary) -> void:
 	_log.text = "\n".join(PackedStringArray(state.get("log", [])))
 	_back.visible = bool(state.get("finished", false))
 	_clear_buttons()
+	_add_offer_buttons()
+	_add_action_buttons()
+	_add_parry_button()
+	if _timer != null:
+		if bool(state.get("finished", false)):
+			_timer.stop()
+		else:
+			_timer.start()
+
+
+func _add_button(text: String, disabled: bool, callback: Callable) -> void:
+	var node := Button.new()
+	node.text = text
+	node.disabled = disabled
+	node.custom_minimum_size = Vector2(0, 34)
+	node.add_theme_font_size_override("font_size", 11)
+	node.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	node.pressed.connect(callback)
+	_buttons.add_child(node)
+
+
+func _add_offer_buttons() -> void:
+	var picks: Dictionary = state.get("picks", {})
+	if String(picks.get("stage", "")).is_empty():
+		return
+	for card: Dictionary in picks.get("offers", []):
+		var disabled := bool(card.get("disabled", false))
+		var text := (
+			"%s [%s]\n%s"
+			% [
+				String(card.get("category_name", card.get("category", ""))),
+				String(card.get("label", "")).trim_prefix("PLACEHOLDER: "),
+				String(card.get("percent_line", "")),
+			]
+		)
+		if disabled:
+			text += " - " + String(card.get("reason", ""))
+		else:
+			text += (
+				" | W%d A%d R%d ST%d"
+				% [
+					int(card.get("windup", 0)),
+					int(card.get("active", 0)),
+					int(card.get("recovery", 0)),
+					int(card.get("stamina", 0)),
+				]
+			)
+		var move_id := String(card.get("id", ""))
+		_add_button(text, disabled, func() -> void: picked.emit(move_id))
+
+
+func _add_action_buttons() -> void:
 	for button: Dictionary in state.get("buttons", []):
-		var text := String(button.get("label", ""))
-		if bool(button.get("disabled", false)):
-			var reason := String(button.get("reason", ""))
-			if not reason.is_empty():
-				text += " - " + reason
-		var node := Button.new()
-		node.text = text
-		node.disabled = bool(button.get("disabled", false))
-		node.custom_minimum_size = Vector2(0, 34)
-		node.add_theme_font_size_override("font_size", 13)
-		node.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var label := String(button.get("label", ""))
+		var reason := String(button.get("reason", ""))
+		var disabled := bool(button.get("disabled", false))
+		var text := label
+		if disabled and not reason.is_empty():
+			text += " - " + reason
+		if (
+			button.has("percent_line") and String(button.get("category", "")) != ""
+			or button.has("percent_line")
+		):
+			text += (
+				"\n"
+				+ String(button.get("percent_line", ""))
+				+ " | "
+				+ String(button.get("link_line", ""))
+			)
 		var action_id := String(button.get("id", ""))
-		node.pressed.connect(func() -> void: action.emit(action_id))
-		_buttons.add_child(node)
+		var parts: Dictionary = button.get("parts", {})
+		_add_button(text, disabled, func() -> void: _emit_move(action_id, parts))
+
+
+func _emit_move(action_id: String, parts: Dictionary) -> void:
+	moved.emit(action_id, parts)
+
+
+func _add_parry_button() -> void:
+	var parry: Dictionary = state.get("parry", {})
+	if not bool(parry.get("windup", false)) or bool(state.get("finished", false)):
+		return
+	var clock := int(state.get("clock", 0))
+	var open := int(parry.get("open", -1))
+	var close := int(parry.get("close", -1))
+	var ready := bool(parry.get("ready", false))
+	var text := "Parry (press in window %d-%d)" % [open, close]
+	var disabled := ready or clock < open or clock > close
+	if ready:
+		text += " - parry ready"
+	elif clock < open:
+		text += " - too early"
+	elif clock > close:
+		text += " - too late"
+	_add_button(text, disabled, func() -> void: pressed.emit())
 
 
 func button_texts() -> Array:
@@ -79,13 +174,29 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 	if String(state.get("you", "left")) == "right":
 		you = right
 		foe = left
+	var picks: Dictionary = state.get("picks", {})
+	var pick_line := ""
+	if not String(picks.get("stage", "")).is_empty():
+		pick_line = (
+			"PLACEHOLDER: Pick %d moves (%s), have %d.\n"
+			% [
+				int(picks.get("need", 0)),
+				String(picks.get("stage", "")),
+				int(picks.get("have", 0)),
+			]
+		)
+	var lines: Array = state.get("env_lines", [])
+	var env_text := "\n".join(PackedStringArray(lines))
 	return (
 		(
-			"PLACEHOLDER: Round %d of %d. Distance %d (%s).\n"
-			+ "%s: health %d of %d, poise %d of %d.\n"
-			+ "%s: health %d of %d, poise %d of %d."
+			"PLACEHOLDER: Clock %.1fs, round %d of %d. Distance %d (%s).\n"
+			+ pick_line
+			+ "%s: health %d/%d, poise %d/%d, stamina %d/%d, balance %d/%d [%s].\n"
+			+ "%s: health %d/%d, poise %d/%d, stamina %d/%d, balance %d/%d [%s].\n"
+			+ "%s"
 		)
 		% [
+			float(state.get("time", 0.0)),
 			int(state.get("round", 1)),
 			int(state.get("max_rounds", 20)),
 			int(state.get("distance", 0)),
@@ -95,11 +206,22 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 			int(you.get("health_max", 10)),
 			int(you.get("poise", 0)),
 			int(you.get("poise_max", 6)),
+			int(you.get("stamina", 0)),
+			int(you.get("stamina_max", 10)),
+			int(you.get("balance", 0)),
+			int(you.get("balance_max", 6)),
+			String(you.get("phase", "idle")),
 			String(foe.get("name", "")),
 			int(foe.get("health", 0)),
 			int(foe.get("health_max", 10)),
 			int(foe.get("poise", 0)),
 			int(foe.get("poise_max", 6)),
+			int(foe.get("stamina", 0)),
+			int(foe.get("stamina_max", 10)),
+			int(foe.get("balance", 0)),
+			int(foe.get("balance_max", 6)),
+			String(foe.get("phase", "idle")),
+			env_text,
 		]
 	)
 

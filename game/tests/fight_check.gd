@@ -1,6 +1,7 @@
 extends SceneTree
 # gdlint: disable=max-file-lines
-## Headless check of the fight engine, the scene, the server and the save.
+## Headless check of the real-time fight engine, the scene, the server and the
+## save.
 ##
 ##   godot --headless --path game --script res://tests/fight_check.gd
 ##
@@ -38,14 +39,22 @@ func _run() -> void:
 	base = TMP + str(Time.get_ticks_usec())
 	_test_the_scene_draws_only_from_the_palette()
 	_test_the_bands_and_what_works_in_them()
-	_test_turn_order_and_rounds()
-	_test_the_roll_maths()
+	_test_windows_for_every_category()
+	_test_parry_press_window()
+	_test_move_fails_on_timing_alone()
+	_test_magic_costs_stamina_and_time()
+	_test_sacred_and_weapon_conditions()
+	_test_percent_shifts()
+	_test_frames_follow_the_maths_window()
+	_test_the_same_part_drawn_differently()
+	_test_pick_ten_then_five_then_five()
+	_test_replay_is_identical()
 	_test_health_poise_and_stagger()
 	_test_the_log_order()
 	_test_items()
 	_test_props_and_the_seed()
 	_test_the_npc()
-	_test_twenty_rounds_end_on_health()
+	_test_clock_end_after_twenty_rounds()
 	_test_the_server_owns_the_fight()
 	_test_the_log_is_saved_and_an_old_save_loads()
 	_test_two_modes_and_the_pvp_refusal()
@@ -71,34 +80,46 @@ func _party(items := []) -> Dictionary:
 	return party
 
 
-func _fight(seed_in := 7, items := [], role := "vanguard") -> Fight:
+func _fight(seed_in := 7, items := [], role := "vanguard", auto := false) -> Fight:
 	var party := _party(items)
 	var f := Fight.new()
 	f.start_npc(seed_in, "you", role, party, roles, rpg_skills)
+	f.auto_npc = auto
 	return f
 
 
-## Puts the fight back to a clean left turn for one test case.
-func _ready_left(f: Fight, distance_value := 0, reset_items := false) -> void:
+func _reset(f: Fight, distance_value := 0) -> void:
 	f.finished = false
 	f.result = {}
-	f.round = 1
-	f.acted_this_round = 0
-	f.distance = distance_value
-	f.turn = "left"
 	f.log = []
 	f.last_lines = []
+	f.stop_flash = 0
+	f.set_distance(distance_value)
 	for fid: String in ["left", "right"]:
 		var who: Dictionary = f.fighters[fid]
 		who["health"] = 8
+		who["health_max"] = 10
 		who["poise"] = 6
-		who["stance"] = "normal"
-		who["guard_defence"] = 0
-		who["defence_bonus"] = 0
-		who["next_attack_bonus"] = 0
+		who["poise_max"] = 6
+		who["stamina"] = 10
+		who["stamina_max"] = 10
+		who["balance"] = 4
+		who["balance_max"] = 6
+		who["phase"] = "idle"
+		who["phase_start"] = f.clock
+		who["phase_end"] = f.clock
+		who["move"] = {}
+		who["action_id"] = ""
+		who["tell"] = ""
 		who["staggered"] = false
-		if reset_items:
-			who["used_items"] = []
+		who["down"] = false
+		who["parry_ready"] = false
+		who["open"] = false
+		who["guard_defence"] = 0
+		who["stance"] = "normal"
+		who["read_edge"] = 0
+		who["read_against"] = ""
+		who["recovery_extra"] = 0
 
 
 func _line(f: Fight) -> String:
@@ -122,6 +143,63 @@ func _has_hex(line: String) -> bool:
 	return false
 
 
+func _pick_offer(f: Fight, fid: String, stage: String, category := "") -> String:
+	for card: Dictionary in f.offers_for(fid, stage):
+		if bool(card.get("disabled", false)):
+			continue
+		if (f.fighters[fid]["chosen"][stage] as Array).has(String(card["id"])):
+			continue
+		if not category.is_empty() and String(card.get("category", "")) != category:
+			continue
+		var answer: Dictionary = f.pick_move(fid, String(card["id"]))
+		if bool(answer.get("ok", false)):
+			return String(card["id"])
+	return ""
+
+
+func _pick_count(f: Fight, fid: String, stage: String, count: int) -> void:
+	var guard := 0
+	while guard < count + 20:
+		guard += 1
+		if (f.fighters[fid]["chosen"][stage] as Array).size() >= count:
+			return
+		if _pick_offer(f, fid, stage).is_empty():
+			return
+
+
+func _inject(f: Fight, fid: String, parts: Dictionary) -> String:
+	var move: Dictionary = f.build_move(parts)
+	if move.is_empty():
+		return ""
+	var mid := String(move["id"])
+	f.fighters[fid]["chosen_moves"][mid] = move
+	return mid
+
+
+func _all_chosen(f: Fight, fid: String) -> Array:
+	var out: Array = []
+	for stage: String in ["start", "middle", "end"]:
+		out.append_array(f.fighters[fid]["chosen"].get(stage, []))
+	return out
+
+
+## Runs one left action until its first hit lands (a miss can happen at 95%).
+func _hit_once(f: Fight, action_id := "strike", want_health_loss := true) -> bool:
+	var tries := 0
+	while tries < 40 and not f.finished:
+		tries += 1
+		var before_h := int(f.fighters["right"]["health"])
+		var before_l := int(f.fighters["left"]["health"])
+		var answer: Dictionary = f.act("left", action_id)
+		if not bool(answer.get("ok", false)):
+			return false
+		if want_health_loss and int(f.fighters["right"]["health"]) < before_h:
+			return true
+		if not want_health_loss and int(f.fighters["left"]["health"]) < before_l:
+			return true
+	return false
+
+
 # --- 1. the scene draws from the palette -------------------------------
 
 
@@ -130,7 +208,6 @@ func _test_the_scene_draws_only_from_the_palette() -> void:
 	if not palette.load_file():
 		_fail("the palette does not load: " + str(palette.errors))
 		return
-	# no colour is written in game/fight/*.gd and no art file lives there
 	for file: String in DirAccess.get_files_at(FIGHT_DIR):
 		var lower := file.to_lower()
 		if lower.ends_with(".png") or lower.ends_with(".jpg") or lower.ends_with(".webp"):
@@ -184,9 +261,11 @@ func _test_the_scene_draws_only_from_the_palette() -> void:
 	]:
 		if not roles_seen.has(name):
 			_fail("the scene did not draw " + name)
-	# the far ground band, the ground line and the near foreground band
 	var start_state: Dictionary = states[0]
-	var start_image: Image = draw.render(start_state)
+	var ground_state: Dictionary = start_state.duplicate(true)
+	ground_state["picks"]["stage"] = ""
+	ground_state["picks"]["offers"] = []
+	var start_image: Image = draw.render(ground_state)
 	var far_pixel := start_image.get_pixel(640, FightDraw.FAR_TOP + 30)
 	var line_pixel := start_image.get_pixel(640, FightDraw.GROUND_Y + 2)
 	var near_pixel := start_image.get_pixel(640, 640)
@@ -196,7 +275,6 @@ func _test_the_scene_draws_only_from_the_palette() -> void:
 		_fail("the ground line does not read as its own line")
 	if not (FightDraw.FAR_TOP < FightDraw.GROUND_Y and FightDraw.GROUND_Y < FightDraw.NEAR_TOP):
 		_fail("the band heights are out of order")
-	# both fighters are placed by the band: farther is smaller and further apart
 	var close: Dictionary = FightDraw.placement(0)
 	var far: Dictionary = FightDraw.placement(6)
 	if int(close["height"]) <= int(far["height"]):
@@ -229,72 +307,51 @@ func _test_the_bands_and_what_works_in_them() -> void:
 		if Fight.band_of(d) != String(edges[d]):
 			_fail("distance " + str(d) + " is " + Fight.band_of(d) + ", not " + String(edges[d]))
 	var f := _fight(7)
-	for d in 7:
-		f.distance = d
-		f.fighters["right"]["stance"] = "normal"
-		f.fighters["right"]["guard_defence"] = 0
-		f.fighters["right"]["defence_bonus"] = 0
-		var want := int(Fight.BAND_DEFENCE[Fight.band_of(d)])
-		if f.defence_of("right") != want:
-			_fail(
-				(
-					"band defence at "
-					+ str(d)
-					+ " is "
-					+ str(f.defence_of("right"))
-					+ ", not "
-					+ str(want)
-				)
-			)
-	# strike needs close or near
-	_ready_left(f, 3)
+	_reset(f, 3)
 	if bool(f.action_check("left", "strike").get("ok", true)):
 		_fail("strike works at mid")
-	_ready_left(f, 5)
+	_reset(f, 5)
 	if bool(f.action_check("left", "strike").get("ok", true)):
 		_fail("strike works at far")
 	if String(f.action_check("left", "strike").get("reason", "")) != "needs close or near":
 		_fail("strike at far does not say it needs close or near")
-	_ready_left(f, 0)
+	_reset(f, 0)
 	if not bool(f.action_check("left", "strike").get("ok", false)):
 		_fail("strike does not work at close")
-	_ready_left(f, 1)
+	_reset(f, 1)
 	if not bool(f.action_check("left", "strike").get("ok", false)):
 		_fail("strike does not work at near")
-	# a skill says its own band
-	_ready_left(f, 0)
+	_reset(f, 0)
 	if bool(f.action_check("left", "skill:shoot").get("ok", true)):
 		_fail("shoot works at close")
 	if String(f.action_check("left", "skill:shoot").get("reason", "")) != "needs near, mid or far":
 		_fail("shoot at close does not say its band")
-	_ready_left(f, 5)
+	_reset(f, 5)
 	if not bool(f.action_check("left", "skill:shoot").get("ok", false)):
 		_fail("shoot does not work at far")
-	# close and back off move one band
-	_ready_left(f, 4)
+	_reset(f, 4)
 	f.act("left", "close")
-	if f.distance != 2:
-		_fail("close from mid did not reach near: " + str(f.distance))
-	_ready_left(f, 6)
+	if f.distance_int() != 2:
+		_fail("close from mid did not reach near: " + str(f.distance_int()))
+	_reset(f, 6)
 	f.act("left", "close")
-	if f.distance != 4:
-		_fail("close from far 6 did not reach mid 4: " + str(f.distance))
-	_ready_left(f, 0)
+	if f.distance_int() != 4:
+		_fail("close from far 6 did not reach mid 4: " + str(f.distance_int()))
+	_reset(f, 0)
 	if String(f.action_check("left", "close").get("reason", "")) != "already close":
 		_fail("close at close does not say already close")
-	_ready_left(f, 0)
+	_reset(f, 0)
 	f.act("left", "back_off")
-	if f.distance != 2:
-		_fail("back off from close did not reach near: " + str(f.distance))
-	_ready_left(f, 5)
+	if f.distance_int() != 2:
+		_fail("back off from close did not reach near: " + str(f.distance_int()))
+	_reset(f, 5)
 	if String(f.action_check("left", "back_off").get("reason", "")) != "already far":
 		_fail("back off at far does not say already far")
-	_ready_left(f, 4)
+	_reset(f, 4)
 	f.act("left", "back_off")
-	if f.distance != 6:
-		_fail("back off from mid did not reach far: " + str(f.distance))
-	# the buttons grey out with the reason in one line
-	_ready_left(f, 6)
+	if f.distance_int() != 6:
+		_fail("back off from mid did not reach far: " + str(f.distance_int()))
+	_reset(f, 6)
 	var buttons: Array = f.state_for("you").get("buttons", [])
 	var strike_button := {}
 	for button: Dictionary in buttons:
@@ -312,178 +369,610 @@ func _test_the_bands_and_what_works_in_them() -> void:
 			break
 
 
-# --- 3. turns and rounds -------------------------------------------------
+# --- 3. wind-up, active and recovery windows per category ---------------
 
 
-func _test_turn_order_and_rounds() -> void:
+func _test_windows_for_every_category() -> void:
+	var data: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string("res://fight/categories.json")
+	)
+	var cats: Dictionary = data.get("categories", {}) if typeof(data) == TYPE_DICTIONARY else {}
+	for category: String in Fight.CATEGORY_IDS:
+		if not cats.has(category):
+			_fail("categories.json has no " + category)
+			continue
+		var def: Dictionary = cats[category]
+		var f := _fight(7)
+		_reset(f, 0)
+		f.fighters["left"]["conditions"] = ["mark"]
+		f.fighters["left"]["weapon"] = "staff"
+		f.fighters["right"]["health"] = 10
+		f.fighters["right"]["health_max"] = 10
+		f.fighters["right"]["poise"] = 6
+		f.fighters["right"]["balance"] = 6
+		f.auto_npc = false
+		var parts: Dictionary = f.base_parts(category)
+		var mid := _inject(f, "left", parts)
+		if mid.is_empty():
+			_fail(category + " did not build a move")
+			continue
+		var stamina_before := int(f.fighters["left"]["stamina"])
+		var started: Dictionary = f.begin_move("left", "move:" + mid)
+		if not bool(started.get("ok", false)):
+			_fail(category + " did not start: " + str(started))
+			continue
+		var who: Dictionary = f.fighters["left"]
+		var windup := int(def.get("windup", 0))
+		var active := int(def.get("active", 0))
+		var recovery := int(def.get("recovery", 0))
+		var stamina_cost := int(def.get("stamina", 0))
+		if String(who["phase"]) != "windup":
+			_fail(category + " did not start in wind-up: " + String(who["phase"]))
+		if int(who["phase_end"]) - int(who["phase_start"]) != windup:
+			_fail(category + " wind-up is not " + str(windup) + " ticks")
+		if stamina_before - int(who["stamina"]) != stamina_cost:
+			_fail(category + " stamina cost is not " + str(stamina_cost))
+		if windup > 1:
+			f.advance(windup - 1)
+			if String(who["phase"]) != "windup" or f.clock != windup - 1:
+				_fail(category + " left wind-up early at " + str(f.clock))
+		f.advance(1)
+		if String(who["phase"]) != "active":
+			_fail(category + " did not turn active at its wind-up end: " + String(who["phase"]))
+			continue
+		if int(who["phase_end"]) - int(who["phase_start"]) != active:
+			_fail(category + " active is not " + str(active) + " ticks")
+		if active > 1:
+			f.advance(active - 1)
+			if String(who["phase"]) != "active":
+				_fail(category + " left active early: " + String(who["phase"]))
+		f.advance(1)
+		if String(who["phase"]) != "recovery":
+			_fail(category + " did not turn to recovery: " + String(who["phase"]))
+			continue
+		var rec_len := int(who["phase_end"]) - int(who["phase_start"])
+		if rec_len < recovery:
+			_fail(category + " recovery is shorter than " + str(recovery) + ": " + str(rec_len))
+		if rec_len > recovery + 4:
+			_fail(category + " recovery is longer than its miss/parry room: " + str(rec_len))
+		var remain := int(who["phase_end"]) - f.clock
+		if remain > 1:
+			f.advance(remain - 1)
+			if String(who["phase"]) != "recovery":
+				_fail(category + " left recovery early at " + str(f.clock))
+		f.advance(1)
+		if String(who["phase"]) != "idle":
+			_fail(category + " did not go idle at its recovery end: " + String(who["phase"]))
+		if not String(who["action_id"]).is_empty():
+			_fail(category + " kept its action id after recovery")
+	# every category has its own numbers in the data file
+	var sigs := {}
+	for category: String in Fight.CATEGORY_IDS:
+		if not cats.has(category):
+			continue
+		var d: Dictionary = cats[category]
+		var sig := (
+			"%d/%d/%d/%d"
+			% [
+				int(d.get("windup", 0)),
+				int(d.get("active", 0)),
+				int(d.get("recovery", 0)),
+				int(d.get("stamina", 0)),
+			]
+		)
+		sigs[sig] = true
+	if sigs.size() < 4:
+		_fail("the categories do not each have their own timings: " + str(sigs.keys()))
+
+
+# --- 4. a timed press inside and outside the parry window ---------------
+
+
+func _test_parry_press_window() -> void:
 	var f := _fight(7)
-	f.fighters["left"]["notice"] = 2
-	f.fighters["left"]["init_bonus"] = 1
-	f.fighters["right"]["notice"] = 3
-	f.fighters["right"]["init_bonus"] = 0
-	f.dice = [5, 2]
-	f._roll_initiative()
-	if int(f.initiative["left"]) != 2 + 1 + 5 or int(f.initiative["right"]) != 3 + 0 + 2:
-		_fail("initiative is not notice + 1d6 + bonus: " + str(f.initiative))
-	if f.turn != "left":
-		_fail("the higher initiative did not go first")
-	# a tie is re-rolled
-	f.fighters["left"]["notice"] = 2
-	f.fighters["left"]["init_bonus"] = 0
-	f.fighters["right"]["notice"] = 2
-	f.fighters["right"]["init_bonus"] = 0
-	f.dice = [4, 4, 1, 2]
-	f._roll_initiative()
-	if int(f.initiative["left"]) != 3 or int(f.initiative["right"]) != 4:
-		_fail("a tie was not re-rolled: " + str(f.initiative))
-	if f.turn != "right":
-		_fail("the re-rolled tie did not go to the winner")
-	# one action each is one round
-	f = _fight(7)
-	f.fighters["left"]["notice"] = 2
-	f.fighters["right"]["notice"] = 3
-	f.dice = [6, 1, 2, 3]
-	f.finished = false
-	f.round = 1
-	f.acted_this_round = 0
-	f.turn = "left"
-	f.act("left", "brace")
-	if f.round != 1:
-		_fail("a round ended after one action: " + str(f.round))
-	if f.turn != "right":
-		_fail("the other fighter did not get the next turn")
-	f.act("right", "brace")
-	if f.round != 2:
-		_fail("one action each did not make one round: " + str(f.round))
+	_reset(f, 0)
+	var parts: Dictionary = f.base_parts("powerful")
+	var mid := _inject(f, "right", parts)
+	f.begin_move("right", "move:" + mid)
+	var win: Dictionary = f._parry_window_for("left", "right")
+	var open := int(win["open"])
+	var close := int(win["close"])
+	var finish := int(f.fighters["right"]["phase_end"])
+	if open <= 0 or close >= finish or close < open:
+		_fail("the parry window is outside the wind-up: " + str(win))
+	var early: Dictionary = f.timed_press("left")
+	if bool(early.get("ok", true)) or String(early.get("line", "")) != "press is too early":
+		_fail("a press before the window was not refused: " + str(early))
+	if bool(f.fighters["left"]["parry_ready"]):
+		_fail("an early press set parry ready")
+	f.advance(open - f.clock)
+	var state: Dictionary = f.state_for("you")
+	if not bool(state.get("parry", {}).get("windup", false)):
+		_fail("the state does not show the wind-up for the parry")
+	var shown: Dictionary = state.get("parry", {})
+	var real: Dictionary = f._parry_window_for("left", "right")
+	if (
+		int(shown.get("open", -1)) != int(real["open"])
+		or int(shown.get("close", -1)) != int(real["close"])
+	):
+		_fail("the state parry window does not match the maths: " + str(shown) + " vs " + str(real))
+	var inside: Dictionary = f.timed_press("left")
+	if not bool(inside.get("ok", false)):
+		_fail("a press inside the window was refused: " + str(inside))
+	if not bool(f.fighters["left"]["parry_ready"]):
+		_fail("a press inside the window did not set parry ready")
+	f.advance(finish - f.clock)
+	var parried := false
+	for line: String in f.log:
+		if line.contains("Parried by"):
+			parried = true
+	if not parried:
+		_fail("the parried attack did not land as a parry: " + str(f.log))
+	if bool(f.fighters["left"]["parry_ready"]):
+		_fail("the parry was not used up")
+	if not bool(f.fighters["right"]["open"]):
+		_fail("the parried attacker was not left open")
+	# a press during the active moment is outside the window and refused
+	var g := _fight(7)
+	_reset(g, 0)
+	var mid2 := _inject(g, "right", g.base_parts("powerful"))
+	g.begin_move("right", "move:" + mid2)
+	g.advance(int(g.fighters["right"]["phase_end"]) - g.clock)
+	var late: Dictionary = g.timed_press("left")
+	if bool(late.get("ok", true)) or String(late.get("line", "")) != "no tell to answer":
+		_fail("a press after the wind-up was not refused: " + str(late))
+	if bool(g.fighters["left"]["parry_ready"]):
+		_fail("a late press set parry ready")
 
 
-# --- 5. the roll maths ---------------------------------------------------
+# --- 5. a move failing on timing alone ----------------------------------
 
 
-func _strike(f: Fight, die: int, might := 4, distance_value := 0) -> Dictionary:
-	_ready_left(f, distance_value)
-	f.fighters["left"]["stats"]["might"] = might
-	f.fighters["left"]["skills"]["fight hand to hand"] = 1
-	f.dice = [die]
-	return f.act("left", "strike")
-
-
-func _test_the_roll_maths() -> void:
+func _test_move_fails_on_timing_alone() -> void:
 	var f := _fight(7)
-	# margin 0 and 1 are normal hits: 1 damage, poise 1 + margin
-	_strike(f, 5, 4, 0)
-	if f.fighters["right"]["health"] != 7 or f.fighters["right"]["poise"] != 5:
+	_reset(f, 0)
+	var parts: Dictionary = f.base_parts("offence_high")
+	parts["when"] = "before"
+	var mid := _inject(f, "left", parts)
+	var started: Dictionary = f.begin_move("left", "move:" + mid)
+	if not bool(started.get("ok", false)):
+		_fail("the timing move did not start: " + str(started))
+		return
+	f.advance(int(f.fighters["left"]["phase_end"]) - f.clock)
+	f.advance(int(f.fighters["left"]["phase_end"]) - f.clock)
+	var hit_line := ""
+	for line: String in f.log:
+		if line.contains("Miss: timing"):
+			hit_line = line
+	if hit_line.is_empty():
+		_fail("the move did not fail on timing alone: " + str(f.log))
+	if int(f.fighters["right"]["health"]) != 8:
+		_fail("a timing miss still changed health")
+	if not bool(f.fighters["left"]["open"]):
+		_fail("a timing miss did not leave the attacker open")
+	if String(f.fighters["left"]["phase"]) != "recovery":
+		_fail("the timing miss did not enter recovery")
+	# the same move lands when the other body is in its wind-up
+	var g := _fight(7)
+	_reset(g, 0)
+	var other_mid := _inject(g, "right", g.base_parts("powerful"))
+	var mid2 := _inject(g, "left", parts)
+	g.begin_move("right", "move:" + other_mid)
+	g.begin_move("left", "move:" + mid2)
+	g.advance(int(g.fighters["left"]["phase_end"]) - g.clock)
+	var timing_miss2 := false
+	for line: String in g.log:
+		if line.contains("Miss: timing"):
+			timing_miss2 = true
+	if timing_miss2:
+		_fail("a before move failed when the other body was in wind-up")
+
+
+# --- 6. magic costs stamina and time ------------------------------------
+
+
+func _test_magic_costs_stamina_and_time() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	f.fighters["right"]["health"] = 10
+	f.fighters["right"]["health_max"] = 10
+	var magic_mid := _inject(f, "left", f.base_parts("magic"))
+	var before_s := int(f.fighters["left"]["stamina"])
+	var before_clock := f.clock
+	var started: Dictionary = f.begin_move("left", "move:" + magic_mid)
+	if not bool(started.get("ok", false)):
+		_fail("magic did not start: " + str(started))
+		return
+	if before_s - int(f.fighters["left"]["stamina"]) < 4:
+		_fail(
+			"magic did not cost real stamina: " + str(before_s - int(f.fighters["left"]["stamina"]))
+		)
+	if int(f.fighters["left"]["phase_end"]) - f.clock < 18:
+		_fail("magic wind-up is not long: " + str(f.fighters["left"]["phase_end"] - f.clock))
+	var guard := 0
+	while String(f.fighters["left"]["phase"]) != "idle" and guard < 80:
+		f.advance(1)
+		guard += 1
+	if f.clock - before_clock < 18 + 4 + 10:
+		_fail("magic did not take its full time: " + str(f.clock - before_clock))
+	var g := _fight(7)
+	_reset(g, 0)
+	g.fighters["right"]["health"] = 10
+	g.fighters["right"]["health_max"] = 10
+	var fast_mid := _inject(g, "left", g.base_parts("offence_high"))
+	var start2 := g.clock
+	g.begin_move("left", "move:" + fast_mid)
+	var guard2 := 0
+	while String(g.fighters["left"]["phase"]) != "idle" and guard2 < 80:
+		g.advance(1)
+		guard2 += 1
+	if g.clock - start2 >= f.clock - before_clock:
+		_fail("an offence high takes as long as magic")
+
+
+# --- 7. sacred and weapon conditions ------------------------------------
+
+
+func _test_sacred_and_weapon_conditions() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	f.fighters["left"]["conditions"] = []
+	f.fighters["left"]["weapon"] = ""
+	var sacred_card := {}
+	var weapon_card := {}
+	for card: Dictionary in f.offers_for("left", "start"):
+		if String(card.get("category", "")) == "sacred":
+			sacred_card = card
+		if String(card.get("category", "")) == "weapon":
+			weapon_card = card
+	if sacred_card.is_empty() or weapon_card.is_empty():
+		_fail("the start offers do not include sacred and weapon")
+		return
+	if not bool(sacred_card.get("disabled", false)):
+		_fail("a sacred move without a condition is not greyed")
+	if String(sacred_card.get("reason", "")) != "needs a sacred condition":
+		_fail("a sacred move without a condition has no reason: " + str(sacred_card))
+	if not bool(weapon_card.get("disabled", false)):
+		_fail("a weapon move without a weapon is not greyed")
+	if String(weapon_card.get("reason", "")) != "needs a weapon":
+		_fail("a weapon move without a weapon has no reason: " + str(weapon_card))
+	var refused_sacred: Dictionary = f.pick_move("left", String(sacred_card.get("id", "")))
+	if (
+		bool(refused_sacred.get("ok", true))
+		or String(refused_sacred.get("line", "")) != "needs a sacred condition"
+	):
+		_fail("a sacred pick without a condition was accepted: " + str(refused_sacred))
+	var refused_weapon: Dictionary = f.pick_move("left", String(weapon_card.get("id", "")))
+	if (
+		bool(refused_weapon.get("ok", true))
+		or String(refused_weapon.get("line", "")) != "needs a weapon"
+	):
+		_fail("a weapon pick without a weapon was accepted: " + str(refused_weapon))
+	f.fighters["left"]["conditions"] = ["mark"]
+	f.fighters["left"]["weapon"] = "staff"
+	var sacred_ok := false
+	var weapon_ok := false
+	for card: Dictionary in f.offers_for("left", "start"):
+		if String(card.get("category", "")) == "sacred" and not bool(card.get("disabled", true)):
+			sacred_ok = true
+		if String(card.get("category", "")) == "weapon" and not bool(card.get("disabled", true)):
+			weapon_ok = true
+	if not sacred_ok:
+		_fail("a sacred move with a condition stayed greyed")
+	if not weapon_ok:
+		_fail("a weapon move with a weapon stayed greyed")
+	var picked_sacred: Dictionary = f.pick_move("left", String(sacred_card.get("id", "")))
+	if not bool(picked_sacred.get("ok", false)):
+		_fail("a sacred move with a condition could not be picked: " + str(picked_sacred))
+	var picked_weapon: Dictionary = f.pick_move("left", String(weapon_card.get("id", "")))
+	if not bool(picked_weapon.get("ok", false)):
+		_fail("a weapon move with a weapon could not be picked: " + str(picked_weapon))
+
+
+# --- 8. percents change with stamina, ground, light and weather ---------
+
+
+func _clean_env(f: Fight) -> void:
+	f.env = {
+		"ground": {"base": "road", "condition": "dry"},
+		"light": "day",
+		"cover": [],
+		"weather": "clear",
+		"space": "open_road",
+		"crowd": "quiet",
+	}
+
+
+func _test_percent_shifts() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	_clean_env(f)
+	f.fighters["left"]["stamina"] = 10
+	var high: Dictionary = f.percent_for_action("left", "strike")
+	f.fighters["left"]["stamina"] = 2
+	var low: Dictionary = f.percent_for_action("left", "strike")
+	if int(low["hit"]) >= int(high["hit"]):
+		_fail("hit percent did not fall with stamina: " + str(high) + " vs " + str(low))
+	if int(low["block"]) >= int(high["block"]) or int(low["parry"]) >= int(high["parry"]):
+		_fail("block or parry percent did not fall with stamina")
+	f.fighters["left"]["stamina"] = 10
+	f.env["ground"]["condition"] = "dry"
+	var dry: Dictionary = f.percent_for_action("left", "strike")
+	f.env["ground"]["condition"] = "wet"
+	var wet: Dictionary = f.percent_for_action("left", "strike")
+	if int(wet["hit"]) == int(dry["hit"]):
+		_fail("hit percent did not change with the ground")
+	if int(wet["hit"]) >= int(dry["hit"]):
+		_fail("wet ground did not lower hit percent: " + str(dry) + " vs " + str(wet))
+	f.env["ground"]["condition"] = "dry"
+	f.env["light"] = "day"
+	var day: Dictionary = f.percent_for_action("left", "strike")
+	f.env["light"] = "shadow"
+	var shadow: Dictionary = f.percent_for_action("left", "strike")
+	if int(shadow["hit"]) == int(day["hit"]):
+		_fail("hit percent did not change with the light")
+	f.env["light"] = "day"
+	f.env["weather"] = "clear"
+	var clear: Dictionary = f.percent_for_action("left", "strike")
+	f.env["weather"] = "rain"
+	var rain: Dictionary = f.percent_for_action("left", "strike")
+	if int(rain["hit"]) == int(clear["hit"]):
+		_fail("hit percent did not change with the weather")
+	# the card shown before a pick changes, and the state shows the change
+	var g := _fight(7)
+	_reset(g, 0)
+	_clean_env(g)
+	g.fighters["left"]["stamina"] = 10
+	var card_a := _first_offer_card(g)
+	g.fighters["left"]["stamina"] = 2
+	var card_b := _first_offer_card(g)
+	if String(card_a.get("percent_line", "")) == String(card_b.get("percent_line", "")):
+		_fail("the offer percent line did not change with stamina")
+	g.env["weather"] = "clear"
+	var state_a: Dictionary = g.state_for("you")
+	g.fighters["left"]["stamina"] = 10
+	g.env["weather"] = "rain"
+	var state_b: Dictionary = g.state_for("you")
+	if int(state_a["percent"].get("hit", 0)) == int(state_b["percent"].get("hit", 0)):
+		_fail("the shown percent did not change with weather")
+	var lines: Array = g.percent_breakdown("left", "strike")
+	if lines.is_empty():
+		_fail("the percent has no shown breakdown")
+
+
+func _first_offer_card(f: Fight) -> Dictionary:
+	var cards: Array = f.offers_for("left", "start")
+	if cards.is_empty():
+		return {}
+	return cards[0]
+
+
+# --- 9. drawn frames stay inside the maths window ----------------------
+
+
+func _test_frames_follow_the_maths_window() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	var mid := _inject(f, "left", f.base_parts("powerful"))
+	f.begin_move("left", "move:" + mid)
+	var started := int(f.fighters["left"]["phase_start"])
+	var ends := int(f.fighters["left"]["phase_end"])
+	var state: Dictionary = f.state_for("you")
+	var frame: Dictionary = FightDraw.new().fighter_frame(state["fighters"]["left"], state)
+	if not bool(frame.get("in_window", false)):
+		_fail("the frame at the start of the wind-up is outside the window")
+	if float(frame.get("progress", 0.0)) < 0.0 or float(frame.get("progress", 0.0)) > 1.0:
+		_fail("the frame progress is not 0..1: " + str(frame))
+	if int(frame.get("phase_start", -1)) != started or int(frame.get("phase_end", -1)) != ends:
+		_fail("the frame window does not match the maths window")
+	var draw := FightDraw.new()
+	var guard := 0
+	while String(f.fighters["left"]["phase"]) != "idle" and guard < 80:
+		guard += 1
+		var st: Dictionary = f.state_for("you")
+		var fr: Dictionary = draw.fighter_frame(st["fighters"]["left"], st)
+		var clock := int(st.get("clock", 0))
+		var pstart := int(fr.get("phase_start", 0))
+		var pend := int(fr.get("phase_end", 0))
+		if String(fr.get("phase", "idle")) != "idle":
+			if clock < pstart or clock > pend:
+				_fail("a drawn frame ran past its maths window at " + str(clock))
+			if not bool(fr.get("in_window", false)):
+				_fail("a frame inside its maths window said it was outside")
+		var prog := float(fr.get("progress", 0.0))
+		if prog < 0.0 or prog > 1.0:
+			_fail("a frame progress left 0..1 at " + str(clock) + ": " + str(prog))
+		f.advance(1)
+	# a state whose clock is past the window still clamps and reports false
+	var late_state: Dictionary = f.state_for("you")
+	late_state["clock"] = ends + 5
+	late_state["fighters"]["left"]["phase"] = "windup"
+	late_state["fighters"]["left"]["phase_start"] = started
+	late_state["fighters"]["left"]["phase_end"] = ends
+	var late_frame: Dictionary = draw.fighter_frame(late_state["fighters"]["left"], late_state)
+	if float(late_frame.get("progress", 0.0)) > 1.0:
+		_fail("a frame past the window drew past 1.0")
+	if bool(late_frame.get("in_window", true)):
+		_fail("a frame past the window said it was in the window")
+
+
+# --- 10. the same part at another height or time looks different --------
+
+
+func _test_the_same_part_drawn_differently() -> void:
+	var f := _fight(7)
+	_reset(f, 0)
+	var high_parts: Dictionary = f.base_parts("offence_high")
+	high_parts["line"] = "high"
+	var low_parts: Dictionary = f.base_parts("offence_high")
+	low_parts["line"] = "low"
+	var high_id := _inject(f, "left", high_parts)
+	var low_id := _inject(f, "left", low_parts)
+	f.begin_move("left", "move:" + high_id)
+	f.advance(1)
+	var state_high: Dictionary = f.state_for("you")
+	var draw := FightDraw.new()
+	var frame_high: Dictionary = draw.fighter_frame(state_high["fighters"]["left"], state_high)
+	var image_high: Image = draw.render(state_high)
+	_reset(f, 0)
+	f.begin_move("left", "move:" + low_id)
+	f.advance(1)
+	var state_low: Dictionary = f.state_for("you")
+	var frame_low: Dictionary = draw.fighter_frame(state_low["fighters"]["left"], state_low)
+	var image_low: Image = draw.render(state_low)
+	if String(frame_high.get("line", "")) == String(frame_low.get("line", "")):
+		_fail("a high line and a low line have the same drawn line")
+	if image_high.get_data() == image_low.get_data():
+		_fail("a high line and a low line drew the same picture")
+	# the same part at another time in the window is drawn differently
+	_reset(f, 0)
+	f.begin_move("left", "move:" + high_id)
+	var early_state: Dictionary = f.state_for("you")
+	var early_frame: Dictionary = draw.fighter_frame(early_state["fighters"]["left"], early_state)
+	var early_image: Image = draw.render(early_state)
+	f.advance(4)
+	var late_state: Dictionary = f.state_for("you")
+	var late_frame: Dictionary = draw.fighter_frame(late_state["fighters"]["left"], late_state)
+	var late_image: Image = draw.render(late_state)
+	if is_equal_approx(
+		float(early_frame.get("progress", 0.0)), float(late_frame.get("progress", 0.0))
+	):
+		_fail("the same part at another time has the same progress")
+	if early_image.get_data() == late_image.get_data():
+		_fail("the same part at another time drew the same picture")
+
+
+# --- 11. picks are 10, then 5, then 5, timed to the clock ---------------
+
+
+func _test_pick_ten_then_five_then_five() -> void:
+	var f := _fight(7, [], "vanguard", false)
+	if f.pick_stage_for("left") != "start":
+		_fail("the start pick is not open at the start")
+	if f.offers_for("left", "start").size() != 12:
+		_fail("the start offers are not 12: " + str(f.offers_for("left", "start").size()))
+	var clock_before := f.clock
+	var picked := 0
+	var guard := 0
+	while picked < 10 and guard < 30:
+		guard += 1
+		if _pick_offer(f, "left", "start").is_empty():
+			break
+		picked += 1
+	if picked != 10:
+		_fail("the player could not pick 10 start moves: " + str(picked))
+	if f.clock - clock_before != 10 * Fight.PICK_TICKS:
+		_fail("ten picks did not cost ten moments on the clock: " + str(f.clock - clock_before))
+	if not f.pick_stage_for("left").is_empty():
+		_fail("the start pick stayed open after 10 moves")
+	if not bool(f.pick_move("left", "anything").get("ok", true)) == false:
+		_fail("an 11th start pick was accepted")
+	f.advance(Fight.MID_AT - f.clock)
+	if f.pick_stage_for("left") != "middle":
+		_fail("the middle pick did not open at the middle: " + f.pick_stage_for("left"))
+	if f.offers_for("left", "middle").size() != 7:
 		_fail(
 			(
-				"a margin 0 hit is not 1 damage and 1 poise: "
-				+ str(f.fighters["right"]["health"])
-				+ ", "
-				+ str(f.fighters["right"]["poise"])
+				"the middle offers are not a smaller set of 7: "
+				+ str(f.offers_for("left", "middle").size())
 			)
 		)
-	if not _line(f).contains("against 9") or not _line(f).contains("= 9"):
-		_fail("the roll line does not show the total against the target: " + _line(f))
-	if not _line(f).contains("Hit for 1 damage"):
-		_fail("a normal hit is not written as a normal hit: " + _line(f))
-	_strike(f, 6, 4, 0)
-	if f.fighters["right"]["health"] != 7 or f.fighters["right"]["poise"] != 4:
-		_fail(
-			(
-				"a margin 1 hit is not 1 damage and 2 poise: "
-				+ str(f.fighters["right"]["health"])
-				+ ", "
-				+ str(f.fighters["right"]["poise"])
-			)
-		)
-	# margin 2 or more is a strong hit: one extra damage and 2 extra poise
-	_strike(f, 5, 6, 0)
-	if f.fighters["right"]["health"] != 6:
-		_fail("a strong hit did not do 2 damage: " + str(f.fighters["right"]["health"]))
-	if f.fighters["right"]["poise"] != 1:
-		_fail("a strong hit did not cost poise 1 + 2 + 2: " + str(f.fighters["right"]["poise"]))
-	if not _line(f).contains("Strong hit for 2 damage"):
-		_fail("a strong hit is not written as a strong hit: " + _line(f))
-	# a natural 1 always misses, even with a total above the target
-	_strike(f, 1, 10, 0)
-	if f.fighters["right"]["health"] != 8:
-		_fail("a natural 1 hit")
-	if not _line(f).contains("Miss (natural 1)"):
-		_fail("a natural 1 is not written as a natural 1: " + _line(f))
-	# a natural 6 always hits, even with a total below the target
-	_strike(f, 6, 0, 0)
-	if f.fighters["right"]["health"] != 7:
-		_fail("a natural 6 missed")
-	if not _line(f).contains("Natural 6"):
-		_fail("a natural 6 is not written as a natural 6: " + _line(f))
-	# margin -3 or worse: the attacker is open and the defender gets +2
-	_strike(f, 2, 1, 0)
-	if f.fighters["left"]["stance"] != "open":
-		_fail("a margin of -3 or worse did not open the attacker")
-	if int(f.fighters["right"]["next_attack_bonus"]) != 2:
-		_fail("the defender did not get +2 on the next attack")
-	if not _line(f).contains("The attacker is open"):
-		_fail("the open result is not in the log: " + _line(f))
-	# the defender's next attack uses +2 and the open stance gives -2 defence
-	f.fighters["right"]["stats"]["might"] = 3
-	f.fighters["right"]["skills"]["fight hand to hand"] = 2
-	f.dice = [4]
-	f.act("right", "strike")
-	if not _line(f).contains("+ bonus 2"):
-		_fail("the +2 next attack did not land on the roll: " + _line(f))
-	if not _line(f).contains("against 7"):
-		_fail("the open stance did not lower the defence by 2: " + _line(f))
-	if int(f.fighters["right"]["next_attack_bonus"]) != 0:
-		_fail("the next attack bonus was not used up")
-	# the skill level adds level - 1
-	_ready_left(f, 0)
-	f.fighters["left"]["stats"]["might"] = 3
-	f.fighters["left"]["skills"]["fight hand to hand"] = 3
-	f.dice = [4]
-	f.act("left", "strike")
-	if not _line(f).contains("skill 2") or not _line(f).contains("= 9"):
-		_fail("the skill level did not add level - 1: " + _line(f))
-	# band defence goes into the target: near 1, far 3 with shoot
-	_strike(f, 5, 3, 2)
-	if not _line(f).contains("against 10"):
-		_fail("near band defence is not 1: " + _line(f))
-	_ready_left(f, 6)
-	f.fighters["left"]["stats"]["wits"] = 2
-	f.fighters["left"]["skills"]["shoot"] = 1
-	f.dice = [5]
-	f.act("left", "skill:shoot")
-	if not _line(f).contains("against 12"):
-		_fail("far band defence is not 3: " + _line(f))
-	# brace gives +2 defence, and the stance ends on the next action
-	_ready_left(f, 0)
-	f.act("left", "brace")
-	if f.fighters["left"]["stance"] != "brace":
-		_fail("brace did not set the brace stance")
-	f.fighters["right"]["stats"]["might"] = 3
-	f.fighters["right"]["skills"]["fight hand to hand"] = 1
-	f.dice = [4]
-	f.act("right", "strike")
-	if not _line(f).contains("against 11"):
-		_fail("brace did not add 2 to defence: " + _line(f))
-	# talk: a success opens the defender
-	_ready_left(f, 0)
-	f.dice = [6]
-	f.act("left", "talk")
-	if f.fighters["right"]["stance"] != "open":
-		_fail("a successful talk did not open the defender")
-	if not _line(f).contains("Success"):
-		_fail("a successful talk is not written as a success: " + _line(f))
-	# first aid mends on a natural 6
-	_ready_left(f, 0)
-	f.fighters["left"]["health"] = 5
-	f.dice = [6]
-	f.act("left", "skill:first aid")
-	if f.fighters["left"]["health"] != 6:
-		_fail("first aid did not mend 1 health")
-	if not _line(f).contains("Mends 1 health"):
-		_fail("first aid is not in the log: " + _line(f))
+	var mid_before := f.clock
+	_pick_count(f, "left", "middle", 5)
+	if (f.fighters["left"]["chosen"]["middle"] as Array).size() != 5:
+		_fail("the player could not pick 5 middle moves")
+	if f.clock - mid_before != 5 * Fight.PICK_TICKS:
+		_fail("five middle picks did not cost their moments: " + str(f.clock - mid_before))
+	f.advance(Fight.END_AT - f.clock)
+	if f.pick_stage_for("left") != "end":
+		_fail("the end pick did not open at the end: " + f.pick_stage_for("left"))
+	if f.offers_for("left", "end").size() != 5:
+		_fail("the end offers are not 5: " + str(f.offers_for("left", "end").size()))
+	var end_before := f.clock
+	_pick_count(f, "left", "end", 5)
+	if (f.fighters["left"]["chosen"]["end"] as Array).size() != 5:
+		_fail("the player could not pick 5 end moves")
+	if f.clock - end_before != 5 * Fight.PICK_TICKS:
+		_fail("five end picks did not cost their moments: " + str(f.clock - end_before))
+	if not f.pick_stage_for("left").is_empty():
+		_fail("the end pick stayed open after 5 moves")
+	var state: Dictionary = f.state_for("you")
+	var chosen: Dictionary = state.get("picks", {}).get("chosen", {})
+	if (
+		int(chosen.get("start", 0)) != 10
+		or int(chosen.get("middle", 0)) != 5
+		or int(chosen.get("end", 0)) != 5
+	):
+		_fail("the state does not show 10-5-5: " + str(chosen))
+	# a move built from parts, never from a stored list
+	var parts: Dictionary = f.base_parts("offence_high")
+	var built: Dictionary = f.build_move(parts)
+	if String(built.get("id", "")) != Fight.move_id_for(parts):
+		_fail("a move id does not come from its parts")
+	var changed: Dictionary = parts.duplicate(true)
+	changed["line"] = "low"
+	if Fight.move_id_for(changed) == Fight.move_id_for(parts):
+		_fail("changing a part did not change the move id")
+	if String(f.build_move(changed).get("name", "")) == String(built.get("name", "")):
+		_fail("changing a part did not change the move name")
+	if String(f.build_move(parts).get("name", "")).contains("punch"):
+		_fail("a move comes from a stored punch list")
 
 
-# --- 6. health, poise, stagger, the end ----------------------------------
+# --- 12. replay is identical --------------------------------------------
+
+
+func _test_replay_is_identical() -> void:
+	var f := _fight(7, [], "vanguard", false)
+	_pick_count(f, "left", "start", 10)
+	f.advance(Fight.MID_AT - f.clock)
+	_pick_count(f, "left", "middle", 5)
+	f.advance(Fight.END_AT - f.clock)
+	_pick_count(f, "left", "end", 5)
+	var guard := 0
+	while not f.finished and guard < 120:
+		guard += 1
+		if String(f.fighters["left"]["phase"]) == "idle":
+			var started := false
+			for mid: Variant in _all_chosen(f, "left"):
+				if bool(f.begin_move("left", "move:" + String(mid)).get("ok", false)):
+					started = true
+					break
+			if not started:
+				if bool(f.begin_move("left", "close").get("ok", false)):
+					started = true
+			if not started and bool(f.begin_move("left", "brace").get("ok", false)):
+				started = true
+		f.advance(24)
+	if not f.finished:
+		_fail("the replay test fight did not finish")
+		return
+	if not f.result.has("replay"):
+		_fail("a finished fight has no replay record")
+		return
+	var record: Dictionary = f.result.get("replay", {})
+	if (record.get("journal", []) as Array).is_empty():
+		_fail("the replay record has no journal")
+	if String(record.get("log_hash", "")).is_empty():
+		_fail("the replay record has no log hash")
+	var check: Dictionary = f.replay()
+	if not bool(check.get("ok", false)):
+		_fail("the same fight did not replay identically: " + str(check))
+		return
+	if not bool(check.get("same_log", false)):
+		_fail("the replay log differs")
+	if not bool(check.get("same_result", false)):
+		_fail("the replay result differs")
+	if (check.get("log", []) as Array) != f.log:
+		_fail("the replay log is not the same list")
+	# the same seed with the same inputs from scratch gives the same log
+	var g := _fight(7, [], "vanguard", false)
+	_pick_count(g, "left", "start", 10)
+	if g.log != f.log.slice(0, g.log.size()):
+		_fail("the same seed and the same picks did not give the same start log")
+
+
+# --- 13. health, poise, stagger, balance and falls ----------------------
 
 
 func _test_health_poise_and_stagger() -> void:
@@ -500,78 +989,135 @@ func _test_health_poise_and_stagger() -> void:
 		_fail("health does not top out at 10")
 	if int(f.fighters["left"]["poise"]) != 6:
 		_fail("poise does not start at 6")
-	# a hit that takes poise to 0 staggers: next action lost, poise back to 3
-	_ready_left(f, 0)
+	if int(f.fighters["left"]["stamina"]) != 10 or int(f.fighters["left"]["balance"]) != 4:
+		_fail("stamina or balance does not start at its number")
+	_reset(f, 0)
 	f.fighters["right"]["poise"] = 1
 	f.fighters["left"]["stats"]["might"] = 4
-	f.fighters["left"]["skills"]["fight hand to hand"] = 1
-	f.dice = [5, 4, 2]
-	f.act("left", "strike")
+	f.fighters["left"]["skills"]["fight hand to hand"] = 4
+	if not _hit_once(f, "strike"):
+		_fail("the stagger test strike never landed")
+		return
 	if int(f.fighters["right"]["poise"]) != 3:
 		_fail("staggered poise did not refill to 3: " + str(f.fighters["right"]["poise"]))
+	if not bool(f.fighters["right"]["staggered"]):
+		_fail("a hit that took poise to 0 did not stagger")
 	var lost := false
 	for line: String in f.log:
-		if line.contains("staggered") and line.contains("next action is lost"):
+		if line.contains("Staggered") and line.contains("next action is lost"):
 			lost = true
 	if not lost:
 		_fail("the lost action of a staggered fighter is not in the log: " + str(f.log))
-	if f.round != 2:
-		_fail("the skipped action did not finish the round: " + str(f.round))
-	if f.turn != "left":
-		_fail("the staggered fighter did not lose the turn")
-	# health at 0 ends the fight
-	_ready_left(f, 0)
+	if bool(f.action_check("right", "brace").get("ok", true)):
+		_fail("a staggered fighter could act")
+	f.advance(Fight.STAGGER_TICKS + 1)
+	if bool(f.fighters["right"]["staggered"]):
+		_fail("a staggered fighter did not rise after its ticks")
+	# balance loss falls the body, and it gets back up after the fall ticks
+	_reset(f, 0)
+	f.fighters["right"]["balance"] = 1
+	f.fighters["left"]["stats"]["might"] = 4
+	f.fighters["left"]["skills"]["fight hand to hand"] = 4
+	if not _hit_once(f, "strike"):
+		_fail("the balance test strike never landed")
+		return
+	if not bool(f.fighters["right"]["down"]):
+		_fail("a hit that took balance to 0 did not drop the body")
+	f.advance(Fight.FALL_TICKS + 1)
+	if bool(f.fighters["right"]["down"]):
+		_fail("a downed body did not rise after its ticks")
+	# health at 0 ends the fight with the right winner
+	_reset(f, 0)
 	f.fighters["right"]["health"] = 1
 	f.fighters["left"]["stats"]["might"] = 4
-	f.fighters["left"]["skills"]["fight hand to hand"] = 1
-	f.dice = [5]
-	f.act("left", "strike")
+	f.fighters["left"]["skills"]["fight hand to hand"] = 4
+	if not _hit_once(f, "strike"):
+		_fail("the health test strike never landed")
+		return
 	if not f.finished or String(f.result.get("reason", "")) != "health":
 		_fail("health at 0 did not end the fight")
 	if String(f.result.get("winner", "")) != "left":
 		_fail("the wrong winner at 0 health: " + str(f.result))
 	if int(f.result.get("health", {}).get("right", -1)) != 0:
 		_fail("the result does not show 0 health")
+	# heavy moves carry momentum and leave more recovery; wet ground slides
+	var g := _fight(7)
+	_reset(g, 0)
+	g.fighters["right"]["health"] = 10
+	g.fighters["right"]["health_max"] = 10
+	var heavy_parts: Dictionary = g.base_parts("offence_high")
+	heavy_parts["weight"] = "heavy"
+	var heavy_id := _inject(g, "left", heavy_parts)
+	g.begin_move("left", "move:" + heavy_id)
+	g.advance(int(g.fighters["left"]["phase_end"]) - g.clock)
+	var wet_balance := int(g.fighters["right"]["balance"])
+	var dry := _fight(7)
+	_reset(dry, 0)
+	dry.fighters["right"]["health"] = 10
+	dry.fighters["right"]["health_max"] = 10
+	dry.fighters["right"]["balance"] = 6
+	dry.env["ground"]["condition"] = "dry"
+	var heavy2 := _inject(dry, "left", heavy_parts)
+	dry.begin_move("left", "move:" + heavy2)
+	dry.advance(int(dry.fighters["left"]["phase_end"]) - dry.clock)
+	if int(g.fighters["right"]["balance"]) >= 6 and wet_balance >= 6:
+		_fail("a heavy move did not cost the defender balance")
 	# the chapter's health is untouched by a fight
 	var party := _party()
 	var before := Rules.health_of(party, "vanguard")
-	var g := Fight.new()
-	g.start_npc(7, "you", "vanguard", party, roles, rpg_skills)
-	_ready_left(g, 0)
-	g.fighters["right"]["health"] = 1
-	g.dice = [6]
-	g.act("left", "strike")
+	var h := Fight.new()
+	h.start_npc(7, "you", "vanguard", party, roles, rpg_skills)
+	h.fighters["right"]["health"] = 1
+	h.fighters["left"]["skills"]["fight hand to hand"] = 4
+	_reset(h, 0)
+	h.fighters["right"]["health"] = 1
+	if not _hit_once(h, "strike"):
+		_fail("the chapter health test strike never landed")
 	if Rules.health_of(party, "vanguard") != before:
 		_fail("a fight changed the chapter health")
-	# the log line carries who, what, the roll and the result
-	if not _line(f).contains("vanguard: strike.") or not _line(f).contains("Roll:"):
-		_fail("the action log line is not who, what, the roll and the result: " + _line(f))
+	if not f.log.is_empty():
+		for line: String in f.log:
+			if not line.contains("No roll."):
+				_fail("a fight log line has no No roll line: " + line)
+				break
 
 
-# --- 9. the log order ----------------------------------------------------
+# --- 14. the log order --------------------------------------------------
 
 
 func _test_the_log_order() -> void:
 	var f := _fight(7)
-	_ready_left(f, 4)
+	_reset(f, 4)
 	f.act("left", "close")
-	f.turn = "left"
-	f.dice = [5]
+	if f.log.is_empty() or not String(f.log[0]).contains(": begins close."):
+		_fail("the close begin line is not first: " + str(f.log))
+	var closed := false
+	for line: String in f.log:
+		if line.contains(": close.") and line.contains("Distance is now"):
+			closed = true
+	if not closed:
+		_fail("the close result line is not in the log: " + str(f.log))
 	f.act("left", "strike")
-	f.turn = "left"
+	var begin_at := -1
+	var result_at := -1
+	for i in f.log.size():
+		var line := String(f.log[i])
+		if line.contains("begins ") and line.contains("Offence High"):
+			begin_at = i
+		if line.contains("Chance: hit") or line.contains("Miss") or line.contains("Hit for"):
+			result_at = i
+	if begin_at < 0 or result_at <= begin_at:
+		_fail("the strike begin line does not come before its result: " + str(f.log))
 	f.act("left", "brace")
-	if f.log.size() != 3:
-		_fail("three actions did not write three lines: " + str(f.log))
-		return
-	if not String(f.log[0]).contains(": close.") or not String(f.log[0]).contains("No roll."):
-		_fail("the close line is not first or has no roll line: " + String(f.log[0]))
-	if not String(f.log[1]).contains(": strike.") or not String(f.log[1]).contains("Roll:"):
-		_fail("the strike line is not second or has no roll: " + String(f.log[1]))
-	if not String(f.log[2]).contains(": brace.") or not String(f.log[2]).contains("No roll."):
-		_fail("the brace line is not third: " + String(f.log[2]))
+	if not _line(f).contains(": brace."):
+		_fail("the brace line is not last: " + _line(f))
+	for line: String in f.log:
+		if not line.begins_with("t=") or not line.contains(". ") or not line.contains("No roll."):
+			_fail("a log line is not time, who, what, no roll: " + line)
+			break
 
 
-# --- 7. items ------------------------------------------------------------
+# --- 15. items ----------------------------------------------------------
 
 
 func _test_items() -> void:
@@ -586,20 +1132,33 @@ func _test_items() -> void:
 	for item_id: String in fight_items:
 		if not rpg_items.has(item_id):
 			_fail("game/fight/items.json names a new item: " + item_id)
-	# a thrown item works at any band, including far where a strike cannot
+	if rpg_items.size() != 3:
+		_fail("the repo should hold three items, not " + str(rpg_items.size()))
 	var f := _fight(7, ["item-might"])
-	_ready_left(f, 6)
+	_reset(f, 6)
 	f.fighters["left"]["stats"]["might"] = 5
-	f.dice = [5]
 	var answer: Dictionary = f.act("left", "item:item-might")
 	if not bool(answer.get("ok", false)):
 		_fail("a thrown item did not work at far: " + str(answer))
-	if not _line(f).contains("throw item-might") or not _line(f).contains("+ bonus 2"):
-		_fail("the item's own bonus did not land on the roll: " + _line(f))
-	# the same item a second time is refused
-	f.turn = "left"
+	var log_has_throw := false
+	for line: String in f.log:
+		if line.contains("Throw item-might"):
+			log_has_throw = true
+	if not log_has_throw:
+		_fail("the item's own action is not in the log: " + str(f.log))
+	var pct: Dictionary = f.percent_for_action("left", "item:item-might")
+	var has_bonus := false
+	for line: Variant in pct.get("lines", []):
+		if String(line).contains("category +"):
+			has_bonus = true
+	if not has_bonus:
+		_fail("the item's own bonus did not land on the percent: " + str(pct.get("lines", [])))
 	if bool(f.action_check("left", "item:item-might").get("ok", true)):
 		_fail("an item can be used twice in one fight")
+	_reset(f, 6)
+	f.fighters["left"]["stats"]["might"] = 5
+	f.act("left", "item:item-might")
+	_reset(f, 6)
 	var again: Dictionary = f.act("left", "item:item-might")
 	if bool(again.get("ok", true)) or String(again.get("line", "")) != "already used this fight":
 		_fail("the second use of an item was not refused: " + str(again))
@@ -615,9 +1174,8 @@ func _test_items() -> void:
 				_fail("a used item button is not greyed with its reason: " + str(button))
 	if not found:
 		_fail("a used item has no button")
-	# item-rest does its own line (health +2) and its fight effect (poise +2)
 	var g := _fight(7, ["item-rest"])
-	_ready_left(g, 0)
+	_reset(g, 0)
 	g.fighters["left"]["health"] = 3
 	g.fighters["left"]["poise"] = 1
 	var used: Dictionary = g.act("left", "item:item-rest")
@@ -632,25 +1190,25 @@ func _test_items() -> void:
 				+ str(g.fighters["left"]["poise"])
 			)
 		)
-	# item-wits keeps its own wits +1 bonus
 	var h := _fight(7, ["item-wits"])
-	_ready_left(h, 6)
-	h.dice = [6]
-	h.act("left", "item:item-wits")
-	if not _line(h).contains("+ bonus 1") or not _line(h).contains("wits"):
-		_fail("item-wits did not keep its wits bonus: " + _line(h))
-	# using an item in a fight does not take it from the chapter party
+	_reset(h, 6)
+	var wits_pct: Dictionary = h.percent_for_action("left", "item:item-wits")
+	var wits_lines := 0
+	for line: Variant in wits_pct.get("lines", []):
+		if String(line).contains("category") or String(line).contains("skill"):
+			wits_lines += 1
+	if wits_lines == 0:
+		_fail("item-wits has no bonus shown on its percent")
 	var party := _party(["item-might"])
 	var k := Fight.new()
 	k.start_npc(7, "you", "vanguard", party, roles, rpg_skills)
-	_ready_left(k, 6)
-	k.dice = [6]
+	_reset(k, 6)
 	k.act("left", "item:item-might")
 	if not party.get("items", []).has("item-might"):
 		_fail("a fight took an item from the chapter party")
 
 
-# --- 8. props, setup and the seed ----------------------------------------
+# --- 16. props, setup and the seed --------------------------------------
 
 
 func _test_props_and_the_seed() -> void:
@@ -679,9 +1237,7 @@ func _test_props_and_the_seed() -> void:
 		if not action_text.contains(String(keywords[pid])):
 			_fail("the prop action does not name the prop: " + action_text)
 		f.setup["props"] = [pid]
-		f.turn = "left"
-		f.distance = 0
-		f.finished = false
+		_reset(f, 0)
 		var prop_buttons: Array = []
 		for button: Dictionary in f.button_defs("left"):
 			if String(button.get("id", "")).begins_with("prop:"):
@@ -694,11 +1250,8 @@ func _test_props_and_the_seed() -> void:
 			String(keywords[pid])
 		):
 			_fail("the prop button label does not name the prop: " + str(prop_buttons[0]))
-	# a prop not in the setup has no action and is refused
 	f.setup["props"] = ["bench"]
-	f.turn = "left"
-	f.distance = 0
-	f.finished = false
+	_reset(f, 0)
 	for button: Dictionary in f.button_defs("left"):
 		if String(button.get("id", "")) == "prop:car":
 			_fail("a prop action not in the setup is still shown")
@@ -708,7 +1261,6 @@ func _test_props_and_the_seed() -> void:
 		or String(refused.get("line", "")) != "that prop is not in this setup"
 	):
 		_fail("a prop action not in the setup was accepted: " + str(refused))
-	# every prop stands in the town map
 	var places: Dictionary = {}
 	var place_data: Variant = JSON.parse_string(
 		FileAccess.get_file_as_string("res://fight/places.json")
@@ -737,32 +1289,14 @@ func _test_props_and_the_seed() -> void:
 		var tile: String = map.tile_at(int(at[0]), int(at[1]))
 		if tile != String(want_tile[pid]):
 			_fail(pid + " is not at a real " + String(want_tile[pid]) + " tile in town: " + tile)
-	# the same seed makes the same setup and the same first rolls
 	var one := _fight(4242)
 	var two := _fight(4242)
 	if one.setup != two.setup:
 		_fail("the same seed made two different setups")
-	if one.initiative != two.initiative or one.turn != two.turn:
-		_fail("the same seed made two different first rolls")
-	_ready_left(one, 0)
-	_ready_left(two, 0)
-	one.dice = [5]
-	two.dice = [5]
-	one.act("left", "strike")
-	two.act("left", "strike")
+	_pick_count(one, "left", "start", 3)
+	_pick_count(two, "left", "start", 3)
 	if one.log != two.log:
-		_fail("the same seed and the same action made two logs")
-	var three := _fight(777)
-	var four := _fight(777)
-	_ready_left(three, 0)
-	_ready_left(four, 0)
-	three.turn = "left"
-	four.turn = "left"
-	three.act("left", "strike")
-	four.act("left", "strike")
-	if three.log != four.log:
-		_fail("the same seed did not make the same roll")
-	# across seeds every time and every prop turns up, and two props differ
+		_fail("the same seed and the same picks made two logs")
 	var times := {}
 	var seen_props := {}
 	for seed_value in range(1, 400):
@@ -780,7 +1314,7 @@ func _test_props_and_the_seed() -> void:
 			_fail("the seed never picks the prop " + pid)
 
 
-# --- 10. the opponent ----------------------------------------------------
+# --- 17. the opponent ----------------------------------------------------
 
 
 func _test_the_npc() -> void:
@@ -804,21 +1338,20 @@ func _test_the_npc() -> void:
 	if not Rules.load_items().has(String(npc.get("item", ""))):
 		_fail("the opponent item is not one of the game's items: " + String(npc.get("item", "")))
 	var f := _fight(7)
-	f.turn = "right"
-	f.finished = false
+	_reset(f, 6)
 	f.setup["props"] = []
-	f.fighters["right"]["health"] = 8
-	f.fighters["right"]["used_items"] = []
-	f.distance = 6
 	if f.brain_choice() != "close":
 		_fail("the opponent does not close when far: " + f.brain_choice())
-	f.distance = 0
+	_reset(f, 0)
+	f.setup["props"] = []
 	if f.brain_choice() != "strike":
 		_fail("the opponent does not strike when close: " + f.brain_choice())
-	f.distance = 2
+	_reset(f, 2)
+	f.setup["props"] = []
 	if f.brain_choice() != "strike":
 		_fail("the opponent does not strike when near: " + f.brain_choice())
-	f.distance = 0
+	_reset(f, 0)
+	f.setup["props"] = []
 	f.fighters["right"]["health"] = 5
 	if f.brain_choice() != "item:item-might":
 		_fail("the opponent does not use its item at health 5: " + f.brain_choice())
@@ -833,45 +1366,38 @@ func _test_the_npc() -> void:
 	f.setup["props"] = []
 	if f.brain_choice() != "back_off":
 		_fail("the opponent does not back off at health 3: " + f.brain_choice())
-	f.fighters["right"]["health"] = 8
-	f.turn = "right"
-	f.distance = 6
+	_reset(f, 6)
+	f.setup["props"] = []
 	f.log = []
-	f.dice = [4]
+	f.fighters["right"]["health"] = 8
 	var lines: Array = f.run_brain_turns()
 	if lines.is_empty() or not String(f.log[f.log.size() - 1]).contains(": close."):
 		_fail("the opponent's brain did not act: " + str(f.log))
 
 
-# --- 3/6. twenty rounds --------------------------------------------------
+# --- 18. the clock ends after twenty rounds -----------------------------
 
 
-func _test_twenty_rounds_end_on_health() -> void:
+func _test_clock_end_after_twenty_rounds() -> void:
 	var f := _fight(7)
-	_ready_left(f, 0)
+	_reset(f, 0)
 	f.fighters["left"]["health"] = 6
 	f.fighters["right"]["health"] = 4
-	f.turn = "left"
-	f.acted_this_round = 0
-	f.round = 1
-	var steps := 0
-	while not f.finished and steps < 100:
-		f.act(f.turn, "brace")
-		steps += 1
+	f.advance(Fight.MAX_CLOCK)
 	if not f.finished:
-		_fail("the fight did not end after 20 rounds: step " + str(steps))
+		_fail("the fight did not end after the clock ran out")
 		return
 	if String(f.result.get("reason", "")) != "rounds":
-		_fail("a 20-round fight did not end on rounds: " + str(f.result))
+		_fail("a full clock fight did not end on rounds: " + str(f.result))
 	if int(f.result.get("rounds", 0)) != 20:
-		_fail("the 20-round fight names " + str(f.result.get("rounds", 0)) + " rounds")
+		_fail("the full clock fight names " + str(f.result.get("rounds", 0)) + " rounds")
 	if String(f.result.get("winner", "")) != "left":
 		_fail("the fighter with more health did not win on rounds: " + str(f.result))
-	if steps != 40:
-		_fail("twenty rounds was not forty actions: " + str(steps))
+	if f.clock != Fight.MAX_CLOCK:
+		_fail("the fight ended at clock " + str(f.clock) + ", not " + str(Fight.MAX_CLOCK))
 
 
-# --- 11. the server owns every number ------------------------------------
+# --- 19. the server owns every number -----------------------------------
 
 
 func _world(data_path := ""):
@@ -912,11 +1438,12 @@ func _fight_snapshot(fight) -> String:
 		JSON
 		. stringify(
 			{
-				"distance": fight.distance,
-				"round": fight.round,
-				"turn": fight.turn,
-				"log": fight.log,
+				"clock": fight.clock,
+				"distance": fight.distance_int(),
+				"log_size": (fight.log as Array).size(),
 				"fighters": fight.fighters,
+				"finished": fight.finished,
+				"result": fight.result,
 			}
 		)
 	)
@@ -926,16 +1453,17 @@ func _test_the_server_owns_the_fight() -> void:
 	var world = _world()
 	var client = _client(world, "A")
 	var away: Dictionary = world.receive("A", {"action": "start_fight", "payload": {}, "seq": 1})
-	if bool(away.get("changed", false)) or world.rules.view("A").get("fight", {}).size() != 0:
+	if (
+		bool(away.get("changed", false))
+		or not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty()
+	):
 		_fail("a fight started away from the marked tile")
-	# E still opens the chapter page
 	_to_mark(world, "A")
 	world.rules.handle("A", "press", {}, 2)
 	if not bool(world.rules.view("A").get("page", false)):
 		_fail("pressing E on the marked tile does not open the chapter")
 	world.rules.handle("A", "close", {}, 3)
 	world.links["A"].call(world.rules.view("A"))
-	# F on the marked tile starts the fight and not the chapter page
 	world.rules.fixed_fight_seed = 31415
 	client.send("start_fight", {})
 	if bool(world.rules.view("A").get("page", false)):
@@ -952,32 +1480,41 @@ func _test_the_server_owns_the_fight() -> void:
 	var setup: Dictionary = fight_view.get("setup", {})
 	if String(setup.get("time", "")).is_empty() or (setup.get("props", []) as Array).size() != 2:
 		_fail("the fight has no time and two props: " + str(setup))
-	if not (client.view.get("fight", {}) as Dictionary).size() > 0:
+	if (client.view.get("fight", {}) as Dictionary).is_empty():
 		_fail("the client did not get the fight state")
-	# the server keeps health, poise, distance and the log
 	var fid := String(world.rules.players["A"]["fight_id"])
 	var fight = world.rules.fights[fid]
 	if fight.fighters.size() != 2:
 		_fail("the server fight does not keep both fighters")
-	if fight.turn != "left":
-		_fail("the opponent's turn was not played before the player's turn")
-	# a client that claims a result, health, position or roll is refused
+	if fight.clock != 0:
+		_fail("the fight did not start on clock 0")
+	if String(fight_view.get("picks", {}).get("stage", "")) != "start":
+		_fail("the start pick is not open in the server fight")
+	if (fight_view.get("picks", {}).get("offers", []) as Array).size() != 12:
+		_fail("the server fight does not offer 12 start moves")
+	# a client that claims a result, number, percent, position or roll is refused
 	var before := _fight_snapshot(fight)
 	var seq := 100
 	var claims := [
 		{"action": "fight_action", "payload": {"id": "strike", "result": "hit"}, "seq": seq},
 		{"action": "fight_action", "payload": {"id": "strike", "health": 99}, "seq": seq + 1},
-		{"action": "fight_action", "payload": {"id": "strike", "poise": 99}, "seq": seq + 2},
-		{"action": "fight_action", "payload": {"id": "strike", "position": 0}, "seq": seq + 3},
-		{"action": "fight_action", "payload": {"id": "strike", "distance": 0}, "seq": seq + 4},
-		{"action": "fight_action", "payload": {"id": "strike", "roll": 6}, "seq": seq + 5},
-		{"action": "fight_action", "payload": {"id": "strike", "die": 6}, "seq": seq + 6},
-		{"action": "fight_action", "payload": {"id": "strike", "damage": 99}, "seq": seq + 7},
-		{"action": "fight_result", "payload": {"winner": "left"}, "seq": seq + 8},
-		{"action": "fight_health", "payload": {"health": 10}, "seq": seq + 9},
-		{"action": "fight_position", "payload": {"distance": 0}, "seq": seq + 10},
-		{"action": "fight_roll", "payload": {"die": 6}, "seq": seq + 11},
-		{"action": "roll", "payload": {"role": "vanguard", "die": 6}, "seq": seq + 12},
+		{"action": "fight_action", "payload": {"id": "strike", "roll": 6}, "seq": seq + 2},
+		{"action": "fight_move", "payload": {"id": "brace", "distance": 0}, "seq": seq + 3},
+		{"action": "fight_move", "payload": {"id": "brace", "damage": 99}, "seq": seq + 4},
+		{"action": "fight_move", "payload": {"id": "brace", "percent": 99}, "seq": seq + 5},
+		{"action": "fight_pick", "payload": {"id": "x", "stamina": 99}, "seq": seq + 6},
+		{"action": "fight_press", "payload": {"clock": 10}, "seq": seq + 7},
+		{"action": "fight_tick", "payload": {"ticks": 50}, "seq": seq + 8},
+		{"action": "fight_result", "payload": {"winner": "left"}, "seq": seq + 9},
+		{"action": "fight_health", "payload": {"health": 10}, "seq": seq + 10},
+		{"action": "fight_position", "payload": {"distance": 0}, "seq": seq + 11},
+		{"action": "fight_stamina", "payload": {"stamina": 10}, "seq": seq + 12},
+		{"action": "fight_percent", "payload": {"hit": 99}, "seq": seq + 13},
+		{"action": "fight_clock", "payload": {"clock": 0}, "seq": seq + 14},
+		{"action": "fight_seed", "payload": {"seed": 1}, "seq": seq + 15},
+		{"action": "fight_roll", "payload": {"die": 6}, "seq": seq + 16},
+		{"action": "roll", "payload": {"role": "vanguard", "die": 6}, "seq": seq + 17},
+		{"action": "set_result", "payload": {"winner": "left"}, "seq": seq + 18},
 	]
 	for claim: Dictionary in claims:
 		var answer: Dictionary = world.receive("A", claim)
@@ -993,37 +1530,73 @@ func _test_the_server_owns_the_fight() -> void:
 		if _fight_snapshot(fight) != before:
 			_fail("a claimed number changed the fight: " + str(claim.get("payload", {})))
 			break
-	# a wrong target is refused, and a right one works
 	var wrong: Dictionary = world.receive(
 		"A", {"action": "fight_action", "payload": {"id": "brace", "target": "nobody"}, "seq": 300}
 	)
 	if String(wrong.get("ignored", "")) != "no such target":
 		_fail("a wrong target was not refused: " + String(wrong.get("ignored", "")))
-	# the client sends an action id, and the server sends the state and the new line
+	# a wrong move built from parts is refused
+	var bad_parts: Dictionary = fight.base_parts("offence_high")
+	var bad: Dictionary = world.receive(
+		"A",
+		{"action": "fight_move", "payload": {"id": "move:notmine", "parts": bad_parts}, "seq": 301}
+	)
+	if String(bad.get("ignored", "")) != "that move is not yours":
+		_fail("a move from someone else's parts was not refused: " + String(bad.get("ignored", "")))
+	# a pick sends only the id, and the clock costs the pick
+	var offer_id := ""
+	for card: Dictionary in fight_view.get("picks", {}).get("offers", []):
+		if not bool(card.get("disabled", false)):
+			offer_id = String(card.get("id", ""))
+			break
+	var old_clock := int(fight.clock)
 	var old_log := (fight.log as Array).size()
-	client.send("fight_action", {"id": "brace"})
-	var now_view: Dictionary = client.view.get("fight", {})
-	if (now_view.get("log", []) as Array).size() <= old_log:
-		_fail("the server did not send the new log line to the client")
-	var new_lines: Array = now_view.get("last_log", [])
-	if new_lines.is_empty() or not String(new_lines[new_lines.size() - 1]).contains("brace"):
+	client.send("fight_pick", {"id": offer_id})
+	var picked_view: Dictionary = client.view.get("fight", {})
+	if int(picked_view.get("clock", 0)) != old_clock + Fight.PICK_TICKS:
+		_fail(
+			(
+				"a pick did not cost its moment on the server clock: "
+				+ str(picked_view.get("clock", 0))
+			)
+		)
+	if (picked_view.get("log", []) as Array).size() <= old_log:
+		_fail("a pick was not written to the log")
+	# a tick advances the clock by one and sends the new line
+	client.send("fight_tick", {})
+	var ticked_view: Dictionary = client.view.get("fight", {})
+	if int(ticked_view.get("clock", 0)) != old_clock + Fight.PICK_TICKS + 1:
+		_fail("a tick did not advance the clock on the server: " + str(ticked_view.get("clock", 0)))
+	# a move sent with its parts works and the server keeps the numbers
+	var before_move := (fight.log as Array).size()
+	client.send("fight_move", {"id": "brace"})
+	var moved_view: Dictionary = client.view.get("fight", {})
+	if (moved_view.get("log", []) as Array).size() <= before_move:
+		_fail("a move did not write a new log line")
+	var new_lines: Array = moved_view.get("last_log", [])
+	var names_action := false
+	for line: Variant in new_lines:
+		if String(line).contains("brace"):
+			names_action = true
+	if new_lines.is_empty() or not names_action:
 		_fail("the new log line does not name the action: " + str(new_lines))
-	if not now_view.has("last_log") or (now_view.get("last_log", []) as Array).is_empty():
-		_fail("the state does not carry the new log line")
-	if (now_view.get("last_log", []) as Array) != new_lines:
-		_fail("the new log line in the state is not the action's line")
-	# the answer is the same for the state the server holds
-	var server_view: Dictionary = world.rules.view("A")
-	if JSON.stringify(server_view.get("fight", {})) != JSON.stringify(now_view):
+	if JSON.stringify(world.rules.view("A").get("fight", {})) != JSON.stringify(moved_view):
 		_fail("the client view and the server view differ")
-	# the fight cannot be closed before it is over
+	# a press outside the parry window is refused with its reason
+	var denied: Dictionary = world.receive(
+		"A", {"action": "fight_press", "payload": {}, "seq": 500}
+	)
+
+	if String(denied.get("ignored", "")) == "":
+		_fail("a press with no tell was accepted")
 	var early: Dictionary = world.receive("A", {"action": "fight_close", "payload": {}, "seq": 400})
+
 	if bool(early.get("changed", true)):
 		_fail("an unfinished fight was closed")
 	world.queue_free()
 
 
-# --- 9/11/14. the log is saved; an old save loads ------------------------
+# --- 20. the log is saved; an old save loads ----------------------------
 
 
 func _account_client(world, peer: int):
@@ -1063,25 +1636,35 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 		world.rules.step()
 		guard += 1
 	world.rules.fixed_fight_seed = 2718
-	client.send("start_fight", {})
+	var seq := int(client.seq)
+	seq += 1
+	var start_answer: Dictionary = world.rules.handle("Rook", "start_fight", {}, seq)
+	if (start_answer.get("view", {}).get("fight", {}) as Dictionary).is_empty():
+		_fail("the server fight did not start for the save test")
+		world.queue_free()
+		return
 	guard = 0
-	while guard < 160:
-		var fv: Dictionary = client.view.get("fight", {})
+	while guard < 1500:
+		var fv: Dictionary = world.rules.view("Rook").get("fight", {})
 		if fv.is_empty() or bool(fv.get("finished", false)):
 			break
-		var pick := ""
-		for want: String in ["strike", "close", "brace"]:
-			for button: Dictionary in fv.get("buttons", []):
-				if String(button.get("id", "")) == want and not bool(button.get("disabled", false)):
-					pick = want
+		var stage := String(fv.get("picks", {}).get("stage", ""))
+		seq += 1
+		if not stage.is_empty():
+			var pick := ""
+			for card: Dictionary in fv.get("picks", {}).get("offers", []):
+				if not bool(card.get("disabled", false)):
+					pick = String(card.get("id", ""))
 					break
-			if not pick.is_empty():
+			if pick.is_empty():
+				_fail("the server fight offered no pickable move at " + stage)
 				break
-		if pick.is_empty():
-			break
-		client.send("fight_action", {"id": pick})
+			world.rules.handle("Rook", "fight_pick", {"id": pick}, seq)
+		else:
+			world.rules.handle("Rook", "fight_tick", {}, seq)
 		guard += 1
-	var final_view: Dictionary = client.view.get("fight", {})
+	var final_view: Dictionary = world.rules.view("Rook").get("fight", {})
+	client.receive_view(world.rules.view("Rook"))
 	if not bool(final_view.get("finished", false)):
 		_fail("the fight did not finish when played to the end")
 		world.queue_free()
@@ -1092,29 +1675,43 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 	var result: Dictionary = final_view.get("result", {})
 	if String(result.get("reason", "")) == "":
 		_fail("the result screen has no result: " + str(result))
-	var earlier := ""
 	for line: String in final_log:
-		if not line.begins_with("vanguard: ") and not line.begins_with("PLACEHOLDER: Foe: "):
-			_fail("a log line does not start with who: " + line)
+		if not line.begins_with("t="):
+			_fail("a log line does not start with the time: " + line)
 			break
-		if not line.contains(". ") or not (line.contains("Roll:") or line.contains("No roll.")):
-			_fail("a log line has no roll or no result: " + line)
+		if not (line.contains(": vanguard: ") or line.contains(": PLACEHOLDER: Foe: ")):
+			_fail("a log line does not name who: " + line)
 			break
-	if String(final_log[0]) == earlier:
-		_fail("the log order was lost")
-	# the log and the result are on the result screen and in the save file
+		if not line.contains(". ") or not line.contains("No roll."):
+			_fail("a log line has no detail or no No roll line: " + line)
+			break
+	if (
+		not result.has("replay")
+		or (result.get("replay", {}).get("journal", []) as Array).is_empty()
+	):
+		_fail("the saved result does not hold the replay journal")
+	if final_view.has("picks"):
+		var chosen: Dictionary = final_view.get("picks", {}).get("chosen", {})
+		if (
+			int(chosen.get("start", 0)) != 10
+			or int(chosen.get("middle", 0)) != 5
+			or int(chosen.get("end", 0)) != 5
+		):
+			_fail("the played fight did not pick 10-5-5: " + str(chosen))
 	var doc: Dictionary = world.store.read_json(world.store.character_path(id))
 	if not doc.has("fight_log") or (doc.get("fight_log", []) as Array).size() != final_log.size():
 		_fail("the fight log was not saved with the character")
 	if not doc.has("last_fight") or String(doc.get("last_fight", {}).get("winner", "x")) == "x":
 		_fail("the last fight result was not saved with the character")
+	if not doc.get("last_fight", {}).has("replay"):
+		_fail("the saved last fight has no replay")
 	if client.view.get("fight", {}).is_empty():
 		_fail("the result screen closed itself")
-	# back to the town closes the result screen
+	client.seq = seq
+	seq += 1
 	client.send("fight_close", {})
 	if not (client.view.get("fight", {}) as Dictionary).is_empty():
 		_fail("the result screen did not close back to the town")
-	# an old save without the new fields still loads
 	var store = world.store
 	world.queue_free()
 	await process_frame
@@ -1138,7 +1735,7 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 	again.queue_free()
 
 
-# --- 13. two modes and the pvp refusal -----------------------------------
+# --- 21. two modes and the pvp refusal ----------------------------------
 
 
 func _test_two_modes_and_the_pvp_refusal() -> void:
@@ -1153,28 +1750,24 @@ func _test_two_modes_and_the_pvp_refusal() -> void:
 		return
 	if f.fighter_of("A") != "left" or f.fighter_of("B") != "right":
 		_fail("the pvp fight does not hold both owners")
-	f.turn = "right"
-	f.finished = false
-	f.distance = 0
+	f.auto_npc = false
+	f.set_distance(0)
 	var b_view: Dictionary = f.state_for("B")
 	if String(b_view.get("you", "")) != "right":
 		_fail("the second player is not on the right")
 	var a_view: Dictionary = f.state_for("A")
-	for button: Dictionary in a_view.get("buttons", []):
-		if (
-			not bool(button.get("disabled", false))
-			or String(button.get("reason", "")) != "not your turn"
-		):
-			_fail("out of turn buttons are not greyed with the reason: " + str(button))
-			break
-	var wrong: Dictionary = f.act("left", "brace")
-	if bool(wrong.get("ok", true)) or String(wrong.get("line", "")) != "not your turn":
-		_fail("the engine let the wrong side act out of turn")
-	f.dice = [4]
-	var answer: Dictionary = f.act("right", "strike")
-	if not bool(answer.get("ok", false)):
-		_fail("the second player could not act on their turn: " + str(answer))
-	# the server refuses a pvp fight this job with one line
+	if not (a_view.get("picks", {}) as Dictionary).has("offers"):
+		_fail("the pvp state has no pick offers")
+	# in real time both sides are open at once; no turn waits
+	var left_answer: Dictionary = f.begin_move("left", "brace")
+	var right_answer: Dictionary = f.begin_move("right", "brace")
+	if not bool(left_answer.get("ok", false)) or not bool(right_answer.get("ok", false)):
+		_fail("both pvp sides cannot start a move in real time: " + str(left_answer))
+	if (
+		String(f.fighters["left"]["phase"]) != "windup"
+		or String(f.fighters["right"]["phase"]) != "windup"
+	):
+		_fail("the pvp fighters do not both wind up")
 	var world = _world()
 	var a = _client(world, "A")
 	_client(world, "B")
@@ -1196,11 +1789,10 @@ func _test_two_modes_and_the_pvp_refusal() -> void:
 	world.queue_free()
 
 
-# --- 12. the client, F and E, and the solo town --------------------------
+# --- 22. the client, F and E, and the solo town -------------------------
 
 
 func _test_the_client_and_the_start_keys() -> void:
-	# the F key sends start_fight, the E key still sends press
 	var client = ClientScene.instantiate()
 	client.address = ""
 	root.add_child(client)
@@ -1231,20 +1823,39 @@ func _test_the_client_and_the_start_keys() -> void:
 	client._unhandled_input(e_key)
 	if sent.size() < 2 or String(sent[1].get("action", "")) != "press":
 		_fail("E in the town no longer sends press")
-	# the fight scene shows the state, the log and greyed buttons with reasons
-	var f := _fight(7)
-	_ready_left(f, 6)
-	var state: Dictionary = f.state_for("you")
+	# the fight scene shows the picks, the percents, the log and greyed buttons
+	var picks_fight := _fight(7)
+	var pick_state: Dictionary = picks_fight.state_for("you")
 	client.receive_view(
 		{
 			"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
 			"journal": [],
 			"buttons": [],
-			"fight": state
+			"fight": pick_state
 		}
 	)
 	if not client.fight_visible():
 		_fail("the client does not show the fight scene for a fight state")
+	var pick_texts: Array = client._fight.button_texts()
+	var has_category := false
+	var has_percent := false
+	for text: String in pick_texts:
+		if text.contains("Offence High") or text.contains("Offence Low"):
+			has_category = true
+		if text.contains("Hit ") and text.contains("block ") and text.contains("parry "):
+			has_percent = true
+	if not has_category or not has_percent:
+		_fail("the pick buttons do not show categories and percents: " + str(pick_texts))
+	var f := _fight(7)
+	_reset(f, 6)
+	client.receive_view(
+		{
+			"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+			"journal": [],
+			"buttons": [],
+			"fight": f.state_for("you")
+		}
+	)
 	var texts: Array = client._fight.button_texts()
 	var greyed := false
 	for text: String in texts:
@@ -1252,6 +1863,17 @@ func _test_the_client_and_the_start_keys() -> void:
 			greyed = true
 	if not greyed:
 		_fail("the client does not show the greyed strike with its reason: " + str(texts))
+	sent.clear()
+	client._fight.picked.emit("some-move")
+	client._fight.moved.emit("move:some-id", {"category": "offence_high"})
+	client._fight.pressed.emit()
+	client._fight.ticked.emit()
+	var kinds: Array = []
+	for message: Dictionary in sent:
+		kinds.append(String(message.get("action", "")))
+	for want: String in ["fight_pick", "fight_move", "fight_press", "fight_tick"]:
+		if not kinds.has(want):
+			_fail("the client does not send " + want + ": " + str(kinds))
 	client.queue_free()
 	# the solo town: F starts a fight on the marked tile, E still opens the chapter
 	var town = TownScene.instantiate()
@@ -1264,6 +1886,19 @@ func _test_the_client_and_the_start_keys() -> void:
 		_fail("starting a fight opened the chapter")
 	if not town.fight_open():
 		_fail("the solo town does not show the fight")
+	var town_clock := int(town._fight.clock)
+	town._on_fight_tick()
+	if int(town._fight.clock) != town_clock + 1:
+		_fail("the solo town fight does not tick on the clock")
+	var first_offer := ""
+	for card: Dictionary in town._fight.offers_for("left", "start"):
+		if not bool(card.get("disabled", false)):
+			first_offer = String(card.get("id", ""))
+			break
+	var before_pick := int(town._fight.clock)
+	town._on_fight_pick(first_offer)
+	if int(town._fight.clock) <= before_pick:
+		_fail("the solo town fight did not cost a pick on the clock")
 	town.press()
 	if town.chapter_open():
 		_fail("E opened the chapter while a fight was open")

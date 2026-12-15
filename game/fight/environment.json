@@ -1,0 +1,41 @@
+{
+  "note": "PLACEHOLDER: Every environment factor and what it does to hit, block and parry. Each factor is one plain line in the fight state. Ground, light, cover, weather, space and crowd are read from the seed.",
+  "ground": {
+    "dry": {"hit": 0, "block": 0, "parry": 0, "text": "dry"},
+    "wet": {"hit": -5, "block": -5, "parry": -8, "text": "wet"},
+    "gravel": {"hit": -3, "block": -3, "parry": -4, "text": "gravel"},
+    "mud": {"hit": -6, "block": -6, "parry": -10, "text": "mud"},
+    "slope": {"hit": -2, "block": -4, "parry": -6, "text": "slope"},
+    "stairs": {"hit": -4, "block": -3, "parry": -8, "text": "stairs"}
+  },
+  "light": {
+    "day": {"hit": 0, "block": 0, "parry": 0, "text": "day"},
+    "dusk": {"hit": -2, "block": -3, "parry": -5, "text": "dusk"},
+    "night": {"hit": -5, "block": -6, "parry": -8, "text": "night"},
+    "lamp_pool": {"hit": 2, "block": 2, "parry": 4, "text": "lamp pool"},
+    "shadow": {"hit": -3, "block": 2, "parry": -2, "text": "shadow"},
+    "glare": {"hit": 4, "block": -4, "parry": -6, "text": "glare"}
+  },
+  "cover": {
+    "car": {"hit": -2, "block": 4, "parry": 2, "text": "car"},
+    "bench": {"hit": -1, "block": 4, "parry": 2, "text": "bench"},
+    "bin": {"hit": 0, "block": 3, "parry": 3, "text": "bin"},
+    "fence": {"hit": -3, "block": 6, "parry": 2, "text": "fence"},
+    "hedge": {"hit": -2, "block": 4, "parry": 0, "text": "hedge"},
+    "pond": {"hit": -1, "block": 0, "parry": -4, "text": "pond edge"}
+  },
+  "weather": {
+    "clear": {"hit": 0, "block": 0, "parry": 0, "text": "clear"},
+    "rain": {"hit": -4, "block": -4, "parry": -6, "text": "rain"},
+    "wind": {"hit": -5, "block": -2, "parry": -3, "text": "wind"},
+    "cold": {"hit": -2, "block": -3, "parry": -5, "text": "cold"}
+  },
+  "space": {
+    "open_road": {"hit": 2, "block": 0, "parry": 0, "text": "open road"},
+    "cornered": {"hit": -3, "block": -4, "parry": -8, "text": "cornered"}
+  },
+  "crowd": {
+    "quiet": {"hit": 0, "block": 0, "parry": 0, "text": "quiet"},
+    "noisy": {"hit": -3, "block": -2, "parry": -5, "text": "noisy"}
+  }
+}
