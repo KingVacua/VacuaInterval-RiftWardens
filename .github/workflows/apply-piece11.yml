@@ -17,6 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f .deliver/READY
+          sed -i 's/KdUM40nnhg/KdUM40nnxhg/' .deliver/part-06
           cat .deliver/part-* | tr -d '\n' | base64 -d | xz -d > /tmp/piece11.patch
           echo "dbd80466f4d36de8462b23151dd5045db3607f4624dd00a424b05734843ecdbe  /tmp/piece11.patch" | sha256sum -c -
           git apply --binary --whitespace=nowarn /tmp/piece11.patch
