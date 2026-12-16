@@ -104,6 +104,8 @@ var offload_hashing := false
 var links := {}
 ## peer -> Callable, the same for a login answer.
 var login_links := {}
+## peer -> Callable, the same for the handshake world state.
+var handshake_links := {}
 ## peer -> {account, character}
 var sessions := {}
 ## peer -> network address. A test sets this to stand in for a real connection.
@@ -222,6 +224,8 @@ func _process(delta: float) -> void:
 		limits.flush(now)
 	_flush_last_seen(now)
 	_expire_idle_sessions(now)
+	if listen and rules != null:
+		advance_world(delta)
 	if rules == null or not listen:
 		return
 	_step_time += delta
@@ -246,6 +250,17 @@ func clock_now() -> float:
 	if now_override >= 0.0:
 		return now_override
 	return Time.get_unix_time_from_system()
+
+
+## Moves the world clock by real seconds and sends the new state to every
+## player when the minute or the weather changed. A test calls this directly.
+func advance_world(delta: float) -> bool:
+	if rules == null or rules.env == null:
+		return false
+	var changed: bool = rules.env.advance(delta)
+	if changed:
+		_broadcast()
+	return changed
 
 
 ## Checks the challenge clock now, as a test or a quiet server can do.
@@ -780,6 +795,7 @@ func _on_hello(peer: int, name: String, version: int) -> void:
 		_reply(peer, {"ok": false, "ended": true, "line": NetScript.OUTDATED_LINE})
 		return
 	_gone_peers.erase(peer)
+	_send_handshake(peer)
 	var clean := name.strip_edges().substr(0, WorldRules.MAX_NAME)
 	if clean.is_empty():
 		return
@@ -787,6 +803,18 @@ func _on_hello(peer: int, name: String, version: int) -> void:
 		return
 	_peers[peer] = clean
 	_broadcast()
+
+
+## Sends the handshake answer: the server world clock and weather.
+func _send_handshake(peer: int) -> void:
+	if rules == null or rules.env == null:
+		return
+	var world: Dictionary = rules.env.state()
+	if handshake_links.has(peer):
+		(handshake_links[peer] as Callable).call(world)
+		return
+	if listen and peer != 0 and multiplayer.has_multiplayer_peer():
+		_net.receive_handshake.rpc_id(peer, world)
 
 
 func _on_message(peer: int, action: String, payload: Dictionary, seq: int) -> void:

@@ -5,17 +5,20 @@ extends Node
 ## At connect the client sends a hello with the protocol version this script
 ## carries. A server with another version refuses the client with OUTDATED_LINE
 ## instead of failing later on a message whose shape changed. Bump the version
-## when a message changes shape.
+## when a message changes shape. Version 3 adds the server world clock and the
+## weather to the handshake and to every view.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
-## listens on `view_received` and `login_received`. Nothing here decides a rule.
+## listens on `handshake_received`, `view_received` and `login_received`.
+## Nothing here decides a rule.
 
 signal hello_received(peer: int, name: String, version: int)
 signal message_received(peer: int, action: String, payload: Dictionary, seq: int)
+signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 3
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -30,6 +33,12 @@ func submit(action: String, payload: Dictionary, seq: int) -> void:
 	if not multiplayer.is_server():
 		return
 	message_received.emit(multiplayer.get_remote_sender_id(), action, payload, seq)
+
+
+## The first answer to a hello: the server world clock and weather.
+@rpc("authority", "call_remote", "reliable")
+func receive_handshake(world: Dictionary) -> void:
+	handshake_received.emit(world)
 
 
 @rpc("authority", "call_remote", "reliable")

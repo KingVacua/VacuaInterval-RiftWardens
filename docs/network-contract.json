@@ -9,13 +9,33 @@
     "action_filter": "server checks role ability, 100 ms per-peer cooldown and 512-character payload limit",
     "movement": "planned: server validates client input (not implemented)",
     "combat": "planned: server resolves (not implemented)",
-    "inventory": "planned: server owns state (not implemented)"
+    "inventory": "planned: server owns state (not implemented)",
+    "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time"
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 2,
+  "protocol_version": 3,
+  "world_clock": {
+    "owner": "server",
+    "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
+    "rate": {"game_minutes_per_real_second": 1, "real_seconds_per_game_day": 1440},
+    "wrap": "minute wraps at 1440 and the day adds 1",
+    "weather": {
+      "states": ["clear", "cloud", "rain"],
+      "change_hours": [0, 6, 12, 18],
+      "seed_and_steps": "owned by the server; a client receives only the current state"
+    },
+    "fields": {
+      "handshake": "world",
+      "view": "world",
+      "world.day": "day count, starts at 1",
+      "world.minute": "minute of the day, 0 to 1439",
+      "world.clock": "plain text, for example day 1, 6:40",
+      "world.weather": "clear, cloud or rain"
+    }
+  },
   "account_limits": {
     "characters_per_account": 8,
     "tries_per_minute": 10,

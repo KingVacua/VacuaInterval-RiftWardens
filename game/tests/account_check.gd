@@ -72,6 +72,10 @@ func _run() -> void:
 	_test_easy_passwords_are_refused()
 	_test_a_bad_save_falls_back_to_the_backup()
 	_test_client_returns_to_login_when_the_server_closes()
+	_test_the_handshake_carries_the_clock_and_weather()
+	_test_two_clients_get_the_same_clock_and_weather()
+	_test_the_client_waits_without_a_clock()
+	_test_the_client_never_moves_the_clock()
 	_test_idle_sessions_end()
 	await _test_a_real_server_prints_the_reset_token()
 	await _test_a_real_server_over_tls()
@@ -1937,6 +1941,177 @@ func _test_client_returns_to_login_when_the_server_closes() -> void:
 	if status.text != "The server closed the connection. Start the client again.":
 		_fail("a closed server gave the wrong line: " + status.text)
 	client.queue_free()
+
+
+func _plain_view(world = null) -> Dictionary:
+	var out := {
+		"title": "x",
+		"text": "y",
+		"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+		"journal": [],
+		"buttons": [],
+		"map": "town",
+		"you": {"x": 16, "y": 14},
+		"players_at": [],
+	}
+	if world != null:
+		out["world"] = world
+	return out
+
+
+func _test_the_handshake_carries_the_clock_and_weather() -> void:
+	var world = _world(base + "/world_handshake")
+	world.now_override = 1500.0
+	var got: Array = []
+	world.handshake_links[5] = func(state: Dictionary) -> void: got.append(state)
+	world._on_hello(5, "", NetScript.PROTOCOL_VERSION)
+	if got.size() != 1:
+		_fail("a current client got no handshake world state")
+	else:
+		var server := JSON.stringify(world.rules.env.state())
+		if JSON.stringify(got[0]) != server:
+			_fail("the handshake world state differs from the server: " + JSON.stringify(got[0]))
+	if String((got[0] as Dictionary).get("clock", "")) != "day 1, 6:40":
+		_fail("the handshake clock is wrong: " + str(got[0]))
+	var refused: Array = []
+	world.login_links[6] = func(result: Dictionary) -> void: refused.append(result)
+	world._on_hello(6, "", NetScript.PROTOCOL_VERSION - 1)
+	if refused.size() != 1 or String(refused[0].get("line", "")) != NetScript.OUTDATED_LINE:
+		_fail("an old client did not get the update line on the handshake")
+	world.queue_free()
+
+
+func _test_two_clients_get_the_same_clock_and_weather() -> void:
+	var world = _world(base + "/world_clock")
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.handshake_links[1] = a.receive_handshake
+	world.handshake_links[2] = b.receive_handshake
+	world._on_hello(1, "", NetScript.PROTOCOL_VERSION)
+	world._on_hello(2, "", NetScript.PROTOCOL_VERSION)
+	var handshake := JSON.stringify(world.rules.env.state())
+	if JSON.stringify(a.server_world) != handshake or JSON.stringify(b.server_world) != handshake:
+		_fail("a client handshake world state differs from the server")
+	world.advance_world(10.0)
+	var server := JSON.stringify(world.rules.env.state())
+	var a_world: Dictionary = a.view.get("world", {})
+	var b_world: Dictionary = b.view.get("world", {})
+	if a_world.is_empty() or b_world.is_empty():
+		_fail("a client view has no world state")
+		world.queue_free()
+		return
+	if JSON.stringify(a_world) != JSON.stringify(b_world):
+		_fail("two clients on one server see different clocks or weather")
+	if JSON.stringify(a_world) != server:
+		_fail("the client world state differs from the server: " + JSON.stringify(a_world))
+	if int(a_world.get("minute", -1)) != 410 or int(b_world.get("minute", -1)) != 410:
+		_fail("the clock did not move one minute per second: " + str(a_world))
+	if not a._town.has_clock or not b._town.has_clock:
+		_fail("a client town view did not take the server clock")
+	if a._town.clock_minute != b._town.clock_minute or a._town.weather != b._town.weather:
+		_fail("the client views do not show the same clock and weather")
+	# Step to 12:00, a weather set hour, and check both clients in the same tick.
+	world.advance_world(310.0)
+	server = JSON.stringify(world.rules.env.state())
+	a_world = a.view.get("world", {})
+	b_world = b.view.get("world", {})
+	if JSON.stringify(a_world) != server or JSON.stringify(b_world) != server:
+		_fail("the clients did not get the 12:00 weather change in the same tick")
+	if int(a_world.get("minute", -1)) != 720:
+		_fail("the clock did not reach 12:00: " + str(a_world))
+	if a._town.weather != b._town.weather or a._town.clock_minute != 720:
+		_fail("the client maps do not show the same 12:00 state")
+	if a._town.clock_line() != b._town.clock_line():
+		_fail("two clients show different clock lines")
+	world.queue_free()
+
+
+func _test_the_client_waits_without_a_clock() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.receive_view(_plain_view())
+	var line: Label = client.get_node("Margin/Rows/Main/TownLine")
+	if line.text != "Waiting for the world clock from the server.":
+		_fail("a client with no clock did not show the wait line: " + line.text)
+	if client._town.has_clock:
+		_fail("a client with no clock says it has one")
+	if client._town.clock_day != 0 or client._town.clock_minute != 0 or client._town.weather != "":
+		_fail("a client with no clock invented a time or weather")
+	client.receive_view(_plain_view({"day": 1, "clock": "day 1, 12:00", "weather": "clear"}))
+	if client._town.has_clock or line.text != "Waiting for the world clock from the server.":
+		_fail("a client with a partial clock did not wait")
+	client.receive_view(
+		_plain_view({"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "rain"})
+	)
+	if not client._town.has_clock:
+		_fail("the client did not take the server clock")
+	if line.text.find("day 1, 6:40, rain") < 0:
+		_fail("the client does not show the server clock and weather: " + line.text)
+	if client._town.clock_minute != 400 or client._town.weather != "rain":
+		_fail("the client clock does not match the server state")
+	client.queue_free()
+
+
+func _test_the_client_never_moves_the_clock() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(_message: Dictionary) -> void: pass
+	client.receive_view(
+		_plain_view({"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "rain"})
+	)
+	var before: String = client._town.clock_line()
+	for i in 60:
+		client._process(5.0)
+	if client._town.clock_line() != before or client._town.clock_minute != 400:
+		_fail("the client moved the clock without the server: " + client._town.clock_line())
+	if client._town.weather != "rain":
+		_fail("the client changed the weather without the server")
+	for method: String in [
+		"set_time",
+		"set_clock",
+		"set_hour",
+		"set_weather",
+		"advance_world",
+		"advance_clock",
+	]:
+		if client.has_method(method):
+			_fail("the client has a method that sets the time: " + method)
+		if client._town.has_method(method):
+			_fail("the town view has a method that sets the time: " + method)
+	for path: String in [
+		"res://server/client.gd", "res://world/town_view.gd", "res://world/light.gd"
+	]:
+		var text := FileAccess.get_file_as_string(path)
+		if text.find("Time.") >= 0 or text.find("randi") >= 0 or text.find("randf") >= 0:
+			_fail("a client file reads its own time or a random number: " + path)
+	client.queue_free()
+	var world = _world(base + "/client_time")
+	world.now_override = 2000.0
+	_sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	world.links["Rook"] = func(_view: Dictionary) -> void: pass
+	var before_server := JSON.stringify(world.rules.env.state())
+	for action: String in ["set_time", "set_clock", "set_weather"]:
+		var refused: Dictionary = (
+			world
+			. receive(
+				"Rook",
+				{
+					"action": action,
+					"payload": {"day": 9, "minute": 0, "weather": "clear"},
+					"seq": 0,
+				}
+			)
+		)
+		if String(refused.get("ignored", "")) != "the server owns the time":
+			_fail("the server accepted a client time action: " + action)
+	if JSON.stringify(world.rules.env.state()) != before_server:
+		_fail("a client time action changed the server clock")
+	world.queue_free()
 
 
 func _test_idle_sessions_end() -> void:

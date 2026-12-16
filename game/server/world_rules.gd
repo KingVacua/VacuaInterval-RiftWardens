@@ -22,10 +22,24 @@ const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const MapLoader := preload("res://world/map.gd")
 const PathFinder := preload("res://world/path.gd")
 const Fight := preload("res://fight/fight.gd")
+const WorldEnv := preload("res://server/world_env.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
 const TOWN := "res://world/maps/town.txt"
+## The line a client gets when it tries to set the time or the weather.
+const SERVER_OWNS_CLOCK := "the server owns the time"
+## Actions that ask a client to set the world clock or the weather.
+const TIME_ACTIONS := [
+	"set_time",
+	"set_clock",
+	"set_hour",
+	"set_weather",
+	"set_world_clock",
+	"set_world_weather",
+	"clock",
+	"weather",
+]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
 ## Where a new character stands in the town, in seat order.
@@ -68,6 +82,8 @@ var chapter_path := ""
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
+## The server world clock and weather, shared by every player in the world.
+var env
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -105,6 +121,7 @@ func start(path: String, save_path := "") -> bool:
 	fight_seq = 0
 	challenges = {}
 	challenge_seq = 0
+	env = WorldEnv.new()
 	return true
 
 
@@ -168,6 +185,7 @@ func view(name: String) -> Dictionary:
 		"name": name,
 		"role": role,
 		"map": map_name,
+		"world": env.state() if env != null else {},
 		"page": bool(p.get("page", false)),
 		"line": String(p.get("line", "")),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
@@ -367,6 +385,8 @@ func _hello(name: String, seq: int) -> Dictionary:
 
 func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	var answer := {"view": view(name), "changed": false, "ignored": "unknown action"}
+	if action in TIME_ACTIONS:
+		return _no_change(name, SERVER_OWNS_CLOCK)
 	if action in ["move", "teleport", "position", "set_position"]:
 		return _no_change(name, "the server moves you")
 	if (
