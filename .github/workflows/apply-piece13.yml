@@ -1,0 +1,48 @@
+# Purpose: Apply the prepared piece 13 patch to this branch and remove delivery files.
+# State: temporary
+name: apply-piece13
+
+on:
+  push:
+    branches: [piece13-skill-growth]
+    paths: ['.deliver/READY']
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: piece13-skill-growth
+          fetch-depth: 0
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 0 1 2 3; do
+            sha256sum -c <<< "$(case $i in
+              0) echo 4c7a753bffa5eb7b4855fd68ff97392dbf1f9b17f7263245a06e9293a6a4fcf2;;
+              1) echo 95147f04f21c0f9762a2522bcabeaa675fdf3c8e89bde26bfbe614782c5ff292;;
+              2) echo 5913af0bc885bcf5ea1993f672334e6cdda2fce66af9642d0cee2f0361860fc4;;
+              3) echo 41bd73e713f124eff799e465fdbaf76fcc1ff1a114ba12eadf797188dc1c97ea;;
+            esac)  .deliver/p$i"
+          done
+          cat .deliver/p0 .deliver/p1 .deliver/p2 .deliver/p3 > /tmp/piece13.b64
+          echo "e96b0bad79cbf7b42f59f7c52f5a907509e7fdcd2095943f535487af9934626a  /tmp/piece13.b64" | sha256sum -c -
+          base64 -d /tmp/piece13.b64 | gunzip > /tmp/piece13.patch
+          git apply --binary --whitespace=nowarn /tmp/piece13.patch
+          rm -rf .deliver .github/workflows/apply-piece13.yml
+          git add -A
+          cat > /tmp/msg <<'EOF'
+          Add three fight skills that rise by use
+
+          Adds placeholder Striking, Guarding and Enduring progress skills with an editable 59-step slowing curve, fight action awards, level-up fight log lines, visible skill percent bonuses, character save/load and mid-fight leave rules, protocol 10 contract and README updates, and headless fight-skill tests.
+
+          🤖 Generated with Codebuff
+          Co-Authored-By: Codebuff <noreply@codebuff.com>
+          EOF
+          git -c user.name=KingVacua -c user.email=powellmonty13@gmail.com commit -F /tmp/msg
+          git push origin HEAD:piece13-skill-growth
