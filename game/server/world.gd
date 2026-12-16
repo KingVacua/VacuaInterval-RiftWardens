@@ -8,6 +8,10 @@ extends Node
 ## A client sends a request with a sequence number and gets a view back. The
 ## server never reads a die from a message: it rolls its own.
 ##
+## The transport is WebSocket. A plain `ws://` run is for a local network. Add
+## `--tls-cert=` and `--tls-key=` (or RIFT_TLS_CERT and RIFT_TLS_KEY) to serve
+## `wss://`, so passwords and reset tokens are encrypted on the wire.
+##
 ## Every character is saved under one data folder, through game/server/store.gd.
 ## The folder is `--data=path`, and by default it is `server_data/` next to the
 ## game folder, never inside `game/`.
@@ -15,10 +19,49 @@ extends Node
 const WorldRules := preload("res://server/world_rules.gd")
 const Store := preload("res://server/store.gd")
 const Accounts := preload("res://server/accounts.gd")
+const Mail := preload("res://server/mail.gd")
 ## One tile a step, for every character on a path.
 const STEP_SECONDS := 0.15
 ## A claim whose last-seen time is older than this is free again.
 const LOCK_SECONDS := 60.0
+## Account actions that check a password or a token allow this many tries in
+## ACCOUNT_WINDOW seconds from one connection, and a login also from one email.
+const ACCOUNT_TRIES := 10
+const ACCOUNT_WINDOW := 60.0
+const THROTTLE_LINE := "Too many tries. Wait a minute and try again."
+const SESSION_ENDED_LINE := "Your session ended. Log in again."
+const TAKEOVER_LINE := "Your character is now in play elsewhere. Log in again."
+## Actions that stay on the current page, so the client keeps its place and
+## shows the line in the status text.
+const STAY_ACTIONS := [
+	"change_password", "rename_character", "delete_character", "change_account_email"
+]
+## Actions that ask the server the client talks to for an account action.
+const ACCOUNT_ACTIONS := [
+	"login",
+	"create_account",
+	"create_character",
+	"enter",
+	"logout",
+	"request_reset",
+	"reset_password",
+	"set_email",
+	"change_password",
+	"rename_character",
+	"delete_character",
+	"delete_account",
+	"change_account_email",
+]
+## The bucket of each action that has a try limit.
+const LIMITED := {
+	"login": "login",
+	"create_account": "create",
+	"request_reset": "reset",
+	"reset_password": "reset",
+	"change_password": "password",
+	"delete_account": "password",
+	"change_account_email": "password",
+}
 
 @export var port := 7777
 @export var chapter_path := "res://chapters/chapter_01.json"
@@ -34,6 +77,8 @@ var now_override := -1.0
 var rules: WorldRules
 var store: Store
 var accounts: Accounts
+## The mail sender. Null when the server keeps no accounts.
+var mail: Mail
 ## name -> Callable, for a test that runs the server and its clients in one
 ## process. Empty in a real run, where the RPC below carries the view.
 var links := {}
@@ -43,6 +88,8 @@ var login_links := {}
 var sessions := {}
 var _peers := {}
 var _step_time := 0.0
+## Bucket key ("peer:3:reset", "email:a@example.com:login") -> try times.
+var _tries := {}
 
 @onready var _net: Node = $Net
 
@@ -63,10 +110,19 @@ func _ready() -> void:
 		return
 	_net.hello_received.connect(_on_hello)
 	_net.message_received.connect(_on_message)
+	_setup_mail()
 	if not listen:
 		return
-	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_server(port, max_players)
+	var peer := WebSocketMultiplayerPeer.new()
+	var tls: TLSOptions = null
+	var cert_path := _arg("--tls-cert=", OS.get_environment("RIFT_TLS_CERT"))
+	var key_path := _arg("--tls-key=", OS.get_environment("RIFT_TLS_KEY"))
+	if not cert_path.is_empty() or not key_path.is_empty():
+		tls = _make_tls(cert_path, key_path)
+		if tls == null:
+			return
+		print("WORLD TLS on")
+	var err: Error = peer.create_server(port, "*", tls)
 	if err != OK:
 		push_error("world: cannot listen on port " + str(port))
 		return
@@ -79,6 +135,39 @@ func _ready() -> void:
 		print(
 			"WORLD MAP " + rules.map_name + " " + str(rules.map.width) + "x" + str(rules.map.height)
 		)
+
+
+## Reads the mail sender settings. The key is never printed.
+func _setup_mail() -> void:
+	if accounts == null:
+		return
+	mail = Mail.new()
+	var url := _arg("--mail-url=", OS.get_environment("RIFT_MAIL_URL"))
+	mail.url = url if not url.is_empty() else Mail.DEFAULT_URL
+	mail.key = _arg("--mail-key=", OS.get_environment("RIFT_MAIL_KEY"))
+	mail.from = _arg("--mail-from=", OS.get_environment("RIFT_MAIL_FROM"))
+	add_child(mail)
+	if mail.ready_to_send():
+		accounts.mail_sender = mail.send
+		print("WORLD MAIL on")
+
+
+## Builds the server TLS options from a certificate and a key file. Both are
+## needed. A missing or broken file stops the server instead of falling back to
+## an unencrypted listen.
+func _make_tls(cert_path: String, key_path: String) -> TLSOptions:
+	if cert_path.is_empty() or key_path.is_empty():
+		push_error("world: TLS needs both --tls-cert= and --tls-key=")
+		return null
+	var cert := X509Certificate.new()
+	if cert.load(cert_path) != OK:
+		push_error("world: the TLS certificate cannot be loaded")
+		return null
+	var key := CryptoKey.new()
+	if key.load(key_path) != OK:
+		push_error("world: the TLS key cannot be loaded")
+		return null
+	return TLSOptions.server(key, cert)
 
 
 ## Moves every character on a path one tile, then tells every client.
@@ -128,19 +217,10 @@ func request(peer: int, message: Dictionary) -> Dictionary:
 	if rules != null:
 		rules.now_time = clock_now()
 	var action := String(message.get("action", ""))
-	if (
-		action
-		in [
-			"login",
-			"create_account",
-			"create_character",
-			"enter",
-			"logout",
-			"request_reset",
-			"reset_password",
-			"set_email",
-		]
-	):
+	if action == "ping":
+		_touch_lock(String(_peers.get(peer, "")))
+		return {"ok": true}
+	if action in ACCOUNT_ACTIONS:
 		return _account(peer, action, message.get("payload", {}))
 	var name := String(_peers.get(peer, ""))
 	if name.is_empty():
@@ -171,11 +251,14 @@ func receive(name: String, message: Dictionary) -> Dictionary:
 # gdlint: disable=max-returns
 func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 	if accounts == null:
-		return _reply(peer, {"ok": false, "line": "This server keeps no accounts."})
+		return _reply(peer, _stay(action, {"ok": false, "line": "This server keeps no accounts."}))
 	if action == "logout":
 		return _logout(peer)
 	if action == "enter":
 		return _enter(peer, String(payload.get("character", "")))
+	var blocked := _throttled(peer, action, payload)
+	if not blocked.is_empty():
+		return _reply(peer, blocked)
 	if action == "request_reset":
 		return _reply(
 			peer,
@@ -188,10 +271,22 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 			String(payload.get("token", "")), String(payload.get("password", ""))
 		)
 		if bool(reset.get("ok", false)):
-			_end_sessions_for_account(String(reset.get("account", "")))
+			_end_sessions_for_account(String(reset.get("account", "")), peer)
 		return _reply(peer, reset)
+	var account_id := String(sessions.get(peer, {}).get("account", ""))
+	if action == "change_password":
+		var changed := (
+			accounts
+			. change_password(
+				account_id,
+				String(payload.get("current", "")),
+				String(payload.get("password", "")),
+			)
+		)
+		if bool(changed.get("ok", false)):
+			_end_other_sessions(account_id, peer)
+		return _reply(peer, _with_characters(peer, _stay(action, changed)))
 	if action == "set_email":
-		var account_id := String(sessions.get(peer, {}).get("account", ""))
 		var saved := (
 			accounts
 			. set_email(
@@ -201,6 +296,30 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 			)
 		)
 		return _reply(peer, _with_characters(peer, saved))
+	if action == "rename_character":
+		var renamed := _rename_character(
+			account_id, String(payload.get("character", "")), String(payload.get("name", ""))
+		)
+		return _reply(peer, _with_characters(peer, _stay(action, renamed)))
+	if action == "delete_character":
+		var removed_character := _delete_character(account_id, String(payload.get("character", "")))
+		return _reply(peer, _with_characters(peer, _stay(action, removed_character)))
+	if action == "change_account_email":
+		var moved := accounts.change_account_email(
+			account_id, String(payload.get("password", "")), String(payload.get("email", ""))
+		)
+		return _reply(peer, _with_characters(peer, _stay(action, moved)))
+	if action == "delete_account":
+		var allowed := accounts.check_account_password(
+			account_id, String(payload.get("password", ""))
+		)
+		if not bool(allowed.get("ok", false)):
+			return _reply(peer, allowed)
+		_end_sessions_for_account(account_id, peer)
+		var removed := accounts.delete_account_data(account_id)
+		if bool(removed.get("ok", false)):
+			removed["deleted"] = true
+		return _reply(peer, removed)
 	var email := String(payload.get("email", ""))
 	var password := String(payload.get("password", ""))
 	var answer := {"ok": false, "line": "Unknown action."}
@@ -210,9 +329,8 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 		"create_account":
 			answer = accounts.create(email, password)
 		"create_character":
-			var account := String(sessions.get(peer, {}).get("account", ""))
 			answer = accounts.create_character(
-				account, String(payload.get("name", "")), String(payload.get("email", ""))
+				account_id, String(payload.get("name", "")), String(payload.get("email", ""))
 			)
 	if bool(answer.get("ok", false)) and action in ["login", "create_account"]:
 		if sessions.has(peer):
@@ -223,18 +341,90 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 	return _reply(peer, _with_characters(peer, answer))
 
 
+## Adds `stay` so the client keeps its page and shows the line in place.
+func _stay(action: String, answer: Dictionary) -> Dictionary:
+	if action in STAY_ACTIONS:
+		var out := answer.duplicate()
+		out["stay"] = true
+		return out
+	return answer
+
+
+## True when the peer has spent its tries for this action in the window. A login
+## counts both the connection and the email, so reconnecting does not reset the
+## count for one account.
+func _throttled(peer: int, action: String, payload: Dictionary) -> Dictionary:
+	if not LIMITED.has(action):
+		return {}
+	var bucket := String(LIMITED[action])
+	var now := clock_now()
+	var keys: Array = ["peer:" + str(peer) + ":" + bucket]
+	if action == "login":
+		var email := String(payload.get("email", "")).strip_edges().to_lower()
+		if not email.is_empty():
+			keys.append("email:" + email + ":" + bucket)
+	for key: String in keys:
+		if _try_count(key, now) >= ACCOUNT_TRIES:
+			var out := {"ok": false, "line": THROTTLE_LINE}
+			if action in ["request_reset", "reset_password"]:
+				out["reset"] = true
+			if action in STAY_ACTIONS:
+				out["stay"] = true
+			return out
+	for key: String in keys:
+		_record_try(key, now)
+	return {}
+
+
+func _try_count(key: String, now: float) -> int:
+	var kept: Array = []
+	for t: Variant in _tries.get(key, []):
+		if now - float(t) < ACCOUNT_WINDOW:
+			kept.append(t)
+	_tries[key] = kept
+	return kept.size()
+
+
+func _record_try(key: String, now: float) -> void:
+	var times: Array = _tries.get(key, [])
+	times.append(now)
+	_tries[key] = times
+
+
 func _new_session_id() -> String:
 	return "sess-" + Crypto.new().generate_random_bytes(8).hex_encode()
 
 
-## Ends every live session of one account after a password reset, so every
-## character of the account and every idle login lose their seat.
-func _end_sessions_for_account(account_id: String) -> void:
+## Ends every live session of one account after a password reset or an account
+## delete, so every character of the account and every idle login lose their
+## seat. Every ended peer gets a line that says so, except `notice_skip` (the
+## peer that asked for the reset or the delete and gets its own reply).
+func _end_sessions_for_account(account_id: String, notice_skip := 0) -> void:
 	if account_id.is_empty():
 		return
+	var ended: Array = []
 	for peer: int in sessions.keys():
 		if String(sessions[peer].get("account", "")) == account_id:
-			_release_claim(peer)
+			ended.append(peer)
+	for peer: int in ended:
+		_release_claim(peer)
+		if peer != notice_skip:
+			_reply(peer, {"ok": false, "ended": true, "line": SESSION_ENDED_LINE})
+	_broadcast()
+
+
+## Ends every live session of one account except `keep_peer`, and tells each
+## ended peer why. The peer that stays keeps its character in play.
+func _end_other_sessions(account_id: String, keep_peer: int) -> void:
+	if account_id.is_empty():
+		return
+	var ended: Array = []
+	for peer: int in sessions.keys():
+		if peer != keep_peer and String(sessions[peer].get("account", "")) == account_id:
+			ended.append(peer)
+	for peer: int in ended:
+		_release_claim(peer)
+		_reply(peer, {"ok": false, "ended": true, "line": SESSION_ENDED_LINE})
 	_broadcast()
 
 
@@ -258,16 +448,18 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 		and now - held_seen <= LOCK_SECONDS
 	):
 		return _reply(peer, {"ok": false, "line": "this character is already in play"})
+	var name := String(doc.get("name", ""))
+	# A taken-over expired claim leaves the old peer without a seat, so tell it
+	# after the seat moves.
+	var taken: Array = []
+	for other: int in _peers.keys():
+		if other != peer and String(_peers[other]) == name:
+			taken.append(other)
+	for other: int in taken:
+		_release_claim(other)
 	var view := rules.resume(doc, peer)
 	if view.is_empty():
 		return _reply(peer, {"ok": false, "line": "The party is full. Try again later."})
-	var name := String(doc.get("name", ""))
-	# A taken-over expired claim leaves the old peer without a seat.
-	for other: int in _peers.keys():
-		if other != peer and String(_peers[other]) == name:
-			_peers.erase(other)
-			if sessions.has(other):
-				sessions[other]["character"] = ""
 	sessions[peer]["character"] = character_id
 	sessions[peer]["login_time"] = now
 	sessions[peer]["last_seen"] = now
@@ -277,6 +469,8 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 	doc["last_seen"] = now
 	store.save_character(doc)
 	rules.save_all()
+	for other: int in taken:
+		_reply(other, {"ok": false, "ended": true, "line": TAKEOVER_LINE})
 	_broadcast()
 	return _reply(
 		peer,
@@ -292,7 +486,27 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 func _logout(peer: int) -> Dictionary:
 	_release_claim(peer)
 	_broadcast()
-	return _reply(peer, {"ok": true, "line": ""})
+	return _reply(peer, {"ok": true, "logged_out": true, "line": "You are logged out."})
+
+
+## Gives one character a new name after checking that no peer plays it.
+func _rename_character(account_id: String, character_id: String, new_name: String) -> Dictionary:
+	var doc: Dictionary = store.load_character(character_id) if store != null else {}
+	if not doc.is_empty() and String(doc.get("account", "")) == account_id:
+		var old_name := String(doc.get("name", ""))
+		if rules != null and rules.players.has(old_name):
+			return {"ok": false, "line": "That character is in play. Log out first."}
+	return accounts.rename_character(account_id, character_id, new_name)
+
+
+## Deletes one character file after checking that no peer plays it.
+func _delete_character(account_id: String, character_id: String) -> Dictionary:
+	var doc: Dictionary = store.load_character(character_id) if store != null else {}
+	if not doc.is_empty() and String(doc.get("account", "")) == account_id:
+		var name := String(doc.get("name", ""))
+		if rules != null and rules.players.has(name):
+			return {"ok": false, "line": "That character is in play. Log out first."}
+	return accounts.delete_character(account_id, character_id)
 
 
 ## Frees the claim a peer holds, saves the character and drops the seat.

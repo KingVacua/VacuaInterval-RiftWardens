@@ -56,63 +56,100 @@ theme_override_font_sizes/font_size = 17
 autowrap_mode = 3
 text = "PLACEHOLDER: Your email and your password. The server keeps the character."
 
-[node name="Email" type="LineEdit" parent="Margin/Rows/Main/Login"]
+[node name="LoginForm" type="VBoxContainer" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Email" type="LineEdit" parent="Margin/Rows/Main/Login/LoginForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 placeholder_text = "Email"
 caret_blink = true
 
-[node name="Password" type="LineEdit" parent="Margin/Rows/Main/Login"]
+[node name="Password" type="LineEdit" parent="Margin/Rows/Main/Login/LoginForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 placeholder_text = "Password"
 caret_blink = true
 secret = true
 
-[node name="LogIn" type="Button" parent="Margin/Rows/Main/Login"]
+[node name="LogIn" type="Button" parent="Margin/Rows/Main/Login/LoginForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Log in"
 
-[node name="CreateAccount" type="Button" parent="Margin/Rows/Main/Login"]
+[node name="CreateAccount" type="Button" parent="Margin/Rows/Main/Login/LoginForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Make an account"
 
-[node name="ResetName" type="LineEdit" parent="Margin/Rows/Main/Login"]
+[node name="Forgot" type="Button" parent="Margin/Rows/Main/Login"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Forgot password?"
+
+[node name="ResetForm" type="VBoxContainer" parent="Margin/Rows/Main/Login"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="ResetTitle" type="Label" parent="Margin/Rows/Main/Login/ResetForm"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Reset your password"
+
+[node name="ResetStep" type="Label" parent="Margin/Rows/Main/Login/ResetForm"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+text = "Step 1: type the character name and ask for a token. Step 2: type the token and the new password twice."
+
+[node name="ResetName" type="LineEdit" parent="Margin/Rows/Main/Login/ResetForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 placeholder_text = "Character name for reset"
 caret_blink = true
 
-[node name="ResetEmail" type="LineEdit" parent="Margin/Rows/Main/Login"]
+[node name="ResetEmail" type="LineEdit" parent="Margin/Rows/Main/Login/ResetForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 placeholder_text = "Email for reset (optional)"
 caret_blink = true
 
-[node name="Forgot" type="Button" parent="Margin/Rows/Main/Login"]
+[node name="SendReset" type="Button" parent="Margin/Rows/Main/Login/ResetForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
-text = "Forgot password"
+text = "Send reset token"
 
-[node name="ResetToken" type="LineEdit" parent="Margin/Rows/Main/Login"]
+[node name="ResetToken" type="LineEdit" parent="Margin/Rows/Main/Login/ResetForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 placeholder_text = "Reset token"
 caret_blink = true
 
-[node name="ResetPassword" type="LineEdit" parent="Margin/Rows/Main/Login"]
+[node name="ResetPassword" type="LineEdit" parent="Margin/Rows/Main/Login/ResetForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 placeholder_text = "New password"
 caret_blink = true
 secret = true
 
-[node name="Reset" type="Button" parent="Margin/Rows/Main/Login"]
+[node name="ResetPassword2" type="LineEdit" parent="Margin/Rows/Main/Login/ResetForm"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New password again"
+caret_blink = true
+secret = true
+
+[node name="Reset" type="Button" parent="Margin/Rows/Main/Login/ResetForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Set new password"
+
+[node name="BackToLogin" type="Button" parent="Margin/Rows/Main/Login/ResetForm"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 40)
+text = "Back to log in"
 
 [node name="LoginStatus" type="Label" parent="Margin/Rows/Main/Login"]
 layout_mode = 2
@@ -122,7 +159,7 @@ autowrap_mode = 3
 [node name="Characters" type="VBoxContainer" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="CharactersTitle" type="Label" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2
@@ -132,6 +169,11 @@ text = "Your characters"
 [node name="List" type="VBoxContainer" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2
 theme_override_constants/separation = 10
+
+[node name="NewCharacterTitle" type="Label" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Make a character"
 
 [node name="Name" type="LineEdit" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2
@@ -143,6 +185,11 @@ caret_blink = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Make a character"
+
+[node name="ToolsTitle" type="Label" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Character email, name or removal"
 
 [node name="EmailName" type="LineEdit" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2
@@ -160,6 +207,93 @@ caret_blink = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Save email"
+
+[node name="RenameName" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Character name to rename"
+caret_blink = true
+
+[node name="RenameTo" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New name"
+caret_blink = true
+
+[node name="Rename" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Rename character"
+
+[node name="DeleteName" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Character name to delete"
+caret_blink = true
+
+[node name="DeleteCharacter" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Delete character"
+
+[node name="PasswordTitle" type="Label" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Change your password"
+
+[node name="CurrentPassword" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Current password"
+caret_blink = true
+secret = true
+
+[node name="NewPassword" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New password"
+caret_blink = true
+secret = true
+
+[node name="NewPassword2" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New password again"
+caret_blink = true
+secret = true
+
+[node name="ChangePassword" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Change password"
+
+[node name="AccountTitle" type="Label" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Account email and removal"
+
+[node name="AccountEmail" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "New account email"
+caret_blink = true
+
+[node name="AccountPassword" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Your password"
+caret_blink = true
+secret = true
+
+[node name="ChangeEmail" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Change email"
+
+[node name="DeleteAccount" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Delete account and its characters"
 
 [node name="CharacterStatus" type="Label" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2
@@ -227,3 +361,9 @@ layout_mode = 2
 
 [node name="Sheet" parent="Margin/Rows" instance=ExtResource("3_sheet")]
 layout_mode = 2
+
+[node name="LogOut" type="Button" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+custom_minimum_size = Vector2(0, 40)
+text = "Log out"
