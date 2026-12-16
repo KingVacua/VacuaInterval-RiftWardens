@@ -26,6 +26,7 @@ const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
+const WorldTrade := preload("res://server/world_trade.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -68,6 +69,17 @@ const NIGHT_OUT_ACTIONS := ["set_people_out", "set_night_out", "set_who_is_out",
 ## Actions that try to set or clear the board directly instead of the owner rules.
 const BOARD_SET_ACTIONS := [
 	"set_board", "clear_board", "set_notices", "set_board_notices", "board_clear"
+]
+## Actions that try to set inventories or trades directly instead of the rules.
+const TRADE_SET_ACTIONS := [
+	"set_inventory",
+	"set_items",
+	"give_item",
+	"take_item",
+	"set_trade",
+	"force_trade",
+	"trade_result",
+	"complete_trade",
 ]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
@@ -119,9 +131,13 @@ var people
 var life
 ## Nearby talk and the town board, owned by the server.
 var talk
+## Per-character inventories and the open trades, owned by the server.
+var trade
 ## The one character name that may add or remove board notices. Empty means
 ## the board is read-only for every player until the server sets an owner.
 var owner_name := ""
+var _trade_pending: Dictionary = {}
+var _expired_trade_names: Dictionary = {}
 var _board_cleared := false
 
 
@@ -167,6 +183,10 @@ func start(path: String, save_path := "") -> bool:
 	life.setup(env.total_minutes())
 	talk = WorldTalk.new()
 	talk.setup(env.total_minutes())
+	trade = WorldTrade.new()
+	trade.setup()
+	_trade_pending = {}
+	_expired_trade_names = {}
 	_board_cleared = false
 	return true
 
@@ -180,6 +200,7 @@ func join(name: String, peer := 0) -> Dictionary:
 	if players.has(clean):
 		players[clean]["peer"] = peer
 		players[clean]["online"] = true
+		trade.inventory_of(clean)
 		return view(clean)
 	if players.size() >= MAX_PLAYERS:
 		return {}
@@ -202,6 +223,7 @@ func join(name: String, peer := 0) -> Dictionary:
 		"fight_log": [],
 		"last_fight": {},
 	}
+	trade.set_inventory(clean, [])
 	order.append(clean)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -215,6 +237,7 @@ func leave(name: String) -> void:
 		return
 	players[name]["online"] = false
 	players[name]["peer"] = 0
+	_cancel_trade_for_player(name, WorldTrade.LEFT_LINE, true)
 	Rules.add_log(party, name + " left. The character waits.")
 	_save_one(name)
 
@@ -252,6 +275,7 @@ func view(name: String) -> Dictionary:
 		"check_line": Rules.check_line(check) if not check.is_empty() else "",
 		"buttons": _buttons(name),
 		"party": party.duplicate(true),
+		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"journal": Method.reflection(character),
 		"offer": _offer_of(character),
 		"players": _players_line(),
@@ -320,6 +344,7 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 	if not players.has(name):
 		return {"view": {}, "changed": false, "ignored": "unknown player"}
 	var p: Dictionary = players[name]
+	var expired_deliver := expire_trades()
 	var answer := {"view": view(name), "changed": false, "ignored": ""}
 	if seq > 0 and seq == int(p.get("seq", 0)):
 		answer["ignored"] = "repeat"
@@ -331,6 +356,8 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 		answer = _dispatch(name, action, payload)
 		if bool(answer.get("changed", false)):
 			save_all()
+	if not expired_deliver.is_empty():
+		answer = _merge_trade_deliver(answer, expired_deliver)
 	return answer
 
 
@@ -343,6 +370,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	if players.has(name):
 		players[name]["peer"] = peer
 		players[name]["online"] = true
+		trade.inventory_of(name)
 		return view(name)
 	if players.size() >= MAX_PLAYERS:
 		return {}
@@ -374,6 +402,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
+	_load_inventory(name, doc)
 	order.append(name)
 	_skip_turn_to_a_seat()
 	return view(name)
@@ -404,6 +433,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
+	_load_inventory(name, doc)
 	order.append(name)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -444,6 +474,7 @@ func _save_one(name: String) -> void:
 		"check": check,
 		"seq": int(p.get("seq", 0)),
 		"party": party,
+		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
 		"session_id": String(owned.get("session_id", "")),
@@ -491,6 +522,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		refusal = SERVER_MOVES_PEOPLE
 	elif action in BOARD_SET_ACTIONS:
 		refusal = WorldTalk.SERVER_OWNS_BOARD
+	elif action in TRADE_SET_ACTIONS:
+		refusal = WorldTrade.SERVER_OWNS_ITEMS
 	else:
 		refusal = _town_life_refusal(action)
 	if not refusal.is_empty():
@@ -534,6 +567,11 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"stop",
 				"press",
 				"close",
+				"trade_offer",
+				"trade_accept",
+				"trade_decline",
+				"trade_change",
+				"drop_item",
 			]
 		)
 	):
@@ -601,6 +639,16 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _board_add(name, payload)
 		"board_remove", "board_delete", "remove_notice":
 			answer = _board_remove(name, payload)
+		"trade_offer":
+			answer = _trade_offer(name, payload)
+		"trade_accept", "trade_answer", "trade_respond":
+			answer = _trade_answer(name, payload)
+		"trade_decline":
+			answer = _trade_answer(name, payload, "decline")
+		"trade_change":
+			answer = _trade_change(name, payload)
+		"drop_item", "drop":
+			answer = _drop_item(name, payload)
 	return answer
 
 
@@ -618,6 +666,7 @@ func step() -> bool:
 		p["x"] = next.x
 		p["y"] = next.y
 		moved = true
+	_check_trades_after_step()
 	return moved
 
 
@@ -1225,6 +1274,319 @@ func _board_delivery(name: String) -> Dictionary:
 	return {"view": out, "changed": false, "ignored": "", "deliver": deliver}
 
 
+## Restores one character's own inventory from a saved character document.
+func _load_inventory(name: String, doc: Dictionary) -> void:
+	if trade == null:
+		return
+	trade.set_inventory(name, doc.get("inventory", []))
+
+
+## Expires offers past the time limit and returns the plain notices for both
+## sides. Also records the names so an accept after the limit says expired.
+func expire_trades() -> Dictionary:
+	_expired_trade_names = {}
+	if trade == null:
+		return {}
+	var expired: Array = trade.expire(now_time)
+	if expired.is_empty():
+		return {}
+	var deliver := {}
+	for entry: Variant in expired:
+		var offer: Dictionary = entry
+		for who: String in [String(offer.get("from", "")), String(offer.get("to", ""))]:
+			if not players.has(who):
+				continue
+			players[who]["line"] = WorldTrade.EXPIRED_LINE
+			_expired_trade_names[who] = true
+			if bool(players[who].get("online", false)):
+				deliver[who] = {
+					"trade": {},
+					"trade_line": WorldTrade.EXPIRED_LINE,
+					"refused": WorldTrade.EXPIRED_LINE,
+				}
+	return deliver
+
+
+## Merges expired-trade notices into another answer's targeted delivery.
+func _merge_trade_deliver(answer: Dictionary, extra: Dictionary) -> Dictionary:
+	var out := answer.duplicate(true)
+	var deliver := {}
+	if typeof(out.get("deliver", null)) == TYPE_DICTIONARY:
+		deliver = (out["deliver"] as Dictionary).duplicate(true)
+	for who: String in extra:
+		var add: Dictionary = (extra[who] as Dictionary).duplicate(true)
+		if deliver.has(who) and typeof(deliver[who]) == TYPE_DICTIONARY:
+			var merged: Dictionary = (deliver[who] as Dictionary).duplicate(true)
+			for key: Variant in add:
+				if not merged.has(key):
+					merged[key] = add[key]
+			deliver[who] = merged
+		else:
+			deliver[who] = add
+	out["deliver"] = deliver
+	return out
+
+
+## Notices queued by an async stop such as a leave or a step out of range.
+func take_trade_pending() -> Dictionary:
+	var out := _trade_pending
+	_trade_pending = {}
+	return out
+
+
+func _queue_trade(who: String, extra: Dictionary) -> void:
+	if not players.has(who) or not bool(players[who].get("online", false)):
+		return
+	if not _trade_pending.has(who):
+		_trade_pending[who] = {}
+	var target: Dictionary = _trade_pending[who]
+	for key: Variant in extra:
+		target[key] = extra[key]
+
+
+## Extra fields for both sides of one offer: open state or closed {}, a plain
+## line, and a refusal line where the line is a refusal or a change warning.
+func _trade_deliver(offer: Dictionary, line: String, closed := false) -> Dictionary:
+	var body := {}
+	body["trade"] = {} if closed else trade.state_for(String(offer.get("id", "")), now_time)
+	if not line.is_empty():
+		body["trade_line"] = line
+		if line == WorldTrade.CHANGED_LINE or line == WorldTrade.EXPIRED_LINE:
+			body["refused"] = line
+	var deliver := {}
+	for who: String in [String(offer.get("from", "")), String(offer.get("to", ""))]:
+		if players.has(who) and bool(players[who].get("online", false)):
+			deliver[who] = body.duplicate(true)
+	return deliver
+
+
+## Removes one open offer and tells both sides. Pending mode is for a server
+## tick or leave; direct mode returns the delivery for the action answer.
+func _cancel_trade(id: String, line: String, use_pending := false) -> Dictionary:
+	var offer: Dictionary = trade.offer_of(id)
+	if offer.is_empty():
+		return {}
+	trade.remove(id)
+	var deliver := _trade_deliver(offer, line, true)
+	if use_pending:
+		for who: String in deliver:
+			players[who]["line"] = line
+			_queue_trade(who, deliver[who])
+		return {}
+	return deliver
+
+
+func _cancel_trade_for_player(name: String, line: String, use_pending := false) -> Dictionary:
+	if trade == null:
+		return {}
+	var id: String = trade.offer_id_for(name)
+	if id.is_empty():
+		return {}
+	return _cancel_trade(id, line, use_pending)
+
+
+func _within_trade_distance(a: String, b: String) -> bool:
+	if not players.has(a) or not players.has(b):
+		return false
+	var pa: Dictionary = players[a]
+	var pb: Dictionary = players[b]
+	var dx := absi(int(pa.get("x", 0)) - int(pb.get("x", 0)))
+	var dy := absi(int(pa.get("y", 0)) - int(pb.get("y", 0)))
+	return dx + dy <= WorldTrade.TRADE_DISTANCE
+
+
+## Stops every open trade whose players moved out of range or left.
+func _check_trades_after_step() -> void:
+	if trade == null:
+		return
+	for id: Variant in trade.offers.keys():
+		var offer: Dictionary = trade.offer_of(String(id))
+		if offer.is_empty():
+			continue
+		var a := String(offer.get("from", ""))
+		var b := String(offer.get("to", ""))
+		var line := ""
+		if (
+			not players.has(a)
+			or not players.has(b)
+			or not bool(players[a].get("online", false))
+			or not bool(players[b].get("online", false))
+		):
+			line = WorldTrade.LEFT_LINE
+		elif not _within_trade_distance(a, b):
+			line = WorldTrade.WALKED_LINE
+		if not line.is_empty():
+			_cancel_trade(String(id), line, true)
+
+
+## The plain line when an offer cannot continue, or "" when both are close and
+## online.
+func _trade_pair_line(offer: Dictionary) -> String:
+	var a := String(offer.get("from", ""))
+	var b := String(offer.get("to", ""))
+	if not players.has(a) or not players.has(b):
+		return WorldTrade.LEFT_LINE
+	if not bool(players[a].get("online", false)) or not bool(players[b].get("online", false)):
+		return WorldTrade.LEFT_LINE
+	if not _within_trade_distance(a, b):
+		return WorldTrade.WALKED_LINE
+	return ""
+
+
+func _trade_items_from_payload(payload: Dictionary) -> Array:
+	var out: Array = []
+	var raw: Variant = payload.get("items", null)
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry: Variant in raw:
+		if typeof(entry) != TYPE_STRING:
+			return []
+		var id := String(entry).strip_edges()
+		if not id.is_empty():
+			out.append(id)
+	return out
+
+
+# gdlint: disable=max-returns
+func _trade_offer(name: String, payload: Dictionary) -> Dictionary:
+	var target := ""
+	if typeof(payload.get("target", null)) == TYPE_STRING:
+		target = String(payload.get("target", "")).strip_edges()
+	if target.is_empty() or target == name:
+		return _no_change(
+			name, WorldTrade.SELF_LINE if target == name else WorldTrade.NO_PLAYER_LINE
+		)
+	if not players.has(target) or not bool(players[target].get("online", false)):
+		return _no_change(name, WorldTrade.NO_PLAYER_LINE)
+	if not _within_trade_distance(name, target):
+		return _no_change(name, WorldTrade.TOO_FAR_LINE)
+	var list := _trade_items_from_payload(payload)
+	if list.is_empty():
+		return _no_change(name, WorldTrade.NEED_ITEMS_LINE)
+	if not trade.holds(name, list):
+		return _no_change(name, WorldTrade.NO_ITEM_LINE)
+	if not trade.offer_id_for(name).is_empty() or not trade.offer_id_for(target).is_empty():
+		return _no_change(name, WorldTrade.ALREADY_OPEN_LINE)
+	var offer: Dictionary = trade.open_offer(name, target, list, now_time)
+	var out := view(name)
+	out["trade"] = trade.state_for(String(offer.get("id", "")), now_time)
+	out["trade_line"] = WorldTrade.OFFERED_LINE
+	return {
+		"view": out,
+		"changed": false,
+		"ignored": "",
+		"deliver": _trade_deliver(offer, WorldTrade.OFFERED_LINE),
+	}
+
+
+# gdlint: disable=max-returns
+func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionary:
+	var accept := false
+	if forced == "accept":
+		accept = true
+	elif forced == "decline":
+		accept = false
+	elif payload.has("accept") and typeof(payload.get("accept", null)) == TYPE_BOOL:
+		accept = bool(payload.get("accept", false))
+	elif payload.has("decline") and typeof(payload.get("decline", null)) == TYPE_BOOL:
+		accept = not bool(payload.get("decline", false))
+	else:
+		return _no_change(name, WorldTrade.SAY_ACCEPT_LINE)
+	var id: String = trade.offer_id_for(name)
+	if id.is_empty():
+		if _expired_trade_names.has(name):
+			return _no_change(name, WorldTrade.EXPIRED_LINE)
+		return _no_change(name, WorldTrade.NOT_OPEN_LINE)
+	var offer: Dictionary = trade.offer_of(id)
+	var stopped := _trade_pair_line(offer)
+	if not stopped.is_empty():
+		var deliver := _cancel_trade(id, stopped, false)
+		return {"view": view(name), "changed": false, "ignored": stopped, "deliver": deliver}
+	if not accept:
+		var closed := _cancel_trade(id, WorldTrade.DECLINED_LINE, false)
+		return {"view": view(name), "changed": false, "ignored": "", "deliver": closed}
+	if String(offer.get("from", "")) == name:
+		offer["from_accepted"] = true
+	elif String(offer.get("to", "")) == name:
+		offer["to_accepted"] = true
+	else:
+		return _no_change(name, WorldTrade.NOT_OPEN_LINE)
+	if not (bool(offer.get("from_accepted", false)) and bool(offer.get("to_accepted", false))):
+		var state: Dictionary = trade.state_for(id, now_time)
+		var deliver := _trade_deliver(offer, WorldTrade.ACCEPTED_LINE, false)
+		var out := view(name)
+		out["trade"] = state
+		out["trade_line"] = WorldTrade.ACCEPTED_LINE
+		return {"view": out, "changed": false, "ignored": "", "deliver": deliver}
+	var from_name := String(offer.get("from", ""))
+	var to_name := String(offer.get("to", ""))
+	var give: Array = (offer.get("give", []) as Array).duplicate()
+	var want: Array = (offer.get("want", []) as Array).duplicate()
+	if not trade.holds(from_name, give) or not trade.holds(to_name, want):
+		var missing := _cancel_trade(id, WorldTrade.INVENTORY_LINE, false)
+		return {
+			"view": view(name),
+			"changed": false,
+			"ignored": WorldTrade.NO_ITEM_LINE,
+			"deliver": missing,
+		}
+	trade.remove(id)
+	trade.remove_items(from_name, give)
+	trade.remove_items(to_name, want)
+	trade.add_items(to_name, give)
+	trade.add_items(from_name, want)
+	var complete := _trade_deliver(offer, WorldTrade.COMPLETE_LINE, true)
+	var out := view(name)
+	out["trade"] = {}
+	out["trade_line"] = WorldTrade.COMPLETE_LINE
+	return {"view": out, "changed": true, "ignored": "", "deliver": complete}
+
+
+# gdlint: disable=max-returns
+func _trade_change(name: String, payload: Dictionary) -> Dictionary:
+	var id: String = trade.offer_id_for(name)
+	if id.is_empty():
+		if _expired_trade_names.has(name):
+			return _no_change(name, WorldTrade.EXPIRED_LINE)
+		return _no_change(name, WorldTrade.NOT_OPEN_LINE)
+	var offer: Dictionary = trade.offer_of(id)
+	var stopped := _trade_pair_line(offer)
+	if not stopped.is_empty():
+		var deliver := _cancel_trade(id, stopped, false)
+		return {"view": view(name), "changed": false, "ignored": stopped, "deliver": deliver}
+	var list := _trade_items_from_payload(payload)
+	if list.is_empty():
+		return _no_change(name, WorldTrade.NEED_ITEMS_LINE)
+	if not trade.holds(name, list):
+		return _no_change(name, WorldTrade.NO_ITEM_LINE)
+	trade.change_side(id, name, list)
+	var state: Dictionary = trade.state_for(id, now_time)
+	var deliver := _trade_deliver(offer, WorldTrade.CHANGED_LINE, false)
+	var out := view(name)
+	out["trade"] = state
+	out["trade_line"] = WorldTrade.CHANGED_LINE
+	out["refused"] = WorldTrade.CHANGED_LINE
+	return {"view": out, "changed": false, "ignored": "", "deliver": deliver}
+
+
+func _drop_item(name: String, payload: Dictionary) -> Dictionary:
+	var item_id := ""
+	if typeof(payload.get("item", null)) == TYPE_STRING:
+		item_id = String(payload.get("item", "")).strip_edges()
+	if item_id.is_empty() or trade.count_item(name, item_id) <= 0:
+		return _no_change(name, WorldTrade.NO_ITEM_LINE)
+	trade.remove_items(name, [item_id])
+	if (party.get("items", []) as Array).has(item_id):
+		(party["items"] as Array).erase(item_id)
+	Rules.add_log(party, name + " dropped " + item_id + ".")
+	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
+	var out := view(name)
+	if deliver.has(name):
+		out["trade"] = {}
+		out["trade_line"] = WorldTrade.INVENTORY_LINE
+	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
+
+
 func _players_at() -> Array:
 	var out: Array = []
 	for name: String in order:
@@ -1299,7 +1661,7 @@ func _choose(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, "no such choice")
 	var choice: Dictionary = choices[index]
 	if choice.has("item") and typeof(choice["item"]) == TYPE_DICTIONARY:
-		_apply_item(choice["item"])
+		_apply_item(choice["item"], name)
 	var role := String(players[name]["role"])
 	var character := Method.character(party, role)
 	for tag: String in choice.get("tags", []):
@@ -1357,9 +1719,27 @@ func _advance(name: String) -> Dictionary:
 
 
 func _use_item(name: String, payload: Dictionary) -> Dictionary:
+	var item_id := ""
+	if typeof(payload.get("item", null)) == TYPE_STRING:
+		item_id = String(payload.get("item", "")).strip_edges()
+	if item_id.is_empty() or trade.count_item(name, item_id) <= 0:
+		return _no_change(name, WorldTrade.NO_ITEM_LINE)
+	var had_party := (party.get("items", []) as Array).has(item_id)
+	if not had_party:
+		party["items"].append(item_id)
 	var role := String(players[name]["role"])
-	Rules.use_item(party, items, String(payload.get("item", "")), role)
-	return {"view": view(name), "changed": true}
+	var answer := Rules.use_item(party, items, item_id, role)
+	if not bool(answer.get("ok", false)):
+		if not had_party and (party.get("items", []) as Array).has(item_id):
+			(party["items"] as Array).erase(item_id)
+		return {"view": view(name), "changed": true, "ignored": String(answer.get("line", ""))}
+	trade.remove_items(name, [item_id])
+	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
+	var out := view(name)
+	if deliver.has(name):
+		out["trade"] = {}
+		out["trade_line"] = WorldTrade.INVENTORY_LINE
+	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
 
 
 func _rest(name: String) -> Dictionary:
@@ -1447,13 +1827,26 @@ func _enter(id: String) -> void:
 	_apply_discovery(beat)
 
 
-func _apply_item(data: Dictionary) -> void:
+func _apply_item(data: Dictionary, owner := "") -> void:
 	var give := String(data.get("give", ""))
 	var take := String(data.get("take", ""))
 	if not give.is_empty():
 		Rules.give_item(party, give)
+		if not owner.is_empty() and players.has(owner):
+			trade.add_items(owner, [give])
+			_cancel_trade_for_player(owner, WorldTrade.INVENTORY_LINE, true)
 	if not take.is_empty():
 		Rules.take_item(party, take)
+		var holder := owner
+		if holder.is_empty() or trade.count_item(holder, take) <= 0:
+			holder = ""
+			for who: String in order:
+				if trade.count_item(who, take) > 0:
+					holder = who
+					break
+		if not holder.is_empty() and trade.count_item(holder, take) > 0:
+			trade.remove_items(holder, [take])
+			_cancel_trade_for_player(holder, WorldTrade.INVENTORY_LINE, true)
 
 
 func _apply_discovery(beat: Dictionary) -> void:
@@ -1571,7 +1964,7 @@ func _buttons(name: String) -> Array:
 			_button("End the chapter" if next.is_empty() else "Continue", "advance", {}, false)
 		)
 	_add_act_button(out, name, beat)
-	_add_item_buttons(out)
+	_add_item_buttons(out, name)
 	_add_offer_buttons(out, name)
 	return out
 
@@ -1616,11 +2009,14 @@ func _add_act_button(out: Array, name: String, beat: Dictionary) -> void:
 	out.append(_button("I act this way", "act", {}, false))
 
 
-func _add_item_buttons(out: Array) -> void:
+func _add_item_buttons(out: Array, name: String) -> void:
 	if not party.get("used_items", []).is_empty():
 		return
-	for item_id: String in party.get("items", []):
-		out.append(_button("Use " + item_id, "use_item", {"item": item_id}, false))
+	if trade == null:
+		return
+	for item_id: Variant in trade.inventory_of(name):
+		var id := String(item_id)
+		out.append(_button("Use " + id, "use_item", {"item": id}, false))
 
 
 func _add_offer_buttons(out: Array, name: String) -> void:

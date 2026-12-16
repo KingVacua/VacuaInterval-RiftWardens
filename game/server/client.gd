@@ -57,6 +57,12 @@ var board_tile := Vector2i(-1, -1)
 var board_notices: Array = []
 ## The last clear refusal line from the server or from a bad command.
 var last_refusal := ""
+## The open trade from the server, or {} after it closes.
+var trade: Dictionary = {}
+## This character's own items, as the server sent them in the view.
+var own_inventory: Array = []
+## The last plain trade notice from the server.
+var last_trade_line := ""
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -119,6 +125,7 @@ var _keep_alive_time := 0.0
 @onready var _command: LineEdit = $Margin/Rows/Main/Command
 @onready var _command_status: Label = $Margin/Rows/Main/CommandStatus
 @onready var _talk_line: Label = $Margin/Rows/Main/TalkLine
+@onready var _trade_label: Label = $Margin/Rows/Main/TradeLine
 @onready var _back: Button = $Margin/Rows/Main/Game/Back
 @onready var _fight = $Margin/Rows/Main/Fight
 @onready var _log_out: Button = $Margin/Rows/Main/LogOut
@@ -296,7 +303,10 @@ func submit_command(line: String) -> void:
 	var clean := line.strip_edges()
 	if clean.is_empty():
 		_refuse_command(
-			"Type say <text>, who, board, board add <text> " + "or board remove <number>."
+			(
+				"Type say <text>, who, board, board add <text>, board remove <number>, "
+				+ "or trade <name> <item>."
+			)
 		)
 		return
 	var split := clean.find(" ")
@@ -312,10 +322,13 @@ func submit_command(line: String) -> void:
 	if key == "board":
 		_board_command(rest)
 		return
+	if key == "trade":
+		_trade_command(rest)
+		return
 	_refuse_command(
 		(
-			"Unknown command. Use say <text>, who, board, board add <text> "
-			+ "or board remove <number>."
+			"Unknown command. Use say <text>, who, board, board add <text>, "
+			+ "board remove <number>, or trade <name> <item>."
 		)
 	)
 
@@ -340,6 +353,40 @@ func _board_command(rest: String) -> void:
 	_refuse_command("Use board, board add <text> or board remove <number>.")
 
 
+## Plain trade commands: trade <name> <item> [item], trade accept, trade
+## decline, or trade change <item> [item].
+func _trade_command(rest: String) -> void:
+	if rest.is_empty():
+		if _command_status != null:
+			_command_status.text = trade_text()
+		return
+	var parts := rest.split(" ", false)
+	if parts.is_empty():
+		return
+	var first := String(parts[0]).to_lower()
+	if first == "accept":
+		send("trade_accept", {"accept": true})
+		return
+	if first == "decline":
+		send("trade_accept", {"accept": false})
+		return
+	var items: Array = []
+	for i in range(1, parts.size()):
+		items.append(String(parts[i]))
+	if first == "change":
+		send("trade_change", {"items": items})
+		return
+	if items.is_empty():
+		_refuse_command(
+			(
+				"Use trade <name> <item> [item], trade accept, trade decline "
+				+ "or trade change <item> [item]."
+			)
+		)
+		return
+	send("trade_offer", {"target": String(parts[0]), "items": items})
+
+
 func _on_command_submitted(text: String) -> void:
 	submit_command(text)
 	_command.clear()
@@ -357,6 +404,19 @@ func _apply_events(data: Dictionary) -> void:
 	var refused := String(data.get("refused", ""))
 	if not refused.is_empty():
 		_refuse_command(refused)
+	var own: Variant = data.get("inventory", null)
+	if typeof(own) == TYPE_ARRAY:
+		own_inventory = []
+		for entry: Variant in own:
+			if typeof(entry) == TYPE_STRING:
+				own_inventory.append(String(entry))
+	if typeof(data.get("trade_line", null)) == TYPE_STRING:
+		var trade_line := String(data.get("trade_line", ""))
+		if not trade_line.is_empty():
+			last_trade_line = trade_line
+	var trade_raw: Variant = data.get("trade", null)
+	if typeof(trade_raw) == TYPE_DICTIONARY:
+		_apply_trade(trade_raw)
 	var events: Variant = data.get("events", null)
 	if typeof(events) == TYPE_ARRAY:
 		for entry: Variant in events:
@@ -431,6 +491,80 @@ func board_text() -> String:
 	for i in board_notices.size():
 		lines.append(str(i + 1) + ". " + String(board_notices[i]))
 	return "\n".join(lines)
+
+
+func _apply_trade(raw: Dictionary) -> void:
+	if not bool(raw.get("open", false)):
+		trade = {}
+		_refresh_trade_line()
+		return
+	var id := String(raw.get("id", ""))
+	var from := String(raw.get("from", ""))
+	var to := String(raw.get("to", ""))
+	if id.is_empty() or from.is_empty() or to.is_empty():
+		return
+	trade = {
+		"id": id,
+		"from": from,
+		"to": to,
+		"give": _name_list(raw.get("give", [])),
+		"want": _name_list(raw.get("want", [])),
+		"from_accepted": bool(raw.get("from_accepted", false)),
+		"to_accepted": bool(raw.get("to_accepted", false)),
+		"changed": bool(raw.get("changed", false)),
+		"remaining": float(raw.get("remaining", 0.0)),
+		"open": true,
+	}
+	_refresh_trade_line()
+
+
+func _name_list(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry: Variant in raw:
+		if typeof(entry) == TYPE_STRING:
+			out.append(String(entry))
+	return out
+
+
+func trade_text() -> String:
+	if trade.is_empty():
+		return "Trade: none."
+	var give := ", ".join(PackedStringArray(trade.get("give", [])))
+	var want := ", ".join(PackedStringArray(trade.get("want", [])))
+	if give.is_empty():
+		give = "nothing"
+	if want.is_empty():
+		want = "nothing"
+	var from := String(trade.get("from", ""))
+	var to := String(trade.get("to", ""))
+	var line := (
+		"Trade %s: %s gives %s; %s gives %s." % [String(trade.get("id", "")), from, give, to, want]
+	)
+	line += (
+		" Accepted: %s %s, %s %s."
+		% [
+			from,
+			"yes" if bool(trade.get("from_accepted", false)) else "no",
+			to,
+			"yes" if bool(trade.get("to_accepted", false)) else "no",
+		]
+	)
+	if bool(trade.get("changed", false)):
+		line += " Changed."
+	return line
+
+
+func _refresh_trade_line() -> void:
+	if _trade_label == null:
+		return
+	var lines := PackedStringArray()
+	if not trade.is_empty():
+		lines.append(trade_text())
+	if not last_trade_line.is_empty():
+		lines.append(last_trade_line)
+	_trade_label.text = "\n".join(lines)
 
 
 func login_visible() -> bool:
@@ -571,6 +705,8 @@ func _show_command_ui(show_it: bool) -> void:
 		_command_status.visible = show_it
 	if _talk_line != null:
 		_talk_line.visible = show_it
+	if _trade_label != null:
+		_trade_label.visible = show_it
 
 
 func _status_line() -> String:

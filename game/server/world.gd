@@ -236,8 +236,11 @@ func _process(delta: float) -> void:
 	rules.now_time = clock_now()
 	var moved := rules.step()
 	var expired := rules.expire_challenges()
+	var trade_expired := rules.expire_trades()
 	if moved or expired:
 		_broadcast()
+	_flush_trade_deliver(trade_expired)
+	_flush_trade_pending()
 
 
 ## The folder next to the game folder, so nothing is written inside `game/`.
@@ -274,9 +277,12 @@ func expire_now() -> bool:
 		return false
 	rules.now_time = clock_now()
 	var expired := rules.expire_challenges()
+	var trade_expired := rules.expire_trades()
 	if expired:
 		_broadcast()
-	return expired
+	_flush_trade_deliver(trade_expired)
+	_flush_trade_pending()
+	return expired or not trade_expired.is_empty()
 
 
 ## One message from one peer. Account actions come first; everything else goes
@@ -315,10 +321,15 @@ func receive(name: String, message: Dictionary) -> Dictionary:
 	)
 	var deliver: Variant = answer.get("deliver", {})
 	if typeof(deliver) == TYPE_DICTIONARY and not (deliver as Dictionary).is_empty():
+		var sent: Array = []
 		for target: Variant in deliver:
 			var who := String(target)
 			if rules.players.has(who):
 				_send_to(who, _view_with(who, deliver[target]))
+				sent.append(who)
+		if bool(answer.get("changed", false)):
+			_broadcast_except(sent)
+		_flush_trade_pending()
 		return answer
 	if bool(answer.get("changed", false)):
 		_broadcast()
@@ -329,6 +340,7 @@ func receive(name: String, message: Dictionary) -> Dictionary:
 			out = out.duplicate()
 			out["refused"] = refused
 		_send_to(name, out)
+	_flush_trade_pending()
 	return answer
 
 
@@ -792,6 +804,32 @@ func _reply(peer: int, result: Dictionary) -> Dictionary:
 func _broadcast() -> void:
 	for name: String in rules.players:
 		_send_to(name, rules.view(name))
+	_flush_trade_pending()
+
+
+## Sends the current view to every player not already given a targeted view.
+func _broadcast_except(skip: Array) -> void:
+	for name: String in rules.players:
+		if skip.has(name):
+			continue
+		_send_to(name, rules.view(name))
+
+
+## Sends any trade notices queued by a leave or a step out of range.
+func _flush_trade_pending() -> void:
+	if rules == null:
+		return
+	_flush_trade_deliver(rules.take_trade_pending())
+
+
+## Sends one-shot extra fields to the named players.
+func _flush_trade_deliver(extra: Dictionary) -> void:
+	if rules == null or extra.is_empty():
+		return
+	for target: Variant in extra:
+		var who := String(target)
+		if rules.players.has(who):
+			_send_to(who, _view_with(who, extra[target]))
 
 
 ## Sends one view with extra one-shot fields merged in. Used for speech events

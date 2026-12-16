@@ -9,7 +9,7 @@
     "action_filter": "server checks role ability, 100 ms per-peer cooldown and 512-character payload limit",
     "movement": "planned: server validates client input (not implemented)",
     "combat": "planned: server resolves (not implemented)",
-    "inventory": "planned: server owns state (not implemented)",
+    "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
@@ -20,7 +20,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 6,
+  "protocol_version": 7,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -148,6 +148,68 @@
       "view": "board (only in a view when the board changes or a player reads it), refused (one-shot reply to the sender)",
       "board.tile": "tile of the board on the town map",
       "board.notices[]": "plain text notices in add order, at most 5; remove uses the 1-based number in this order"
+    }
+  },
+  "inventory": {
+    "owner": "server",
+    "rule": "each character holds its own item list; the list is saved with the character",
+    "actions": {"drop": ["drop_item", "drop"], "use": ["use_item"]},
+    "refusals": {
+      "missing": "you do not have that item",
+      "direct_set": "the server holds the items"
+    },
+    "refused_direct": [
+      "set_inventory", "set_items", "give_item", "take_item", "set_trade", "force_trade",
+      "trade_result", "complete_trade"
+    ],
+    "fields": {
+      "view": "inventory (the player's own items in held order)",
+      "inventory[]": "own item ids, with repeats kept as counts"
+    }
+  },
+  "trade": {
+    "owner": "server",
+    "distance_tiles": 4,
+    "distance_rule": "sum of x and y gaps on the town map; only nearby online players may trade",
+    "time_limit_seconds": 30,
+    "offer_rule": "the offerer names one or more items they hold; the server checks counts before opening the offer",
+    "accept_rule": "the other player sees the offer and may accept, decline or change their own side; a change on either side marks the offer changed and clears both accepts, so both must accept again",
+    "move_rule": "items move in one server step only when both sides accepted the same changed offer and both still hold the listed items; each item moves one-for-one so the combined count of each item across both inventories never changes in a trade step",
+    "stop_rule": "walking out of range, going offline, dropping or using an item, declining or the 30 second limit closes the offer and moves nothing; both online sides get a plain trade_line",
+    "actions": {
+      "offer": ["trade_offer"],
+      "answer": ["trade_accept", "trade_answer", "trade_respond", "trade_decline"],
+      "change": ["trade_change"]
+    },
+    "refusals": {
+      "no_player": "no such player",
+      "too_far": "that player is too far away",
+      "missing_item": "you do not have that item",
+      "not_open": "that trade is not open",
+      "bad_answer": "say accept or decline",
+      "changed": "one side changed the trade",
+      "expired": "that trade expired"
+    },
+    "notices": {
+      "left": "the trade stopped: a player left",
+      "inventory": "the trade stopped: inventory changed",
+      "walked": "the trade stopped: too far away",
+      "complete": "trade complete",
+      "declined": "trade declined"
+    },
+    "fields": {
+      "view": "trade (one-shot offer state, {} when closed), trade_line (one-shot plain notice), refused (one-shot refusal line), inventory[] (own items)",
+      "trade.id": "server trade id",
+      "trade.from": "offerer character name",
+      "trade.to": "other character name",
+      "trade.give[]": "item ids the offerer gives",
+      "trade.want[]": "item ids the other player gives",
+      "trade.from_accepted": "true after the offerer accepts the current offer",
+      "trade.to_accepted": "true after the other player accepts the current offer",
+      "trade.changed": "true after either side changed the offer; both accepts were cleared",
+      "trade.remaining": "seconds left before the 30 second limit",
+      "trade.open": "true while the offer is open",
+      "trade_line": "plain notice sent to both sides, for example one side changed the trade or trade complete"
     }
   },
   "account_limits": {
