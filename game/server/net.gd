@@ -17,8 +17,8 @@ extends Node
 ## listens on `handshake_received`, `view_received` and `login_received`.
 ## Nothing here decides a rule.
 
-signal hello_received(peer: int, name: String, version: int)
-signal message_received(peer: int, action: String, payload: Dictionary, seq: int)
+signal hello_received(peer: int, name, version)
+signal message_received(peer: int, action, payload, seq)
 signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
@@ -27,14 +27,14 @@ const PROTOCOL_VERSION := 7
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")
-func hello(name: String, version: int) -> void:
+func hello(name, version) -> void:
 	if not multiplayer.is_server():
 		return
 	hello_received.emit(multiplayer.get_remote_sender_id(), name, version)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func submit(action: String, payload: Dictionary, seq: int) -> void:
+func submit(action, payload, seq) -> void:
 	if not multiplayer.is_server():
 		return
 	message_received.emit(multiplayer.get_remote_sender_id(), action, payload, seq)

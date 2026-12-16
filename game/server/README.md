@@ -389,6 +389,39 @@ challenge outside fighting distance is refused with `too far to fight`.
 A repeated sequence number changes nothing. A stale one gets the state back. A
 choice from a player whose turn it is not changes nothing.
 
+## Limits, safe saves and plain events
+
+These limits protect one shared server from a flood, a huge line or a broken
+message. They are counted on the server, before any game rule runs. The
+message shapes do not change, so the protocol stays 7.
+
+| Limit | Default | What happens |
+| --- | --- | --- |
+| Commands per connection | 20 in 1.0 second | Extra commands are dropped and one plain line `Too many commands. Slow down.` is sent. The connection stays open. |
+| Flood per connection | 200 in 1.0 second | One plain line `Too many commands. Connection closed.` is sent and the connection is closed. |
+| Bytes per command | 4096 UTF-8 bytes | The command is refused with `that command is too large`. |
+| Open connections | 64, set by `max_connections` or `--max-connections=` | A new connection over the cap gets `The server is full. Try again later.` and is closed. |
+
+A wrong JSON shape or a non-dictionary body is refused with
+`that command is not valid`; an empty body is refused with
+`that command is empty`; an unknown command is refused with `unknown command`.
+A refusal goes only to the sender. A bad line never closes the server and never
+changes another player's view or inventory. A player who types fast is not
+disconnected at the rate limit; only a flood over the flood limit is closed.
+
+A character save is written to a temporary file and renamed over the old one,
+so a crash mid-save cannot leave a half-written character. The old file is also
+kept as `<file>.bak`. On start, a leftover `.tmp` file or a half-written
+character `.json` file is ignored with one plain line
+`ignored half save: <filename>`, and the character loads the last good `.bak`
+save. The broken main file is removed so a later save cannot copy it over the
+good backup.
+
+Important events add one plain line to standard output and to the owner-only
+`events.log`: `player joined`, `player left`, `save wrote`, `save failed`,
+`line refused` and `trade completed`. Lines hold no account names, emails or
+paths to private files; the half-save line names only the file.
+
 ## Accounts
 
 An account is an email and a password. The password is never stored: the account
@@ -508,13 +541,16 @@ The try counts live in `limits.json` in the data folder: one list of times for
 each hashed address and account, inside the 60-second window.
 
 A save is written to a temporary file and then renamed over the old one, so a
-crash in the middle of a write cannot leave a half-written character. A save
-happens at the end of every beat, on a clean disconnect and when the server
-stops.
+crash in the middle of a write cannot leave a half-written character. On start
+a half-written character file is ignored with one `ignored half save: <file>`
+line, and the character loads the last good `.bak` file. A save happens at the
+end of every beat, on a clean disconnect and when the server stops. Plain events
+(join, leave, save wrote, save failed, refused line, trade completed) are also
+written to the owner-only `events.log`.
 
 The data folder and its `accounts` and `characters` folders are made owner-only
-(0700) and every saved file, including `limits.json`, `audit.log` and
-`server.lock`, and every backup copy, is owner-only (0600) on a Unix system, so
+(0700) and every saved file, including `limits.json`, `audit.log`, `events.log`
+and `server.lock`, and every backup copy, is owner-only (0600) on a Unix system, so
 another local user cannot read the hashes, the reset token hashes, the try
 counts or the character saves. Every save also keeps the old file as
 `<file>.bak`; a read whose main file is missing or broken falls back to it, and

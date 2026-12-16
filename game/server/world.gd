@@ -1,4 +1,5 @@
 extends Node
+# gdlint: disable=max-file-lines
 ## The headless world server. It holds one chapter and one party, and it is the
 ## only place a rule runs.
 ##
@@ -22,6 +23,7 @@ const Accounts := preload("res://server/accounts.gd")
 const Mail := preload("res://server/mail.gd")
 const Limits := preload("res://server/limits.gd")
 const NetScript := preload("res://server/net.gd")
+const WorldTrade := preload("res://server/world_trade.gd")
 ## One tile a step, for every character on a path.
 const STEP_SECONDS := 0.15
 ## A claim whose last-seen time is older than this is free again.
@@ -37,6 +39,21 @@ const ACCOUNT_WINDOW := 60.0
 const THROTTLE_LINE := "Too many tries. Wait a minute and try again."
 const SESSION_ENDED_LINE := "Your session ended. Log in again."
 const TAKEOVER_LINE := "Your character is now in play elsewhere. Log in again."
+## Commands one connection may send in one window before extras are dropped.
+const COMMAND_RATE_LIMIT := 20
+const COMMAND_RATE_WINDOW := 1.0
+## More commands than this in one window is a flood; the connection is closed.
+const COMMAND_FLOOD_LIMIT := 200
+## The most bytes one command may hold.
+const COMMAND_MAX_BYTES := 4096
+## The default cap on open connections. Set it with `--max-connections=`.
+const MAX_CONNECTIONS := 64
+const RATE_LIMIT_LINE := "Too many commands. Slow down."
+const FLOOD_CLOSE_LINE := "Too many commands. Connection closed."
+const CONNECTION_CAP_LINE := "The server is full. Try again later."
+const EMPTY_COMMAND_LINE := "that command is empty"
+const BAD_COMMAND_LINE := "that command is not valid"
+const LONG_COMMAND_LINE := "that command is too large"
 ## Actions that stay on the current page, so the client keeps its place and
 ## shows the line in the status text.
 const STAY_ACTIONS := [
@@ -79,6 +96,7 @@ const LIMITED := {
 @export var chapter_path := "res://chapters/chapter_01.json"
 @export var listen := true
 @export var max_players := WorldRules.MAX_PLAYERS
+@export var max_connections := MAX_CONNECTIONS
 ## Where the accounts and the characters live. Empty means the default folder.
 @export var data_path := ""
 ## A test turns this off to run with no accounts and no files, as before.
@@ -110,7 +128,17 @@ var handshake_links := {}
 var sessions := {}
 ## peer -> network address. A test sets this to stand in for a real connection.
 var peer_addresses := {}
+## Plain event lines for this run, shared with store.events when a store is open.
+var events: Array = []
+## Peers closed by a flood or a connection cap, kept for tests.
+var closed_peers: Array = []
+## peer -> Callable that closes a test connection; empty in a real run.
+var peer_close_links := {}
 var _peers := {}
+var _connections := {}
+var _command_times := {}
+var _rate_notice_at := {}
+var _flood_notice_at := {}
 var _step_time := 0.0
 ## character id -> last-seen time not yet written to the character file.
 var _seen := {}
@@ -128,6 +156,7 @@ var _gone_peers := {}
 
 func _ready() -> void:
 	port = _arg_int("--port=", port)
+	max_connections = maxi(1, _arg_int("--max-connections=", max_connections))
 	chapter_path = _arg("--chapter=", chapter_path)
 	data_path = _arg("--data=", data_path)
 	invite = _arg("--invite=", OS.get_environment("RIFT_INVITE"))
@@ -137,6 +166,7 @@ func _ready() -> void:
 		if data_path.is_empty():
 			data_path = default_data_path()
 		store = Store.new(data_path)
+		events = store.events
 		if not store.acquire_lock():
 			push_error("world: the data folder is in use")
 			store = null
@@ -172,6 +202,7 @@ func _ready() -> void:
 		push_error("world: cannot listen on port " + str(port))
 		return
 	multiplayer.multiplayer_peer = peer
+	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	print("WORLD READY " + str(port))
 	if store != null:
@@ -286,31 +317,53 @@ func expire_now() -> bool:
 
 
 ## One message from one peer. Account actions come first; everything else goes
-## to the character that peer is playing.
-func request(peer: int, message: Dictionary) -> Dictionary:
+## to the character that peer is playing. Bad shape, size, rate or a flood is
+## refused here before any rule runs.
+# gdlint: disable=max-returns
+func request(peer: int, message) -> Dictionary:
 	if rules == null:
 		return {}
+	if closed_peers.has(peer):
+		return {"view": {}, "changed": false, "ignored": FLOOD_CLOSE_LINE}
+	var rate_line := _rate_guard(peer, "peer:" + str(peer), "")
+	if not rate_line.is_empty():
+		return {"view": {}, "changed": false, "ignored": rate_line}
+	var problem := _message_problem(message)
+	if not problem.is_empty():
+		return _refuse_peer(peer, problem)
+	var msg: Dictionary = message
 	_gone_peers.erase(peer)
 	rules.now_time = clock_now()
 	if sessions.has(peer):
 		sessions[peer]["last_seen"] = rules.now_time
-	var action := String(message.get("action", ""))
+	var action := String(msg.get("action", ""))
 	if action == "ping":
-		_touch_lock(String(_peers.get(peer, "")))
+		_touch_lock(_name_of_peer(peer))
 		return {"ok": true}
 	if action in ACCOUNT_ACTIONS:
-		return _account(peer, action, message.get("payload", {}))
-	var name := String(_peers.get(peer, ""))
-	if name.is_empty():
-		return {}
-	return receive(name, message)
+		return _account(peer, action, msg.get("payload", {}))
+	var name := _name_of_peer(peer)
+	if name.is_empty() or not rules.players.has(name):
+		return _refuse_peer(peer, "unknown command")
+	return _receive_checked(name, msg)
 
 
 ## One message from one player, by name. Returns the answer, so a test can read
 ## it. This is the path a world with no accounts uses.
-func receive(name: String, message: Dictionary) -> Dictionary:
+func receive(name: String, message) -> Dictionary:
 	if rules == null:
 		return {}
+	var rate_line := _rate_guard(0, "name:" + name, name)
+	if not rate_line.is_empty():
+		return {"view": {}, "changed": false, "ignored": rate_line}
+	var problem := _message_problem(message)
+	if not problem.is_empty():
+		return _refuse_name(name, problem)
+	var msg: Dictionary = message
+	return _receive_checked(name, msg)
+
+
+func _receive_checked(name: String, message: Dictionary) -> Dictionary:
 	rules.now_time = clock_now()
 	_touch_lock(name)
 	var answer := rules.handle(
@@ -319,6 +372,11 @@ func receive(name: String, message: Dictionary) -> Dictionary:
 		message.get("payload", {}),
 		int(message.get("seq", 0))
 	)
+	if String(answer.get("view", {}).get("trade_line", "")) == WorldTrade.COMPLETE_LINE:
+		_note_event("trade completed")
+	var ignored := String(answer.get("ignored", ""))
+	if not ignored.is_empty() and ignored != "repeat" and ignored != "stale":
+		_note_event("line refused")
 	var deliver: Variant = answer.get("deliver", {})
 	if typeof(deliver) == TYPE_DICTIONARY and not (deliver as Dictionary).is_empty():
 		var sent: Array = []
@@ -649,6 +707,7 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 			taken.append(other)
 	for other: int in taken:
 		_release_claim(other)
+	var had_player := rules.players.has(name) and bool(rules.players[name].get("online", false))
 	var view := rules.resume(doc, peer)
 	if view.is_empty():
 		return _reply(peer, {"ok": false, "line": "The party is full. Try again later."})
@@ -662,6 +721,8 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 	doc["last_seen"] = now
 	store.save_character(doc)
 	rules.save_all()
+	if not had_player:
+		_note_event("player joined")
 	for other: int in taken:
 		_reply(other, {"ok": false, "ended": true, "line": TAKEOVER_LINE})
 	_broadcast()
@@ -719,9 +780,16 @@ func _release_claim(peer: int) -> void:
 				_seen.erase(character_id)
 				store.save_character(doc)
 	if not name.is_empty():
+		var was_seated := (
+			rules != null
+			and rules.players.has(name)
+			and bool(rules.players[name].get("online", true))
+		)
 		_peers.erase(peer)
 		if rules != null:
 			rules.leave(name)
+		if was_seated:
+			_note_event("player left")
 	sessions.erase(peer)
 
 
@@ -783,6 +851,163 @@ func _expire_idle_sessions(now: float) -> int:
 ## Ends idle sessions now. A test can call this after moving the clock.
 func expire_idle_sessions() -> void:
 	_expire_idle_sessions(clock_now())
+
+
+## Checks one command shape and byte size. A huge or malformed command gets a
+## plain line and never reaches a rule or another player.
+# gdlint: disable=max-returns
+func _message_problem(message: Variant) -> String:
+	if typeof(message) != TYPE_DICTIONARY:
+		return BAD_COMMAND_LINE
+	var msg: Dictionary = message
+	if msg.is_empty():
+		return EMPTY_COMMAND_LINE
+	var action_value: Variant = msg.get("action", null)
+	if typeof(action_value) != TYPE_STRING:
+		return BAD_COMMAND_LINE
+	if String(action_value).strip_edges().is_empty():
+		return EMPTY_COMMAND_LINE
+	var payload_value: Variant = msg.get("payload", {})
+	if typeof(payload_value) != TYPE_DICTIONARY:
+		return BAD_COMMAND_LINE
+	if msg.has("seq"):
+		var seq_value: Variant = msg.get("seq", 0)
+		if typeof(seq_value) != TYPE_INT and typeof(seq_value) != TYPE_FLOAT:
+			return BAD_COMMAND_LINE
+	var text := JSON.stringify(msg)
+	if text.to_utf8_buffer().size() > COMMAND_MAX_BYTES:
+		return LONG_COMMAND_LINE
+	return ""
+
+
+## Counts one command for a connection in the one second window. Over the
+## limit the extra command is dropped with one plain line; a flood is closed.
+# gdlint: disable=max-returns
+func _rate_guard(peer: int, key: String, name: String) -> String:
+	var now := clock_now()
+	var kept: Array = []
+	for entry: Variant in _command_times.get(key, []):
+		if now - float(entry) < COMMAND_RATE_WINDOW:
+			kept.append(float(entry))
+	kept.append(now)
+	_command_times[key] = kept
+	if kept.size() > COMMAND_FLOOD_LIMIT:
+		if now - float(_flood_notice_at.get(key, -1000000.0)) >= COMMAND_RATE_WINDOW:
+			_flood_notice_at[key] = now
+			_note_event("line refused")
+			_notify_rate(peer, name, FLOOD_CLOSE_LINE)
+			if peer > 0:
+				_close_peer(peer)
+		return FLOOD_CLOSE_LINE
+	if kept.size() > COMMAND_RATE_LIMIT:
+		if now - float(_rate_notice_at.get(key, -1000000.0)) >= COMMAND_RATE_WINDOW:
+			_rate_notice_at[key] = now
+			_note_event("line refused")
+			_notify_rate(peer, name, RATE_LIMIT_LINE)
+		return RATE_LIMIT_LINE
+	return ""
+
+
+func _notify_rate(peer: int, name: String, line: String) -> void:
+	if peer > 0:
+		_notify_peer(peer, line)
+	elif not name.is_empty() and rules != null and rules.players.has(name):
+		_send_to(name, _view_with(name, {"refused": line}))
+
+
+func _notify_peer(peer: int, line: String) -> void:
+	var name := _name_of_peer(peer)
+	if not name.is_empty() and rules != null and rules.players.has(name):
+		_send_to(name, _view_with(name, {"refused": line}))
+	else:
+		_reply(peer, {"ok": false, "line": line})
+
+
+func _name_of_peer(peer: int) -> String:
+	if _peers.has(peer):
+		return String(_peers[peer])
+	if rules != null:
+		for name: String in rules.players:
+			if int(rules.players[name].get("peer", 0)) == peer:
+				return name
+	return ""
+
+
+func _refuse_peer(peer: int, line: String) -> Dictionary:
+	_note_event("line refused")
+	var name := _name_of_peer(peer)
+	var out := {"view": {}, "changed": false, "ignored": line}
+	if not name.is_empty() and rules != null and rules.players.has(name):
+		var shown := _view_with(name, {"refused": line})
+		out["view"] = shown
+		_send_to(name, shown)
+	else:
+		_reply(peer, {"ok": false, "line": line})
+	return out
+
+
+func _refuse_name(name: String, line: String) -> Dictionary:
+	_note_event("line refused")
+	var out := {"view": {}, "changed": false, "ignored": line}
+	if rules != null and rules.players.has(name):
+		var shown := _view_with(name, {"refused": line})
+		out["view"] = shown
+		_send_to(name, shown)
+	return out
+
+
+## Adds one plain log line with no account name, email or private path.
+func _note_event(line: String) -> void:
+	if line.is_empty():
+		return
+	if store != null:
+		store.event(line)
+		return
+	events.append(line)
+	print(line)
+
+
+func _close_peer(peer: int) -> void:
+	if closed_peers.has(peer):
+		return
+	closed_peers.append(peer)
+	_connections.erase(peer)
+	var key := "peer:" + str(peer)
+	_command_times.erase(key)
+	_rate_notice_at.erase(key)
+	_flood_notice_at.erase(key)
+	if peer_close_links.has(peer):
+		(peer_close_links[peer] as Callable).call()
+		return
+	if listen and peer != 0 and multiplayer.has_multiplayer_peer():
+		_disconnect_peer_later(peer)
+
+
+func _disconnect_peer_later(peer: int) -> void:
+	var tree := get_tree()
+	if tree != null:
+		await tree.create_timer(0.05).timeout
+	_disconnect_real_peer(peer)
+
+
+func _disconnect_real_peer(peer: int) -> void:
+	if not listen or not multiplayer.has_multiplayer_peer():
+		return
+	var mp := multiplayer.multiplayer_peer
+	if mp != null and mp.has_method("disconnect_peer"):
+		mp.call("disconnect_peer", peer)
+
+
+func _on_peer_connected(id: int) -> void:
+	if id == 0:
+		return
+	if _connections.size() >= max_connections:
+		_note_event("line refused")
+		_reply(id, {"ok": false, "ended": true, "line": CONNECTION_CAP_LINE})
+		_close_peer(id)
+		return
+	closed_peers.erase(id)
+	_connections[id] = true
 
 
 func _with_characters(peer: int, answer: Dictionary) -> Dictionary:
@@ -861,20 +1086,29 @@ func _send_to(name: String, view: Dictionary) -> void:
 		_net.receive_view.rpc_id(peer, view)
 
 
-func _on_hello(peer: int, name: String, version: int) -> void:
+func _on_hello(peer: int, name, version) -> void:
 	if peer == 0:
 		return
-	if version != NetScript.PROTOCOL_VERSION:
+	if typeof(version) != TYPE_INT and typeof(version) != TYPE_FLOAT:
+		_refuse_peer(peer, BAD_COMMAND_LINE)
+		return
+	if int(version) != NetScript.PROTOCOL_VERSION:
 		_reply(peer, {"ok": false, "ended": true, "line": NetScript.OUTDATED_LINE})
+		return
+	if typeof(name) != TYPE_STRING:
+		_refuse_peer(peer, BAD_COMMAND_LINE)
 		return
 	_gone_peers.erase(peer)
 	_send_handshake(peer)
-	var clean := name.strip_edges().substr(0, WorldRules.MAX_NAME)
+	var clean := String(name).strip_edges().substr(0, WorldRules.MAX_NAME)
 	if clean.is_empty():
 		return
+	var had_player := rules.players.has(clean) and bool(rules.players[clean].get("online", false))
 	if rules.join(clean, peer).is_empty():
 		return
 	_peers[peer] = clean
+	if not had_player:
+		_note_event("player joined")
 	_broadcast()
 
 
@@ -890,13 +1124,19 @@ func _send_handshake(peer: int) -> void:
 		_net.receive_handshake.rpc_id(peer, world)
 
 
-func _on_message(peer: int, action: String, payload: Dictionary, seq: int) -> void:
+func _on_message(peer: int, action, payload, seq) -> void:
 	request(peer, {"action": action, "payload": payload, "seq": seq})
 
 
 func _on_peer_disconnected(id: int) -> void:
 	var had_peer := _peers.has(id) or sessions.has(id)
 	_gone_peers[id] = true
+	_connections.erase(id)
+	closed_peers.erase(id)
+	var key := "peer:" + str(id)
+	_command_times.erase(key)
+	_rate_notice_at.erase(key)
+	_flood_notice_at.erase(key)
 	peer_addresses.erase(id)
 	var kept: Array = []
 	for entry: Dictionary in _jobs:
