@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 8). A client with another version gets
+`PROTOCOL_VERSION`, now 9). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -135,9 +135,14 @@ tries to set the time or the weather is refused with `the server owns the time`.
 
 ## The townspeople
 
-The server keeps five townspeople, `townsperson 1` to `townsperson 5`. Each one
-has a home tile, a work tile and a resting tile on the town map. The set is
-fixed and uses plain ids, with no place names or story.
+The server keeps six townspeople: `townsperson 1` to `townsperson 5` and one new
+figure, `training partner`, at home tile 17, 13 next to the marked tile. Its work
+tile is 16, 14 and its resting tile is 15, 13, so it stays within one tile of the
+marked tile at 16, 13. Each one has a home tile, a work tile and a resting tile on
+the town map. The set is fixed
+and uses plain ids, with no place names or story. The training partner name
+`PLACEHOLDER: Training Partner` in `game/fight/trainer.json` is a placeholder
+for Jermont to rename.
 
 The daily plan has set hours 6, 9, 17 and 21. Each one changes the place:
 
@@ -182,7 +187,7 @@ it and sends only small flags and counts in every regular view under
 | Market | open 9:00 to 16:59, closed 17:00 to 8:59 | tile 13, 13 | `market_open` true or false |
 | Crowd | gathers only while market is open | market tile 13, 13 | `crowd_size` 0 when closed; 1 at 9:00, grows by 1 every 60 game minutes, max 6 |
 | Shop | restocks at 9:00 and 17:00 | tile 27, 13 | `shop_stock` starts at 2; restock adds 4 up to 6; loses 1 every 120 game minutes |
-| Night street | 21:00 to 5:59 | existing work and resting tiles | `people_out` drops to 2; townsperson 1 and 4 out, the other three resting |
+| Night street | 21:00 to 5:59 | existing work and resting tiles | `people_out` drops to 2; townsperson 1 and 4 out, the others resting |
 
 The regular view carries these fields, with no list of clutter:
 
@@ -301,7 +306,9 @@ client in the map gets every position. Press E on the marked tile and the
 chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
-Fight: stand on the marked tile and press F to fight the opponent in the side-view fight scene (E still opens the chapter). For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
+Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
+
+Training partner: the new town figure and its rule set live in `game/fight/trainer.json`; the name is a placeholder for Jermont to rename. It uses only the six moves in `game/fight/moves.json`, with the same wind-up and recovery table, the same ring rule and the same percent display. Its poise is fixed at 6. Before 3 player moves it uses `start_move`; after that it chooses the table move whose `beats` is the most used player move in the last 3 exchanges, with ties going to the most recent move in the window. If that answer is out of reach or costs more poise than it has, it begins the first table move in table order that works. It starts its ring at `start_ring`; after 2 ring losses in a row it changes to the ring that beats the player's last ring, and a ring win or tie resets the count. It reads only completed moves and ring outcomes, so nothing is hidden beyond what a player can learn by watching. Its read chance is capped at no more than a player's best read (90%). One fixed difficulty setting has three steps: step 1 slow has reaction 4 ticks and read cap 60%; step 2 steady (the default step) has reaction 2 ticks and read cap 75%; step 3 sharp has reaction 1 tick and read cap 90%. All steps use the same six moves, wind-up and recovery table and fixed poise; only reaction time and read cap change. The live fight state carries `fight.trainer` with the public rule state (step, reaction, read cap, move history, ring losses, planned ring and next move).
 
 Fight choices and numbers: the server keeps one move table in `game/fight/moves.json` with six entries and room for more. Every entry has the body part it aims at (`aim`), its wind-up, recovery, reach, poise cost, the move it `beats`, the move that `beaten_by` it, and its accuracy. The names are marked `PLACEHOLDER` for Jermont to rename. All tuning numbers live in that one file: the top-level `rules` hold the ring bonus and penalty, the match-up bonus and penalty, the `distance_hit` step numbers, the fixed `signal_ticks` tell window, and the default active, damage, poise damage and stamina values. Jermont changes the numbers and placeholder names in `game/fight/moves.json` only.
 
@@ -358,7 +365,7 @@ A client sends only these, each with its own sequence number:
 | `stop` | stop walking |
 | `press` | press the key: a door, or the marked tile |
 | `close` | close the chapter page and go back to the town |
-| `start_fight` | start a fight on the marked tile (F); a player target starts a challenge, `npc` fights the opponent |
+| `start_fight` | start a fight next to the training partner (F); a player target starts a challenge, `npc`/`training partner` fights the training partner |
 | `fight_challenge` | challenge another player by player name or character id (`target`) |
 | `fight_answer` | accept or decline a challenge (`accept`: true or false; aliases `fight_respond`, `fight_accept`, `fight_decline`) |
 | `fight_pick` | pick one offered move by id; the pick costs a moment on the clock |
@@ -367,7 +374,8 @@ A client sends only these, each with its own sequence number:
 | `fight_press` | one timed press; it lands only inside the parry window |
 | `fight_tick` | one tick of the real-time clock (the server advances it) |
 | `fight_action` | old action id form, kept for compatibility |
-| `fight_close` | close a finished fight and go back to the town |
+| `fight_close` | leave a fight at any time or close a finished fight and go back to the town |
+| `fight_leave` | leave a fight at any time (aliases `leave_fight`, `walk_away`) |
 | `say` | speak a short line to nearby players (`text`) |
 | `who` | list character names within speaking distance |
 | `board` | read the town board |
@@ -400,7 +408,7 @@ and all of its numbers live in `game/fight/moves.json`.
 ## Limits, safe saves and plain events
 
 These limits protect one shared server from a flood, a huge line or a broken
-message. They are counted on the server, before any game rule runs. The message shapes do not change, so the protocol is 8.
+message. They are counted on the server, before any game rule runs. Protocol 9 adds the training partner state, clean fight leave and the training refusal lines.
 
 
 | Limit | Default | What happens |
@@ -591,11 +599,12 @@ The die, the skill level bonus, the pass and the fail, health, items,
 experience, the weight table, the trait offers, the skills, the journal, the
 reflection, the world clock, the weather, the weather seed and the weather
 steps, the townspeople and their places, daily plan, paths, tiles and night
-out plan, the town life: market open and closed, shop stock and restock
-hours, crowd size and who is out, talk and the board: distance, line
-cleaning, sender names, the nearby list, board notices and the board clear
-hour, each character's own items, drops and uses, trade distance, the 30 second
-trade limit, accepts, changes and every item move. The rules live in
+out plan, the training partner figure, its six-move reading rule, fixed poise
+and three difficulty steps, the town life: market open and closed, shop stock
+and restock hours, crowd size and who is out, talk and the board: distance,
+line cleaning, sender names, the nearby list, board notices and the board
+clear hour, each character's own items, drops and uses, trade distance, the 30
+second trade limit, accepts, changes and every item move. The rules live in
 `game/rpg` and are called, not copied. The one check
 rule is `WorldRules.resolve_check`, and the local solo game calls the same
 function, so a solo run and a server run cannot drift apart.

@@ -33,6 +33,7 @@ const NPC_PATH := "res://fight/npc.json"
 const CATEGORIES_PATH := "res://fight/categories.json"
 const ENV_PATH := "res://fight/environment.json"
 const MOVES_PATH := "res://fight/moves.json"
+const TRAINER_PATH := "res://fight/trainer.json"
 
 const MODES := ["npc", "pvp"]
 const PVP_REFUSED := "two players cannot fight yet"
@@ -187,6 +188,7 @@ var skills_data: Dictionary = {}
 var props_data: Dictionary = {}
 var places_data: Dictionary = {}
 var npc_data: Dictionary = {}
+var trainer_data: Dictionary = {}
 var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
 var moves_data: Dictionary = {}
@@ -194,6 +196,13 @@ var move_numbers: Dictionary = {}
 var errors: Array = []
 ## Tests can turn the opponent's brain off and drive both bodies by hand.
 var auto_npc := true
+## The training partner uses only the six moves, the ring rule and this rule.
+var trainer_mode := false
+var trainer_step := 2
+var trainer_history: Array = []
+var trainer_ring_losses := 0
+var trainer_desired_ring := ""
+var trainer_ready_at := 0
 ## The record of external inputs, for an identical replay.
 var journal: Array = []
 var stop_flash := 0
@@ -248,6 +257,55 @@ func start_npc(
 
 ## Starts a fight between two players. The engine holds both sides; both
 ## sides send their own picks and their own presses.
+## Starts a fight against the training partner in trainer.json. The partner
+## uses the same six moves, ring rule and percent display as a player, and it
+## reads only the player's completed moves and ring outcomes.
+func start_training(
+	seed_in: int,
+	owner: String,
+	role: String,
+	party: Dictionary,
+	roles: Array,
+	rpg_skills: Dictionary,
+	style_in := {},
+	step := -1
+) -> bool:
+	_load_data()
+	if not errors.is_empty() or trainer_data.is_empty():
+		return false
+	seed_value = seed_in
+	mode = "npc"
+	_begin_common()
+	trainer_mode = true
+	trainer_step = _trainer_default_step()
+	if step > 0 and not _trainer_step_data(step).is_empty():
+		trainer_step = step
+	trainer_history = []
+	trainer_ring_losses = 0
+	trainer_desired_ring = String(trainer_data.get("start_ring", "press"))
+	if not RING_CHOICES.has(trainer_desired_ring):
+		trainer_desired_ring = "press"
+	fighters = {}
+	fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills, style_in)
+	fighters["right"] = _trainer_fighter("right", owner, style_in)
+	_start_args = {
+		"kind": "trainer",
+		"seed": seed_in,
+		"owner": owner,
+		"role": role,
+		"party": party.duplicate(true),
+		"roles": roles,
+		"skills": rpg_skills,
+		"style": style_in.duplicate(true),
+		"step": trainer_step,
+	}
+	_after_start()
+	trainer_ready_at = clock + _trainer_reaction_ticks()
+	if not trainer_desired_ring.is_empty():
+		choose_ring("right", trainer_desired_ring, false)
+	return true
+
+
 func start_pvp(
 	seed_in: int,
 	owner_a: String,
@@ -294,6 +352,12 @@ func _begin_common() -> void:
 	finished = false
 	recorded = false
 	_auto_picking = false
+	trainer_mode = false
+	trainer_step = 2
+	trainer_history = []
+	trainer_ring_losses = 0
+	trainer_desired_ring = ""
+	trainer_ready_at = 0
 	result = {}
 	log = []
 	last_lines = []
@@ -329,6 +393,7 @@ func _load_data() -> void:
 	props_data = _read(PROPS_PATH)
 	places_data = _read(PLACES_PATH)
 	npc_data = _read(NPC_PATH)
+	trainer_data = _read(TRAINER_PATH)
 	categories_data = _read(CATEGORIES_PATH)
 	env_data = _read(ENV_PATH)
 	moves_data = _read(MOVES_PATH)
@@ -339,6 +404,7 @@ func _load_data() -> void:
 		PROPS_PATH,
 		PLACES_PATH,
 		NPC_PATH,
+		TRAINER_PATH,
 		CATEGORIES_PATH,
 		ENV_PATH,
 		MOVES_PATH,
@@ -604,6 +670,246 @@ func _npc_fighter(
 		conditions,
 		style_in
 	)
+
+
+func _trainer_steps() -> Array:
+	var diff: Variant = trainer_data.get("difficulty", {})
+	if typeof(diff) != TYPE_DICTIONARY:
+		return []
+	var raw: Variant = (diff as Dictionary).get("steps", [])
+	if typeof(raw) != TYPE_ARRAY:
+		return []
+	return raw
+
+
+func _trainer_step_data(step: int) -> Dictionary:
+	for raw: Variant in _trainer_steps():
+		if typeof(raw) == TYPE_DICTIONARY and int((raw as Dictionary).get("step", 0)) == step:
+			var entry: Dictionary = raw
+			return entry
+	return {}
+
+
+func _trainer_default_step() -> int:
+	var steps := _trainer_steps()
+	if steps.is_empty():
+		return 1
+	var want := 2
+	var diff: Variant = trainer_data.get("difficulty", {})
+	if typeof(diff) == TYPE_DICTIONARY:
+		want = int((diff as Dictionary).get("default", 2))
+	if not _trainer_step_data(want).is_empty():
+		return want
+	var first: Variant = steps[0]
+	return int((first as Dictionary).get("step", 1)) if typeof(first) == TYPE_DICTIONARY else 1
+
+
+func _trainer_rule_int(key: String, fallback: int) -> int:
+	var rule: Variant = trainer_data.get("read_rule", {})
+	if typeof(rule) != TYPE_DICTIONARY:
+		return fallback
+	return int((rule as Dictionary).get(key, fallback))
+
+
+func _trainer_reaction_ticks() -> int:
+	var data := _trainer_step_data(trainer_step)
+	return maxi(1, int(data.get("reaction_ticks", 2)))
+
+
+func _trainer_read_limit() -> int:
+	var data := _trainer_step_data(trainer_step)
+	return clampi(int(data.get("read_limit", 90)), 10, 90)
+
+
+func _trainer_fighter(id: String, owner: String, style_in: Dictionary = {}) -> Dictionary:
+	var stats := {}
+	for stat: String in STATS:
+		stats[stat] = int(trainer_data.get("stats", {}).get(stat, 0))
+	var skills := {}
+	var skill_count := 0
+	for entry: Dictionary in trainer_data.get("skills", []):
+		if skill_count >= 1:
+			break
+		skills[String(entry.get("id", ""))] = int(entry.get("level", 1))
+		skill_count += 1
+	var f := _fighter_base(
+		id,
+		owner,
+		true,
+		String(trainer_data.get("name", "PLACEHOLDER: Training Partner")),
+		String(trainer_data.get("colour", "sentinel")),
+		stats,
+		skills,
+		[],
+		"",
+		[],
+		style_in
+	)
+	f["health"] = maxi(1, int(trainer_data.get("health", 8)))
+	f["health_max"] = Rules.HEALTH_MAX
+	var fixed_poise := maxi(1, int(trainer_data.get("poise", POISE_START)))
+	f["poise"] = fixed_poise
+	f["poise_max"] = fixed_poise
+	return f
+
+
+func _trainer_desired_move_id() -> String:
+	var moves := table_moves()
+	if moves.is_empty():
+		return ""
+	var start := String(trainer_data.get("start_move", ""))
+	if table_move_def(start).is_empty():
+		start = String((moves[0] as Dictionary).get("id", ""))
+	var window := maxi(1, _trainer_rule_int("exchange_window", 3))
+	if trainer_history.size() < window:
+		return start
+	var recent: Array = trainer_history.slice(trainer_history.size() - window, trainer_history.size())
+	var counts := {}
+	var last_at := {}
+	for i in recent.size():
+		var mid := String(recent[i])
+		counts[mid] = int(counts.get(mid, 0)) + 1
+		last_at[mid] = i
+	var top := ""
+	var top_count := -1
+	var top_last := -1
+	for raw: Variant in moves:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var mid := String((raw as Dictionary).get("id", ""))
+		var count := int(counts.get(mid, 0))
+		if count <= 0:
+			continue
+		var last := int(last_at.get(mid, -1))
+		if count > top_count or (count == top_count and last > top_last):
+			top = mid
+			top_count = count
+			top_last = last
+	if top.is_empty():
+		return start
+	var top_def := table_move_def(top)
+	var answer := String(top_def.get("beaten_by", ""))
+	if table_move_def(answer).is_empty():
+		for raw: Variant in moves:
+			if (
+				typeof(raw) == TYPE_DICTIONARY
+				and String((raw as Dictionary).get("beats", "")) == top
+			):
+				answer = String((raw as Dictionary).get("id", ""))
+				break
+	if table_move_def(answer).is_empty():
+		return start
+	return answer
+
+
+func _trainer_action_id() -> String:
+	var wanted := "table:" + _trainer_desired_move_id()
+	if wanted != "table:" and bool(action_check("right", wanted).get("ok", false)):
+		return wanted
+	for raw: Variant in table_moves():
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var aid := "table:" + String((raw as Dictionary).get("id", ""))
+		if bool(action_check("right", aid).get("ok", false)):
+			return aid
+	return ""
+
+
+func _trainer_counter_ring(left_ring: String) -> String:
+	for ring: String in RING_CHOICES:
+		if String(RING_BEATS.get(ring, "")) == left_ring:
+			return ring
+	return ""
+
+
+func _trainer_record_exchange(player_move: String, left_ring: String, right_ring: String) -> void:
+	if not trainer_mode or player_move.is_empty():
+		return
+	trainer_history.append(player_move)
+	var window := maxi(1, _trainer_rule_int("exchange_window", 3))
+	while trainer_history.size() > window:
+		trainer_history.pop_front()
+	var winner := _ring_winner(right_ring, left_ring)
+	if winner == "b":
+		trainer_ring_losses += 1
+		if trainer_ring_losses >= maxi(1, _trainer_rule_int("ring_losses_in_a_row", 2)):
+			var counter := _trainer_counter_ring(left_ring)
+			if not counter.is_empty():
+				trainer_desired_ring = counter
+			trainer_ring_losses = 0
+	else:
+		trainer_ring_losses = 0
+
+
+func _trainer_ring_safe() -> bool:
+	var other: Dictionary = fighters.get("left", {})
+	if other.is_empty():
+		return true
+	var other_move: Dictionary = other.get("move", {})
+	if String(other_move.get("table_id", "")).is_empty():
+		return true
+	var phase := String(other.get("phase", "idle"))
+	if phase == "active":
+		return false
+	if phase == "windup" and clock >= int(other.get("phase_end", 0)):
+		return false
+	return true
+
+
+func _trainer_public() -> Dictionary:
+	if not trainer_mode:
+		return {}
+	var data := _trainer_step_data(trainer_step)
+	var rule: Variant = trainer_data.get("read_rule", {})
+	return {
+		"id": String(trainer_data.get("id", "training partner")),
+		"name": String(trainer_data.get("name", "PLACEHOLDER: Training Partner")),
+		"mode": "training",
+		"difficulty": trainer_step,
+		"difficulty_name": String(data.get("name", "")),
+		"reaction_ticks": _trainer_reaction_ticks(),
+		"read_limit": _trainer_read_limit(),
+		"read_rule": (rule as Dictionary).duplicate(true) if typeof(rule) == TYPE_DICTIONARY else {},
+		"history": trainer_history.duplicate(),
+		"ring_losses": trainer_ring_losses,
+		"ring": trainer_desired_ring,
+		"next_move": _trainer_desired_move_id(),
+	}
+
+
+func _trainer_think() -> void:
+	if finished or not fighters.has("right"):
+		return
+	var f: Dictionary = fighters["right"]
+	if trainer_desired_ring.is_empty():
+		trainer_desired_ring = String(trainer_data.get("start_ring", "press"))
+	if bool(f.get("staggered", false)) or bool(f.get("down", false)):
+		return
+	if (
+		(
+			String(f.get("ring_choice", "")) != trainer_desired_ring
+			or bool(f.get("ring_late", false))
+		)
+		and _trainer_ring_safe()
+	):
+		choose_ring("right", trainer_desired_ring, false)
+	if String(f.get("phase", "idle")) != "idle" or clock < trainer_ready_at:
+		return
+	if String(fighters.get("left", {}).get("phase", "idle")) == "active":
+		return
+	var action_id := _trainer_action_id()
+	if action_id.is_empty():
+		return
+	var started := begin_move("right", action_id, false)
+	if not bool(started.get("ok", false)):
+		return
+	var def := table_move_def(action_id.trim_prefix("table:"))
+	var total := (
+		maxi(1, int(def.get("windup", 1)))
+		+ maxi(1, _rule_int("active", 3))
+		+ maxi(1, int(def.get("recovery", 1)))
+	)
+	trainer_ready_at = clock + total + _trainer_reaction_ticks()
 
 
 # gdlint: disable=function-arguments-number
@@ -2332,7 +2638,10 @@ func read_percent(fid: String) -> int:
 	var skill := int(f.get("skills", {}).get(STRIKE_SKILL, 0))
 	var wits := int(f.get("stats", {}).get("wits", 0))
 	var crowd_penalty := int(CROWD_READ.get(_crowd_key(), 0))
-	return clampi(35 + skill * 18 + wits * 4 - crowd_penalty, 10, 90)
+	var chance := clampi(35 + skill * 18 + wits * 4 - crowd_penalty, 10, 90)
+	if trainer_mode and fid == "right":
+		chance = mini(chance, _trainer_read_limit())
+	return chance
 
 
 func _read_value(fid: String) -> int:
@@ -2380,8 +2689,8 @@ func _attempt_read(reader_id: String, target_id: String, move: Dictionary) -> bo
 
 
 ## One ring choice for the coming moment: press, hold or give ground.
-func choose_ring(fid: String, choice: String) -> Dictionary:
-	if _replaying == false:
+func choose_ring(fid: String, choice: String, record := true) -> Dictionary:
+	if _replaying == false and record:
 		journal.append({"kind": "ring", "fid": fid, "ring": choice})
 	var before := log.size()
 	if finished:
@@ -3343,6 +3652,18 @@ func _resolve_table_active(fid: String) -> void:
 	var hit_chance := int(plan.get("hit", 0))
 	var block_chance := int(plan.get("block", 0))
 	var chance_text := "Chance: hit %d%%, block %d%%." % [hit_chance, block_chance]
+	if (
+		trainer_mode
+		and fid == "left"
+		and not bool(f.get("table_resolved", false))
+		and not String(move.get("table_id", "")).is_empty()
+	):
+		var moment_start := _table_moment_start(fid)
+		_trainer_record_exchange(
+			String(move.get("table_id", "")),
+			_valid_ring_at(fid, moment_start),
+			_valid_ring_at("right", moment_start)
+		)
 	f["table_resolved"] = true
 	var label := String(move.get("label", move.get("name", "move")))
 	if distance_int() > int(move.get("reach", 0)):
@@ -3745,6 +4066,9 @@ func _npc_think() -> void:
 		return
 	if not fighters.has("right") or not bool(fighters["right"].get("npc", false)):
 		return
+	if trainer_mode:
+		_trainer_think()
+		return
 	var choice := _brain_action()
 	if choice.is_empty():
 		return
@@ -3851,7 +4175,18 @@ func replay() -> Dictionary:
 		return {"ok": false, "line": "no start to replay"}
 	var again = get_script().new()
 	var args: Dictionary = _start_args
-	if String(args.get("kind", "npc")) == "npc":
+	if String(args.get("kind", "npc")) == "trainer":
+		again.start_training(
+			int(args["seed"]),
+			String(args["owner"]),
+			String(args["role"]),
+			(args["party"] as Dictionary).duplicate(true),
+			args["roles"],
+			args["skills"],
+			(args.get("style", {}) as Dictionary).duplicate(true),
+			int(args.get("step", -1))
+		)
+	elif String(args.get("kind", "npc")) == "npc":
 		again.start_npc(
 			int(args["seed"]),
 			String(args["owner"]),
@@ -4149,6 +4484,7 @@ func state_for(owner: String) -> Dictionary:
 		"ring": ring,
 		"parry": parry,
 		"tells": tells,
+		"trainer": _trainer_public(),
 		"stop_flash": stop_flash,
 		"camera": camera_state(),
 	}

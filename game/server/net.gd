@@ -13,7 +13,8 @@ extends Node
 ## 7 adds per-character `inventory` and the server-owned two-player `trade`
 ## state, its plain `trade_line` notices and item drop/use changes. Version 8
 ## adds the fight `ring` state, the `moment` land/block percents and the short
-## body-part tell window.
+## body-part tell window. Version 9 adds the town training partner, its public
+## reading state, clean fight leave and walk-away, and the training refusal lines.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -25,7 +26,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 8
+const PROTOCOL_VERSION := 9
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

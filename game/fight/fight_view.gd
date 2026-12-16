@@ -57,7 +57,8 @@ func show_state(new_state: Dictionary) -> void:
 	_status.text = _status_text(state, left, right)
 	_result.text = _result_text(state)
 	_log.text = "\n".join(PackedStringArray(state.get("log", [])))
-	_back.visible = bool(state.get("finished", false))
+	_back.visible = true
+	_back.text = "Leave fight"
 	_clear_buttons()
 	_add_offer_buttons()
 	_add_ring_buttons()
