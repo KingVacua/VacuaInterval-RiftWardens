@@ -333,7 +333,7 @@ text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile for th
 visible = false
 layout_mode = 2
 custom_minimum_size = Vector2(0, 40)
-placeholder_text = "say <text>, who, board, board add <text>, board remove <number>"
+placeholder_text = "say <text>, who, board, trade <name> <item>, trade accept"
 caret_blink = true
 
 [node name="CommandStatus" type="Label" parent="Margin/Rows/Main"]
@@ -343,6 +343,12 @@ theme_override_font_sizes/font_size = 15
 autowrap_mode = 3
 
 [node name="TalkLine" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
+[node name="TradeLine" type="Label" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
 theme_override_font_sizes/font_size = 15

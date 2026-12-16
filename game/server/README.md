@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 6). A client with another version gets
+`PROTOCOL_VERSION`, now 7). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -241,6 +241,57 @@ carries `tile` and `notices` in order, with remove numbers counted from 1.
 | `board.notices[]` | plain notices in add order, at most 5 |
 | `refused` | clear refusal line in the reply to the sender only |
 
+## Trade and own items
+
+Each character owns its own item list on the server, and that list is saved
+with the character. Every view carries the player's own `inventory[]` in held
+order. The client has a plain command line for trade: `trade <name> <item>
+[item]` offers one or more items from your own inventory to a nearby player,
+`trade accept` and `trade decline` answer an open offer, and `trade change
+<item> [item]` replaces your own side with items from your own inventory. The
+server also takes `drop_item` with `item`, and the existing `use_item` uses an
+item from your own inventory.
+
+A trade is between two online players within 4 tiles on the town map (sum of
+the x and y tile gaps). The offerer must hold every item they name. The server
+checks counts and refuses with `you do not have that item` when they do not. A
+missing or offline target gives `no such player`, and a target beyond 4 tiles
+gives `that player is too far away`.
+
+The other player sees the open offer with `from`, `to`, `give` and `want`.
+Either side may change their own side; a change clears both accepts and marks
+the offer changed. Both sides get `one side changed the trade` and must accept
+again. An accept or decline without a clear yes or no says `say accept or
+decline`. An accept, decline or change with no open offer says `that trade is
+not open`.
+
+The offer is open for 30 seconds. When both sides have accepted the same offer,
+the server moves the items in one step and sends `trade complete` to both. A
+trade moves each listed item one-for-one, so the total count of each item across
+both inventories stays the same; it never duplicates or loses an item. If a
+player declines, walks out of range, goes offline, drops or uses an item, or the
+30 second limit passes, the offer closes and nothing moves. Both online sides
+get a plain line: `trade declined`, `the trade stopped: too far away`, `the
+trade stopped: a player left`, `the trade stopped: inventory changed`, or `that
+trade expired`. The server holds the inventories and trades; a direct item or
+trade set action is refused with `the server holds the items`.
+
+| Field | Meaning |
+| --- | --- |
+| `inventory[]` | the player's own item ids in held order, with repeats as counts |
+| `trade.id` | server trade id |
+| `trade.from` | offerer character name |
+| `trade.to` | other character name |
+| `trade.give[]` | item ids the offerer gives |
+| `trade.want[]` | item ids the other player gives |
+| `trade.from_accepted` | true after the offerer accepts the current offer |
+| `trade.to_accepted` | true after the other player accepts the current offer |
+| `trade.changed` | true after either side changed the offer; both accepts cleared |
+| `trade.remaining` | seconds left before the 30 second limit |
+| `trade.open` | true while the offer is open |
+| `trade_line` | plain notice sent to both sides when a trade opens, changes, closes or ends |
+| `refused` | clear refusal line in the reply to the sender only |
+
 ## The town
 
 A player joins the town at a free start tile next to the marked tile. Click the
@@ -315,6 +366,11 @@ A client sends only these, each with its own sequence number:
 | `board` | read the town board |
 | `board_add` | owner only: add a plain notice (`text`) |
 | `board_remove` | owner only: remove a notice by 1-based number (`index`) |
+| `trade_offer` | offer nearby player `target` one or more `items` from your own inventory |
+| `trade_accept` | accept or decline the open trade (`accept`: true or false; alias `trade_answer`) |
+| `trade_decline` | decline the open trade |
+| `trade_change` | replace your own side of the open trade (`items`) |
+| `drop_item` | drop an item from your own inventory (`item`) |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
@@ -439,7 +495,7 @@ unchanged as a free character.
 ## What is saved
 
 Everything the server owns, in one file per character: the role, health, stat
-raises, items, experience, skills with uses, the weight table, talents, traits,
+raises, party items, the character's own inventory, experience, skills with uses, the weight table, talents, traits,
 characteristics, marks, bonds, the journal, the reflection history and the
 chapter position, with the party turn and the sequence number, the session lock
 fields (session id, login time, last-seen), the fight log and the last fight
@@ -492,9 +548,11 @@ experience, the weight table, the trait offers, the skills, the journal, the
 reflection, the world clock, the weather, the weather seed and the weather
 steps, the townspeople and their places, daily plan, paths, tiles and night
 out plan, the town life: market open and closed, shop stock and restock
-hours, crowd size and who is out, and talk and the board: distance, line
+hours, crowd size and who is out, talk and the board: distance, line
 cleaning, sender names, the nearby list, board notices and the board clear
-hour. The rules live in `game/rpg` and are called, not copied. The one check
+hour, each character's own items, drops and uses, trade distance, the 30 second
+trade limit, accepts, changes and every item move. The rules live in
+`game/rpg` and are called, not copied. The one check
 rule is `WorldRules.resolve_check`, and the local solo game calls the same
 function, so a solo run and a server run cannot drift apart.
 

@@ -17,6 +17,7 @@ const MailScript := preload("res://server/mail.gd")
 const StoreScript := preload("res://server/store.gd")
 const NetScript := preload("res://server/net.gd")
 const WorldTalkScript := preload("res://server/world_talk.gd")
+const WorldTradeScript := preload("res://server/world_trade.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -78,6 +79,7 @@ func _run() -> void:
 	_test_two_clients_get_the_same_townspeople()
 	_test_two_clients_get_the_same_town_life()
 	_test_talk_and_board_between_two_clients()
+	_test_trade_between_two_clients()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
@@ -2273,6 +2275,142 @@ func _test_talk_and_board_between_two_clients() -> void:
 	]:
 		if a.has_method(method):
 			_fail("the client has a method that changes the board: " + method)
+	world.queue_free()
+
+
+func _trade_totals(rules, names: Array) -> Dictionary:
+	var out := {}
+	for who: String in names:
+		for entry: Variant in rules.trade.inventory_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+	return out
+
+
+func _test_trade_between_two_clients() -> void:
+	var world = _world(base + "/trade")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.rules.trade.set_inventory("Rook", ["item-might", "item-rest"])
+	world.rules.trade.set_inventory("Wren", ["item-wits"])
+	a.submit_command("trade Wren item-might")
+	if String(a.trade.get("id", "")).is_empty() or String(b.trade.get("id", "")).is_empty():
+		_fail("the trade offer did not reach both clients: " + str(b.trade))
+	if b.trade.get("give", []) != ["item-might"] or String(b.trade.get("from", "")) != "Rook":
+		_fail("the other client did not see the offer items: " + str(b.trade))
+	if b.last_trade_line != WorldTradeScript.OFFERED_LINE:
+		_fail("the other client did not get the offered line: " + b.last_trade_line)
+	if b._trade_label.text.find("item-might") < 0:
+		_fail("the client did not show the offer items: " + b._trade_label.text)
+	var totals_before := _trade_totals(world.rules, ["Rook", "Wren"])
+	b.submit_command("trade change item-wits")
+	if (
+		a.last_refusal != WorldTradeScript.CHANGED_LINE
+		or b.last_refusal != WorldTradeScript.CHANGED_LINE
+	):
+		_fail("a change did not tell both clients: " + a.last_refusal + " / " + b.last_refusal)
+	if b.trade.get("want", []) != ["item-wits"] or not bool(b.trade.get("changed", false)):
+		_fail("the client did not get the changed trade: " + str(b.trade))
+	if bool(b.trade.get("from_accepted", true)) or bool(b.trade.get("to_accepted", true)):
+		_fail("the client kept an old accept after a change: " + str(b.trade))
+	b.submit_command("trade accept")
+	if not bool(b.trade.get("to_accepted", false)) or bool(b.trade.get("from_accepted", true)):
+		_fail("the client did not see one accept: " + str(b.trade))
+	if world.rules.trade.inventory_of("Rook") != ["item-might", "item-rest"]:
+		_fail("items moved after one client accepted")
+	if _trade_totals(world.rules, ["Rook", "Wren"]) != totals_before:
+		_fail("item totals changed after one client accepted")
+	a.submit_command("trade accept")
+	if not a.trade.is_empty() or not b.trade.is_empty():
+		_fail("the clients kept a finished trade: " + str(b.trade))
+	if (
+		a.last_trade_line != WorldTradeScript.COMPLETE_LINE
+		or b.last_trade_line != WorldTradeScript.COMPLETE_LINE
+	):
+		_fail(
+			(
+				"trade complete did not reach both clients: "
+				+ a.last_trade_line
+				+ " / "
+				+ b.last_trade_line
+			)
+		)
+	if world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
+		_fail(
+			"the offerer client inventory is wrong: " + str(world.rules.trade.inventory_of("Rook"))
+		)
+	if world.rules.trade.inventory_of("Wren") != ["item-might"]:
+		_fail("the other client inventory is wrong: " + str(world.rules.trade.inventory_of("Wren")))
+	if _trade_totals(world.rules, ["Rook", "Wren"]) != totals_before:
+		_fail("a client trade changed the combined item totals")
+	if a.view.get("inventory", []) != ["item-rest", "item-wits"]:
+		_fail("the view does not carry the new own inventory: " + str(a.view.get("inventory", [])))
+	var aid := String(world.rules.players["Rook"].get("character", ""))
+	var saved: Dictionary = world.store.load_character(aid)
+	if saved.get("inventory", []) != ["item-rest", "item-wits"]:
+		_fail(
+			"the own inventory was not saved with the character: " + str(saved.get("inventory", []))
+		)
+	a.last_refusal = ""
+	a.submit_command("trade Wren item-might")
+	if a.last_refusal != WorldTradeScript.NO_ITEM_LINE:
+		_fail("a client offer of an unheld item was not refused: " + a.last_refusal)
+	a.submit_command("trade Wren item-rest")
+	if String(b.trade.get("id", "")).is_empty():
+		_fail("a second client offer did not reach the other client")
+	b.submit_command("trade accept")
+	var before_timeout := _trade_totals(world.rules, ["Rook", "Wren"])
+	world.now_override += WorldTradeScript.TRADE_SECONDS + 1.0
+	a.last_refusal = ""
+	b.last_refusal = ""
+	a.submit_command("who")
+	if (
+		a.last_refusal != WorldTradeScript.EXPIRED_LINE
+		or b.last_refusal != WorldTradeScript.EXPIRED_LINE
+	):
+		_fail(
+			"a trade timeout did not tell both clients: " + a.last_refusal + " / " + b.last_refusal
+		)
+	if not a.trade.is_empty() or not b.trade.is_empty():
+		_fail("the clients kept a timed out trade")
+	if _trade_totals(world.rules, ["Rook", "Wren"]) != before_timeout:
+		_fail("a timed out client trade changed the item totals")
+	if world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
+		_fail("a timed out trade moved the offerer items")
+	world.now_override += 2.0
+	a.submit_command("trade Wren item-rest")
+	b.submit_command("trade decline")
+	if (
+		a.last_trade_line != WorldTradeScript.DECLINED_LINE
+		or b.last_trade_line != WorldTradeScript.DECLINED_LINE
+	):
+		_fail(
+			(
+				"a client decline did not tell both clients: "
+				+ a.last_trade_line
+				+ " / "
+				+ b.last_trade_line
+			)
+		)
+	if not a.trade.is_empty() or not b.trade.is_empty():
+		_fail("the clients kept a declined trade")
+	if _trade_totals(world.rules, ["Rook", "Wren"]) != before_timeout:
+		_fail("a declined client trade changed the item totals")
+	for method: String in [
+		"set_inventory", "give_item", "set_trade", "force_trade", "trade_result", "complete_trade"
+	]:
+		if a.has_method(method):
+			_fail("the client has a method that sets an inventory or trade: " + method)
+	var cheat: Dictionary = world.receive(
+		"Rook", {"action": "set_inventory", "payload": {"items": ["item-might"]}, "seq": 0}
+	)
+	if String(cheat.get("ignored", "")) != WorldTradeScript.SERVER_OWNS_ITEMS:
+		_fail("the server accepted a direct inventory set: " + str(cheat.get("ignored", "")))
+	if world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
+		_fail("a direct inventory set changed the own inventory")
 	world.queue_free()
 
 

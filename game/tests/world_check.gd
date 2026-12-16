@@ -12,6 +12,7 @@ const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
+const WorldTrade := preload("res://server/world_trade.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -59,6 +60,12 @@ func _run() -> void:
 	_test_who_lists_only_nearby_character_names()
 	_test_the_board_is_owner_only_and_reads_in_order()
 	_test_the_board_clears_at_its_hour()
+	_test_trade_full_accept_moves_exactly()
+	_test_trade_decline_and_change_need_second_accept()
+	_test_trade_refusals_and_unheld_items()
+	_test_trade_blocks_on_drop_and_use()
+	_test_trade_blocks_on_leave_walk_and_timeout()
+	_test_trade_totals_never_change()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -1045,6 +1052,396 @@ func _test_the_board_clears_at_its_hour() -> void:
 	_jump_to_minute(rules, 6 * 60 + 30)
 	if rules.board_view().get("notices", []) != ["kept"]:
 		_fail("the board did not keep a notice after its clear hour: " + str(rules.board_view()))
+
+
+func _trade_rules():
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["bob"]["x"] = 17
+	rules.players["bob"]["y"] = 14
+	rules.now_time = 1000.0
+	return rules
+
+
+func _trade_item_totals(rules, names: Array) -> Dictionary:
+	var out := {}
+	for who: String in names:
+		for entry: Variant in rules.trade.inventory_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+	return out
+
+
+func _trade_told_both(deliver: Dictionary, line: String) -> bool:
+	if not deliver.has("ann") or not deliver.has("bob"):
+		return false
+	return (
+		String(deliver["ann"].get("trade_line", "")) == line
+		and String(deliver["bob"].get("trade_line", "")) == line
+	)
+
+
+func _test_trade_full_accept_moves_exactly() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	var before := _trade_item_totals(rules, ["ann", "bob"])
+	var offered: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	if String(offered.get("ignored", "")) != "":
+		_fail("a valid trade offer was refused: " + str(offered.get("ignored", "")))
+	var deliver: Dictionary = offered.get("deliver", {})
+	if not deliver.has("ann") or not deliver.has("bob"):
+		_fail("a trade offer did not reach both players: " + str(deliver.keys()))
+	var shown: Dictionary = deliver.get("bob", {}).get("trade", {})
+	if shown.get("give", []) != ["item-might"] or String(shown.get("from", "")) != "ann":
+		_fail("the other player did not see the offer items: " + str(shown))
+	if String(shown.get("to", "")) != "bob" or not bool(shown.get("open", false)):
+		_fail("the offer state is missing or closed: " + str(shown))
+	if rules.view("ann").has("trade"):
+		_fail("the regular view kept a trade field")
+	var changed: Dictionary = rules.handle("bob", "trade_change", {"items": ["item-wits"]}, 0)
+	if String(changed.get("ignored", "")) != "":
+		_fail("the other player could not change their side: " + str(changed.get("ignored", "")))
+	if not _trade_told_both(changed.get("deliver", {}), WorldTrade.CHANGED_LINE):
+		_fail("the change line did not reach both players: " + str(changed.get("deliver", {})))
+	if (
+		String(changed.get("deliver", {}).get("bob", {}).get("refused", ""))
+		!= WorldTrade.CHANGED_LINE
+	):
+		_fail("the change did not give a refusal line to the other side")
+	var state: Dictionary = rules.trade.state_for(rules.trade.offer_id_for("ann"), rules.now_time)
+	if state.get("want", []) != ["item-wits"] or not bool(state.get("changed", false)):
+		_fail("the changed side was not recorded: " + str(state))
+	if bool(state.get("from_accepted", true)) or bool(state.get("to_accepted", true)):
+		_fail("a change did not clear both accepts: " + str(state))
+	var one: Dictionary = rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	if String(one.get("ignored", "")) != "":
+		_fail("the other player could not accept: " + str(one.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-might", "item-rest"]:
+		_fail("items moved after only one accept: " + str(rules.trade.inventory_of("ann")))
+	if _trade_item_totals(rules, ["ann", "bob"]) != before:
+		_fail("item totals changed after one accept")
+	var two: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	if not bool(two.get("changed", false)):
+		_fail("a full trade accept did not change the state")
+	if not _trade_told_both(two.get("deliver", {}), WorldTrade.COMPLETE_LINE):
+		_fail("trade complete did not reach both players: " + str(two.get("deliver", {})))
+	if rules.trade.inventory_of("ann") != ["item-rest", "item-wits"]:
+		_fail(
+			(
+				"the offerer did not get the other side exactly: "
+				+ str(rules.trade.inventory_of("ann"))
+			)
+		)
+	if rules.trade.inventory_of("bob") != ["item-might"]:
+		_fail(
+			(
+				"the other player did not get the offered items: "
+				+ str(rules.trade.inventory_of("bob"))
+			)
+		)
+	if _trade_item_totals(rules, ["ann", "bob"]) != before:
+		_fail("a full trade changed the combined item totals")
+	if (
+		not rules.trade.offer_id_for("ann").is_empty()
+		or not rules.trade.offer_id_for("bob").is_empty()
+	):
+		_fail("the finished trade is still open")
+	if rules.view("ann").get("inventory", []) != ["item-rest", "item-wits"]:
+		_fail("the regular view does not show the new own inventory: " + str(rules.view("ann")))
+
+
+func _test_trade_decline_and_change_need_second_accept() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	var before := _trade_item_totals(rules, ["ann", "bob"])
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	var declined: Dictionary = rules.handle("bob", "trade_decline", {}, 0)
+	if String(declined.get("ignored", "")) != "":
+		_fail("a decline was refused: " + str(declined.get("ignored", "")))
+	if not _trade_told_both(declined.get("deliver", {}), WorldTrade.DECLINED_LINE):
+		_fail("a decline did not tell both players: " + str(declined.get("deliver", {})))
+	if not rules.trade.offer_id_for("ann").is_empty():
+		_fail("a declined trade is still open")
+	if _trade_item_totals(rules, ["ann", "bob"]) != before:
+		_fail("a declined trade moved items")
+	if rules.trade.inventory_of("ann") != ["item-might", "item-rest"]:
+		_fail("a declined trade changed the offerer inventory")
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	rules.handle("bob", "trade_change", {"items": ["item-wits"]}, 0)
+	rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	var changed: Dictionary = rules.handle(
+		"ann", "trade_change", {"items": ["item-might", "item-rest"]}, 0
+	)
+	if String(changed.get("ignored", "")) != "":
+		_fail("the offerer could not change their side: " + str(changed.get("ignored", "")))
+	if not _trade_told_both(changed.get("deliver", {}), WorldTrade.CHANGED_LINE):
+		_fail("an offer change did not tell both players")
+	var state: Dictionary = rules.trade.state_for(rules.trade.offer_id_for("ann"), rules.now_time)
+	if bool(state.get("from_accepted", true)) or bool(state.get("to_accepted", true)):
+		_fail("an offer change kept an old accept: " + str(state))
+	var bob_again: Dictionary = rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	if String(bob_again.get("ignored", "")) != "":
+		_fail(
+			"the other player could not accept after a change: " + str(bob_again.get("ignored", ""))
+		)
+	if rules.trade.offer_id_for("ann").is_empty():
+		_fail("the trade completed without a second accept from the changed side")
+	if _trade_item_totals(rules, ["ann", "bob"]) != before:
+		_fail("a one-sided re-accept moved items")
+	if rules.trade.inventory_of("ann") != ["item-might", "item-rest"]:
+		_fail("a one-sided re-accept changed the offerer inventory")
+	var final: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	if not bool(final.get("changed", false)):
+		_fail("the second accept after a change did not finish the trade")
+	if rules.trade.inventory_of("ann") != ["item-wits"]:
+		_fail(
+			"the changed offerer side did not move exactly: " + str(rules.trade.inventory_of("ann"))
+		)
+	if rules.trade.inventory_of("bob") != ["item-might", "item-rest"]:
+		_fail(
+			(
+				"the changed offer did not reach the other player: "
+				+ str(rules.trade.inventory_of("bob"))
+			)
+		)
+	if _trade_item_totals(rules, ["ann", "bob"]) != before:
+		_fail("a trade after a change changed the combined item totals")
+
+
+func _test_trade_refusals_and_unheld_items() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	var before := _trade_item_totals(rules, ["ann", "bob"])
+	var missing_player: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "zed", "items": ["item-might"]}, 0
+	)
+	if String(missing_player.get("ignored", "")) != WorldTrade.NO_PLAYER_LINE:
+		_fail("an unknown target was not refused: " + str(missing_player.get("ignored", "")))
+	rules.players["bob"]["online"] = false
+	var offline: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	if String(offline.get("ignored", "")) != WorldTrade.NO_PLAYER_LINE:
+		_fail("an offline target was not refused: " + str(offline.get("ignored", "")))
+	rules.players["bob"]["online"] = true
+	rules.players["bob"]["x"] = 21
+	rules.players["bob"]["y"] = 14
+	var far: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	if String(far.get("ignored", "")) != WorldTrade.TOO_FAR_LINE:
+		_fail("a far target was not refused: " + str(far.get("ignored", "")))
+	rules.players["bob"]["x"] = 17
+	rules.players["bob"]["y"] = 14
+	var not_held: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-wits"]}, 0
+	)
+	if String(not_held.get("ignored", "")) != WorldTrade.NO_ITEM_LINE:
+		_fail("an item the offerer does not hold was accepted: " + str(not_held.get("ignored", "")))
+	var too_many: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might", "item-might"]}, 0
+	)
+	if String(too_many.get("ignored", "")) != WorldTrade.NO_ITEM_LINE:
+		_fail("offering more copies than held was accepted: " + str(too_many.get("ignored", "")))
+	var empty: Dictionary = rules.handle("ann", "trade_offer", {"target": "bob", "items": []}, 0)
+	if String(empty.get("ignored", "")) != WorldTrade.NEED_ITEMS_LINE:
+		_fail("an offer with no items was accepted: " + str(empty.get("ignored", "")))
+	var bad_answer: Dictionary = rules.handle("ann", "trade_accept", {}, 0)
+	if String(bad_answer.get("ignored", "")) != WorldTrade.SAY_ACCEPT_LINE:
+		_fail("an accept with no answer was not refused: " + str(bad_answer.get("ignored", "")))
+	var no_trade: Dictionary = rules.handle("ann", "trade_decline", {}, 0)
+	if String(no_trade.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail("a decline with no open trade was not refused: " + str(no_trade.get("ignored", "")))
+	if not rules.trade.offer_id_for("ann").is_empty():
+		_fail("a refused offer still opened a trade")
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	var bad_change: Dictionary = rules.handle("bob", "trade_change", {"items": ["item-might"]}, 0)
+	if String(bad_change.get("ignored", "")) != WorldTrade.NO_ITEM_LINE:
+		_fail("a change to an item the other player does not hold was accepted")
+	var spoof: Dictionary = rules.handle(
+		"bob",
+		"trade_change",
+		{"items": ["item-wits"], "from": "ann", "give": ["item-might"], "from_accepted": true},
+		0
+	)
+	if String(spoof.get("ignored", "")) != "":
+		_fail("a normal change with extra keys was refused: " + str(spoof.get("ignored", "")))
+	var state: Dictionary = rules.trade.state_for(rules.trade.offer_id_for("ann"), rules.now_time)
+	if state.get("give", []) != ["item-might"] or bool(state.get("from_accepted", false)):
+		_fail("a spoofed payload changed the other side or an accept: " + str(state))
+	for action: String in [
+		"set_inventory", "give_item", "set_trade", "force_trade", "complete_trade"
+	]:
+		var direct: Dictionary = rules.handle(
+			"ann", action, {"items": ["item-rest"], "item": "item-rest"}, 0
+		)
+		if String(direct.get("ignored", "")) != WorldTrade.SERVER_OWNS_ITEMS:
+			_fail("a direct item or trade action was accepted: " + action)
+	if _trade_item_totals(rules, ["ann", "bob"]) != before:
+		_fail("refused offers changed the combined item totals")
+
+
+func _test_trade_blocks_on_drop_and_use() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might", "item-rest"]}, 0)
+	rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	var dropped: Dictionary = rules.handle("ann", "drop_item", {"item": "item-rest"}, 0)
+	if String(dropped.get("ignored", "")) != "":
+		_fail("a drop was refused: " + str(dropped.get("ignored", "")))
+	if not _trade_told_both(dropped.get("deliver", {}), WorldTrade.INVENTORY_LINE):
+		_fail("a drop did not tell both players: " + str(dropped.get("deliver", {})))
+	if (
+		not rules.trade.offer_id_for("ann").is_empty()
+		or not rules.trade.offer_id_for("bob").is_empty()
+	):
+		_fail("a dropped item did not close the trade")
+	if rules.trade.inventory_of("ann") != ["item-might"]:
+		_fail(
+			(
+				"the drop did not remove exactly the dropped item: "
+				+ str(rules.trade.inventory_of("ann"))
+			)
+		)
+	if rules.trade.inventory_of("bob") != ["item-wits"]:
+		_fail("a blocked trade moved an item to the other player")
+	var after_drop: Dictionary = rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	if String(after_drop.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail(
+			(
+				"an accept after a drop did not say the trade is not open: "
+				+ str(after_drop.get("ignored", ""))
+			)
+		)
+	if not rules.party["items"].has("item-might"):
+		rules.party["items"].append("item-might")
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	var used: Dictionary = rules.handle("ann", "use_item", {"item": "item-might"}, 0)
+	if not bool(used.get("changed", false)):
+		_fail("a valid use action did not change the state: " + str(used.get("ignored", "")))
+	if not _trade_told_both(used.get("deliver", {}), WorldTrade.INVENTORY_LINE):
+		_fail("a use did not tell both players: " + str(used.get("deliver", {})))
+	if (
+		not rules.trade.offer_id_for("ann").is_empty()
+		or not rules.trade.offer_id_for("bob").is_empty()
+	):
+		_fail("using an item did not close the trade")
+	if rules.trade.count_item("ann", "item-might") != 0:
+		_fail("the used item stayed in the own inventory")
+	if rules.trade.inventory_of("bob") != ["item-wits"]:
+		_fail("a trade blocked by a use moved an item")
+
+
+func _test_trade_blocks_on_leave_walk_and_timeout() -> void:
+	var left = _trade_rules()
+	left.trade.set_inventory("ann", ["item-might"])
+	left.trade.set_inventory("bob", ["item-wits"])
+	left.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	left.handle("bob", "trade_accept", {"accept": true}, 0)
+	var left_before := _trade_item_totals(left, ["ann", "bob"])
+	left.leave("bob")
+	var pending: Dictionary = left.take_trade_pending()
+	if not pending.has("ann"):
+		_fail("the other player was not told when its partner left")
+	elif String(pending["ann"].get("trade_line", "")) != WorldTrade.LEFT_LINE:
+		_fail("a leave gave the wrong line: " + str(pending["ann"]))
+	if not left.trade.offer_id_for("ann").is_empty():
+		_fail("an offline player did not close the trade")
+	var after_leave: Dictionary = left.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(after_leave.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail(
+			"an accept after a leave did not say not open: " + str(after_leave.get("ignored", ""))
+		)
+	if _trade_item_totals(left, ["ann", "bob"]) != left_before:
+		_fail("a trade blocked by a leave changed the item totals")
+	var walked = _trade_rules()
+	walked.trade.set_inventory("ann", ["item-might"])
+	walked.trade.set_inventory("bob", ["item-wits"])
+	walked.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	walked.handle("bob", "trade_accept", {"accept": true}, 0)
+	var walk_before := _trade_item_totals(walked, ["ann", "bob"])
+	walked.players["bob"]["x"] = 20
+	walked.players["bob"]["y"] = 14
+	walked.players["bob"]["path"] = [Vector2i(21, 14)]
+	walked.step()
+	var walk_pending: Dictionary = walked.take_trade_pending()
+	if not _trade_told_both(walk_pending, WorldTrade.WALKED_LINE):
+		_fail("walking out of range did not tell both players: " + str(walk_pending))
+	if not walked.trade.offer_id_for("ann").is_empty():
+		_fail("walking out of range did not close the trade")
+	var after_walk: Dictionary = walked.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(after_walk.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail(
+			(
+				"an accept after walking away did not say not open: "
+				+ str(after_walk.get("ignored", ""))
+			)
+		)
+	if _trade_item_totals(walked, ["ann", "bob"]) != walk_before:
+		_fail("a trade blocked by walking away changed the item totals")
+	var timed = _trade_rules()
+	timed.trade.set_inventory("ann", ["item-might"])
+	timed.trade.set_inventory("bob", ["item-wits"])
+	timed.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	timed.handle("bob", "trade_accept", {"accept": true}, 0)
+	var timed_before := _trade_item_totals(timed, ["ann", "bob"])
+	timed.now_time += WorldTrade.TRADE_SECONDS + 0.1
+	var late: Dictionary = timed.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(late.get("ignored", "")) != WorldTrade.EXPIRED_LINE:
+		_fail("an accept after the limit did not say expired: " + str(late.get("ignored", "")))
+	if not _trade_told_both(late.get("deliver", {}), WorldTrade.EXPIRED_LINE):
+		_fail("a timeout did not tell both players: " + str(late.get("deliver", {})))
+	if String(late.get("deliver", {}).get("bob", {}).get("refused", "")) != WorldTrade.EXPIRED_LINE:
+		_fail("a timeout did not give the other side the expired line")
+	if not timed.trade.offer_id_for("ann").is_empty():
+		_fail("a timed out trade is still open")
+	if _trade_item_totals(timed, ["ann", "bob"]) != timed_before:
+		_fail("a trade blocked by the time limit changed the item totals")
+	var after_expired: Dictionary = timed.handle("bob", "trade_decline", {}, 0)
+	if String(after_expired.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail(
+			"a decline after expiry did not say not open: " + str(after_expired.get("ignored", ""))
+		)
+	if (
+		timed.trade.inventory_of("ann") != ["item-might"]
+		or timed.trade.inventory_of("bob") != ["item-wits"]
+	):
+		_fail("a timed out trade moved items")
+
+
+func _test_trade_totals_never_change() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits", "item-wits"])
+	var totals := _trade_item_totals(rules, ["ann", "bob"])
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	if _trade_item_totals(rules, ["ann", "bob"]) != totals:
+		_fail("totals changed on offer")
+	rules.handle("bob", "trade_change", {"items": ["item-wits", "item-wits"]}, 0)
+	if _trade_item_totals(rules, ["ann", "bob"]) != totals:
+		_fail("totals changed on change")
+	rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	if _trade_item_totals(rules, ["ann", "bob"]) != totals:
+		_fail("totals changed on first accept")
+	rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	if _trade_item_totals(rules, ["ann", "bob"]) != totals:
+		_fail("totals changed on full accept")
+	if rules.trade.inventory_of("ann") != ["item-rest", "item-wits", "item-wits"]:
+		_fail("repeated items did not move one-for-one: " + str(rules.trade.inventory_of("ann")))
+	if rules.trade.inventory_of("bob") != ["item-might"]:
+		_fail("repeated items did not leave one-for-one: " + str(rules.trade.inventory_of("bob")))
+	if totals.size() != 3 or int(totals.get("item-wits", 0)) != 2:
+		_fail("the total snapshot does not count repeats: " + str(totals))
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
