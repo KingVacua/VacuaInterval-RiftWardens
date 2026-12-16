@@ -20,6 +20,7 @@ const WorldRules := preload("res://server/world_rules.gd")
 const Store := preload("res://server/store.gd")
 const Accounts := preload("res://server/accounts.gd")
 const Mail := preload("res://server/mail.gd")
+const Limits := preload("res://server/limits.gd")
 ## One tile a step, for every character on a path.
 const STEP_SECONDS := 0.15
 ## A claim whose last-seen time is older than this is free again.
@@ -71,12 +72,16 @@ const LIMITED := {
 @export var data_path := ""
 ## A test turns this off to run with no accounts and no files, as before.
 @export var store_data := true
+## A new account needs this code when it is not empty. It is never printed.
+var invite := ""
 ## Tests set this to a fixed time in seconds. Negative uses the system clock.
 var now_override := -1.0
 
 var rules: WorldRules
 var store: Store
 var accounts: Accounts
+## The try counters. Null when the server keeps no accounts.
+var limits: Limits
 ## The mail sender. Null when the server keeps no accounts.
 var mail: Mail
 ## name -> Callable, for a test that runs the server and its clients in one
@@ -86,10 +91,10 @@ var links := {}
 var login_links := {}
 ## peer -> {account, character}
 var sessions := {}
+## peer -> network address. A test sets this to stand in for a real connection.
+var peer_addresses := {}
 var _peers := {}
 var _step_time := 0.0
-## Bucket key ("peer:3:reset", "email:a@example.com:login") -> try times.
-var _tries := {}
 
 @onready var _net: Node = $Net
 
@@ -98,11 +103,14 @@ func _ready() -> void:
 	port = _arg_int("--port=", port)
 	chapter_path = _arg("--chapter=", chapter_path)
 	data_path = _arg("--data=", data_path)
+	invite = _arg("--invite=", OS.get_environment("RIFT_INVITE"))
 	if store_data:
 		if data_path.is_empty():
 			data_path = default_data_path()
 		store = Store.new(data_path)
 		accounts = Accounts.new(store)
+		limits = Limits.new(store, ACCOUNT_WINDOW, ACCOUNT_TRIES)
+		accounts.invite = invite
 	rules = WorldRules.new()
 	rules.store = store
 	if not rules.start(chapter_path):
@@ -111,6 +119,8 @@ func _ready() -> void:
 	_net.hello_received.connect(_on_hello)
 	_net.message_received.connect(_on_message)
 	_setup_mail()
+	if accounts != null and not invite.is_empty():
+		print("WORLD INVITE on")
 	if not listen:
 		return
 	var peer := WebSocketMultiplayerPeer.new()
@@ -172,6 +182,8 @@ func _make_tls(cert_path: String, key_path: String) -> TLSOptions:
 
 ## Moves every character on a path one tile, then tells every client.
 func _process(delta: float) -> void:
+	if limits != null:
+		limits.flush(clock_now())
 	if rules == null or not listen:
 		return
 	_step_time += delta
@@ -327,7 +339,7 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 		"login":
 			answer = accounts.login(email, password)
 		"create_account":
-			answer = accounts.create(email, password)
+			answer = accounts.create(email, password, String(payload.get("invite", "")))
 		"create_character":
 			answer = accounts.create_character(
 				account_id, String(payload.get("name", "")), String(payload.get("email", ""))
@@ -350,45 +362,58 @@ func _stay(action: String, answer: Dictionary) -> Dictionary:
 	return answer
 
 
-## True when the peer has spent its tries for this action in the window. A login
-## counts both the connection and the email, so reconnecting does not reset the
-## count for one account.
+## True when the peer has spent its tries for this action in the window. A try
+## counts the connection, the network address and the account, so a new
+## connection or a restart does not reset the count for one account.
 func _throttled(peer: int, action: String, payload: Dictionary) -> Dictionary:
-	if not LIMITED.has(action):
+	if not LIMITED.has(action) or limits == null:
 		return {}
 	var bucket := String(LIMITED[action])
 	var now := clock_now()
 	var keys: Array = ["peer:" + str(peer) + ":" + bucket]
-	if action == "login":
-		var email := String(payload.get("email", "")).strip_edges().to_lower()
-		if not email.is_empty():
-			keys.append("email:" + email + ":" + bucket)
-	for key: String in keys:
-		if _try_count(key, now) >= ACCOUNT_TRIES:
-			var out := {"ok": false, "line": THROTTLE_LINE}
-			if action in ["request_reset", "reset_password"]:
-				out["reset"] = true
-			if action in STAY_ACTIONS:
-				out["stay"] = true
-			return out
-	for key: String in keys:
-		_record_try(key, now)
+	var address := _address_of(peer)
+	if not address.is_empty():
+		keys.append(limits.key("addr", address, bucket))
+	var identity := _identity(action, peer, payload)
+	if not identity.is_empty():
+		keys.append(limits.key(String(identity[0]), String(identity[1]), bucket))
+	if not limits.allowed(keys, now):
+		var out := {"ok": false, "line": THROTTLE_LINE}
+		if action in ["request_reset", "reset_password"]:
+			out["reset"] = true
+		if action in STAY_ACTIONS:
+			out["stay"] = true
+		return out
+	limits.record(keys, now)
+	limits.flush(now)
 	return {}
 
 
-func _try_count(key: String, now: float) -> int:
-	var kept: Array = []
-	for t: Variant in _tries.get(key, []):
-		if now - float(t) < ACCOUNT_WINDOW:
-			kept.append(t)
-	_tries[key] = kept
-	return kept.size()
+## The account a limited action is about, as [kind, value]. Empty when the
+## action has no account yet, as a reset token does not.
+func _identity(action: String, peer: int, payload: Dictionary) -> Array:
+	if action in ["login", "create_account"]:
+		return ["email", String(payload.get("email", "")).strip_edges().to_lower()]
+	if action == "request_reset":
+		return ["name", String(payload.get("name", "")).strip_edges().to_lower()]
+	if action in ["create_character", "change_password", "delete_account", "change_account_email"]:
+		return ["account", String(sessions.get(peer, {}).get("account", ""))]
+	return []
 
 
-func _record_try(key: String, now: float) -> void:
-	var times: Array = _tries.get(key, [])
-	times.append(now)
-	_tries[key] = times
+## The network address of one peer. A test sets `peer_addresses` to stand in for
+## a real connection. Empty when the address is not known.
+func _address_of(peer: int) -> String:
+	if peer_addresses.has(peer):
+		return String(peer_addresses[peer])
+	if not listen or not multiplayer.has_multiplayer_peer():
+		return ""
+	var mp := multiplayer.multiplayer_peer
+	if mp is WebSocketMultiplayerPeer:
+		var ws := (mp as WebSocketMultiplayerPeer).get_peer(peer)
+		if ws != null:
+			return ws.get_connected_host()
+	return ""
 
 
 func _new_session_id() -> String:
@@ -595,6 +620,7 @@ func _on_message(peer: int, action: String, payload: Dictionary, seq: int) -> vo
 
 func _on_peer_disconnected(id: int) -> void:
 	var had_peer := _peers.has(id) or sessions.has(id)
+	peer_addresses.erase(id)
 	_release_claim(id)
 	if had_peer:
 		_broadcast()
@@ -617,6 +643,8 @@ func _exit_tree() -> void:
 				doc["login_time"] = 0
 				doc["last_seen"] = 0
 				store.save_character(doc)
+	if limits != null:
+		limits.flush(clock_now(), true)
 	if rules != null:
 		rules.save_all()
 

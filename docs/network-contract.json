@@ -14,7 +14,13 @@
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
-  "auth": "planned: platform account behind PlatformServices (not implemented)",
+  "auth": "email and password on the server; a new account needs the invite code when the server has one",
+  "account_limits": {
+    "characters_per_account": 8,
+    "tries_per_minute": 10,
+    "counted_by": ["connection", "network address", "account"],
+    "stored_in": "limits.json in the data folder, hashed keys only"
+  },
   "reconnect": "planned: 60s grace slot (not implemented)",
   "host_loss": "server-only; no host migration",
   "platforms": {"selected": null, "sdk_access": "pending", "cert_requirements": "pending"}

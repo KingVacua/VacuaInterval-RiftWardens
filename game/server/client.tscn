@@ -73,6 +73,12 @@ placeholder_text = "Password"
 caret_blink = true
 secret = true
 
+[node name="Invite" type="LineEdit" parent="Margin/Rows/Main/Login/LoginForm"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Invite code (if the server asks)"
+caret_blink = true
+
 [node name="LogIn" type="Button" parent="Margin/Rows/Main/Login/LoginForm"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)

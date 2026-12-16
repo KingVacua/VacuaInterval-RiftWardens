@@ -48,6 +48,11 @@ func _run() -> void:
 	_test_mail_payload_shape()
 	_test_unknown_email_does_the_same_hash_work()
 	_test_repeated_account_tries_are_throttled()
+	_test_the_try_limit_counts_the_network_address()
+	_test_the_try_limit_survives_a_restart()
+	_test_the_character_cap()
+	_test_an_invite_code_is_needed()
+	_test_the_client_sends_the_invite_code()
 	_test_a_ping_keeps_the_claim_alive()
 	_test_the_client_sends_a_ping_in_play()
 	_test_change_password_ends_other_sessions()
@@ -1047,11 +1052,19 @@ func _test_repeated_account_tries_are_throttled() -> void:
 		_fail("a throttled reset request lost its reset flag")
 	var b = _client(world, 2)
 	b.send("request_reset", {"name": "Nobody"})
+	if String(b.login_result.get("line", "")) != "Too many tries. Wait a minute and try again.":
+		_fail(
+			(
+				"a new connection reset the count for the same name: "
+				+ String(b.login_result.get("line", ""))
+			)
+		)
+	b.send("request_reset", {"name": "Somebody"})
 	if (
 		String(b.login_result.get("line", ""))
 		!= "If that name has an account, a reset token is ready."
 	):
-		_fail("a different peer was throttled: " + String(b.login_result.get("line", "")))
+		_fail("a different name was throttled: " + String(b.login_result.get("line", "")))
 	world.now_override = 1061.0
 	a.send("request_reset", {"name": "Nobody"})
 	if (
@@ -1062,6 +1075,149 @@ func _test_repeated_account_tries_are_throttled() -> void:
 			"the peer stayed throttled after the window: " + String(a.login_result.get("line", ""))
 		)
 	world.queue_free()
+
+
+func _test_the_try_limit_counts_the_network_address() -> void:
+	var world = _world(base + "/limits_address")
+	world.now_override = 3000.0
+	world.peer_addresses[1] = "10.0.0.1"
+	var a = _client(world, 1)
+	for i: int in 10:
+		a.send("login", {"email": "a@example.com", "password": "wrong horse"})
+	a.send("login", {"email": "a@example.com", "password": "wrong horse"})
+	if String(a.login_result.get("line", "")) != "Too many tries. Wait a minute and try again.":
+		_fail("the eleventh login was not throttled: " + String(a.login_result.get("line", "")))
+	world.peer_addresses[2] = "10.0.0.1"
+	var b = _client(world, 2)
+	b.send("login", {"email": "b@example.com", "password": "wrong horse"})
+	if String(b.login_result.get("line", "")) != "Too many tries. Wait a minute and try again.":
+		_fail(
+			(
+				"a new connection from the same address was not throttled: "
+				+ String(b.login_result.get("line", ""))
+			)
+		)
+	world.peer_addresses[3] = "10.0.0.2"
+	var c = _client(world, 3)
+	c.send("login", {"email": "c@example.com", "password": "wrong horse"})
+	if String(c.login_result.get("line", "")) != "No account with that email and password.":
+		_fail("a different address was throttled: " + String(c.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_the_try_limit_survives_a_restart() -> void:
+	var path := base + "/limits_restart"
+	var world = _world(path)
+	world.now_override = 2000.0
+	world.peer_addresses[1] = "10.0.0.1"
+	var a = _client(world, 1)
+	for i: int in 10:
+		a.send("request_reset", {"name": "Nobody"})
+	a.send("request_reset", {"name": "Nobody"})
+	if String(a.login_result.get("line", "")) != "Too many tries. Wait a minute and try again.":
+		_fail("the limit did not hold before the restart")
+	world.free()
+	var again = _world(path)
+	again.now_override = 2000.0
+	again.peer_addresses[2] = "10.0.0.1"
+	var b = _client(again, 2)
+	b.send("request_reset", {"name": "Nobody"})
+	if String(b.login_result.get("line", "")) != "Too many tries. Wait a minute and try again.":
+		_fail("a restart reset the try limit: " + String(b.login_result.get("line", "")))
+	again.peer_addresses[3] = "10.0.0.2"
+	var c = _client(again, 3)
+	c.send("request_reset", {"name": "Somebody"})
+	if (
+		String(c.login_result.get("line", ""))
+		!= "If that name has an account, a reset token is ready."
+	):
+		_fail(
+			(
+				"a different address was throttled after the restart: "
+				+ String(c.login_result.get("line", ""))
+			)
+		)
+	again.queue_free()
+
+
+func _test_the_character_cap() -> void:
+	var world = _world(base + "/cap")
+	var a = _client(world, 1)
+	a.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	for i: int in Accounts.MAX_CHARACTERS:
+		a.send("create_character", {"name": "Rook" + str(i)})
+		if not bool(a.login_result.get("ok", false)):
+			_fail(
+				"character " + str(i) + " was not made: " + String(a.login_result.get("line", ""))
+			)
+	a.send("create_character", {"name": "OneTooMany"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("the account made more than its characters")
+	if (
+		String(a.login_result.get("line", ""))
+		!= "This account has all its characters. Delete one first."
+	):
+		_fail("the character cap line is not clear: " + String(a.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_an_invite_code_is_needed() -> void:
+	var world = _world(base + "/invite")
+	world.accounts.invite = "open-sesame"
+	var a = _client(world, 1)
+	a.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("an account was made with no invite code")
+	if String(a.login_result.get("line", "")) != "That invite code is not right.":
+		_fail("a missing invite code does not say so: " + String(a.login_result.get("line", "")))
+	(
+		a
+		. send(
+			"create_account",
+			{"email": "a@example.com", "password": "correct horse", "invite": "wrong"},
+		)
+	)
+	if bool(a.login_result.get("ok", false)):
+		_fail("an account was made with a wrong invite code")
+	(
+		a
+		. send(
+			"create_account",
+			{"email": "a@example.com", "password": "correct horse", "invite": "open-sesame"},
+		)
+	)
+	if not bool(a.login_result.get("ok", false)):
+		_fail(
+			(
+				"the right invite code did not make the account: "
+				+ String(a.login_result.get("line", ""))
+			)
+		)
+	world.queue_free()
+
+
+func _test_the_client_sends_the_invite_code() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(message)
+	var email: LineEdit = client.get_node("Margin/Rows/Main/Login/LoginForm/Email")
+	var password: LineEdit = client.get_node("Margin/Rows/Main/Login/LoginForm/Password")
+	var invite: LineEdit = client.get_node("Margin/Rows/Main/Login/LoginForm/Invite")
+	var make: Button = client.get_node("Margin/Rows/Main/Login/LoginForm/CreateAccount")
+	email.text = "a@example.com"
+	password.text = "correct horse"
+	invite.text = "open-sesame"
+	make.emit_signal("pressed")
+	if sent.size() != 1:
+		_fail("the client did not send one create_account message")
+		client.queue_free()
+		return
+	var payload: Dictionary = sent[0].get("payload", {})
+	if String(payload.get("invite", "")) != "open-sesame":
+		_fail("the client did not send the invite code")
+	client.queue_free()
 
 
 func _test_a_ping_keeps_the_claim_alive() -> void:
@@ -1299,6 +1455,13 @@ func _test_store_files_are_private() -> void:
 	var file_mode: int = FileAccess.get_unix_permissions(world.store.account_path("a@example.com"))
 	if file_mode & 63 != 0 or file_mode & 384 != 384:
 		_fail("the account file is not owner-only: " + str(file_mode))
+	var limits_path: String = world.store.root.path_join("limits.json")
+	if not FileAccess.file_exists(limits_path):
+		_fail("the try limit file is missing")
+	else:
+		var limits_mode: int = FileAccess.get_unix_permissions(limits_path)
+		if limits_mode & 63 != 0 or limits_mode & 384 != 384:
+			_fail("the try limit file is not owner-only: " + str(limits_mode))
 	world.queue_free()
 
 

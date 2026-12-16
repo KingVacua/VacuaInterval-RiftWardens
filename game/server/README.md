@@ -47,6 +47,17 @@ RIFT_MAIL_KEY=... RIFT_MAIL_FROM='Rift Wardens <no-reply@example.com>' \\
 address the server prints `WORLD MAIL on`; the key is never printed. Without
 mail the reset token goes to the server log, as below.
 
+A new account can need an invite code. Set it from the environment, so the code
+stays out of the process list:
+
+```sh
+RIFT_INVITE=... godot --headless --path game res://server/world.tscn --port=7777
+```
+
+`--invite=` also works. With a code set the server prints `WORLD INVITE on` and
+a new account without the code is refused. The code is never printed. With no
+code, anyone can make an account.
+
 The data folder is `--data=path`. By default it is `server_data/` next to the
 `game/` folder, never inside `game/`, and it is in `.gitignore`, so the server
 never writes into a tracked folder.
@@ -106,7 +117,7 @@ A client sends only these, each with its own sequence number:
 | Action | What it asks for |
 | --- | --- |
 | `login` | log in with an email and a password |
-| `create_account` | make an account |
+| `create_account` | make an account; the invite code is needed when the server has one (`invite`) |
 | `create_character` | make a character on this account; an optional `email` saves the account email on the character |
 | `set_email` | save or clear the optional email on one character (`character`, `email`) |
 | `request_reset` | ask for a reset token by character name (`name`) and optional email |
@@ -167,17 +178,24 @@ of the password, made with Godot's own `HashingContext` at 100000 rounds. A logi
 compares the two hashes in constant time. A wrong password and an unknown email
 give the same line, so a stranger cannot learn which emails have an account.
 
+A new account needs the invite code when the server has one. A missing or wrong
+code says `That invite code is not right.` and makes no account.
+
 No log line, error message or test failure line holds a password, a salt or a
 password hash. A line names the account or the character and nothing else.
 An unknown email and a wrong password give the same line and do the same hash
 work: an unknown email still runs the 100000 rounds against a dummy salt, so
 the time a login takes does not show which emails have an account.
 
-Password checks and token actions are limited to 10 tries per minute from one
-connection (`login`, `create_account`, `request_reset`, `reset_password`,
-`change_password`, `change_account_email`, `delete_account`). A login also
-counts each email, so a new connection does not reset the count for one account.
-Over the limit the server says `Too many tries. Wait a minute and try again.`
+Password checks and token actions are limited to 10 tries per minute
+(`login`, `create_account`, `create_character`, `request_reset`,
+`reset_password`, `change_password`, `change_account_email`, `delete_account`).
+A try counts the connection, the network address and the account: the email for
+a login or a new account, the character name for a reset, and the account id for
+a logged-in action. A new connection or a restart does not reset the count. The
+address and account counts are kept in `limits.json` in the data folder, and the
+file holds only hashes. Over the limit the server says
+`Too many tries. Wait a minute and try again.`
 
 A character may save the account email in its `email` field. Saving it is
 optional and never blocks play. A reset is asked for by character name, with
@@ -219,8 +237,9 @@ logs `account email changed: old -> new`. `rename_character` and
 password, ends every session of the account and removes the account file and
 its character files; the account log names the deleted email once.
 
-One account holds several characters. A character name is unique across the
-whole server, ignoring case.
+One account holds several characters, at most 8. A ninth is refused with
+`This account has all its characters. Delete one first.` A character name is
+unique across the whole server, ignoring case.
 
 One character plays in one place at a time. On entering a character the server
 gives it a claim: a session id, the login time and a last-seen time in the
@@ -247,15 +266,18 @@ result. In a pvp fight only the winner keeps the new fight log; the loser gets
 fight or lock fields loads with an empty log, no last result and a free
 character.
 
+The try counts live in `limits.json` in the data folder: one list of times for
+each hashed address and account, inside the 60-second window.
+
 A save is written to a temporary file and then renamed over the old one, so a
 crash in the middle of a write cannot leave a half-written character. A save
 happens at the end of every beat, on a clean disconnect and when the server
 stops.
 
 The data folder and its `accounts` and `characters` folders are made owner-only
-(0700) and every saved file is owner-only (0600) on a Unix system, so another
-local user cannot read the hashes, the reset token hashes or the character
-saves. The server prints its log to standard output only. Keep that stream
+(0700) and every saved file, including `limits.json`, is owner-only (0600) on a
+Unix system, so another local user cannot read the hashes, the reset token
+hashes, the try counts or the character saves. The server prints its log to standard output only. Keep that stream
 private and rotate it like any other service log; when a mail sender is set up,
 no reset token is written to it.
 
