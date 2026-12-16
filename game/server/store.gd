@@ -1,10 +1,10 @@
 extends RefCounted
 ## Every read and every write of saved data goes through this one file.
 ##
-## Today it writes plain JSON files under one data folder: one file per account
-## and one file per character. A database later replaces this file and nothing
-## else, because the rest of the server calls these functions and never touches
-## a path.
+## Today it writes plain JSON files under one data folder: one file per account,
+## one file per character and one small file for the try counters. A database
+## later replaces this file and nothing else, because the rest of the server
+## calls these functions and never touches a path.
 ##
 ## A save is written to a temporary file and then renamed over the old one, so a
 ## crash in the middle of a write cannot leave a half-written character.
@@ -177,3 +177,6 @@ func clear() -> void:
 		var path := root.path_join(folder)
 		for file: String in DirAccess.get_files_at(path):
 			DirAccess.remove_absolute(path.path_join(file))
+	var limits := root.path_join("limits.json")
+	if FileAccess.file_exists(limits):
+		DirAccess.remove_absolute(limits)

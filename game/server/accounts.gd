@@ -24,6 +24,7 @@ const MIN_PASSWORD := 8
 const MAX_PASSWORD := 200
 const MIN_NAME := 2
 const MAX_NAME := 24
+const MAX_CHARACTERS := 8
 const RESET_SECONDS := 1800
 const RESET_BYTES := 32
 const RESET_SUBJECT := "Rift Wardens password reset"
@@ -35,6 +36,8 @@ var log: Array = []
 ## Callable(to, subject, body) -> bool. Invalid means no mail sender is set up,
 ## so the reset token goes to the log.
 var mail_sender := Callable()
+## When this is not empty, a new account needs this code. It is never logged.
+var invite := ""
 ## Total hash rounds spent checking passwords. A test reads it to see that an
 ## unknown email costs the same work as a wrong password.
 var verify_work := 0
@@ -54,8 +57,11 @@ func clock_now() -> float:
 
 
 ## A new account. Returns {ok, id, line}.
-func create(email: String, password: String) -> Dictionary:
+# gdlint: disable=max-returns
+func create(email: String, password: String, code := "") -> Dictionary:
 	var clean := email.strip_edges().to_lower()
+	if not invite.is_empty() and code.strip_edges() != invite:
+		return {"ok": false, "line": "That invite code is not right."}
 	var problem := _email_problem(clean)
 	if not problem.is_empty():
 		return {"ok": false, "line": problem}
@@ -107,6 +113,11 @@ func login(email: String, password: String) -> Dictionary:
 func create_character(account_id: String, name: String, email := "") -> Dictionary:
 	if account_id.is_empty():
 		return {"ok": false, "line": "Log in first."}
+	if store.characters_of(account_id).size() >= MAX_CHARACTERS:
+		return {
+			"ok": false,
+			"line": "This account has all its characters. Delete one first.",
+		}
 	var clean := name.strip_edges()
 	var problem := _name_problem(clean)
 	if not problem.is_empty():

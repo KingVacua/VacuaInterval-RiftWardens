@@ -55,6 +55,7 @@ var _keep_alive_time := 0.0
 @onready var _login_form: VBoxContainer = $Margin/Rows/Main/Login/LoginForm
 @onready var _email: LineEdit = $Margin/Rows/Main/Login/LoginForm/Email
 @onready var _password: LineEdit = $Margin/Rows/Main/Login/LoginForm/Password
+@onready var _invite: LineEdit = $Margin/Rows/Main/Login/LoginForm/Invite
 @onready var _log_in: Button = $Margin/Rows/Main/Login/LoginForm/LogIn
 @onready var _make_account: Button = $Margin/Rows/Main/Login/LoginForm/CreateAccount
 @onready var _forgot: Button = $Margin/Rows/Main/Login/Forgot
@@ -460,7 +461,10 @@ func _on_log_in() -> void:
 
 
 func _on_make_account() -> void:
-	send("create_account", {"email": _email.text, "password": _password.text})
+	send(
+		"create_account",
+		{"email": _email.text, "password": _password.text, "invite": _invite.text},
+	)
 
 
 func _on_forgot() -> void:
@@ -545,6 +549,7 @@ func _character_id_by_name(name: String) -> String:
 
 func _clear_secrets() -> void:
 	_password.text = ""
+	_invite.text = ""
 	_reset_token.text = ""
 	_reset_password.text = ""
 	_reset_pw2.text = ""
