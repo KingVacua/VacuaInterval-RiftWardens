@@ -13,7 +13,7 @@
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
-  "transport": {"pc": "ENet", "web": "WebSocket", "console": "TBD (adapter)"},
+  "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "planned: platform account behind PlatformServices (not implemented)",
   "reconnect": "planned: 60s grace slot (not implemented)",
   "host_loss": "server-only; no host migration",

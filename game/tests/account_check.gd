@@ -1,3 +1,4 @@
+# gdlint: disable=max-file-lines
 extends SceneTree
 ## Headless check of accounts and saved characters.
 ##
@@ -11,6 +12,8 @@ extends SceneTree
 
 const WorldScene := preload("res://server/world.tscn")
 const ClientScene := preload("res://server/client.tscn")
+const Accounts := preload("res://server/accounts.gd")
+const MailScript := preload("res://server/mail.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -41,7 +44,20 @@ func _run() -> void:
 	_test_a_bad_email_is_refused()
 	_test_a_reset_ends_a_live_session()
 	_test_a_reset_ends_every_session_of_the_account()
+	_test_mail_sends_the_reset_token()
+	_test_mail_payload_shape()
+	_test_unknown_email_does_the_same_hash_work()
+	_test_repeated_account_tries_are_throttled()
+	_test_a_ping_keeps_the_claim_alive()
+	_test_the_client_sends_a_ping_in_play()
+	_test_change_password_ends_other_sessions()
+	_test_rename_and_delete_character()
+	_test_delete_account()
+	_test_change_account_email()
+	_test_store_files_are_private()
+	_test_login_and_reset_form_steps()
 	await _test_a_real_server_prints_the_reset_token()
+	await _test_a_real_server_over_tls()
 	_test_the_client_starts_on_a_login_page()
 	_remove(base)
 	if failures.is_empty():
@@ -369,6 +385,17 @@ func _test_an_expired_lock_allows_login() -> void:
 		_fail("the expired claim was not given to the new session")
 	if float(doc.get("last_seen", 0.0)) != 2061.0:
 		_fail("the new claim has the wrong last-seen time: " + str(doc.get("last_seen", 0)))
+	if not bool(a.login_result.get("ended", false)):
+		_fail("a takeover did not tell the old session")
+	if (
+		String(a.login_result.get("line", ""))
+		!= "Your character is now in play elsewhere. Log in again."
+	):
+		_fail("a takeover gave the wrong line: " + String(a.login_result.get("line", "")))
+	if not a.login_visible():
+		_fail("a taken-over client did not go back to the login page")
+	if world.sessions.has(1):
+		_fail("a takeover left the old session open")
 	world.queue_free()
 
 
@@ -382,6 +409,12 @@ func _test_logout_frees_the_character() -> void:
 	a.send("logout", {})
 	if not bool(a.login_result.get("ok", false)):
 		_fail("logout failed: " + String(a.login_result.get("line", "")))
+	if not bool(a.login_result.get("logged_out", false)):
+		_fail("logout did not tell the client it logged out")
+	if not a.login_visible():
+		_fail("logout did not go back to the login page")
+	if a.get_node_or_null("Margin/Rows/Main/LogOut") == null:
+		_fail("the client has no logout button")
 	var doc: Dictionary = world.store.load_character(id)
 	if not String(doc.get("session_id", "")).is_empty():
 		_fail("logout left the session id on the save")
@@ -474,6 +507,13 @@ func _test_a_password_reset_round_trip() -> void:
 		_fail("the reset request wrote no token to the log")
 		world.queue_free()
 		return
+	var reset_reply := String(a.login_result.get("line", ""))
+	if (
+		reset_reply.contains(token)
+		or a.login_result.has("token")
+		or a.login_result.has("reset_token")
+	):
+		_fail("the reset reply holds the token")
 	var account: Dictionary = world.store.load_account("a@example.com")
 	if String(account.get("reset_hash", "")).is_empty():
 		_fail("the account file has no reset hash")
@@ -645,6 +685,20 @@ func _test_a_reset_ends_every_session_of_the_account() -> void:
 			_fail("the reset left a session id on character " + id)
 	if idle.login_result.has("view"):
 		_fail("the reset login answer still carried a view")
+	for ended_client: Variant in [a, b]:
+		if not bool(ended_client.login_result.get("ended", false)):
+			_fail("a reset did not tell an ended session")
+		if String(ended_client.login_result.get("line", "")) != "Your session ended. Log in again.":
+			_fail(
+				(
+					"an ended session got the wrong line: "
+					+ String(ended_client.login_result.get("line", ""))
+				)
+			)
+		if not ended_client.login_visible():
+			_fail("an ended session did not go back to the login page")
+	if not bool(idle.login_result.get("reset", false)):
+		_fail("the reset requester did not see the reset reply")
 	idle.send("enter", {"character": wren_id})
 	if bool(idle.login_result.get("ok", false)):
 		_fail("an ended idle login could still enter a character")
@@ -736,26 +790,21 @@ func _check_real_token(client, server: Dictionary) -> void:
 
 
 ## Starts the real world server as its own process and waits for WORLD READY.
-func _start_real_server(data_dir: String) -> Dictionary:
+func _start_real_server(data_dir: String, extra_args: Array = []) -> Dictionary:
 	var game_dir := ProjectSettings.globalize_path("res://").trim_suffix("/")
 	var last := ""
 	for attempt: int in 4:
 		var port := 20000 + int((Time.get_ticks_usec() / 13 + attempt * 7919) % 20000)
-		var info: Dictionary = (
-			OS
-			. execute_with_pipe(
-				OS.get_executable_path(),
-				[
-					"--headless",
-					"--path",
-					game_dir,
-					"res://server/world.tscn",
-					"--port=" + str(port),
-					"--data=" + data_dir,
-				],
-				false
-			)
-		)
+		var args: Array = [
+			"--headless",
+			"--path",
+			game_dir,
+			"res://server/world.tscn",
+			"--port=" + str(port),
+			"--data=" + data_dir,
+		]
+		args.append_array(extra_args)
+		var info: Dictionary = OS.execute_with_pipe(OS.get_executable_path(), args, false)
 		if info.is_empty():
 			_fail("the real server process did not start")
 			return {}
@@ -869,6 +918,498 @@ func _real_token(server: Dictionary, name: String) -> String:
 			break
 		await create_timer(0.05).timeout
 	return ""
+
+
+func _first_token(text: String) -> String:
+	var re := RegEx.new()
+	re.compile("[0-9a-f]{64}")
+	var found := re.search(text)
+	return found.get_string() if found != null else ""
+
+
+func _test_mail_sends_the_reset_token() -> void:
+	var world = _world(base + "/mail")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var failed: Array = []
+	world.accounts.mail_sender = func(to, subject, body):
+		failed.append([to, subject, body])
+		return false
+	a.send("request_reset", {"name": "Rook"})
+	if (
+		String(a.login_result.get("line", ""))
+		!= "If that name has an account, a reset token is ready."
+	):
+		_fail("a failed mail changed the generic reset reply")
+	var joined := "\n".join(world.accounts.log)
+	if not joined.contains("reset token for Rook: mail failed"):
+		_fail("a failed mail did not say so in the log")
+	if not _first_token(joined).is_empty():
+		_fail("a failed mail wrote the token into the log")
+	if failed.size() != 1 or String(failed[0][0]) != "a@example.com":
+		_fail("the failed mail did not go to the account email")
+	if String(failed[0][1]) != Accounts.RESET_SUBJECT:
+		_fail("the reset mail has the wrong subject: " + String(failed[0][1]))
+	var mails: Array = []
+	world.accounts.mail_sender = func(to, subject, body):
+		mails.append({"to": to, "subject": subject, "body": body})
+		return true
+	a.send("request_reset", {"name": "Rook"})
+	if mails.size() != 1:
+		_fail("the reset mail was not sent: " + str(mails.size()))
+		world.queue_free()
+		return
+	var body := String(mails[0]["body"])
+	var token := _first_token(body)
+	if token.is_empty():
+		_fail("the reset mail body holds no token")
+		world.queue_free()
+		return
+	if String(mails[0]["to"]) != "a@example.com":
+		_fail("the reset mail went to the wrong address: " + String(mails[0]["to"]))
+	joined = "\n".join(world.accounts.log)
+	if not _first_token(joined).is_empty():
+		_fail("the server log holds the token while mail is set up")
+	if not joined.contains("reset token for Rook: sent"):
+		_fail("the log does not say the reset mail was sent")
+	a.send("reset_password", {"token": token, "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the token from the mail did not reset: " + String(a.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_mail_payload_shape() -> void:
+	var sender = MailScript.new()
+	if sender.ready_to_send():
+		_fail("a mail sender with no key says it is ready")
+	sender.from = "Rift Wardens <no-reply@example.com>"
+	sender.key = "test-key"
+	if not sender.ready_to_send():
+		_fail("a mail sender with a key and a from address is not ready")
+	var payload: Dictionary = sender.build_payload("a@example.com", "Subject", "Body")
+	if String(payload.get("from", "")) != sender.from:
+		_fail("the mail payload has the wrong from")
+	if payload.get("to", []) != ["a@example.com"]:
+		_fail("the mail payload has the wrong to list")
+	if String(payload.get("subject", "")) != "Subject" or String(payload.get("text", "")) != "Body":
+		_fail("the mail payload has the wrong subject or text")
+	var seen: Array = []
+	sender.send_hook = func(to, subject, body):
+		seen.append([to, subject, body])
+		return true
+	if not sender.send("a@example.com", "Subject", "Body"):
+		_fail("the mail hook did not take the mail")
+	if seen.size() != 1:
+		_fail("the mail hook saw " + str(seen.size()) + " mails")
+	sender.free()
+
+
+func _test_unknown_email_does_the_same_hash_work() -> void:
+	var world = _world(base + "/hashwork")
+	world.now_override = 1000.0
+	var a = _client(world, 1)
+	a.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	world.accounts.verify_work = 0
+	a.send("login", {"email": "nobody@example.com", "password": "some password"})
+	var unknown_work: int = int(world.accounts.verify_work)
+	var unknown_line := String(a.login_result.get("line", ""))
+	world.accounts.verify_work = 0
+	a.send("login", {"email": "a@example.com", "password": "wrong horse"})
+	var known_work: int = int(world.accounts.verify_work)
+	var known_line := String(a.login_result.get("line", ""))
+	if unknown_work != known_work:
+		_fail(
+			(
+				"an unknown email does different hash work: "
+				+ str(unknown_work)
+				+ " vs "
+				+ str(known_work)
+			)
+		)
+	if unknown_work < Accounts.ROUNDS:
+		_fail("an unknown email did too little hash work: " + str(unknown_work))
+	if unknown_line != known_line:
+		_fail("an unknown email gives a different line: " + unknown_line + " vs " + known_line)
+	world.queue_free()
+
+
+func _test_repeated_account_tries_are_throttled() -> void:
+	var world = _world(base + "/throttle")
+	world.now_override = 1000.0
+	var a = _client(world, 1)
+	for i: int in 10:
+		a.send("request_reset", {"name": "Nobody"})
+		if not bool(a.login_result.get("reset", false)):
+			_fail("a reset request before the limit had no reset flag")
+	a.send("request_reset", {"name": "Nobody"})
+	if String(a.login_result.get("line", "")) != "Too many tries. Wait a minute and try again.":
+		_fail("the eleventh try was not throttled: " + String(a.login_result.get("line", "")))
+	if not bool(a.login_result.get("reset", false)):
+		_fail("a throttled reset request lost its reset flag")
+	var b = _client(world, 2)
+	b.send("request_reset", {"name": "Nobody"})
+	if (
+		String(b.login_result.get("line", ""))
+		!= "If that name has an account, a reset token is ready."
+	):
+		_fail("a different peer was throttled: " + String(b.login_result.get("line", "")))
+	world.now_override = 1061.0
+	a.send("request_reset", {"name": "Nobody"})
+	if (
+		String(a.login_result.get("line", ""))
+		!= "If that name has an account, a reset token is ready."
+	):
+		_fail(
+			"the peer stayed throttled after the window: " + String(a.login_result.get("line", ""))
+		)
+	world.queue_free()
+
+
+func _test_a_ping_keeps_the_claim_alive() -> void:
+	var world = _world(base + "/ping")
+	world.now_override = 5000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	world.now_override = 5055.0
+	a.send("ping", {})
+	var doc: Dictionary = world.store.load_character(id)
+	if float(doc.get("last_seen", 0.0)) != 5055.0:
+		_fail("a ping did not refresh last_seen: " + str(doc.get("last_seen", 0)))
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if bool(b.login_result.get("ok", false)):
+		_fail("a logged-in character was taken over after a ping")
+	if String(b.login_result.get("line", "")) != "this character is already in play":
+		_fail("a ping did not keep the lock line: " + String(b.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_the_client_sends_a_ping_in_play() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(String(message.get("action", "")))
+	client._keep_alive(21.0)
+	if not sent.is_empty():
+		_fail("the client sent a ping before it was in play")
+	(
+		client
+		. receive_view(
+			{
+				"title": "x",
+				"text": "y",
+				"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+				"journal": [],
+				"buttons": [],
+			}
+		)
+	)
+	client._keep_alive(21.0)
+	if not sent.has("ping"):
+		_fail("the client did not send a ping in play: " + str(sent))
+	client.queue_free()
+
+
+func _test_change_password_ends_other_sessions() -> void:
+	var world = _world(base + "/change_password")
+	world.now_override = 6000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the second peer did not log in")
+	a.send("change_password", {"current": "wrong horse", "password": "new horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a wrong current password changed the password")
+	if String(a.login_result.get("line", "")) != "That password is not right.":
+		_fail(
+			"a wrong current password got the wrong line: " + String(a.login_result.get("line", ""))
+		)
+	if not bool(a.login_result.get("stay", false)):
+		_fail("a change password reply does not keep the page")
+	a.send("change_password", {"current": "correct horse", "password": "short"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a short new password was accepted")
+	a.send("change_password", {"current": "correct horse", "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the password change failed: " + String(a.login_result.get("line", "")))
+	if String(a.login_result.get("line", "")) != "Password changed.":
+		_fail("the password change gave the wrong line: " + String(a.login_result.get("line", "")))
+	if world.sessions.has(2):
+		_fail("the password change left the other session open")
+	if not world.sessions.has(1):
+		_fail("the password change ended the current session")
+	if not bool(a.login_result.get("stay", false)):
+		_fail("the password change did not keep the current page")
+	if not bool(b.login_result.get("ended", false)):
+		_fail("the password change did not tell the other session")
+	if not bool(world.rules.players.get("Rook", {}).get("online", false)):
+		_fail("the password change took the current character out of play")
+	a.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("the old password still logs in after a change")
+	a.send("login", {"email": "a@example.com", "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the new password did not log in after a change")
+	world.queue_free()
+
+
+func _test_rename_and_delete_character() -> void:
+	var world = _world(base + "/housekeep")
+	world.now_override = 7000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var rook_id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	a.send("create_character", {"name": "Wren"})
+	var wren_id := _id_of(a, "Wren")
+	if wren_id.is_empty():
+		_fail("the second character was not made")
+		world.queue_free()
+		return
+	a.send("rename_character", {"character": rook_id, "name": "Rook Two"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a character in play was renamed")
+	if String(a.login_result.get("line", "")) != "That character is in play. Log out first.":
+		_fail(
+			(
+				"renaming a character in play got the wrong line: "
+				+ String(a.login_result.get("line", ""))
+			)
+		)
+	if not bool(a.login_result.get("stay", false)):
+		_fail("a rename refusal does not keep the page")
+	a.send("rename_character", {"character": wren_id, "name": "Rook"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a rename took a taken name")
+	if String(a.login_result.get("line", "")) != "That name is taken.":
+		_fail("a taken rename name got the wrong line: " + String(a.login_result.get("line", "")))
+	a.send("rename_character", {"character": wren_id, "name": "Wren Two"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the rename failed: " + String(a.login_result.get("line", "")))
+	if String(world.store.load_character(wren_id).get("name", "")) != "Wren Two":
+		_fail("the renamed character file holds the old name")
+	if _id_of(a, "Wren Two").is_empty() or not _id_of(a, "Wren").is_empty():
+		_fail("the character list did not change after the rename")
+	a.send("delete_character", {"character": rook_id})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a character in play was deleted")
+	a.send("delete_character", {"character": wren_id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character delete failed: " + String(a.login_result.get("line", "")))
+	if FileAccess.file_exists(world.store.character_path(wren_id)):
+		_fail("the deleted character file is still there")
+	if not _id_of(a, "Wren Two").is_empty():
+		_fail("the character list still holds the deleted character")
+	var b = _sign_in(world, 2, "b@example.com", "other horse", "Other")
+	b.send("delete_character", {"character": rook_id})
+	if bool(b.login_result.get("ok", false)):
+		_fail("another account deleted a character")
+	if String(b.login_result.get("line", "")) != "That character is not yours.":
+		_fail(
+			"another account's delete got the wrong line: " + String(b.login_result.get("line", ""))
+		)
+	world.queue_free()
+
+
+func _test_delete_account() -> void:
+	var world = _world(base + "/delete_account")
+	world.now_override = 8000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	a.send("delete_account", {"password": "wrong horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a wrong password deleted the account")
+	if String(a.login_result.get("line", "")) != "That password is not right.":
+		_fail(
+			"a wrong delete password got the wrong line: " + String(a.login_result.get("line", ""))
+		)
+	if world.store.load_account("a@example.com").is_empty():
+		_fail("a wrong password still removed the account")
+	a.send("delete_account", {"password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the account delete failed: " + String(a.login_result.get("line", "")))
+	if not bool(a.login_result.get("deleted", false)):
+		_fail("the account delete did not tell the client it was deleted")
+	if not a.login_visible():
+		_fail("the account delete did not go back to the login page")
+	if not world.store.load_account("a@example.com").is_empty():
+		_fail("the account file is still there")
+	if FileAccess.file_exists(world.store.character_path(id)):
+		_fail("the character file is still there after the account delete")
+	if world.sessions.has(1) or world.sessions.has(2):
+		_fail("the account delete left a session open")
+	if bool(world.rules.players.get("Rook", {}).get("online", false)):
+		_fail("the account delete left the character in play")
+	if not bool(b.login_result.get("ended", false)):
+		_fail("the account delete did not tell the other session")
+	world.queue_free()
+
+
+func _test_change_account_email() -> void:
+	var world = _world(base + "/change_email")
+	world.now_override = 9000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook", "a@example.com")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var old_account: Dictionary = world.store.load_account("a@example.com")
+	var other = _client(world, 2)
+	other.send("create_account", {"email": "b@example.com", "password": "other horse"})
+	a.send("change_account_email", {"password": "wrong horse", "email": "new@example.com"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a wrong password changed the account email")
+	a.send("change_account_email", {"password": "correct horse", "email": "bad"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a bad account email was accepted")
+	a.send("change_account_email", {"password": "correct horse", "email": "b@example.com"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a taken account email was accepted")
+	a.send("change_account_email", {"password": "correct horse", "email": "new@example.com"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the account email change failed: " + String(a.login_result.get("line", "")))
+	if not bool(a.login_result.get("stay", false)):
+		_fail("the account email change did not keep the page")
+	if not world.store.load_account("a@example.com").is_empty():
+		_fail("the old account file is still there")
+	var moved: Dictionary = world.store.load_account("new@example.com")
+	if moved.is_empty() or String(moved.get("id", "")) != String(old_account.get("id", "")):
+		_fail("the account did not move to the new email")
+	if String(world.store.load_character(id).get("email", "")) != "new@example.com":
+		_fail("the character email did not move with the account")
+	if not world.sessions.has(1):
+		_fail("the account email change ended the current session")
+	a.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("the old email still logs in")
+	a.send("login", {"email": "new@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the new email did not log in: " + String(a.login_result.get("line", "")))
+	world.queue_free()
+
+
+func _test_store_files_are_private() -> void:
+	if OS.get_name() == "Windows":
+		return
+	var world = _world(base + "/private")
+	var a = _client(world, 1)
+	a.send("create_account", {"email": "a@example.com", "password": "correct horse"})
+	var root_mode: int = FileAccess.get_unix_permissions(world.store.root)
+	if root_mode & 63 != 0 or root_mode & 448 != 448:
+		_fail("the data folder is not owner-only: " + str(root_mode))
+	var file_mode: int = FileAccess.get_unix_permissions(world.store.account_path("a@example.com"))
+	if file_mode & 63 != 0 or file_mode & 384 != 384:
+		_fail("the account file is not owner-only: " + str(file_mode))
+	world.queue_free()
+
+
+func _test_login_and_reset_form_steps() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	var reset_form: Control = client.get_node("Margin/Rows/Main/Login/ResetForm")
+	var login_form: Control = client.get_node("Margin/Rows/Main/Login/LoginForm")
+	var forgot: Button = client.get_node("Margin/Rows/Main/Login/Forgot")
+	var back: Button = client.get_node("Margin/Rows/Main/Login/ResetForm/BackToLogin")
+	var token_field: LineEdit = reset_form.get_node("ResetToken")
+	var pw_field: LineEdit = reset_form.get_node("ResetPassword")
+	var pw2_field: LineEdit = reset_form.get_node("ResetPassword2")
+	var reset_button: Button = reset_form.get_node("Reset")
+	var status: Label = client.get_node("Margin/Rows/Main/Login/LoginStatus")
+	if reset_form.visible or not login_form.visible:
+		_fail("the login page does not start on the login form")
+	forgot.emit_signal("pressed")
+	if not reset_form.visible or login_form.visible:
+		_fail("Forgot password does not show the reset form")
+	back.emit_signal("pressed")
+	if reset_form.visible or not login_form.visible:
+		_fail("Back to log in does not show the login form")
+	forgot.emit_signal("pressed")
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(String(message.get("action", "")))
+	token_field.text = "token"
+	pw_field.text = "new horse"
+	pw2_field.text = "other horse"
+	reset_button.emit_signal("pressed")
+	if not sent.is_empty():
+		_fail("a password mismatch was sent to the server")
+	if status.text != "The two passwords do not match.":
+		_fail("a password mismatch does not say so: " + status.text)
+	pw2_field.text = "new horse"
+	reset_button.emit_signal("pressed")
+	if sent != ["reset_password"]:
+		_fail("the reset form did not send reset_password: " + str(sent))
+	var login_pw: LineEdit = client.get_node("Margin/Rows/Main/Login/LoginForm/Password")
+	login_pw.text = "secret pass"
+	client.receive_login({"ok": true, "characters": [], "line": ""})
+	if not login_pw.text.is_empty():
+		_fail("the password field was not cleared after a login")
+	if (
+		not token_field.text.is_empty()
+		or not pw_field.text.is_empty()
+		or not pw2_field.text.is_empty()
+	):
+		_fail("the reset fields were not cleared after a login")
+	client.queue_free()
+
+
+func _test_a_real_server_over_tls() -> void:
+	for child: Node in root.get_children():
+		child.queue_free()
+	await process_frame
+	var dir := ProjectSettings.globalize_path(base + "/real_tls")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var cert_path := dir.path_join("cert.pem")
+	var key_path := dir.path_join("key.pem")
+	var args: Array = [
+		"req",
+		"-x509",
+		"-newkey",
+		"rsa:2048",
+		"-keyout",
+		key_path,
+		"-out",
+		cert_path,
+		"-days",
+		"2",
+		"-nodes",
+		"-subj",
+		"/CN=localhost",
+		"-addext",
+		"subjectAltName=DNS:localhost,IP:127.0.0.1",
+		"-addext",
+		"basicConstraints=critical,CA:TRUE",
+	]
+	if OS.execute("openssl", args) != 0:
+		_fail("openssl could not make a test certificate")
+		return
+	var server: Dictionary = await _start_real_server(
+		dir.path_join("data"), ["--tls-cert=" + cert_path, "--tls-key=" + key_path]
+	)
+	if server.is_empty():
+		return
+	if not "\n".join(PackedStringArray(server["lines"])).contains("WORLD TLS on"):
+		_fail("the real TLS server did not print WORLD TLS on")
+	var client = ClientScene.instantiate()
+	client.address = "wss://localhost:" + str(int(server["port"]))
+	client.ca_path = cert_path
+	root.add_child(client)
+	if not await _wait_real_connected(client):
+		_fail("the client did not connect to the real TLS server")
+		client.queue_free()
+		await process_frame
+		_stop_real_server(server)
+		return
+	var made: Dictionary = await _real_ask(
+		client,
+		server,
+		"create_account",
+		{"email": "tls@example.com", "password": "correct horse"},
+	)
+	if not bool(made.get("ok", false)):
+		_fail("the TLS server did not make the account: " + String(made.get("line", "")))
+	client.queue_free()
+	await process_frame
+	_stop_real_server(server)
 
 
 func _remove(path: String) -> void:

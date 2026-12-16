@@ -3,11 +3,15 @@ extends RefCounted
 ##
 ## A password is never stored. The account file holds a random salt, the round
 ## count and a PBKDF2-HMAC-SHA256 hash of the password, made with Godot's own
-## HashingContext. A login compares the two hashes in constant time.
+## HashingContext. A login compares the two hashes in constant time, and an
+## unknown email does the same hash work as a wrong password, so the time a
+## login takes does not show which emails have an account.
 ##
 ## A password reset makes a single-use token. The account file holds only the
-## SHA-256 hash of the token and its expiry. When no mail sender is set up, the
-## server log gets the plain token so the server keeper can pass it on.
+## SHA-256 hash of the token and its expiry. With a mail sender set up, the
+## token goes to the account email and the server log only says sent. With no
+## mail sender, the server log gets the plain token so the server keeper can
+## pass it on.
 ##
 ## Nothing here writes a password or a password hash into a log line. A line
 ## names the account or the character and nothing else.
@@ -22,13 +26,18 @@ const MIN_NAME := 2
 const MAX_NAME := 24
 const RESET_SECONDS := 1800
 const RESET_BYTES := 32
+const RESET_SUBJECT := "Rift Wardens password reset"
 
 var store: Store
 ## Lines the server prints. They name an account or a character, never a
 ## password, a password hash or a reset token hash.
 var log: Array = []
-## Empty means no mail sender is set up, so the reset token goes to the log.
-var mail_sender := ""
+## Callable(to, subject, body) -> bool. Invalid means no mail sender is set up,
+## so the reset token goes to the log.
+var mail_sender := Callable()
+## Total hash rounds spent checking passwords. A test reads it to see that an
+## unknown email costs the same work as a wrong password.
+var verify_work := 0
 ## Tests set this to a fixed time in seconds. Negative uses the system clock.
 var now_override := -1.0
 
@@ -74,18 +83,17 @@ func create(email: String, password: String) -> Dictionary:
 	return {"ok": true, "id": String(account["id"]), "line": ""}
 
 
-## One login. A wrong password and an unknown email give the same line, so a
-## stranger cannot learn which emails have an account.
+## One login. A wrong password and an unknown email give the same line and the
+## same hash work, so a stranger cannot learn which emails have an account.
 func login(email: String, password: String) -> Dictionary:
 	var clean := email.strip_edges().to_lower()
 	var account := store.load_account(clean)
 	if account.is_empty():
+		# Spend the hash rounds a real account would, so the time says nothing.
+		_hash_for_login(password, _dummy_salt(), ROUNDS)
 		_note("login failed: " + clean)
 		return {"ok": false, "line": "No account with that email and password."}
-	var salt := String(account.get("salt", "")).hex_decode()
-	var rounds := int(account.get("rounds", ROUNDS))
-	var stored := String(account.get("hash", "")).hex_decode()
-	if not same(hash_password(password, salt, rounds), stored):
+	if not _password_is_right(account, password):
 		_note("login failed: " + clean)
 		return {"ok": false, "line": "No account with that email and password."}
 	_note("login: " + clean)
@@ -162,9 +170,148 @@ func set_email(account_id: String, character_id: String, email: String) -> Dicti
 	return {"ok": true, "line": "Email saved."}
 
 
+## Gives one character a new name. The name stays unique across the whole
+## server. The caller checks that the character is not in play. Returns
+## {ok, line}.
+# gdlint: disable=max-returns
+func rename_character(account_id: String, character_id: String, new_name: String) -> Dictionary:
+	if account_id.is_empty():
+		return {"ok": false, "line": "Log in first."}
+	var doc := store.load_character(character_id)
+	if doc.is_empty() or String(doc.get("account", "")) != account_id:
+		return {"ok": false, "line": "That character is not yours."}
+	var clean := new_name.strip_edges()
+	var problem := _name_problem(clean)
+	if not problem.is_empty():
+		return {"ok": false, "line": problem}
+	var taken := store.character_by_name(clean)
+	if not taken.is_empty() and String(taken.get("id", "")) != character_id:
+		return {"ok": false, "line": "That name is taken."}
+	var old := String(doc.get("name", ""))
+	doc["name"] = clean
+	if not store.save_character(doc):
+		return {"ok": false, "line": "The character could not be saved."}
+	if old != clean:
+		_note("character renamed: " + old + " -> " + clean)
+	return {"ok": true, "line": "Character renamed."}
+
+
+## Deletes one character of the account. The caller checks that the character
+## is not in play. Returns {ok, line}.
+func delete_character(account_id: String, character_id: String) -> Dictionary:
+	if account_id.is_empty():
+		return {"ok": false, "line": "Log in first."}
+	var doc := store.load_character(character_id)
+	if doc.is_empty() or String(doc.get("account", "")) != account_id:
+		return {"ok": false, "line": "That character is not yours."}
+	if not store.delete_character(character_id):
+		return {"ok": false, "line": "The character could not be deleted."}
+	_note("character deleted: " + String(doc.get("name", "")))
+	return {"ok": true, "line": "Character deleted."}
+
+
+## Changes the password of one account after the current password is checked.
+## It clears any open reset token. Returns {ok, line}.
+# gdlint: disable=max-returns
+func change_password(account_id: String, current: String, fresh: String) -> Dictionary:
+	if account_id.is_empty():
+		return {"ok": false, "line": "Log in first."}
+	var account := store.account_by_id(account_id)
+	if account.is_empty():
+		return {"ok": false, "line": "The account could not be found."}
+	if not _password_is_right(account, current):
+		return {"ok": false, "line": "That password is not right."}
+	if fresh.length() < MIN_PASSWORD:
+		return {
+			"ok": false, "line": "A password needs at least " + str(MIN_PASSWORD) + " characters."
+		}
+	if fresh.length() > MAX_PASSWORD:
+		return {"ok": false, "line": "That password is too long."}
+	var salt := Crypto.new().generate_random_bytes(SALT_BYTES)
+	account["salt"] = salt.hex_encode()
+	account["rounds"] = ROUNDS
+	account["hash"] = hash_password(fresh, salt, ROUNDS).hex_encode()
+	_clear_reset(account)
+	if not store.save_account(account):
+		return {"ok": false, "line": "The account could not be saved."}
+	_note("password changed: " + String(account.get("email", "")))
+	return {"ok": true, "line": "Password changed."}
+
+
+## Changes the email on an account after the current password is checked. Any
+## character email that held the old account email moves with it. Returns
+## {ok, line}.
+# gdlint: disable=max-returns
+func change_account_email(account_id: String, password: String, new_email: String) -> Dictionary:
+	if account_id.is_empty():
+		return {"ok": false, "line": "Log in first."}
+	var account := store.account_by_id(account_id)
+	if account.is_empty():
+		return {"ok": false, "line": "The account could not be found."}
+	if not _password_is_right(account, password):
+		return {"ok": false, "line": "That password is not right."}
+	var old := String(account.get("email", "")).strip_edges().to_lower()
+	var clean := new_email.strip_edges().to_lower()
+	var problem := _email_problem(clean)
+	if not problem.is_empty():
+		return {"ok": false, "line": problem}
+	if clean == old:
+		return {"ok": true, "line": "Email unchanged."}
+	if not store.load_account(clean).is_empty():
+		return {"ok": false, "line": "That email already has an account."}
+	account["email"] = clean
+	if not store.save_account(account):
+		return {"ok": false, "line": "The account could not be saved."}
+	for doc: Dictionary in store.characters_of(account_id):
+		if String(doc.get("email", "")).to_lower() == old:
+			doc["email"] = clean
+			store.save_character(doc)
+	store.delete_account(old)
+	_note("account email changed: " + old + " -> " + clean)
+	return {"ok": true, "line": "Email changed."}
+
+
+## Checks the current password of one account before a delete or an email
+## change. Returns {ok, line, email}.
+func check_account_password(account_id: String, password: String) -> Dictionary:
+	if account_id.is_empty():
+		return {"ok": false, "line": "Log in first."}
+	var account := store.account_by_id(account_id)
+	if account.is_empty():
+		return {"ok": false, "line": "The account could not be found."}
+	if not _password_is_right(account, password):
+		return {"ok": false, "line": "That password is not right."}
+	return {"ok": true, "line": "", "email": String(account.get("email", ""))}
+
+
+## Removes the account file and every character file of the account. The caller
+## ends the live sessions first, because leaving a seat saves the character.
+## Returns {ok, line}.
+func delete_account_data(account_id: String) -> Dictionary:
+	var account := store.account_by_id(account_id)
+	if account.is_empty():
+		return {"ok": false, "line": "The account could not be found."}
+	var email := String(account.get("email", ""))
+	for doc: Dictionary in store.characters_of(account_id):
+		store.delete_character(String(doc.get("id", "")))
+	store.delete_account(email)
+	_note("account deleted: " + email)
+	return {"ok": true, "line": "Account deleted.", "id": account_id}
+
+
+## Deletes one account and its characters after the current password is checked.
+## Returns {ok, line, id}.
+func delete_account(account_id: String, password: String) -> Dictionary:
+	var allowed := check_account_password(account_id, password)
+	if not bool(allowed.get("ok", false)):
+		return allowed
+	return delete_account_data(account_id)
+
+
 ## Asks for a reset token by character name. The email is optional when the
 ## character has no saved email. A real request and an unknown name give the
-## same line, so nobody can learn which names exist.
+## same line, so nobody can learn which names exist. The token goes only to the
+## account email or the server log, never to the reply.
 # gdlint: disable=max-returns
 func request_reset(name: String, email: String) -> Dictionary:
 	var clean_name := name.strip_edges()
@@ -192,10 +339,16 @@ func request_reset(name: String, email: String) -> Dictionary:
 	account["reset_name"] = String(doc.get("name", ""))
 	if not store.save_account(account):
 		return {"ok": false, "reset": true, "line": "The account could not be saved."}
-	if mail_sender.is_empty():
-		_note("reset token for " + String(doc.get("name", "")) + ": " + token)
+	var character_name := String(doc.get("name", ""))
+	if mail_sender.is_valid():
+		var to := String(account.get("email", ""))
+		var sent := bool(mail_sender.call(to, RESET_SUBJECT, reset_body(character_name, token)))
+		if sent:
+			_note("reset token for " + character_name + ": sent")
+		else:
+			_note("reset token for " + character_name + ": mail failed")
 	else:
-		_note("reset token for " + String(doc.get("name", "")) + ": sent")
+		_note("reset token for " + character_name + ": " + token)
 	return _reset_reply()
 
 
@@ -235,6 +388,20 @@ func reset_password(token: String, password: String) -> Dictionary:
 		"account": String(account.get("id", "")),
 		"character": character,
 	}
+
+
+## The text a player gets in a reset mail. A test checks it holds the token once.
+static func reset_body(name: String, token: String) -> String:
+	return (
+		"Hello "
+		+ name
+		+ ",\n\n"
+		+ "Your password reset token is: "
+		+ token
+		+ "\n\n"
+		+ "It works once and ends 30 minutes from now.\n"
+		+ "If you did not ask for a reset, ignore this mail.\n"
+	)
 
 
 ## The characters of one account, as the client list needs them.
@@ -319,6 +486,26 @@ static func same(left: PackedByteArray, right: PackedByteArray) -> bool:
 func _note(line: String) -> void:
 	log.append(line)
 	print(line)
+
+
+func _password_is_right(account: Dictionary, password: String) -> bool:
+	var salt := String(account.get("salt", "")).hex_decode()
+	var rounds := int(account.get("rounds", ROUNDS))
+	var stored := String(account.get("hash", "")).hex_decode()
+	return same(_hash_for_login(password, salt, rounds), stored)
+
+
+## One password check. Adds the rounds to `verify_work` so a test can see that
+## an unknown email does the same work as a wrong password.
+func _hash_for_login(password: String, salt: PackedByteArray, rounds: int) -> PackedByteArray:
+	verify_work += maxi(1, rounds)
+	return hash_password(password, salt, rounds)
+
+
+func _dummy_salt() -> PackedByteArray:
+	var salt := PackedByteArray()
+	salt.resize(SALT_BYTES)
+	return salt
 
 
 func _reset_reply() -> Dictionary:

@@ -9,6 +9,14 @@ extends Control
 ## new character. The server keeps the character, so a player comes back to the
 ## same one after a drop or a restart.
 ##
+## The transport is WebSocket. `--connect=host:port` uses `ws://`; use
+## `--connect=wss://host:port` for an encrypted server. `--ca=path` trusts one
+## extra certificate file, for a server with a self-signed certificate.
+##
+## While a character is in play the client sends a quiet ping every 20 seconds,
+## so the server keeps the claim fresh and does not take the character away
+## from a connected player who is only reading the page.
+##
 ## In the world a click on the ground sends `walk` with a tile and nothing else.
 ## The server checks the tile, moves the character and sends every position.
 ## Pressing E on the marked tile opens the chapter page for this player.
@@ -18,9 +26,12 @@ extends Control
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
+const KEEP_ALIVE_SECONDS := 20.0
 
 @export var address := ""
 @export var port := 7777
+## One extra certificate file to trust for `wss://`. Empty uses the system store.
+var ca_path := ""
 
 ## The last view the server sent. Nothing here is computed.
 var view: Dictionary = {}
@@ -37,19 +48,25 @@ var roles: Array = []
 var items: Dictionary = {}
 var traits: Dictionary = {}
 var skills: Dictionary = {}
+var _keep_alive_time := 0.0
 
 @onready var _net: Node = $Net
 @onready var _login: VBoxContainer = $Margin/Rows/Main/Login
-@onready var _email: LineEdit = $Margin/Rows/Main/Login/Email
-@onready var _password: LineEdit = $Margin/Rows/Main/Login/Password
-@onready var _log_in: Button = $Margin/Rows/Main/Login/LogIn
-@onready var _make_account: Button = $Margin/Rows/Main/Login/CreateAccount
-@onready var _reset_name: LineEdit = $Margin/Rows/Main/Login/ResetName
-@onready var _reset_email: LineEdit = $Margin/Rows/Main/Login/ResetEmail
+@onready var _login_form: VBoxContainer = $Margin/Rows/Main/Login/LoginForm
+@onready var _email: LineEdit = $Margin/Rows/Main/Login/LoginForm/Email
+@onready var _password: LineEdit = $Margin/Rows/Main/Login/LoginForm/Password
+@onready var _log_in: Button = $Margin/Rows/Main/Login/LoginForm/LogIn
+@onready var _make_account: Button = $Margin/Rows/Main/Login/LoginForm/CreateAccount
 @onready var _forgot: Button = $Margin/Rows/Main/Login/Forgot
-@onready var _reset_token: LineEdit = $Margin/Rows/Main/Login/ResetToken
-@onready var _reset_password: LineEdit = $Margin/Rows/Main/Login/ResetPassword
-@onready var _reset: Button = $Margin/Rows/Main/Login/Reset
+@onready var _reset_form: VBoxContainer = $Margin/Rows/Main/Login/ResetForm
+@onready var _reset_name: LineEdit = $Margin/Rows/Main/Login/ResetForm/ResetName
+@onready var _reset_email: LineEdit = $Margin/Rows/Main/Login/ResetForm/ResetEmail
+@onready var _send_reset: Button = $Margin/Rows/Main/Login/ResetForm/SendReset
+@onready var _reset_token: LineEdit = $Margin/Rows/Main/Login/ResetForm/ResetToken
+@onready var _reset_password: LineEdit = $Margin/Rows/Main/Login/ResetForm/ResetPassword
+@onready var _reset_pw2: LineEdit = $Margin/Rows/Main/Login/ResetForm/ResetPassword2
+@onready var _reset: Button = $Margin/Rows/Main/Login/ResetForm/Reset
+@onready var _back_to_login: Button = $Margin/Rows/Main/Login/ResetForm/BackToLogin
 @onready var _login_status: Label = $Margin/Rows/Main/Login/LoginStatus
 @onready var _characters: VBoxContainer = $Margin/Rows/Main/Characters
 @onready var _list: VBoxContainer = $Margin/Rows/Main/Characters/List
@@ -58,6 +75,19 @@ var skills: Dictionary = {}
 @onready var _email_name: LineEdit = $Margin/Rows/Main/Characters/EmailName
 @onready var _email_value: LineEdit = $Margin/Rows/Main/Characters/Email
 @onready var _save_email: Button = $Margin/Rows/Main/Characters/SaveEmail
+@onready var _rename_name: LineEdit = $Margin/Rows/Main/Characters/RenameName
+@onready var _rename_to: LineEdit = $Margin/Rows/Main/Characters/RenameTo
+@onready var _rename: Button = $Margin/Rows/Main/Characters/Rename
+@onready var _delete_name: LineEdit = $Margin/Rows/Main/Characters/DeleteName
+@onready var _delete_character: Button = $Margin/Rows/Main/Characters/DeleteCharacter
+@onready var _current_pw: LineEdit = $Margin/Rows/Main/Characters/CurrentPassword
+@onready var _new_pw: LineEdit = $Margin/Rows/Main/Characters/NewPassword
+@onready var _new_pw2: LineEdit = $Margin/Rows/Main/Characters/NewPassword2
+@onready var _change_password: Button = $Margin/Rows/Main/Characters/ChangePassword
+@onready var _account_email: LineEdit = $Margin/Rows/Main/Characters/AccountEmail
+@onready var _account_pw: LineEdit = $Margin/Rows/Main/Characters/AccountPassword
+@onready var _change_email: Button = $Margin/Rows/Main/Characters/ChangeEmail
+@onready var _delete_account: Button = $Margin/Rows/Main/Characters/DeleteAccount
 @onready var _character_status: Label = $Margin/Rows/Main/Characters/CharacterStatus
 @onready var _game: VBoxContainer = $Margin/Rows/Main/Game
 @onready var _title: Label = $Margin/Rows/Main/Game/Title
@@ -71,6 +101,7 @@ var skills: Dictionary = {}
 @onready var _town_line: Label = $Margin/Rows/Main/TownLine
 @onready var _back: Button = $Margin/Rows/Main/Game/Back
 @onready var _fight = $Margin/Rows/Main/Fight
+@onready var _log_out: Button = $Margin/Rows/Main/LogOut
 
 
 func _ready() -> void:
@@ -83,9 +114,17 @@ func _ready() -> void:
 	_log_in.pressed.connect(_on_log_in)
 	_make_account.pressed.connect(_on_make_account)
 	_forgot.pressed.connect(_on_forgot)
+	_send_reset.pressed.connect(_on_send_reset)
+	_back_to_login.pressed.connect(_on_back_to_login)
 	_reset.pressed.connect(_on_reset)
 	_make_character.pressed.connect(_on_make_character)
 	_save_email.pressed.connect(_on_save_email)
+	_rename.pressed.connect(_on_rename_character)
+	_delete_character.pressed.connect(_on_delete_character)
+	_change_password.pressed.connect(_on_change_password)
+	_change_email.pressed.connect(_on_change_account_email)
+	_delete_account.pressed.connect(_on_delete_account)
+	_log_out.pressed.connect(_on_log_out)
 	_town.clicked.connect(_on_town_clicked)
 	_town.cancelled.connect(_on_town_cancel)
 	_back.pressed.connect(send.bind("close", {}))
@@ -97,13 +136,19 @@ func _ready() -> void:
 	_town.load_town()
 	_show_login()
 	address = _arg("--connect=", address)
+	ca_path = _arg("--ca=", ca_path)
 	if address.is_empty():
 		return
-	var parts := address.split(":")
-	if parts.size() > 1:
-		port = int(parts[1])
-	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_client(parts[0], port)
+	var url := _server_url(address, port)
+	var peer := WebSocketMultiplayerPeer.new()
+	var tls: TLSOptions = null
+	if url.begins_with("wss://") and not ca_path.is_empty():
+		var cert := X509Certificate.new()
+		if cert.load(ca_path) != OK:
+			_login_status.text = "The certificate file cannot be loaded."
+			return
+		tls = TLSOptions.client(cert)
+	var err: Error = peer.create_client(url, tls)
 	if err != OK:
 		_login_status.text = "Cannot reach the server at " + address + "."
 		return
@@ -112,6 +157,33 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(_on_disconnected)
 	_login_status.text = "Connecting to " + address + "..."
+
+
+## The WebSocket URL for a server address. A full URL stays as it is; a bare
+## `host:port` becomes `ws://host:port`.
+static func _server_url(given: String, default_port: int) -> String:
+	if given.begins_with("ws://") or given.begins_with("wss://"):
+		return given
+	if given.contains(":"):
+		return "ws://" + given
+	return "ws://" + given + ":" + str(default_port)
+
+
+## Counts time in play for the quiet ping.
+func _process(delta: float) -> void:
+	_keep_alive(delta)
+
+
+## Sends a quiet ping while a character is in play, so the server keeps the
+## claim fresh. The server drops a claim whose last-seen time is 60 seconds old.
+func _keep_alive(delta: float) -> void:
+	if not (game_visible() or fight_visible()):
+		_keep_alive_time = 0.0
+		return
+	_keep_alive_time += delta
+	if _keep_alive_time >= KEEP_ALIVE_SECONDS:
+		_keep_alive_time = 0.0
+		send("ping", {})
 
 
 ## Sends one request. The server decides what it means.
@@ -124,27 +196,53 @@ func send(action: String, payload: Dictionary) -> void:
 		_net.submit.rpc_id(1, action, payload, seq)
 
 
-## The answer to a login, a new account, a new character or a seat request.
+## The answer to a login, a new account, a new character, a seat request or a
+## page that stays open.
+# gdlint: disable=max-returns
 func receive_login(result: Dictionary) -> void:
 	login_result = result
+	var line := String(result.get("line", ""))
 	if bool(result.get("reset", false)):
 		_show_login()
-		_login_status.text = String(result.get("line", ""))
+		_login_status.text = line
+		if bool(result.get("ok", false)):
+			_clear_secrets()
+		return
+	if bool(result.get("logged_out", false)):
+		_show_login()
+		_login_status.text = line if not line.is_empty() else "You are logged out."
+		_clear_secrets()
+		return
+	if bool(result.get("ended", false)):
+		_show_login()
+		_login_status.text = (line if not line.is_empty() else "Your session ended. Log in again.")
+		_clear_secrets()
+		return
+	if bool(result.get("deleted", false)):
+		_show_login()
+		_login_status.text = line
+		_clear_secrets()
+		return
+	if bool(result.get("stay", false)):
+		characters = result.get("characters", characters)
+		_character_status.text = line
+		if bool(result.get("ok", false)):
+			_clear_secrets()
 		return
 	if not bool(result.get("ok", false)):
-		var line := String(result.get("line", "The server said no."))
+		var denial := line if not line.is_empty() else "The server said no."
 		if _characters.visible:
-			_character_status.text = line
+			_character_status.text = denial
 		else:
-			_login_status.text = line
+			_login_status.text = denial
 		return
 	characters = result.get("characters", [])
 	var view_now: Dictionary = result.get("view", {})
 	if not view_now.is_empty():
 		receive_view(view_now)
 		return
+	_clear_secrets()
 	_show_characters()
-	var line := String(result.get("line", ""))
 	if not line.is_empty():
 		_character_status.text = line
 
@@ -189,6 +287,10 @@ func reflection_text() -> String:
 
 func _show_login() -> void:
 	_login.show()
+	_login_form.show()
+	_reset_form.hide()
+	_forgot.show()
+	_log_out.hide()
 	_characters.hide()
 	_game.hide()
 	_town.hide()
@@ -199,6 +301,7 @@ func _show_login() -> void:
 func _show_characters() -> void:
 	_login.hide()
 	_characters.show()
+	_log_out.show()
 	_game.hide()
 	_town.hide()
 	_town_line.hide()
@@ -223,6 +326,7 @@ func _show_characters() -> void:
 func _show_game() -> void:
 	_login.hide()
 	_characters.hide()
+	_log_out.show()
 	_town.show()
 
 
@@ -234,6 +338,7 @@ func _show_view() -> void:
 	var in_fight := not fight.is_empty()
 	_login.hide()
 	_characters.hide()
+	_log_out.show()
 	_fight.visible = in_fight
 	_game.visible = page and not in_fight
 	_town.visible = not page and not in_fight
@@ -359,10 +464,27 @@ func _on_make_account() -> void:
 
 
 func _on_forgot() -> void:
+	_login_form.hide()
+	_forgot.hide()
+	_reset_form.show()
+	_login_status.text = "Type the character name, then ask for a reset token."
+
+
+func _on_back_to_login() -> void:
+	_login_form.show()
+	_forgot.show()
+	_reset_form.hide()
+	_login_status.text = ""
+
+
+func _on_send_reset() -> void:
 	send("request_reset", {"name": _reset_name.text, "email": _reset_email.text})
 
 
 func _on_reset() -> void:
+	if _reset_password.text != _reset_pw2.text:
+		_login_status.text = "The two passwords do not match."
+		return
 	send("reset_password", {"token": _reset_token.text, "password": _reset_password.text})
 
 
@@ -371,14 +493,65 @@ func _on_make_character() -> void:
 
 
 func _on_save_email() -> void:
-	var wanted := _email_name.text.strip_edges().to_lower()
+	var id := _character_id_by_name(_email_name.text)
+	if id.is_empty():
+		_character_status.text = "No character with that name."
+		return
+	send("set_email", {"character": id, "email": _email_value.text})
+
+
+func _on_rename_character() -> void:
+	var id := _character_id_by_name(_rename_name.text)
+	if id.is_empty():
+		_character_status.text = "No character with that name."
+		return
+	send("rename_character", {"character": id, "name": _rename_to.text})
+
+
+func _on_delete_character() -> void:
+	var id := _character_id_by_name(_delete_name.text)
+	if id.is_empty():
+		_character_status.text = "No character with that name."
+		return
+	send("delete_character", {"character": id})
+
+
+func _on_change_password() -> void:
+	if _new_pw.text != _new_pw2.text:
+		_character_status.text = "The two passwords do not match."
+		return
+	send("change_password", {"current": _current_pw.text, "password": _new_pw.text})
+
+
+func _on_change_account_email() -> void:
+	send("change_account_email", {"password": _account_pw.text, "email": _account_email.text})
+
+
+func _on_delete_account() -> void:
+	send("delete_account", {"password": _account_pw.text})
+
+
+func _on_log_out() -> void:
+	send("logout", {})
+
+
+func _character_id_by_name(name: String) -> String:
+	var wanted := name.strip_edges().to_lower()
 	for entry: Dictionary in characters:
 		if String(entry.get("name", "")).to_lower() == wanted:
-			send(
-				"set_email", {"character": String(entry.get("id", "")), "email": _email_value.text}
-			)
-			return
-	_character_status.text = "No character with that name."
+			return String(entry.get("id", ""))
+	return ""
+
+
+func _clear_secrets() -> void:
+	_password.text = ""
+	_reset_token.text = ""
+	_reset_password.text = ""
+	_reset_pw2.text = ""
+	_current_pw.text = ""
+	_new_pw.text = ""
+	_new_pw2.text = ""
+	_account_pw.text = ""
 
 
 func _on_connected() -> void:

@@ -18,6 +18,35 @@ godot --headless --path game res://server/world.tscn --port=7777
 It prints `WORLD READY 7777` when it listens, and `WORLD DATA <folder>` with the
 folder it writes. It starts the chapter when the first player joins.
 
+The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
+plain `ws://` connections, which is fine on a trusted local network. To encrypt
+passwords and reset tokens on the wire, give a certificate and a key:
+
+```sh
+godot --headless --path game res://server/world.tscn --port=7777 \\
+  --tls-cert=/etc/rift/fullchain.pem --tls-key=/etc/rift/privkey.pem
+```
+
+Or set `RIFT_TLS_CERT` and `RIFT_TLS_KEY` in the environment. With both loaded,
+the server prints `WORLD TLS on` and serves `wss://`. If TLS is asked for but
+the certificate or the key cannot be loaded, the server stops instead of
+falling back to a plain listen.
+
+Mail for password resets uses a small HTTP JSON sender (Resend's shape by
+default: `POST https://api.resend.com/emails` with a bearer key and
+`{from, to, subject, text}`). Set it from the environment, so the key stays out
+of tracked files and out of the process list:
+
+```sh
+RIFT_MAIL_KEY=... RIFT_MAIL_FROM='Rift Wardens <no-reply@example.com>' \\
+  godot --headless --path game res://server/world.tscn --port=7777
+```
+
+`RIFT_MAIL_URL` points the sender at another service with the same shape.
+`--mail-url=`, `--mail-key=` and `--mail-from=` also work. With a key and a from
+address the server prints `WORLD MAIL on`; the key is never printed. Without
+mail the reset token goes to the server log, as below.
+
 The data folder is `--data=path`. By default it is `server_data/` next to the
 `game/` folder, never inside `game/`, and it is in `.gitignore`, so the server
 never writes into a tracked folder.
@@ -30,10 +59,17 @@ godot --headless --path game res://server/world.tscn --port=7777 --data=/srv/rif
 
 ```sh
 godot --path game -- --connect=127.0.0.1:7777
+godot --path game -- --connect=wss://game.example.com:7777
 ```
 
+A bare `host:port` uses `ws://`. A `wss://` address uses TLS and checks the
+server certificate against the system store. `--ca=path` trusts one extra
+certificate file, for a server with a self-signed certificate.
+
 The client starts on a login page: email, password, then the character list,
-then a new character. A player who drops out logs in again and picks the same
+then a new character. A `Forgot password?` button opens a separate reset step:
+ask for a token by character name, then type the token and the new password
+twice. Password fields are cleared after a successful login or reset. A player who drops out logs in again and picks the same
 character: the same skills, weights, traits, items, health and journal come
 back, on the same beat.
 
@@ -75,8 +111,14 @@ A client sends only these, each with its own sequence number:
 | `set_email` | save or clear the optional email on one character (`character`, `email`) |
 | `request_reset` | ask for a reset token by character name (`name`) and optional email |
 | `reset_password` | set a new password with a reset token (`token`, `password`) |
+| `change_password` | change the password of the logged-in account (`current`, `password`); ends the account's other sessions |
+| `rename_character` | give an offline character a new name (`character`, `name`) |
+| `delete_character` | delete an offline character (`character`) |
+| `change_account_email` | change the account email after the password check (`password`, `email`) |
+| `delete_account` | delete the account and its characters after the password check (`password`) |
 | `enter` | play this character |
-| `logout` | release the character lock and leave the town |
+| `logout` | release the character lock, leave the town and go back to the login page |
+| `ping` | refresh the claim time of the character in play; the client sends it every 20 seconds |
 | `choose` | pick a way on a choice page |
 | `roll` | roll the check with this role |
 | `advance` | move on from the page |
@@ -127,6 +169,15 @@ give the same line, so a stranger cannot learn which emails have an account.
 
 No log line, error message or test failure line holds a password, a salt or a
 password hash. A line names the account or the character and nothing else.
+An unknown email and a wrong password give the same line and do the same hash
+work: an unknown email still runs the 100000 rounds against a dummy salt, so
+the time a login takes does not show which emails have an account.
+
+Password checks and token actions are limited to 10 tries per minute from one
+connection (`login`, `create_account`, `request_reset`, `reset_password`,
+`change_password`, `change_account_email`, `delete_account`). A login also
+counts each email, so a new connection does not reset the count for one account.
+Over the limit the server says `Too many tries. Wait a minute and try again.`
 
 A character may save the account email in its `email` field. Saving it is
 optional and never blocks play. A reset is asked for by character name, with
@@ -136,23 +187,53 @@ server log gets `reset token for <name>: <token>`. Every line added to the
 account log is printed to the server log as it is added, so a real server
 process keeps the line. A name that does not exist gets the same reply as a real
 request, so nobody can learn which names exist.
+When a mail sender is set up (`RIFT_MAIL_KEY` and `RIFT_MAIL_FROM`), the token
+goes to the account email in a short message and the server log only says
+`reset token for <name>: sent`; the plain token is not printed. If the mail
+sender refuses the mail, the log says `mail failed` and still holds no token.
 `reset_password` takes the token and a new password, uses the same PBKDF2 path
 at 100000 rounds, clears the token, and ends every live session of that
 account: the played character, other characters of the account and idle logins.
-A bad email says `That email is not a valid address.`; a bad, used or
+Each ended client gets `Your session ended. Log in again.` and goes back to the
+login page. A bad email says `That email is not a valid address.`; a bad, used or
 expired token says `That reset token is not valid.`
+
+A reset is asked for by character name because the name is what a player knows.
+The name is only a lookup: the token goes to the account email or to the server
+log, never to the reply, and a real request and an unknown name get the same
+line. A public character name alone cannot reset a password.
+
+The character `email` is saved again on every character save, so it stays on the
+save through beats, logout and restarts.
+
+A logged-in account can change its password with `change_password` after typing
+the current password. That clears any open reset token, ends every other live
+session of the account, and keeps the current session and its character in
+play. A wrong current password says `That password is not right.`
+
+Account housekeeping: `change_account_email` moves the account file to the new
+email hash, moves character emails that held the old account email with it, and
+logs `account email changed: old -> new`. `rename_character` and
+`delete_character` refuse a character that is in play with
+`That character is in play. Log out first.`. `delete_account` checks the
+password, ends every session of the account and removes the account file and
+its character files; the account log names the deleted email once.
 
 One account holds several characters. A character name is unique across the
 whole server, ignoring case.
 
 One character plays in one place at a time. On entering a character the server
 gives it a claim: a session id, the login time and a last-seen time in the
-character save. Every request from the client refreshes last-seen. A second
-login for a character already claimed by a live session is refused with
-`this character is already in play`. Logout releases the claim, a disconnect
-releases it, and a claim whose last-seen time is older than 60 seconds expires,
-so the same account can log in again with no action from the player. An old
-save without the lock fields loads unchanged as a free character.
+character save. Every request from the client refreshes last-seen, and while a
+character is in play the client sends `ping` every 20 seconds, so a connected
+player who is only reading the page keeps the claim. A second login for a
+character already claimed by a live session is refused with
+`this character is already in play`. When a claim whose last-seen time is older
+than 60 seconds is taken over, the old client gets `Your character is now in
+play elsewhere. Log in again.` and goes back to the login page. Logout releases
+the claim and goes back to the login page; the `Log out` button sends it. A
+disconnect releases the claim too. An old save without the lock fields loads
+unchanged as a free character.
 
 ## What is saved
 
@@ -170,6 +251,13 @@ A save is written to a temporary file and then renamed over the old one, so a
 crash in the middle of a write cannot leave a half-written character. A save
 happens at the end of every beat, on a clean disconnect and when the server
 stops.
+
+The data folder and its `accounts` and `characters` folders are made owner-only
+(0700) and every saved file is owner-only (0600) on a Unix system, so another
+local user cannot read the hashes, the reset token hashes or the character
+saves. The server prints its log to standard output only. Keep that stream
+private and rotate it like any other service log; when a mail sender is set up,
+no reset token is written to it.
 
 ## Choices written down
 

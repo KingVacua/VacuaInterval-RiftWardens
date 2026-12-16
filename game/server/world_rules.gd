@@ -316,6 +316,8 @@ func _save_one(name: String) -> void:
 	var doc := {
 		"id": id,
 		"account": String(owned.get("account", "")),
+		"email": String(owned.get("email", "")),
+		"created": String(owned.get("created", "")),
 		"name": name,
 		"role": String(p.get("role", "")),
 		"chapter": chapter_path,
