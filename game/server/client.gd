@@ -26,6 +26,7 @@ extends Control
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
+const NetScript := preload("res://server/net.gd")
 const KEEP_ALIVE_SECONDS := 20.0
 
 @export var address := ""
@@ -88,6 +89,8 @@ var _keep_alive_time := 0.0
 @onready var _account_email: LineEdit = $Margin/Rows/Main/Characters/AccountEmail
 @onready var _account_pw: LineEdit = $Margin/Rows/Main/Characters/AccountPassword
 @onready var _change_email: Button = $Margin/Rows/Main/Characters/ChangeEmail
+@onready var _confirm_email: LineEdit = $Margin/Rows/Main/Characters/ConfirmEmail
+@onready var _confirm_email_change: Button = $Margin/Rows/Main/Characters/ConfirmEmailChange
 @onready var _delete_account: Button = $Margin/Rows/Main/Characters/DeleteAccount
 @onready var _character_status: Label = $Margin/Rows/Main/Characters/CharacterStatus
 @onready var _game: VBoxContainer = $Margin/Rows/Main/Game
@@ -124,6 +127,7 @@ func _ready() -> void:
 	_delete_character.pressed.connect(_on_delete_character)
 	_change_password.pressed.connect(_on_change_password)
 	_change_email.pressed.connect(_on_change_account_email)
+	_confirm_email_change.pressed.connect(_on_confirm_email_change)
 	_delete_account.pressed.connect(_on_delete_account)
 	_log_out.pressed.connect(_on_log_out)
 	_town.clicked.connect(_on_town_clicked)
@@ -531,6 +535,10 @@ func _on_change_account_email() -> void:
 	send("change_account_email", {"password": _account_pw.text, "email": _account_email.text})
 
 
+func _on_confirm_email_change() -> void:
+	send("confirm_email_change", {"token": _confirm_email.text})
+
+
 func _on_delete_account() -> void:
 	send("delete_account", {"password": _account_pw.text})
 
@@ -557,17 +565,25 @@ func _clear_secrets() -> void:
 	_new_pw.text = ""
 	_new_pw2.text = ""
 	_account_pw.text = ""
+	_confirm_email.text = ""
 
 
 func _on_connected() -> void:
+	_net.hello.rpc_id(1, "", NetScript.PROTOCOL_VERSION)
 	_login_status.text = "Connected. Log in."
 
 
 func _on_failed() -> void:
+	_show_login()
+	_clear_secrets()
 	_login_status.text = "The server did not answer at " + address + "."
 
 
+## A closed server sends the player back to the login page and clears every
+## typed secret, so nothing stays on screen after the connection is gone.
 func _on_disconnected() -> void:
+	_show_login()
+	_clear_secrets()
 	_login_status.text = "The server closed the connection. Start the client again."
 
 

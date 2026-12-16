@@ -7,7 +7,16 @@ extends RefCounted
 ## calls these functions and never touches a path.
 ##
 ## A save is written to a temporary file and then renamed over the old one, so a
-## crash in the middle of a write cannot leave a half-written character.
+## crash in the middle of a write cannot leave a half-written character. The
+## old file is kept as `<file>.bak`, and a read falls back to it when the main
+## file is missing or broken.
+##
+## One server process at a time uses the folder: `server.lock` holds its PID.
+## A lock left by a dead process is taken over. At start `backup()` copies the
+## saved files into `backups/<time>/` and keeps the newest five folders.
+##
+## Account events go to `audit.log`, an owner-only file that is capped and
+## rotated to `audit.log.1`. It holds no password, no hash and no plain token.
 ##
 ## On a Unix system the data folder is owner-only (0700) and every file is
 ## owner-only (0600), so another local user cannot read the hashes, the reset
@@ -18,11 +27,18 @@ const CHARACTERS := "characters"
 ## 0700 and 0600 in decimal, so a Unix user can read and write, and no one else.
 const DIR_MODE := 448
 const FILE_MODE := 384
+const LOCK_NAME := "server.lock"
+const BACKUP_DIR := "backups"
+const KEEP_BACKUPS := 5
+const AUDIT_NAME := "audit.log"
+## The audit file rolls over to `audit.log.1` at this size.
+const AUDIT_MAX_BYTES := 262144
 
 var root := ""
 ## A test sets this to true to stop a write just before the rename, as a crash
 ## would. The old file then stays exactly as it was.
 var fail_before_rename := false
+var _lock_held := false
 
 
 func _init(path: String) -> void:
@@ -41,6 +57,130 @@ func _restrict(path: String, mode: int) -> bool:
 	return FileAccess.set_unix_permissions(path, mode) == OK
 
 
+## Takes the folder lock, so one server process uses one data folder at a time.
+## Returns false when another live process holds the lock.
+func acquire_lock() -> bool:
+	var path := root.path_join(LOCK_NAME)
+	if FileAccess.file_exists(path):
+		var other := int(FileAccess.get_file_as_string(path).strip_edges())
+		if other > 0 and other != OS.get_process_id() and OS.is_process_running(other):
+			return false
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(str(OS.get_process_id()) + "\n")
+	file.close()
+	_restrict(path, FILE_MODE)
+	_lock_held = true
+	return true
+
+
+## Removes the lock file when this store owns it.
+func release_lock() -> void:
+	var path := root.path_join(LOCK_NAME)
+	if _lock_held and FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	_lock_held = false
+
+
+## Copies the saved accounts and characters into a new folder under `backups/`.
+## Keeps the newest KEEP_BACKUPS folders. Returns the new folder, or "" when
+## there is nothing to copy.
+func backup() -> String:
+	var files: Array = []
+	for folder: String in [ACCOUNTS, CHARACTERS]:
+		var path := root.path_join(folder)
+		for file: String in DirAccess.get_files_at(path):
+			if file.ends_with(".json"):
+				files.append(path.path_join(file))
+	if files.is_empty():
+		return ""
+	var base := root.path_join(BACKUP_DIR)
+	DirAccess.make_dir_recursive_absolute(base)
+	var stamp := (
+		Time
+		. get_datetime_string_from_system(true)
+		. replace("-", "")
+		. replace(":", "")
+		. replace("T", "-")
+	)
+	var target := base.path_join(stamp)
+	var suffix := 1
+	while DirAccess.dir_exists_absolute(target):
+		suffix += 1
+		target = base.path_join(stamp + "-" + str(suffix))
+	var accounts_dir := target.path_join(ACCOUNTS)
+	var characters_dir := target.path_join(CHARACTERS)
+	DirAccess.make_dir_recursive_absolute(accounts_dir)
+	DirAccess.make_dir_recursive_absolute(characters_dir)
+	for file: String in files:
+		var into := (
+			accounts_dir if file.get_base_dir() == root.path_join(ACCOUNTS) else characters_dir
+		)
+		var to := into.path_join(file.get_file())
+		DirAccess.copy_absolute(file, to)
+		_restrict(to, FILE_MODE)
+	var limits_path := root.path_join("limits.json")
+	if FileAccess.file_exists(limits_path):
+		var to := target.path_join("limits.json")
+		DirAccess.copy_absolute(limits_path, to)
+		_restrict(to, FILE_MODE)
+	_restrict(target, DIR_MODE)
+	_restrict(accounts_dir, DIR_MODE)
+	_restrict(characters_dir, DIR_MODE)
+	_prune_backups(base)
+	return target
+
+
+func _prune_backups(base: String) -> void:
+	var dirs: Array = []
+	for name: String in DirAccess.get_directories_at(base):
+		dirs.append(name)
+	dirs.sort()
+	while dirs.size() > KEEP_BACKUPS:
+		_remove_tree(base.path_join(String(dirs.pop_front())))
+
+
+func _remove_tree(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for folder: String in dir.get_directories():
+		_remove_tree(path.path_join(folder))
+	for file: String in dir.get_files():
+		DirAccess.remove_absolute(path.path_join(file))
+	DirAccess.remove_absolute(path)
+
+
+## Adds one line to the audit log with the server time. The file is owner-only
+## and rolls over to `audit.log.1` when it reaches AUDIT_MAX_BYTES.
+func audit(line: String) -> void:
+	if line.is_empty() or root.is_empty():
+		return
+	var path := root.path_join(AUDIT_NAME)
+	if (
+		FileAccess.file_exists(path)
+		and FileAccess.get_file_as_bytes(path).size() >= AUDIT_MAX_BYTES
+	):
+		var old := path + ".1"
+		if FileAccess.file_exists(old):
+			DirAccess.remove_absolute(old)
+		DirAccess.rename_absolute(path, old)
+		_restrict(old, FILE_MODE)
+	var file: FileAccess
+	if FileAccess.file_exists(path):
+		file = FileAccess.open(path, FileAccess.READ_WRITE)
+		if file != null:
+			file.seek_end()
+	else:
+		file = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_line(Time.get_datetime_string_from_system(true) + " " + line)
+	file.close()
+	_restrict(path, FILE_MODE)
+
+
 ## The file of one account. The email is hashed into the name, so a folder
 ## listing does not show who plays here.
 func account_path(email: String) -> String:
@@ -48,22 +188,49 @@ func account_path(email: String) -> String:
 	return root.path_join(ACCOUNTS).path_join(key + ".json")
 
 
+## Character ids are made by the server: `char-` and 16 hex digits. Any other
+## id is refused before it can name a path, so a message cannot walk out of the
+## data folder.
+static func valid_character_id(id: String) -> bool:
+	if id.length() != 21 or not id.begins_with("char-"):
+		return false
+	for i: int in range(5, 21):
+		var c := id[i]
+		if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")):
+			return false
+	return true
+
+
 func character_path(id: String) -> String:
+	if not valid_character_id(id):
+		return ""
 	return root.path_join(CHARACTERS).path_join(id + ".json")
 
 
 func read_json(path: String) -> Dictionary:
+	if path.is_empty():
+		return {}
+	var data: Variant = _parse_json_file(path)
+	if typeof(data) == TYPE_DICTIONARY:
+		return data
+	var old: Variant = _parse_json_file(path + ".bak")
+	if typeof(old) == TYPE_DICTIONARY:
+		return old
+	return {}
+
+
+func _parse_json_file(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
-		return {}
+		return null
 	var text := FileAccess.get_file_as_string(path)
-	var data: Variant = JSON.parse_string(text)
-	if typeof(data) != TYPE_DICTIONARY:
-		return {}
-	return data
+	return JSON.parse_string(text)
 
 
-## Writes one file the safe way: a temporary file first, then a rename.
+## Writes one file the safe way: a temporary file first, then a rename. The old
+## file is copied to `<path>.bak` first, so a bad read can fall back to it.
 func write_json(path: String, data: Dictionary) -> bool:
+	if path.is_empty():
+		return false
 	var temp := path + ".tmp"
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
@@ -73,6 +240,10 @@ func write_json(path: String, data: Dictionary) -> bool:
 	_restrict(temp, FILE_MODE)
 	if fail_before_rename:
 		return false
+	if FileAccess.file_exists(path):
+		var old := path + ".bak"
+		DirAccess.copy_absolute(path, old)
+		_restrict(old, FILE_MODE)
 	return DirAccess.rename_absolute(temp, path) == OK
 
 
@@ -110,16 +281,14 @@ func save_account(account: Dictionary) -> bool:
 	return write_json(account_path(String(account.get("email", ""))), account)
 
 
-## Removes the file of one account. Returns true when a file was removed.
+## Removes the file of one account and its backup. Returns true when a file
+## was removed.
 func delete_account(email: String) -> bool:
-	var path := account_path(email)
-	if not FileAccess.file_exists(path):
-		return false
-	return DirAccess.remove_absolute(path) == OK
+	return _remove_saved(account_path(email))
 
 
 func load_character(id: String) -> Dictionary:
-	if id.is_empty():
+	if not valid_character_id(id):
 		return {}
 	return read_json(character_path(id))
 
@@ -128,14 +297,25 @@ func save_character(doc: Dictionary) -> bool:
 	return write_json(character_path(String(doc.get("id", ""))), doc)
 
 
-## Removes the file of one character. Returns true when a file was removed.
+## Removes the file of one character and its backup. Returns true when a file
+## was removed.
 func delete_character(id: String) -> bool:
-	if id.is_empty():
+	if not valid_character_id(id):
 		return false
-	var path := character_path(id)
-	if not FileAccess.file_exists(path):
+	return _remove_saved(character_path(id))
+
+
+## Removes a saved file, its backup and any temporary file, so a deleted
+## account or character cannot come back through the backup read.
+func _remove_saved(path: String) -> bool:
+	if path.is_empty():
 		return false
-	return DirAccess.remove_absolute(path) == OK
+	var removed := false
+	for one: String in [path, path + ".bak", path + ".tmp"]:
+		if FileAccess.file_exists(one):
+			if DirAccess.remove_absolute(one) == OK:
+				removed = true
+	return removed
 
 
 ## Every character file, in name order. Small enough to read on each call.
@@ -177,6 +357,10 @@ func clear() -> void:
 		var path := root.path_join(folder)
 		for file: String in DirAccess.get_files_at(path):
 			DirAccess.remove_absolute(path.path_join(file))
-	var limits := root.path_join("limits.json")
-	if FileAccess.file_exists(limits):
-		DirAccess.remove_absolute(limits)
+	for name: String in ["limits.json", "limits.json.bak", AUDIT_NAME, AUDIT_NAME + ".1"]:
+		var path := root.path_join(name)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	var backups := root.path_join(BACKUP_DIR)
+	if DirAccess.dir_exists_absolute(backups):
+		_remove_tree(backups)

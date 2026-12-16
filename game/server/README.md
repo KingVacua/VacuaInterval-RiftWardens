@@ -18,6 +18,17 @@ godot --headless --path game res://server/world.tscn --port=7777
 It prints `WORLD READY 7777` when it listens, and `WORLD DATA <folder>` with the
 folder it writes. It starts the chapter when the first player joins.
 
+One server process uses one data folder at a time. The server takes
+`server.lock` in the data folder and stops with `the data folder is in use`
+when another live process holds it. A lock left by a dead process is taken
+over. At start the server copies the saved accounts and characters into
+`backups/<time>/` and keeps the newest five backup folders.
+
+At connect the client sends a hello with the protocol version (`net.gd`,
+`PROTOCOL_VERSION`). A client with another version gets
+`This game is out of date. Update it and try again.` and goes back to the
+login page, instead of failing later on a message whose shape changed.
+
 The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
 plain `ws://` connections, which is fine on a trusted local network. To encrypt
 passwords and reset tokens on the wire, give a certificate and a key:
@@ -125,7 +136,8 @@ A client sends only these, each with its own sequence number:
 | `change_password` | change the password of the logged-in account (`current`, `password`); ends the account's other sessions |
 | `rename_character` | give an offline character a new name (`character`, `name`) |
 | `delete_character` | delete an offline character (`character`) |
-| `change_account_email` | change the account email after the password check (`password`, `email`) |
+| `change_account_email` | ask to change the account email after the password check (`password`, `email`); a code goes to the new email, nothing moves yet |
+| `confirm_email_change` | confirm the new account email with the code (`token`) |
 | `delete_account` | delete the account and its characters after the password check (`password`) |
 | `enter` | play this character |
 | `logout` | release the character lock, leave the town and go back to the login page |
@@ -177,6 +189,13 @@ file holds a random 16-byte salt, the round count and a PBKDF2-HMAC-SHA256 hash
 of the password, made with Godot's own `HashingContext` at 100000 rounds. A login
 compares the two hashes in constant time. A wrong password and an unknown email
 give the same line, so a stranger cannot learn which emails have an account.
+On a listening server the PBKDF2 rounds of login, account create, password
+change, reset and delete run on one worker thread. The server keeps serving
+other players while the hash runs and sends the answer when it is done.
+
+A password must be at least 8 characters and must not be one of the easy
+passwords strangers try first, nor the account email. Those say
+`That password is too easy to guess.`
 
 A new account needs the invite code when the server has one. A missing or wrong
 code says `That invite code is not right.` and makes no account.
@@ -214,7 +233,8 @@ at 100000 rounds, clears the token, and ends every live session of that
 account: the played character, other characters of the account and idle logins.
 Each ended client gets `Your session ended. Log in again.` and goes back to the
 login page. A bad email says `That email is not a valid address.`; a bad, used or
-expired token says `That reset token is not valid.`
+expired token says `That reset token is not valid.` A token is exactly 64 hex
+characters; any other text says that line without a scan.
 
 A reset is asked for by character name because the name is what a player knows.
 The name is only a lookup: the token goes to the account email or to the server
@@ -229,9 +249,15 @@ the current password. That clears any open reset token, ends every other live
 session of the account, and keeps the current session and its character in
 play. A wrong current password says `That password is not right.`
 
-Account housekeeping: `change_account_email` moves the account file to the new
-email hash, moves character emails that held the old account email with it, and
-logs `account email changed: old -> new`. `rename_character` and
+Account housekeeping: `change_account_email` checks the password and the new
+email, then makes a single-use code for 30 minutes. The code goes to the new
+email (or the server log as `email change token for <old>: <token>` when no
+mail sender is set up) and the reply says `Check the new email for a code.`
+Nothing moves yet. `confirm_email_change` with the code moves the account file
+to the new email hash, moves character emails that held the old account email
+with it, and logs `account email changed: old -> new`. A bad or expired code
+says `That confirmation code is not valid.` A password change or reset clears
+an open email change. `rename_character` and
 `delete_character` refuse a character that is in play with
 `That character is in play. Log out first.`. `delete_account` checks the
 password, ends every session of the account and removes the account file and
@@ -243,9 +269,14 @@ unique across the whole server, ignoring case.
 
 One character plays in one place at a time. On entering a character the server
 gives it a claim: a session id, the login time and a last-seen time in the
-character save. Every request from the client refreshes last-seen, and while a
-character is in play the client sends `ping` every 20 seconds, so a connected
-player who is only reading the page keeps the claim. A second login for a
+character save. Every request from the client refreshes last-seen in memory.
+The server writes the new last-seen time to the character file at most once
+every 15 seconds, and the claim check reads the in-memory time, so a live claim
+is never freed because its write is still waiting. While a character is in
+play the client sends `ping` every 20 seconds, so a connected player who is
+only reading the page keeps the claim. A session that sends nothing for an hour
+is ended with `Your session ended. Log in again.` A closed connection returns
+the client to the login page and clears every secret field. A second login for a
 character already claimed by a live session is refused with
 `this character is already in play`. When a claim whose last-seen time is older
 than 60 seconds is taken over, the old client gets `Your character is now in
@@ -275,9 +306,15 @@ happens at the end of every beat, on a clean disconnect and when the server
 stops.
 
 The data folder and its `accounts` and `characters` folders are made owner-only
-(0700) and every saved file, including `limits.json`, is owner-only (0600) on a
-Unix system, so another local user cannot read the hashes, the reset token
-hashes, the try counts or the character saves. The server prints its log to standard output only. Keep that stream
+(0700) and every saved file, including `limits.json`, `audit.log` and
+`server.lock`, and every backup copy, is owner-only (0600) on a Unix system, so
+another local user cannot read the hashes, the reset token hashes, the try
+counts or the character saves. Every save also keeps the old file as
+`<file>.bak`; a read whose main file is missing or broken falls back to it, and
+a delete removes the backup too. Account events are appended to `audit.log`
+with the server time; the file rolls over to `audit.log.1` at 256 KiB and never
+holds a password, a hash or a plain token. The server prints its log to standard
+output only. Keep that stream
 private and rotate it like any other service log; when a mail sender is set up,
 no reset token is written to it.
 
@@ -292,6 +329,10 @@ no reset token is written to it.
   role that has a player, so the party can still act.
 - The server does not rest or apply a page tag by itself: the player presses
   `Rest` or `I act this way`.
+- A character id must be `char-` plus 16 hex digits. Any other id is refused
+  before it can name a file, so a message cannot walk out of the data folder.
+- An account email change needs the code sent to the new address, so a stolen
+  session or a typed mistake cannot move the account by itself.
 
 ## What the server owns
 
