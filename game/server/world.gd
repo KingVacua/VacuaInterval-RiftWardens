@@ -188,7 +188,7 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 			String(payload.get("token", "")), String(payload.get("password", ""))
 		)
 		if bool(reset.get("ok", false)):
-			_end_sessions_for_character(String(reset.get("character", "")))
+			_end_sessions_for_account(String(reset.get("account", "")))
 		return _reply(peer, reset)
 	if action == "set_email":
 		var account_id := String(sessions.get(peer, {}).get("account", ""))
@@ -227,12 +227,13 @@ func _new_session_id() -> String:
 	return "sess-" + Crypto.new().generate_random_bytes(8).hex_encode()
 
 
-## Ends every live session of one character after a password reset.
-func _end_sessions_for_character(character_id: String) -> void:
-	if character_id.is_empty():
+## Ends every live session of one account after a password reset, so every
+## character of the account and every idle login lose their seat.
+func _end_sessions_for_account(account_id: String) -> void:
+	if account_id.is_empty():
 		return
 	for peer: int in sessions.keys():
-		if String(sessions[peer].get("character", "")) == character_id:
+		if String(sessions[peer].get("account", "")) == account_id:
 			_release_claim(peer)
 	_broadcast()
 

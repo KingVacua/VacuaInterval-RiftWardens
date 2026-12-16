@@ -138,7 +138,8 @@ process keeps the line. A name that does not exist gets the same reply as a real
 request, so nobody can learn which names exist.
 `reset_password` takes the token and a new password, uses the same PBKDF2 path
 at 100000 rounds, clears the token, and ends every live session of that
-character. A bad email says `That email is not a valid address.`; a bad, used or
+account: the played character, other characters of the account and idle logins.
+A bad email says `That email is not a valid address.`; a bad, used or
 expired token says `That reset token is not valid.`
 
 One account holds several characters. A character name is unique across the
