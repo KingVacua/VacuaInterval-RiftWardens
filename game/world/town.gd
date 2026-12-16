@@ -152,6 +152,7 @@ func start_fight() -> bool:
 	_fight_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_fight_view.picked.connect(_on_fight_pick)
 	_fight_view.moved.connect(_on_fight_move)
+	_fight_view.ring_chosen.connect(_on_fight_ring)
 	_fight_view.pressed.connect(_on_fight_press)
 	_fight_view.ticked.connect(_on_fight_tick)
 	_fight_view.closed.connect(_on_fight_close)
@@ -171,6 +172,13 @@ func _on_fight_move(id: String, _parts: Dictionary) -> void:
 	if _fight == null:
 		return
 	_fight.begin_move(_fight.fighter_of("you"), id)
+	_fight_view.show_state(_fight.state_for("you"))
+
+
+func _on_fight_ring(choice: String) -> void:
+	if _fight == null:
+		return
+	_fight.choose_ring(_fight.fighter_of("you"), choice)
 	_fight_view.show_state(_fight.state_for("you"))
 
 

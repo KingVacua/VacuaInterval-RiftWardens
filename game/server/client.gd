@@ -160,6 +160,7 @@ func _ready() -> void:
 	_back.pressed.connect(send.bind("close", {}))
 	_fight.picked.connect(_on_fight_pick)
 	_fight.moved.connect(_on_fight_move)
+	_fight.ring_chosen.connect(_on_fight_ring)
 	_fight.pressed.connect(_on_fight_press)
 	_fight.ticked.connect(_on_fight_tick)
 	_fight.closed.connect(_on_fight_close)
@@ -760,6 +761,10 @@ func _on_fight_move(id: String, parts: Dictionary) -> void:
 		send("fight_move", {"id": id, "parts": parts})
 	else:
 		send("fight_move", {"id": id})
+
+
+func _on_fight_ring(choice: String) -> void:
+	send("fight_ring", {"choice": choice})
 
 
 func _on_fight_press() -> void:

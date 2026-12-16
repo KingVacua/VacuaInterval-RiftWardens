@@ -69,6 +69,11 @@ func _run() -> void:
 	_test_the_fight_moves_to_a_second_spot()
 	_test_replay_with_props_crowd_and_weather()
 	_test_drawn_frames_match_the_numbers()
+	_test_move_table_and_ring_rule()
+	_test_table_matchups()
+	_test_table_distance_percent_and_late()
+	_test_table_choices_change_the_outcome()
+	_test_table_client_and_server()
 	await _test_the_client_and_the_start_keys()
 	_remove(base)
 	if failures.is_empty():
@@ -131,6 +136,12 @@ func _reset(f: Fight, distance_value := 0) -> void:
 		who["read_edge"] = 0
 		who["read_against"] = ""
 		who["recovery_extra"] = 0
+		who["ring_choice"] = ""
+		who["ring_chosen_clock"] = -1
+		who["ring_late"] = false
+		who["move_started"] = -1
+		who["table_plan"] = {}
+		who["table_resolved"] = false
 
 
 func _line(f: Fight) -> String:
@@ -2645,6 +2656,516 @@ func _test_the_client_and_the_start_keys() -> void:
 		_fail("E on the marked tile no longer opens the chapter after a fight")
 	town.queue_free()
 	await process_frame
+
+
+func _table_fight(seed_in := 7) -> Fight:
+	var f := _fight(seed_in, [], "vanguard", false)
+	_reset(f, 0)
+	_clean_env(f)
+	f.auto_npc = false
+	return f
+
+
+func _lines_have(lines: Array, wanted: String) -> bool:
+	for raw: Variant in lines:
+		if String(raw).contains(wanted):
+			return true
+	return false
+
+
+func _chance_from_line(line: String) -> Dictionary:
+	var at := line.find("Chance: hit ")
+	if at < 0:
+		return {}
+	var text := line.substr(at)
+	var bits := text.split("%")
+	if bits.size() < 3:
+		return {}
+	var hit_text := String(bits[0]).trim_prefix("Chance: hit ")
+	var block_text := String(bits[1]).trim_prefix(", block ")
+	return {"hit": int(hit_text), "block": int(block_text)}
+
+
+func _test_move_table_and_ring_rule() -> void:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/moves.json"))
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("moves.json did not parse")
+		return
+	var doc: Dictionary = data
+	if not String(doc.get("note", "")).contains("Jermont"):
+		_fail("moves.json does not mark the table for Jermont")
+	var raw_moves: Variant = doc.get("moves", [])
+	if typeof(raw_moves) != TYPE_ARRAY:
+		_fail("moves.json has no move list")
+		return
+	var entries: Array = raw_moves
+	if entries.size() != 6:
+		_fail("moves.json holds " + str(entries.size()) + " moves, not 6")
+	var by_id := {}
+	for raw: Variant in entries:
+		if typeof(raw) != TYPE_DICTIONARY:
+			_fail("a move entry is not an object")
+			continue
+		var entry: Dictionary = raw
+		var mid := String(entry.get("id", ""))
+		if mid.is_empty():
+			_fail("a move entry has no id")
+			continue
+		by_id[mid] = entry
+		if not String(entry.get("name", "")).begins_with("PLACEHOLDER:"):
+			_fail("a move name is not marked as a placeholder: " + mid)
+		if String(entry.get("aim", "")) not in ["head", "body", "legs"]:
+			_fail("a move has no body part aim: " + mid)
+		if int(entry.get("windup", 0)) <= 0 or int(entry.get("recovery", 0)) <= 0:
+			_fail("a move has no wind-up or recovery: " + mid)
+		if int(entry.get("reach", -1)) < 0 or int(entry.get("poise", -1)) < 0:
+			_fail("a move has no reach or poise cost: " + mid)
+		if not _lines_have(entry.keys(), "beats") or not _lines_have(entry.keys(), "beaten_by"):
+			_fail("a move has no answers: " + mid)
+	var rules: Dictionary = doc.get("rules", {})
+	for key: String in [
+		"ring_bonus",
+		"ring_penalty",
+		"matchup_bonus",
+		"matchup_penalty",
+		"distance_hit",
+		"signal_ticks",
+	]:
+		if not rules.has(key):
+			_fail("moves.json has no rule number for " + key)
+	for mid: String in by_id:
+		var entry: Dictionary = by_id[mid]
+		var beats_id := String(entry.get("beats", ""))
+		var by_id2 := String(entry.get("beaten_by", ""))
+		if not by_id.has(beats_id) or not by_id.has(by_id2):
+			_fail("a move answer is not another move: " + mid)
+			continue
+		if beats_id == mid or by_id2 == mid:
+			_fail("a move answers itself: " + mid)
+		if String((by_id[beats_id] as Dictionary).get("beaten_by", "")) != mid:
+			_fail("a move answer is not mutual: " + mid)
+		if String((by_id[by_id2] as Dictionary).get("beats", "")) != mid:
+			_fail("a move answer is not mutual: " + mid)
+	var sorted: Array = entries.duplicate()
+	sorted.sort_custom(
+		func(a: Variant, b: Variant) -> bool:
+			return int((a as Dictionary).get("reach", 0)) < int((b as Dictionary).get("reach", 0))
+	)
+	for i in range(1, sorted.size()):
+		var prev: Dictionary = sorted[i - 1]
+		var now: Dictionary = sorted[i]
+		if int(prev.get("reach", 0)) < int(now.get("reach", 0)):
+			if int(now.get("recovery", 0)) <= int(prev.get("recovery", 0)):
+				_fail("further reach does not take longer recovery: " + String(now.get("id", "")))
+			if int(now.get("accuracy", 0)) >= int(prev.get("accuracy", 0)):
+				_fail("further reach is not less accurate: " + String(now.get("id", "")))
+	var f := _table_fight(7)
+	if f.table_moves().size() != entries.size():
+		_fail("the fight engine did not load the six moves")
+	var buttons: Array = f.button_defs("left")
+	var table_buttons := 0
+	for button: Dictionary in buttons:
+		if String(button.get("id", "")).begins_with("table:"):
+			table_buttons += 1
+	if table_buttons != entries.size():
+		_fail("the fight buttons do not hold all six moves: " + str(table_buttons))
+	if f._ring_winner("press", "hold") != "a" or f._ring_winner("hold", "press") != "b":
+		_fail("press does not beat hold")
+	if f._ring_winner("hold", "give_ground") != "a" or f._ring_winner("give_ground", "hold") != "b":
+		_fail("hold does not beat give ground")
+	if (
+		f._ring_winner("give_ground", "press") != "a"
+		or f._ring_winner("press", "give_ground") != "b"
+	):
+		_fail("give ground does not beat press")
+	for ring: String in Fight.RING_CHOICES:
+		var loser := String(Fight.RING_BEATS[ring])
+		var base_f := _table_fight(7)
+		var base_pct: Dictionary = base_f.percent_for_action("left", "table:m6")
+		var win_f := _table_fight(7)
+		win_f.choose_ring("left", ring)
+		win_f.choose_ring("right", loser)
+		var win_pct: Dictionary = win_f.percent_for_action("left", "table:m6")
+		if int(win_pct.get("hit", 0)) <= int(base_pct.get("hit", 0)):
+			_fail(
+				(
+					"a winning ring did not raise hit: "
+					+ ring
+					+ " "
+					+ str(base_pct.get("hit", 0))
+					+ " -> "
+					+ str(win_pct.get("hit", 0))
+				)
+			)
+		if not _lines_have(win_pct.get("lines", []), "ring " + ring + " beats " + loser):
+			_fail("the winning ring is not shown: " + ring)
+		var lose_f := _table_fight(7)
+		lose_f.choose_ring("left", loser)
+		lose_f.choose_ring("right", ring)
+		var lose_pct: Dictionary = lose_f.percent_for_action("left", "table:m6")
+		if int(lose_pct.get("hit", 0)) >= int(base_pct.get("hit", 0)):
+			_fail("a losing ring did not lower hit: " + loser)
+		if not _lines_have(lose_pct.get("lines", []), "ring " + loser + " loses to " + ring):
+			_fail("the losing ring is not shown: " + loser)
+	var close_f := _table_fight(7)
+	var far_f := _table_fight(7)
+	if (
+		int(close_f.percent_for_action("left", "table:m1").get("hit", 0))
+		<= int(far_f.percent_for_action("left", "table:m6").get("hit", 0))
+	):
+		_fail("the close move is not more likely to land than the long move")
+	for raw: Variant in entries:
+		var entry: Dictionary = raw
+		var mid := String(entry.get("id", ""))
+		var tf := _table_fight(7)
+		var poise_before := int(tf.fighters["left"]["poise"])
+		var poise_cost := int(entry.get("poise", 0))
+		if not bool(tf.begin_move("left", "table:" + mid).get("ok", false)):
+			_fail("a table move did not start: " + mid)
+			continue
+		if poise_before - int(tf.fighters["left"]["poise"]) != poise_cost:
+			_fail("a table move did not cost its poise: " + mid)
+		if (
+			int(tf.fighters["left"]["phase_end"]) - int(tf.fighters["left"]["phase_start"])
+			!= int(entry.get("windup", 0))
+		):
+			_fail("a table move did not use its wind-up: " + mid)
+		tf.advance(int(entry.get("windup", 0)))
+		if String(tf.fighters["left"]["phase"]) != "active":
+			_fail("a table move did not enter active: " + mid)
+			continue
+		tf.advance(int(tf.fighters["left"]["phase_end"]) - int(tf.fighters["left"]["phase_start"]))
+		if String(tf.fighters["left"]["phase"]) != "recovery":
+			_fail("a table move did not enter recovery: " + mid)
+			continue
+		if (
+			int(tf.fighters["left"]["phase_end"]) - int(tf.fighters["left"]["phase_start"])
+			!= int(entry.get("recovery", 0))
+		):
+			_fail("a table move did not use its recovery: " + mid)
+		var reach_f := _table_fight(7)
+		var reach := int(entry.get("reach", 0))
+		_reset(reach_f, reach)
+		_clean_env(reach_f)
+		reach_f.auto_npc = false
+		if not bool(reach_f.begin_move("left", "table:" + mid).get("ok", false)):
+			_fail("a table move is refused at the edge of its reach: " + mid)
+		var past_f := _table_fight(7)
+		_reset(past_f, reach + 1)
+		_clean_env(past_f)
+		past_f.auto_npc = false
+		if bool(past_f.begin_move("left", "table:" + mid).get("ok", true)):
+			_fail("a table move is accepted past its reach: " + mid)
+
+
+func _test_table_matchups() -> void:
+	var f := _table_fight(7)
+	var entries: Array = f.table_moves()
+	for raw: Variant in entries:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		var mid := String(entry.get("id", ""))
+		var answer_id := String(entry.get("beats", ""))
+		var winner := _table_fight(7)
+		var started_l: Dictionary = winner.begin_move("left", "table:" + mid)
+		var started_r: Dictionary = winner.begin_move("right", "table:" + answer_id)
+		if not bool(started_l.get("ok", false)) or not bool(started_r.get("ok", false)):
+			_fail("a table match-up pair did not start: " + mid + " vs " + answer_id)
+			continue
+		if not _lines_have(
+			winner.percent_for_action("left", "table:" + mid).get("lines", []),
+			"move beats " + answer_id
+		):
+			_fail("the table move did not beat its answer in percent: " + mid)
+		if not _lines_have(
+			winner.percent_for_action("right", "table:" + answer_id).get("lines", []),
+			"move loses to " + mid
+		):
+			_fail("the answered move did not lose in percent: " + answer_id)
+		var beaten_id := String(entry.get("beaten_by", ""))
+		var loser := _table_fight(7)
+		loser.begin_move("left", "table:" + mid)
+		loser.begin_move("right", "table:" + beaten_id)
+		if not _lines_have(
+			loser.percent_for_action("left", "table:" + mid).get("lines", []),
+			"move loses to " + beaten_id
+		):
+			_fail("the table move did not lose to its counter: " + mid)
+		if not _lines_have(
+			loser.percent_for_action("right", "table:" + beaten_id).get("lines", []),
+			"move beats " + mid
+		):
+			_fail("the counter move did not beat the table move: " + mid)
+
+
+func _test_table_distance_percent_and_late() -> void:
+	var f := _table_fight(7)
+	_reset(f, 2)
+	_clean_env(f)
+	f.auto_npc = false
+	if not bool(f.begin_move("left", "table:m3").get("ok", false)):
+		_fail("the reach-2 move did not start at distance 2")
+	var g := _table_fight(7)
+	_reset(g, 3)
+	_clean_env(g)
+	g.auto_npc = false
+	var edge: Dictionary = g.begin_move("left", "table:m3")
+	if bool(edge.get("ok", true)) or String(edge.get("line", "")) != "out of reach":
+		_fail("the reach-2 move was not refused one step past its reach: " + str(edge))
+	var near_f := _table_fight(7)
+	var far_f := _table_fight(7)
+	_reset(far_f, 2)
+	_clean_env(far_f)
+	far_f.auto_npc = false
+	var near_hit := int(near_f.percent_for_action("left", "table:m1").get("hit", 0))
+	var far_hit := int(far_f.percent_for_action("left", "table:m1").get("hit", 0))
+	if near_hit <= far_hit:
+		_fail(
+			"distance did not lower the shown hit percent: " + str(near_hit) + " vs " + str(far_hit)
+		)
+	# the shown percent before the active moment ends is the percent used.
+	var h := _table_fight(7)
+	if not bool(h.begin_move("left", "table:m1").get("ok", false)):
+		_fail("the percent test table move did not start")
+		return
+	h.advance(4)
+	var active_state: Dictionary = h.state_for("you")
+	var moment: Dictionary = active_state.get("moment", {})
+	if not bool(moment.get("active", false)) or not bool(moment.get("locked", false)):
+		_fail("the active moment is not locked: " + str(moment))
+		return
+	if int(active_state["percent"].get("hit", -1)) != int(moment.get("hit", -2)):
+		_fail("the shown hit percent differs from the moment percent")
+	if int(active_state["percent"].get("block", -1)) != int(moment.get("block", -2)):
+		_fail("the shown block percent differs from the moment percent")
+	h.advance(1)
+	var before_end: Dictionary = h.state_for("you")
+	var shown: Dictionary = before_end.get("moment", {})
+	h.advance(2)
+	var used := {}
+	for line: Variant in h.log:
+		var chance := _chance_from_line(String(line))
+		if not chance.is_empty():
+			used = chance
+	if used.is_empty():
+		_fail("the table move did not log its used percent: " + str(h.log))
+	elif (
+		int(shown.get("hit", -1)) != int(used.get("hit", -2))
+		or int(shown.get("block", -1)) != int(used.get("block", -2))
+	):
+		_fail(
+			"the shown percent did not equal the used percent: " + str(shown) + " vs " + str(used)
+		)
+	# a fighter who does nothing takes the move and gives no bonus.
+	var idle_f := _table_fight(7)
+	idle_f.fighters["left"]["skills"][Fight.STRIKE_SKILL] = 5
+	var before_health := int(idle_f.fighters["right"]["health"])
+	idle_f.begin_move("left", "table:m1")
+	idle_f.advance(4)
+	var no_choice_state: Dictionary = idle_f.state_for("you")
+	var no_lines: Array = no_choice_state.get("moment", {}).get("lines", [])
+	if (
+		_lines_have(no_lines, "ring")
+		or _lines_have(no_lines, "move beats")
+		or _lines_have(no_lines, "move loses")
+	):
+		_fail("a fighter with no choice got a bonus: " + str(no_lines))
+	idle_f.advance(3)
+	if int(idle_f.fighters["right"]["health"]) >= before_health:
+		_fail("an idle fighter did not take the other's table move: " + str(idle_f.log))
+	# a late choice made in the active moment gets nothing.
+	var late_f := _table_fight(7)
+	late_f.begin_move("left", "table:m1")
+	late_f.advance(4)
+	var locked_moment: Dictionary = late_f.state_for("you").get("moment", {})
+	var late_ring: Dictionary = late_f.choose_ring("right", "press")
+	if not bool(late_ring.get("late", false)):
+		_fail("a ring choice in the active moment was not late: " + str(late_ring))
+	if not String(late_ring.get("line", "")).contains("Late choice gets nothing"):
+		_fail("a late ring choice did not say it gets nothing: " + str(late_ring))
+	if not bool(late_f.fighters["right"]["ring_late"]):
+		_fail("a late ring choice was not marked late")
+	late_f.begin_move("right", "table:m6")
+	var still_moment: Dictionary = late_f.state_for("you").get("moment", {})
+	if (
+		int(still_moment.get("hit", -1)) != int(locked_moment.get("hit", -2))
+		or int(still_moment.get("block", -1)) != int(locked_moment.get("block", -2))
+	):
+		_fail(
+			(
+				"a late choice changed the locked percents: "
+				+ str(locked_moment)
+				+ " vs "
+				+ str(still_moment)
+			)
+		)
+	if _lines_have(still_moment.get("lines", []), "ring"):
+		_fail("a late ring choice added a bonus: " + str(still_moment.get("lines", [])))
+	# a wrong read takes the penalty; a correct read gets the bonus.
+	var base_read := _table_fight(7)
+	var base_block := int(
+		base_read._percent_core("right", base_read._action_info("right", "strike")).get("block", 0)
+	)
+	var good_read := _table_fight(7)
+	good_read.begin_move("left", "table:m1")
+	good_read.begin_move("right", "table:m6")
+	var good_block := int(
+		good_read._percent_core("right", good_read._action_info("right", "table:m6")).get(
+			"block", 0
+		)
+	)
+	if good_block <= base_block:
+		_fail("a correct read did not raise block: " + str(good_block) + " vs " + str(base_block))
+	var wrong_read := _table_fight(7)
+	wrong_read.begin_move("left", "table:m1")
+	wrong_read.begin_move("right", "table:m2")
+	var wrong_block := int(
+		wrong_read._percent_core("right", wrong_read._action_info("right", "table:m2")).get(
+			"block", 0
+		)
+	)
+	if wrong_block >= base_block:
+		_fail("a wrong read did not lower block: " + str(wrong_block) + " vs " + str(base_block))
+
+
+func _choice_outcome(
+	seed_value: int, right_move: String, left_ring: String, right_ring: String
+) -> int:
+	var f := _table_fight(seed_value)
+	f.begin_move("left", "table:m1")
+	f.choose_ring("left", left_ring)
+	f.choose_ring("right", right_ring)
+	f.begin_move("right", "table:" + right_move)
+	f.advance(4)
+	f.advance(3)
+	return int(f.fighters["right"]["health"])
+
+
+func _test_table_choices_change_the_outcome() -> void:
+	var changed := false
+	for seed_value in range(1, 40):
+		var wrong_health := _choice_outcome(seed_value, "m2", "press", "hold")
+		var right_health := _choice_outcome(seed_value, "m6", "hold", "press")
+		if wrong_health != right_health:
+			changed = true
+			break
+	if not changed:
+		_fail("the same pair of fighters never gave different outcomes from different choices")
+
+
+func _test_table_client_and_server() -> void:
+	# the tell is one body-part signal and lasts the same ticks for fast and slow moves.
+	var signal_ticks := -1
+	for move_id: String in ["m1", "m6"]:
+		var f := _table_fight(7)
+		f.begin_move("left", "table:" + move_id)
+		var seen := 0
+		var guard := 0
+		while String(f.fighters["left"]["phase"]) == "windup" and guard < 30:
+			var state: Dictionary = f.state_for("you")
+			var tell := String(state.get("tells", {}).get("left", ""))
+			if not tell.is_empty():
+				seen += 1
+				var expected := "HEAD" if move_id == "m1" else "LEGS"
+				if tell != expected:
+					_fail("the tell is not the body part signal: " + tell)
+				if tell.length() != 4:
+					_fail("the body-part signal is not one fixed length: " + tell)
+				if tell.contains("Move") or tell.contains("m1") or tell.contains("m6"):
+					_fail("the tell shows more than the body part: " + tell)
+			f.advance(1)
+			guard += 1
+		if seen <= 0:
+			_fail("no tell signal showed for " + move_id)
+		if signal_ticks < 0:
+			signal_ticks = seen
+		elif seen != signal_ticks:
+			_fail(
+				(
+					"the fast and slow moves showed the signal different lengths: "
+					+ str(seen)
+					+ " vs "
+					+ str(signal_ticks)
+				)
+			)
+	# an opponent cannot see the move behind the signal during the wind-up.
+	var party_a := _party()
+	var party_b := Rules.new_party(["weaver"], roles, {})
+	var pvp := Fight.new()
+	pvp.start_pvp(7, "A", "vanguard", party_a, "B", "weaver", party_b, roles, rpg_skills)
+	pvp.auto_npc = false
+	_reset(pvp, 0)
+	_clean_env(pvp)
+	pvp.begin_move("left", "table:m1")
+	pvp.advance(1)
+	var right_view: Dictionary = pvp.state_for("B")
+	if not (right_view["fighters"]["left"].get("move", {}) as Dictionary).is_empty():
+		_fail("the other side can see the move behind the tell")
+	if String(right_view.get("tells", {}).get("left", "")) != "HEAD":
+		_fail("the other side does not get the body-part signal")
+	# the client draws the ring, the percents and the table moves.
+	var f := _table_fight(7)
+	f.begin_move("left", "table:m1")
+	f.advance(4)
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(message)
+	(
+		client
+		. receive_view(
+			{
+				"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+				"journal": [],
+				"buttons": [],
+				"fight": f.state_for("you"),
+			}
+		)
+	)
+	var texts: Array = client._fight.button_texts()
+	var has_ring := false
+	var has_table := false
+	for text: String in texts:
+		if (
+			text.begins_with("Ring: Press")
+			or text.begins_with("Ring: Hold")
+			or text.begins_with("Ring: Give ground")
+		):
+			has_ring = true
+		if text.contains("Move One") or text.contains("Move Six"):
+			has_table = true
+	if not has_ring or not has_table:
+		_fail("the client does not show the ring and six table moves: " + str(texts))
+	sent.clear()
+	client._fight.ring_chosen.emit("press")
+	if sent.is_empty() or String(sent[0].get("action", "")) != "fight_ring":
+		_fail("the client does not send fight_ring: " + str(sent))
+	if String(sent[0].get("payload", {}).get("choice", "")) != "press":
+		_fail("the client ring message has no choice: " + str(sent))
+	client.link = Callable()
+	client.queue_free()
+	# the server owns the ring choice and refuses claimed numbers.
+	var world = _world()
+	var wclient = _client(world, "A")
+	_to_mark(world, "A")
+	world.links["A"].call(world.rules.view("A"))
+	world.rules.fixed_fight_seed = 31415
+	wclient.send("start_fight", {})
+	wclient.send("fight_ring", {"choice": "hold"})
+	var ring_view: Dictionary = wclient.view.get("fight", {})
+	if String(ring_view.get("ring", {}).get("choice", "")) != "hold":
+		_fail("the server did not keep the ring choice: " + str(ring_view.get("ring", {})))
+	var seq := int(world.rules.players["A"].get("seq", 0)) + 1
+	var claim: Dictionary = world.receive(
+		"A", {"action": "fight_ring", "payload": {"choice": "press", "percent": 99}, "seq": seq}
+	)
+	if String(claim.get("ignored", "")) != Fight.SERVER_OWNS:
+		_fail("a ring message with a claimed number was accepted: " + str(claim))
+	wclient.link = Callable()
+	wclient.queue_free()
+	world.queue_free()
 
 
 func _remove(path: String) -> void:

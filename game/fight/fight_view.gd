@@ -9,6 +9,7 @@ extends Control
 
 signal picked(id: String)
 signal moved(id: String, parts: Dictionary)
+signal ring_chosen(choice: String)
 signal pressed
 signal ticked
 signal closed
@@ -59,6 +60,7 @@ func show_state(new_state: Dictionary) -> void:
 	_back.visible = bool(state.get("finished", false))
 	_clear_buttons()
 	_add_offer_buttons()
+	_add_ring_buttons()
 	_add_action_buttons()
 	_add_parry_button()
 	if _timer != null:
@@ -107,6 +109,20 @@ func _add_offer_buttons() -> void:
 			)
 		var move_id := String(card.get("id", ""))
 		_add_button(text, disabled, func() -> void: picked.emit(move_id))
+
+
+func _add_ring_buttons() -> void:
+	var ring: Dictionary = state.get("ring", {})
+	var choices: Array = ring.get("choices", [])
+	if choices.is_empty() or bool(state.get("finished", false)):
+		return
+	var current := String(ring.get("choice", ""))
+	for raw: Variant in choices:
+		var choice := String(raw)
+		var label := "Ring: " + choice.replace("_", " ").capitalize()
+		if choice == current:
+			label += " (chosen)"
+		_add_button(label, choice == current, func() -> void: ring_chosen.emit(choice))
 
 
 func _add_action_buttons() -> void:
@@ -187,10 +203,30 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 		)
 	var lines: Array = state.get("env_lines", [])
 	var env_text := "\n".join(PackedStringArray(lines))
+	var ring: Dictionary = state.get("ring", {})
+	var ring_choice := String(ring.get("choice", ""))
+	if ring_choice.is_empty():
+		ring_choice = "none"
+	var ring_line := (
+		"PLACEHOLDER: Ring %s. Press beats hold, hold beats give ground, give ground beats press.\n"
+		% ring_choice
+	)
+	var moment: Dictionary = state.get("moment", {})
+	if not moment.is_empty():
+		ring_line += (
+			"PLACEHOLDER: Moment hit %d%%, block %d%%, tell %s.\n"
+			% [
+				int(moment.get("hit", 0)),
+				int(moment.get("block", 0)),
+				String(moment.get("signal", ""))
+			]
+		)
+	ring_line = ring_line.replace("%", "%%")
 	return (
 		(
 			"PLACEHOLDER: Clock %.1fs, round %d of %d. Distance %d (%s).\n"
 			+ pick_line
+			+ ring_line
 			+ "%s: health %d/%d, poise %d/%d, stamina %d/%d, balance %d/%d [%s].\n"
 			+ "%s: health %d/%d, poise %d/%d, stamina %d/%d, balance %d/%d [%s].\n"
 			+ "%s"
