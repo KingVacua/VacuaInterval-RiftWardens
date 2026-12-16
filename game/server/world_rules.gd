@@ -24,6 +24,7 @@ const PathFinder := preload("res://world/path.gd")
 const Fight := preload("res://fight/fight.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
+const WorldLife := preload("res://server/world_life.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -54,6 +55,15 @@ const PEOPLE_ACTIONS := [
 	"move_npc",
 	"set_npc",
 ]
+## Lines a client gets when it tries to change the market, shop, crowd or night.
+const SERVER_OWNS_MARKET := "the server opens and closes the market"
+const SERVER_OWNS_SHOP := "the server restocks the shop"
+const SERVER_OWNS_CROWD := "the server sets the crowd"
+const SERVER_OWNS_NIGHT_OUT := "the server sets who is out"
+const MARKET_ACTIONS := ["open_market", "close_market", "set_market", "set_market_open", "market"]
+const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock"]
+const CROWD_ACTIONS := ["set_crowd", "set_crowd_size", "spawn_crowd", "crowd"]
+const NIGHT_OUT_ACTIONS := ["set_people_out", "set_night_out", "set_who_is_out", "who_is_out"]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
 ## Where a new character stands in the town, in seat order.
@@ -100,6 +110,8 @@ var map_name := "town"
 var env
 ## The townspeople and their daily plan, owned by the server.
 var people
+## The market, shop stock, crowd and night street count, owned by the server.
+var life
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -140,6 +152,8 @@ func start(path: String, save_path := "") -> bool:
 	env = WorldEnv.new()
 	people = WorldPeople.new()
 	people.setup(map, env.minute)
+	life = WorldLife.new()
+	life.setup(env.total_minutes())
 	return true
 
 
@@ -205,6 +219,7 @@ func view(name: String) -> Dictionary:
 		"map": map_name,
 		"world": env.state() if env != null else {},
 		"townspeople": people.state() if people != null else [],
+		"town_life": town_life(),
 		"page": bool(p.get("page", false)),
 		"line": String(p.get("line", "")),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
@@ -232,14 +247,39 @@ func view(name: String) -> Dictionary:
 	}
 
 
-## Moves the world clock and every townsperson on a path by real seconds.
+## The small town life state: market flag, shop stock, crowd size and the
+## number of townspeople out. No clutter list is sent.
+func town_life() -> Dictionary:
+	if env == null:
+		return {}
+	var out: Dictionary = life.state(env.minute) if life != null else {}
+	out["people_out"] = people.out_count() if people != null else 0
+	return out
+
+
+## Moves the world clock, town life and every townsperson by real seconds.
 func advance_world(delta: float) -> bool:
 	if env == null:
 		return false
 	var changed: bool = env.advance(delta)
+	if life != null and life.advance(env.total_minutes()):
+		changed = true
 	if people != null and people.advance(delta, env.minute):
 		changed = true
 	return changed
+
+
+## The refusal line for a client action that tries to change town life.
+func _town_life_refusal(action: String) -> String:
+	if MARKET_ACTIONS.has(action):
+		return SERVER_OWNS_MARKET
+	if SHOP_ACTIONS.has(action):
+		return SERVER_OWNS_SHOP
+	if CROWD_ACTIONS.has(action):
+		return SERVER_OWNS_CROWD
+	if NIGHT_OUT_ACTIONS.has(action):
+		return SERVER_OWNS_NIGHT_OUT
+	return ""
 
 
 ## One message from one player. `seq` is the client's own counter: a repeat is
@@ -414,8 +454,14 @@ func _hello(name: String, seq: int) -> Dictionary:
 
 func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	var answer := {"view": view(name), "changed": false, "ignored": "unknown action"}
-	if action in TIME_ACTIONS or action in PEOPLE_ACTIONS:
-		var refusal := SERVER_MOVES_PEOPLE if action in PEOPLE_ACTIONS else SERVER_OWNS_CLOCK
+	var refusal := ""
+	if action in TIME_ACTIONS:
+		refusal = SERVER_OWNS_CLOCK
+	elif action in PEOPLE_ACTIONS:
+		refusal = SERVER_MOVES_PEOPLE
+	else:
+		refusal = _town_life_refusal(action)
+	if not refusal.is_empty():
 		return _no_change(name, refusal)
 	if action in ["move", "teleport", "position", "set_position"]:
 		return _no_change(name, "the server moves you")

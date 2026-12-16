@@ -9,6 +9,7 @@ extends SceneTree
 const WorldRules := preload("res://server/world_rules.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
+const WorldLife := preload("res://server/world_life.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -45,6 +46,12 @@ func _run() -> void:
 	_test_townspeople_walk_on_walkable_tiles_and_arrive()
 	_test_the_client_draws_only_server_townspeople()
 	_test_the_server_refuses_client_townsperson_moves()
+	_test_the_market_opens_and_closes_at_its_hours()
+	_test_the_shop_restocks_exactly_at_its_hours()
+	_test_the_crowd_grows_while_the_market_is_open()
+	_test_night_keeps_two_out_and_sends_the_rest_to_rest()
+	_test_the_client_draws_town_life_from_the_server_state()
+	_test_the_server_refuses_client_town_life_changes()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -448,6 +455,16 @@ func _cross_to_hour(rules, hour_value: int) -> void:
 		rules.advance_world(float(gap))
 
 
+func _jump_to_minute(rules, target: int) -> void:
+	var now := int(rules.env.minute)
+	var gap := target - now
+	if gap < 0:
+		gap += 1440
+	if gap > 0:
+		rules.env.advance(float(gap))
+		rules.advance_world(0.0)
+
+
 func _walk_until_settled(rules, map, label: String) -> void:
 	var guard := 0
 	while guard < 400:
@@ -544,8 +561,8 @@ func _test_townspeople_walk_on_walkable_tiles_and_arrive() -> void:
 	_walk_until_settled(rules, map, "home")
 	_assert_people_at(rules, "home", "home")
 	_cross_to_hour(rules, 21)
-	_walk_until_settled(rules, map, "resting")
-	_assert_people_at(rules, "resting", "resting")
+	_walk_until_settled(rules, map, "night")
+	_assert_night_plan(rules)
 	_cross_to_hour(rules, 6)
 	_walk_until_settled(rules, map, "home")
 	_assert_people_at(rules, "home", "home")
@@ -613,6 +630,229 @@ func _test_the_server_refuses_client_townsperson_moves() -> void:
 			_fail("the server did not refuse " + action + ": " + str(answer.get("ignored", "")))
 	if JSON.stringify(rules.view("ann").get("townspeople", [])) != before:
 		_fail("a client action moved a townsperson")
+
+
+func _assert_night_plan(rules) -> void:
+	var out_count := 0
+	var rest_count := 0
+	for entry: Dictionary in rules.view("ann").get("townspeople", []):
+		var id := String(entry.get("id", ""))
+		var activity := String(entry.get("activity", ""))
+		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		var want_out := WorldPeople.NIGHT_OUT_IDS.has(id)
+		if want_out:
+			if activity != "out":
+				_fail(id + " is not out at night: " + activity)
+			out_count += 1
+		else:
+			if activity != "resting":
+				_fail(id + " is not resting at night: " + activity)
+			rest_count += 1
+		for def: Dictionary in WorldPeople.DEFINITIONS:
+			if String(def["id"]) != id:
+				continue
+			var place: Vector2i = def["resting"]
+			if want_out:
+				place = def["work"]
+			if here != place:
+				_fail(id + " is not at its night tile: " + str(here))
+	if out_count < 1 or out_count > 2:
+		_fail("the night keeps " + str(out_count) + " people out, not one or two")
+	if rest_count != 5 - out_count:
+		_fail("the night does not send the rest to rest: " + str(rest_count))
+	if int(rules.town_life().get("people_out", -1)) != out_count:
+		_fail("the people_out count differs from the night plan: " + str(rules.town_life()))
+
+
+func _test_the_market_opens_and_closes_at_its_hours() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var life: Dictionary = rules.view("ann").get("town_life", {})
+	if bool(life.get("market_open", true)):
+		_fail("the market is open at 6:40: " + str(life))
+	if int(life.get("crowd_size", -1)) != 0:
+		_fail("the crowd is not empty while the market is closed: " + str(life))
+	_jump_to_minute(rules, 8 * 60 + 59)
+	life = rules.view("ann").get("town_life", {})
+	if bool(life.get("market_open", true)) or int(life.get("crowd_size", -1)) != 0:
+		_fail("the market is open before 9:00: " + str(life))
+	rules.advance_world(1.0)
+	life = rules.view("ann").get("town_life", {})
+	if not bool(life.get("market_open", false)):
+		_fail("the market did not open at 9:00: " + str(life))
+	if int(life.get("crowd_size", 0)) < 1:
+		_fail("the crowd did not gather at 9:00: " + str(life))
+	_jump_to_minute(rules, 16 * 60 + 59)
+	life = rules.view("ann").get("town_life", {})
+	if not bool(life.get("market_open", false)):
+		_fail("the market closed before 17:00: " + str(life))
+	rules.advance_world(1.0)
+	life = rules.view("ann").get("town_life", {})
+	if bool(life.get("market_open", true)):
+		_fail("the market did not close at 17:00: " + str(life))
+	if int(life.get("crowd_size", -1)) != 0:
+		_fail("the crowd did not leave when the market closed: " + str(life))
+
+
+func _test_the_shop_restocks_exactly_at_its_hours() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	if WorldLife.RESTOCK_HOURS != [9, 17]:
+		_fail("the shop restock hours are not 9 and 17")
+	_jump_to_minute(rules, 8 * 60 + 59)
+	var before := int(rules.view("ann").get("town_life", {}).get("shop_stock", -1))
+	rules.advance_world(1.0)
+	var at_nine := int(rules.view("ann").get("town_life", {}).get("shop_stock", -1))
+	if at_nine != mini(WorldLife.SHOP_MAX, before + WorldLife.RESTOCK_ADD):
+		_fail("the shop did not restock at 9:00: " + str(before) + " to " + str(at_nine))
+	if at_nine <= before:
+		_fail("the shop stock did not move at 9:00")
+	rules.advance_world(1.0)
+	var after_nine := int(rules.view("ann").get("town_life", {}).get("shop_stock", -1))
+	if after_nine != at_nine:
+		_fail("the shop restocked away from its hour: " + str(after_nine))
+	_jump_to_minute(rules, 16 * 60 + 59)
+	var before_seventeen := int(rules.view("ann").get("town_life", {}).get("shop_stock", -1))
+	if before_seventeen >= at_nine:
+		_fail("the shop stock did not drain between restocks: " + str(before_seventeen))
+	rules.advance_world(1.0)
+	var at_seventeen := int(rules.view("ann").get("town_life", {}).get("shop_stock", -1))
+	if at_seventeen != mini(WorldLife.SHOP_MAX, before_seventeen + WorldLife.RESTOCK_ADD):
+		_fail(
+			(
+				"the shop did not restock at 17:00: "
+				+ str(before_seventeen)
+				+ " to "
+				+ str(at_seventeen)
+			)
+		)
+	if at_seventeen <= before_seventeen:
+		_fail("the shop stock did not move at 17:00")
+	rules.advance_world(1.0)
+	if int(rules.view("ann").get("town_life", {}).get("shop_stock", -1)) != at_seventeen:
+		_fail("the shop restocked away from 17:00")
+
+
+func _test_the_crowd_grows_while_the_market_is_open() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	_jump_to_minute(rules, 9 * 60)
+	var at_open := int(rules.view("ann").get("town_life", {}).get("crowd_size", -1))
+	if at_open < 1:
+		_fail("the crowd did not gather at 9:00: " + str(at_open))
+	_jump_to_minute(rules, 10 * 60)
+	var later := int(rules.view("ann").get("town_life", {}).get("crowd_size", -1))
+	if later <= at_open:
+		_fail("the crowd did not grow from 9:00 to 10:00: " + str(at_open) + " to " + str(later))
+	_jump_to_minute(rules, 14 * 60)
+	var peak := int(rules.view("ann").get("town_life", {}).get("crowd_size", -1))
+	if peak <= later:
+		_fail("the crowd did not grow from 10:00 to 14:00: " + str(later) + " to " + str(peak))
+	if peak > WorldLife.MAX_CROWD:
+		_fail("the crowd grew past its cap: " + str(peak))
+	_jump_to_minute(rules, 17 * 60)
+	var life: Dictionary = rules.view("ann").get("town_life", {})
+	if int(life.get("crowd_size", -1)) != 0:
+		_fail("the crowd did not leave at 17:00: " + str(life))
+	if bool(life.get("market_open", true)):
+		_fail("the market is still open at 17:00: " + str(life))
+
+
+func _test_night_keeps_two_out_and_sends_the_rest_to_rest() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var map = rules.map
+	_jump_to_minute(rules, 20 * 60 + 59)
+	_walk_until_settled(rules, map, "home")
+	var before_out := int(rules.view("ann").get("town_life", {}).get("people_out", -1))
+	if before_out != 5:
+		_fail("not all five townspeople are out before night: " + str(before_out))
+	rules.advance_world(1.0)
+	_walk_until_settled(rules, map, "night")
+	_assert_night_plan(rules)
+	var after_out := int(rules.view("ann").get("town_life", {}).get("people_out", -1))
+	if after_out >= before_out or after_out != 2:
+		_fail("the number of people out did not drop to two at 21:00: " + str(after_out))
+	var before_midnight := JSON.stringify(rules.view("ann").get("townspeople", []))
+	_jump_to_minute(rules, 0)
+	if JSON.stringify(rules.view("ann").get("townspeople", [])) != before_midnight:
+		_fail("the night plan changed at midnight")
+	_assert_night_plan(rules)
+
+
+func _test_the_client_draws_town_life_from_the_server_state() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	_jump_to_minute(rules, 10 * 60)
+	var view: Dictionary = rules.view("ann")
+	var life: Dictionary = view.get("town_life", {})
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(view)
+	if not view_node.has_town_life:
+		_fail("the client did not take the server town life state")
+	elif (
+		view_node.market_open != bool(life.get("market_open", false))
+		or view_node.shop_stock != int(life.get("shop_stock", -1))
+		or view_node.crowd_size != int(life.get("crowd_size", -1))
+		or view_node.people_out != int(life.get("people_out", -1))
+	):
+		_fail("the client town life state differs from the server: " + str(life))
+	if view_node.shop_stock <= 0 or view_node.crowd_size <= 0 or not view_node.market_open:
+		_fail("the test view does not show an open market with a crowd and stock")
+	view_node.set_view(_view_with_people())
+	if (
+		view_node.has_town_life
+		or view_node.market_open
+		or view_node.shop_stock != 0
+		or view_node.crowd_size != 0
+		or view_node.people_out != 0
+	):
+		_fail("a client with no town life data drew or invented state")
+	var partial := _view_with_people()
+	partial["town_life"] = {"market_open": true, "shop_stock": 3}
+	view_node.set_view(partial)
+	if view_node.has_town_life:
+		_fail("a client accepted a partial town life state")
+	for path: String in ["res://world/town_view.gd", "res://server/client.gd"]:
+		var text := FileAccess.get_file_as_string(path)
+		if text.find("WorldLife") >= 0 or text.find("RESTOCK_HOURS") >= 0:
+			_fail("a client file can set town life itself: " + path)
+	view_node.queue_free()
+
+
+func _test_the_server_refuses_client_town_life_changes() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var before := JSON.stringify(rules.town_life())
+	var cases := [
+		["open_market", "the server opens and closes the market"],
+		["close_market", "the server opens and closes the market"],
+		["restock_shop", "the server restocks the shop"],
+		["set_shop_stock", "the server restocks the shop"],
+		["set_crowd", "the server sets the crowd"],
+		["set_crowd_size", "the server sets the crowd"],
+		["set_people_out", "the server sets who is out"],
+		["set_who_is_out", "the server sets who is out"],
+	]
+	for pair: Array in cases:
+		var action := String(pair[0])
+		var answer: Dictionary = rules.handle(
+			"ann",
+			action,
+			{
+				"market_open": true,
+				"stock": 9,
+				"crowd_size": 9,
+				"people_out": 5,
+				"id": "townsperson 1"
+			},
+			0
+		)
+		if String(answer.get("ignored", "")) != String(pair[1]):
+			_fail("the server did not refuse " + action + ": " + str(answer.get("ignored", "")))
+	if JSON.stringify(rules.town_life()) != before:
+		_fail("a client town life action changed the server state")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:

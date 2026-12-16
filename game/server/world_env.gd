@@ -57,6 +57,11 @@ func state() -> Dictionary:
 	return {"day": day, "minute": minute, "clock": clock_text(), "weather": weather}
 
 
+## Minutes from day 1, 00:00. Other server systems use this to follow the clock.
+func total_minutes() -> int:
+	return _total
+
+
 ## The clock in plain words, for example "day 1, 6:40".
 func clock_text() -> String:
 	var hour_value := int(minute) / 60

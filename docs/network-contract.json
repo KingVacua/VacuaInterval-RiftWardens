@@ -11,13 +11,14 @@
     "combat": "planned: server resolves (not implemented)",
     "inventory": "planned: server owns state (not implemented)",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
-    "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them"
+    "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
+    "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them"
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 4,
+  "protocol_version": 5,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -44,21 +45,56 @@
     "map": "res://world/maps/town.txt",
     "places": "each townsperson has a home tile, a work tile and a resting tile on the town map",
     "plan_hours": [6, 9, 17, 21],
+    "night": {
+      "hours": "21:00 to 5:59",
+      "out_ids": ["townsperson 1", "townsperson 4"],
+      "out_place": "work tile",
+      "rest_place": "resting tile",
+      "out_count": 2,
+      "rest_count": 3
+    },
     "before_hour_6": {"activity": "resting", "place": "resting"},
     "plan": [
       {"hour": 6, "activity": "home", "place": "home"},
       {"hour": 9, "activity": "working", "place": "work"},
       {"hour": 17, "activity": "home", "place": "home"},
-      {"hour": 21, "activity": "resting", "place": "resting"}
+      {"hour": 21, "activity": "night", "place": "resting or work"}
     ],
     "walk": {"seconds_per_tile": 0.25, "tiles_per_second": 4, "path": "walkable tiles only, found by the server"},
-    "activities": ["walking", "working", "resting", "home"],
+    "activities": ["walking", "working", "resting", "home", "out"],
     "fields": {
       "view": "townspeople",
       "townspeople[].id": "plain id, for example townsperson 1",
       "townspeople[].x": "tile x on the town map",
       "townspeople[].y": "tile y on the town map",
-      "townspeople[].activity": "walking, working, resting or home"
+      "townspeople[].activity": "walking, working, resting, home or out"
+    }
+  },
+  "town_life": {
+    "owner": "server",
+    "market": {
+      "place": {"x": 13, "y": 13},
+      "open_hour": 9,
+      "close_hour": 17,
+      "hours": "open from 9:00 to 16:59, closed from 17:00 to 8:59",
+      "crowd": {"closed": 0, "open_start": 1, "grow_every_minutes": 60, "max": 6}
+    },
+    "shop": {
+      "place": {"x": 27, "y": 13},
+      "restock_hours": [9, 17],
+      "restock_add": 4,
+      "max_stock": 6,
+      "start_stock": 2,
+      "drain_every_minutes": 120,
+      "drain_amount": 1
+    },
+    "night": {"boundary_hour": 21, "out_ids": ["townsperson 1", "townsperson 4"]},
+    "fields": {
+      "view": "town_life",
+      "town_life.market_open": "true from 9:00 to 16:59, false otherwise",
+      "town_life.shop_stock": "shop stock count, 0 to 6",
+      "town_life.crowd_size": "crowd count at the market place, 0 when closed, up to 6",
+      "town_life.people_out": "count of townspeople not resting, for example 2 at night"
     }
   },
   "account_limits": {

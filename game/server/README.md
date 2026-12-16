@@ -25,12 +25,12 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 4). A client with another version gets
+`PROTOCOL_VERSION`, now 5). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
 and every later view carries the same `world` fields. Every view also carries
-the server `townspeople`.
+the server `townspeople` and the small `town_life` state.
 
 The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
 plain `ws://` connections, which is fine on a trusted local network. To encrypt
@@ -143,11 +143,11 @@ The daily plan has set hours 6, 9, 17 and 21. Each one changes the place:
 
 | Hours | Activity | Place |
 | --- | --- | --- |
-| 0:00 to 5:59 | resting | resting tile |
+| 0:00 to 5:59 | night | townsperson 1 and 4 out at work tile; the rest resting |
 | 6:00 to 8:59 | home | home tile |
 | 9:00 to 16:59 | working | work tile |
 | 17:00 to 20:59 | home | home tile |
-| 21:00 to 23:59 | resting | resting tile |
+| 21:00 to 23:59 | night | townsperson 1 and 4 out at work tile; the rest resting |
 
 At the start hour 6:40 every townsperson is at its home tile. When the clock
 passes a set hour, the server finds a path over walkable tiles to the next
@@ -163,12 +163,42 @@ The regular view carries a small `townspeople` list, with no full map:
 | `townspeople[].id` | plain id, for example `townsperson 1` |
 | `townspeople[].x` | tile x on the town map |
 | `townspeople[].y` | tile y on the town map |
-| `townspeople[].activity` | `walking`, `working`, `resting` or `home` |
+| `townspeople[].activity` | `walking`, `working`, `resting`, `home` or `out` |
 
 A view with no `townspeople` data draws none, and the client does not invent
 one. A client action that tries to move or place a townsperson
 (`move_townsperson`, `set_townsperson`, `place_townsperson`, `set_townspeople`)
-is refused with `the server moves the townspeople`.
+is refused with `the server moves the townspeople`. At the night boundary 21:00
+most townspeople go to their resting tile and two stay out at their work tile.
+
+## The market, the shop, the crowd and the night
+
+The town lives on the server clock with no player needed. The server owns all of
+it and sends only small flags and counts in every regular view under
+`town_life`.
+
+| Thing | Hours | Place | State |
+| --- | --- | --- | --- |
+| Market | open 9:00 to 16:59, closed 17:00 to 8:59 | tile 13, 13 | `market_open` true or false |
+| Crowd | gathers only while market is open | market tile 13, 13 | `crowd_size` 0 when closed; 1 at 9:00, grows by 1 every 60 game minutes, max 6 |
+| Shop | restocks at 9:00 and 17:00 | tile 27, 13 | `shop_stock` starts at 2; restock adds 4 up to 6; loses 1 every 120 game minutes |
+| Night street | 21:00 to 5:59 | existing work and resting tiles | `people_out` drops to 2; townsperson 1 and 4 out, the other three resting |
+
+The regular view carries these fields, with no list of clutter:
+
+| Field | Meaning |
+| --- | --- |
+| `town_life.market_open` | true from 9:00 to 16:59, false otherwise |
+| `town_life.shop_stock` | shop stock count, 0 to 6 |
+| `town_life.crowd_size` | crowd count at the market place, 0 when closed, up to 6 |
+| `town_life.people_out` | count of townspeople not resting, for example 2 at night |
+
+The client draws the market stall, the shop stock and the crowd from those
+fields in palette colours only. A view with no valid `town_life` draws none of
+it. The server refuses a client action that tries to open or close the market
+with `the server opens and closes the market`, to restock the shop with
+`the server restocks the shop`, to set the crowd with `the server sets the
+crowd`, or to change who is out with `the server sets who is out`.
 
 ## The town
 
@@ -414,7 +444,9 @@ no reset token is written to it.
 The die, the skill level bonus, the pass and the fail, health, items,
 experience, the weight table, the trait offers, the skills, the journal, the
 reflection, the world clock, the weather, the weather seed and the weather
-steps, and the townspeople: their places, daily plan, paths and tiles. The
+steps, the townspeople and their places, daily plan, paths, tiles and night
+out plan, and the town life: market open and closed, shop stock and restock
+hours, crowd size and who is out. The
 rules live in `game/rpg` and are called, not copied. The one check
 rule is `WorldRules.resolve_check`, and the local solo game calls the same
 function, so a solo run and a server run cannot drift apart.

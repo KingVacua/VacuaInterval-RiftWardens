@@ -14,6 +14,10 @@ const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
 
 const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
+## The fixed map tiles for the market and the shop. The server owns their
+## state; these tiles only place the palette drawing.
+const MARKET_TILE := Vector2i(13, 13)
+const SHOP_TILE := Vector2i(27, 13)
 ## The clear line a client shows when it has no server clock yet.
 const NO_CLOCK_LINE := "Waiting for the world clock from the server."
 
@@ -37,6 +41,12 @@ var clock_day := 0
 var clock_minute := 0
 var clock_text := ""
 var weather := ""
+## Server town life. Empty/false until a valid town_life arrives.
+var has_town_life := false
+var market_open := false
+var shop_stock := 0
+var crowd_size := 0
+var people_out := 0
 var _font: Font
 
 
@@ -81,6 +91,7 @@ func set_view(view: Dictionary) -> void:
 			)
 		)
 	townspeople = _people_list(view.get("townspeople", null))
+	apply_town_life(view.get("town_life", null))
 	queue_redraw()
 
 
@@ -120,6 +131,40 @@ func clear_world() -> bool:
 	clock_text = ""
 	weather = ""
 	_sync_light()
+	queue_redraw()
+	return false
+
+
+## Reads the small server town life state. Clears it when missing or invalid,
+## so the client draws none of it and never invents a state.
+func apply_town_life(life) -> bool:
+	if typeof(life) != TYPE_DICTIONARY:
+		return clear_town_life()
+	var data: Dictionary = life
+	for key: String in ["market_open", "shop_stock", "crowd_size", "people_out"]:
+		if not data.has(key):
+			return clear_town_life()
+	var next_stock := int(data.get("shop_stock", -1))
+	var next_crowd := int(data.get("crowd_size", -1))
+	var next_out := int(data.get("people_out", -1))
+	if next_stock < 0 or next_crowd < 0 or next_out < 0:
+		return clear_town_life()
+	has_town_life = true
+	market_open = bool(data.get("market_open", false))
+	shop_stock = next_stock
+	crowd_size = next_crowd
+	people_out = next_out
+	queue_redraw()
+	return true
+
+
+## Drops the server town life state so the map draws none of it.
+func clear_town_life() -> bool:
+	has_town_life = false
+	market_open = false
+	shop_stock = 0
+	crowd_size = 0
+	people_out = 0
 	queue_redraw()
 	return false
 
@@ -199,6 +244,7 @@ func _draw() -> void:
 	_draw_objects(origin)
 	_draw_mark(origin)
 	_draw_light(origin)
+	_draw_town_life(origin)
 	_draw_path(origin)
 	_draw_townspeople(origin)
 	_draw_players(origin)
@@ -415,6 +461,78 @@ func _draw_path(origin: Vector2) -> void:
 		draw_circle(centre, maxf(2.0, t * 0.12), palette.faded("now", 0.6))
 
 
+## Draws the market, the shop stock and the crowd from the server town life
+## state. Every colour comes from the palette. No state means nothing is drawn.
+func _draw_town_life(origin: Vector2) -> void:
+	if not has_town_life:
+		return
+	_draw_market(origin)
+	_draw_shop(origin)
+	_draw_crowd(origin)
+
+
+func _draw_market(origin: Vector2) -> void:
+	var r := _rect(origin, MARKET_TILE.x, MARKET_TILE.y)
+	var t := r.size.x
+	var outline := palette.color("outline")
+	var counter := Rect2(r.position.x + t * 0.1, r.position.y + t * 0.5, t * 0.8, t * 0.24)
+	draw_rect(counter, palette.color("bench"))
+	draw_rect(counter, outline, false, 1.0)
+	var awning := Rect2(r.position.x + t * 0.06, r.position.y + t * 0.12, t * 0.88, t * 0.3)
+	var awning_color := palette.color("sign") if market_open else palette.color("text_dim")
+	draw_rect(awning, awning_color)
+	draw_rect(awning, outline, false, 1.0)
+	if market_open:
+		var goods := Rect2(r.position.x + t * 0.24, r.position.y + t * 0.54, t * 0.2, t * 0.16)
+		draw_rect(goods, palette.color("wall_top"))
+		draw_rect(goods, outline, false, 1.0)
+	else:
+		draw_line(
+			Vector2(awning.position.x, awning.position.y + awning.size.y),
+			Vector2(awning.end.x, awning.position.y),
+			outline,
+			1.0
+		)
+
+
+func _draw_shop(origin: Vector2) -> void:
+	var r := _rect(origin, SHOP_TILE.x, SHOP_TILE.y)
+	var t := r.size.x
+	var outline := palette.color("outline")
+	var base := Rect2(r.position.x + t * 0.08, r.position.y + t * 0.34, t * 0.84, t * 0.54)
+	draw_rect(base, palette.color("door"))
+	draw_rect(base, outline, false, 1.0)
+	var shown := mini(shop_stock, 8)
+	for i in shown:
+		var col := i % 4
+		var row := i / 4
+		var box := Rect2(
+			r.position.x + t * 0.14 + col * t * 0.19,
+			r.position.y + t * 0.4 + row * t * 0.2,
+			t * 0.13,
+			t * 0.13
+		)
+		draw_rect(box, palette.color("wall_top"))
+		draw_rect(box, outline, false, 1.0)
+
+
+func _draw_crowd(origin: Vector2) -> void:
+	if crowd_size <= 0:
+		return
+	var t := tile_size()
+	var centre := origin + (Vector2(MARKET_TILE) + Vector2(0.5, 0.5)) * t
+	var shown := mini(crowd_size, 8)
+	for i in shown:
+		var angle := float(i) * TAU / float(maxi(1, shown)) + 0.4
+		var radius := t * (0.8 + float(i % 2) * 0.3)
+		var pos := centre + Vector2(cos(angle), sin(angle) * 0.55) * radius
+		draw_circle(pos, t * 0.14, palette.faded("shadow", 0.24))
+		draw_circle(pos + Vector2(0.0, -t * 0.06), t * 0.12, palette.color("cloth_light"))
+		draw_arc(
+			pos + Vector2(0.0, -t * 0.06), t * 0.12, 0.0, TAU, 10, palette.color("outline"), 1.0
+		)
+
+
 ## Draws only the townspeople the server sent. A person with no tile from the
 ## server is left out; the client never picks a tile itself.
 func _draw_townspeople(origin: Vector2) -> void:
@@ -439,6 +557,8 @@ func _draw_townsperson(origin: Vector2, person: Dictionary) -> void:
 			body_name = "cloth_light"
 		"home":
 			body_name = "cloth_dark"
+		"out":
+			body_name = "cloth_hi"
 	var outline := palette.color("outline")
 	var cx := r.position.x + t * 0.5
 	draw_circle(Vector2(cx, r.position.y + t * 0.84), t * 0.3, palette.faded("shadow", 0.30))

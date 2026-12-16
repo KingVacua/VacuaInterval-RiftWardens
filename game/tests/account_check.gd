@@ -75,9 +75,11 @@ func _run() -> void:
 	_test_the_handshake_carries_the_clock_and_weather()
 	_test_two_clients_get_the_same_clock_and_weather()
 	_test_two_clients_get_the_same_townspeople()
+	_test_two_clients_get_the_same_town_life()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
+	_test_the_client_never_changes_town_life()
 	_test_idle_sessions_end()
 	await _test_a_real_server_prints_the_reset_token()
 	await _test_a_real_server_over_tls()
@@ -2071,6 +2073,47 @@ func _test_two_clients_get_the_same_townspeople() -> void:
 	world.queue_free()
 
 
+func _test_two_clients_get_the_same_town_life() -> void:
+	var world = _world(base + "/world_life")
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.advance_world(139.0)
+	world.advance_world(61.0)
+	var life_a: Dictionary = a.view.get("town_life", {})
+	var life_b: Dictionary = b.view.get("town_life", {})
+	var server := JSON.stringify(world.rules.town_life())
+	if life_a.is_empty() or life_b.is_empty():
+		_fail("a client view has no town life")
+		world.queue_free()
+		return
+	if JSON.stringify(life_a) != JSON.stringify(life_b):
+		_fail("two clients on one server see different town life: " + JSON.stringify(life_a))
+	if JSON.stringify(life_a) != server:
+		_fail("the client town life differs from the server: " + JSON.stringify(life_a))
+	if not bool(life_a.get("market_open", false)) or int(life_a.get("crowd_size", 0)) < 1:
+		_fail("both clients do not see the open market and crowd at 10:00: " + str(life_a))
+	if not a._town.has_town_life or not b._town.has_town_life:
+		_fail("a client town view did not take the server town life")
+	if (
+		a._town.market_open != b._town.market_open
+		or a._town.shop_stock != b._town.shop_stock
+		or a._town.crowd_size != b._town.crowd_size
+		or a._town.people_out != b._town.people_out
+	):
+		_fail("two client views show different town life")
+	world.advance_world(1.0)
+	life_a = a.view.get("town_life", {})
+	life_b = b.view.get("town_life", {})
+	if JSON.stringify(life_a) != JSON.stringify(life_b):
+		_fail("two clients see different town life in the same tick after a clock step")
+	if JSON.stringify(life_a) != JSON.stringify(world.rules.town_life()):
+		_fail("a client town life differs from the server on the next tick")
+	world.queue_free()
+
+
 func _test_the_client_waits_without_a_clock() -> void:
 	var client = ClientScene.instantiate()
 	client.address = ""
@@ -2219,6 +2262,115 @@ func _test_the_client_never_places_a_townsperson() -> void:
 			_fail("the server accepted a client townsperson action: " + action)
 	if JSON.stringify(world.rules.people.state()) != before_server:
 		_fail("a client townsperson action changed the server positions")
+	world.queue_free()
+
+
+func _test_the_client_never_changes_town_life() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(_message: Dictionary) -> void: pass
+	var clock := {"day": 1, "minute": 600, "clock": "day 1, 10:00", "weather": "clear"}
+	client.receive_view(_plain_view(clock))
+	if client._town.has_town_life or client._town.market_open:
+		_fail("a client with no town life data opened the market")
+	var view := _plain_view(clock)
+	view["town_life"] = {"market_open": true, "shop_stock": 4, "crowd_size": 2, "people_out": 5}
+	client.receive_view(view)
+	if not client._town.has_town_life or client._town.shop_stock != 4:
+		_fail("the client did not take the server shop stock")
+	if client._town.crowd_size != 2 or client._town.people_out != 5:
+		_fail("the client did not take the server crowd and night counts")
+	var before := (
+		JSON
+		. stringify(
+			[
+				client._town.market_open,
+				client._town.shop_stock,
+				client._town.crowd_size,
+				client._town.people_out,
+			]
+		)
+	)
+	for i in 60:
+		client._process(5.0)
+	var after := (
+		JSON
+		. stringify(
+			[
+				client._town.market_open,
+				client._town.shop_stock,
+				client._town.crowd_size,
+				client._town.people_out,
+			]
+		)
+	)
+	if after != before:
+		_fail("the client changed town life without the server: " + after)
+	client.receive_view(_plain_view(clock))
+	if (
+		client._town.has_town_life
+		or client._town.market_open
+		or client._town.shop_stock != 0
+		or client._town.crowd_size != 0
+		or client._town.people_out != 0
+	):
+		_fail("the client kept town life after a view with none")
+	for method: String in [
+		"open_market",
+		"close_market",
+		"restock_shop",
+		"set_crowd",
+		"set_people_out",
+		"set_shop_stock",
+		"set_market_open",
+		"advance_town_life",
+	]:
+		if client.has_method(method) or client._town.has_method(method):
+			_fail("the client has a method that changes town life: " + method)
+	for path: String in ["res://server/client.gd", "res://world/town_view.gd"]:
+		var text := FileAccess.get_file_as_string(path)
+		if (
+			text.find("WorldLife") >= 0
+			or text.find("RESTOCK_HOURS") >= 0
+			or text.find("NIGHT_OUT_IDS") >= 0
+		):
+			_fail("a client file can set town life itself: " + path)
+	client.queue_free()
+	var world = _world(base + "/client_life")
+	world.now_override = 2000.0
+	_sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	world.links["Rook"] = func(_view: Dictionary) -> void: pass
+	var before_server := JSON.stringify(world.rules.town_life())
+	var cases := [
+		["open_market", "the server opens and closes the market"],
+		["restock_shop", "the server restocks the shop"],
+		["set_crowd", "the server sets the crowd"],
+		["set_people_out", "the server sets who is out"],
+	]
+	for pair: Array in cases:
+		var action := String(pair[0])
+		var refused: Dictionary = (
+			world
+			. receive(
+				"Rook",
+				{
+					"action": action,
+					"payload":
+					{
+						"market_open": true,
+						"stock": 9,
+						"crowd_size": 9,
+						"people_out": 5,
+					},
+					"seq": 0,
+				},
+			)
+		)
+		if String(refused.get("ignored", "")) != String(pair[1]):
+			_fail("the server accepted a client town life action: " + action)
+	if JSON.stringify(world.rules.town_life()) != before_server:
+		_fail("a client town life action changed the server state")
 	world.queue_free()
 
 

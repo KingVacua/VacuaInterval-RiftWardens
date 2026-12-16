@@ -6,12 +6,13 @@ extends RefCounted
 ## home tile, a work tile and a resting tile on the town map.
 ##
 ## The daily plan:
-##   0:00 to 5:59   resting
+##   0:00 to 5:59   night: townsperson 1 and 4 out at work, the rest resting
 ##   6:00 to 8:59   home
 ##   9:00 to 16:59  working
 ##  17:00 to 20:59  home
-##  21:00 to 23:59  resting
-## The set hours are 6, 9, 17 and 21. Each one changes the place.
+##  21:00 to 23:59  night: townsperson 1 and 4 out at work, the rest resting
+## The set hours are 6, 9, 17 and 21. At the night boundary 21:00 most people
+## go to their resting tile and two stay out at their work tile.
 ##
 ## At a set hour the server finds a path over walkable tiles to the next place
 ## and walks it at 0.25 real seconds per tile, which is 4 tiles per second.
@@ -19,8 +20,14 @@ extends RefCounted
 const PathFinder := preload("res://world/path.gd")
 
 const PLAN_HOURS := [6, 9, 17, 21]
-const PLAN_ACTIVITIES := ["home", "working", "home", "resting"]
 const RESTING := "resting"
+const OUT := "out"
+const NIGHT_START_HOUR := 21
+const NIGHT_END_HOUR := 6
+const WORK_START_HOUR := 9
+const EVENING_HOME_HOUR := 17
+## The people who stay out on the street during the night block.
+const NIGHT_OUT_IDS := ["townsperson 1", "townsperson 4"]
 ## One tile every this many real seconds.
 const SECONDS_PER_TILE := 0.25
 const WALKING := "walking"
@@ -67,9 +74,10 @@ var _town_map = null
 func setup(town_map, minute_value: int) -> void:
 	_town_map = town_map
 	people = []
-	var activity := activity_at(minute_value)
 	for def: Dictionary in DEFINITIONS:
-		var place := _place_of(def, activity)
+		var plan := plan_for(String(def["id"]), minute_value)
+		var activity := String(plan["activity"])
+		var place := _place_of(def, String(plan["place"]))
 		(
 			people
 			. append(
@@ -134,20 +142,33 @@ func state() -> Array:
 	return out
 
 
-## The activity the plan names for one minute of the day.
-func activity_at(minute_value: int) -> String:
+## The activity and place key the plan names for one person at one minute.
+func plan_for(person_id: String, minute_value: int) -> Dictionary:
 	var hour_value := clampi(int(minute_value) / 60, 0, 23)
-	var activity := RESTING
-	for index in PLAN_HOURS.size():
-		if hour_value >= int(PLAN_HOURS[index]):
-			activity = String(PLAN_ACTIVITIES[index])
-	return activity
+	if hour_value >= NIGHT_START_HOUR or hour_value < NIGHT_END_HOUR:
+		if NIGHT_OUT_IDS.has(person_id):
+			return {"activity": OUT, "place": "work"}
+		return {"activity": RESTING, "place": "resting"}
+	if hour_value < WORK_START_HOUR:
+		return {"activity": "home", "place": "home"}
+	if hour_value < EVENING_HOME_HOUR:
+		return {"activity": "working", "place": "work"}
+	return {"activity": "home", "place": "home"}
 
 
-func _place_of(entry: Dictionary, activity: String) -> Vector2i:
-	if activity == "working":
+## The number of townspeople not resting right now.
+func out_count() -> int:
+	var count := 0
+	for person: Dictionary in people:
+		if String(person["activity"]) != RESTING:
+			count += 1
+	return count
+
+
+func _place_of(entry: Dictionary, place: String) -> Vector2i:
+	if place == "work":
 		return entry["work"]
-	if activity == "resting":
+	if place == "resting":
 		return entry["resting"]
 	return entry["home"]
 
@@ -155,10 +176,11 @@ func _place_of(entry: Dictionary, activity: String) -> Vector2i:
 ## Sets a new target when the clock reaches a new plan hour and finds a path
 ## over walkable tiles from where the person stands now.
 func _sync_plan(person: Dictionary, minute_value: int) -> bool:
-	var wanted_activity := activity_at(minute_value)
+	var wanted_plan := plan_for(String(person["id"]), minute_value)
+	var wanted_activity := String(wanted_plan["activity"])
 	if String(person["target_activity"]) == wanted_activity:
 		return false
-	var wanted_place := _place_of(person, wanted_activity)
+	var wanted_place := _place_of(person, String(wanted_plan["place"]))
 	person["target_activity"] = wanted_activity
 	person["target"] = wanted_place
 	person["step_time"] = 0.0

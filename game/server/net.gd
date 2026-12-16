@@ -7,7 +7,8 @@ extends Node
 ## instead of failing later on a message whose shape changed. Bump the version
 ## when a message changes shape. Version 3 adds the server world clock and the
 ## weather to the handshake and to every view. Version 4 adds the server
-## townspeople to every view.
+## townspeople to every view. Version 5 adds the server town life state: market,
+## shop stock, crowd size and the number of people out.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -19,7 +20,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 4
+const PROTOCOL_VERSION := 5
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")
