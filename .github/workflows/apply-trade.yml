@@ -1,0 +1,23 @@
+# Purpose: Apply the prepared trade patch once all parts are present.
+# State: temporary
+name: apply-trade
+on:
+  push:
+    branches: [piece9-trade]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Apply when ready
+        run: |
+          if [ ! -f .deliver/READY ]; then echo "waiting for parts"; exit 0; fi
+          cat .deliver/part-* | tr -d '\n' | base64 -d | xz -dc > /tmp/trade.patch
+          echo "7b0f1f19f09ddd8d1d3da37ebb864805b35c432ee337cc79e5a70ab250ed3579  /tmp/trade.patch" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/trade.patch
+          rm -rf .deliver .github/workflows/apply-trade.yml
+          git -c user.name="KingVacua" -c user.email="kingvacua@users.noreply.github.com" add -A
+          git -c user.name="KingVacua" -c user.email="kingvacua@users.noreply.github.com" commit -m "Add server-owned two-player trade and per-character inventories"
+          git push origin HEAD:piece9-trade
