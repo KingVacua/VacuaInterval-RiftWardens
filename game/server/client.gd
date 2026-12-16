@@ -27,6 +27,7 @@ const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const NetScript := preload("res://server/net.gd")
+const TownView := preload("res://world/town_view.gd")
 const KEEP_ALIVE_SECONDS := 20.0
 
 @export var address := ""
@@ -42,6 +43,8 @@ var seq := 0
 var link: Callable
 ## The last answer to a login, a new account, a new character or a seat.
 var login_result: Dictionary = {}
+## The world clock and weather from the handshake. Empty until the server sends it.
+var server_world: Dictionary = {}
 ## The characters this account holds, as the server sent them.
 var characters: Array = []
 
@@ -113,6 +116,7 @@ func _ready() -> void:
 	items = Rules.load_items()
 	traits = Method.load_traits()
 	skills = Skills.load_skills()
+	_net.handshake_received.connect(receive_handshake)
 	_net.view_received.connect(receive_view)
 	_net.login_received.connect(receive_login)
 	_log_in.pressed.connect(_on_log_in)
@@ -138,6 +142,7 @@ func _ready() -> void:
 	_fight.pressed.connect(_on_fight_press)
 	_fight.ticked.connect(_on_fight_tick)
 	_fight.closed.connect(_on_fight_close)
+	_town.awaiting_clock = true
 	_town.load_town()
 	_show_login()
 	address = _arg("--connect=", address)
@@ -252,6 +257,13 @@ func receive_login(result: Dictionary) -> void:
 		_character_status.text = line
 
 
+## The first answer to a hello. The server owns the world clock and weather.
+func receive_handshake(world: Dictionary) -> void:
+	server_world = world.duplicate(true) if typeof(world) == TYPE_DICTIONARY else {}
+	if is_inside_tree() and _town != null:
+		_town.apply_world(world)
+
+
 ## Draws one view. The server sends it after every change.
 func receive_view(data: Dictionary) -> void:
 	view = data
@@ -354,15 +366,19 @@ func _show_view() -> void:
 		return
 	_town.set_view(view)
 	if not page:
-		var line := String(view.get("line", ""))
-		_town_line.text = (
-			line
-			if not line.is_empty()
-			else (
-				"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
-				+ "Press F on the marked tile for a fight."
+		if not _town.has_clock:
+			_town_line.text = TownView.NO_CLOCK_LINE
+		else:
+			var line := String(view.get("line", ""))
+			var tip := (
+				line
+				if not line.is_empty()
+				else (
+					"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
+					+ "Press F on the marked tile for a fight."
+				)
 			)
-		)
+			_town_line.text = _town.clock_line() + ". " + tip
 	_title.text = String(view.get("title", ""))
 	_text.text = String(view.get("text", ""))
 	var line := String(view.get("check_line", ""))

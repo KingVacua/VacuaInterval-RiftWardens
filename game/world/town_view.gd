@@ -14,6 +14,8 @@ const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
 
 const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
+## The clear line a client shows when it has no server clock yet.
+const NO_CLOCK_LINE := "Waiting for the world clock from the server."
 
 var palette := Palette.new()
 var map
@@ -25,6 +27,14 @@ var path: Array = []
 var marked := Vector2i(-1, -1)
 ## Empty means the hour the map names. "dusk" overrides it for a picture.
 var hour := ""
+## True when this view waits for a server clock and shows the wait line.
+var awaiting_clock := false
+## Server world clock and weather. Empty until a valid world arrives.
+var has_clock := false
+var clock_day := 0
+var clock_minute := 0
+var clock_text := ""
+var weather := ""
 var _font: Font
 
 
@@ -38,17 +48,18 @@ func load_town(map_path := "res://world/maps/town.txt") -> bool:
 	map = MapLoader.new()
 	var ok: bool = map.load_file(map_path)
 	light.scan(map)
-	if not hour.is_empty():
-		light.time = hour
+	_sync_light()
 	marked = map.mark
 	queue_redraw()
 	return ok
 
 
-## The server's view of the map: where everyone is, where you are, the path.
+## The server's view of the map: where everyone is, where you are, the path,
+## the server clock and the weather.
 func set_view(view: Dictionary) -> void:
 	if map == null:
 		load_town()
+	apply_world(view.get("world", null))
 	you = _tile_of(view.get("you", {}))
 	path = _tile_list(view.get("path", []))
 	if not (view.get("marked", {}) as Dictionary).is_empty():
@@ -68,6 +79,72 @@ func set_view(view: Dictionary) -> void:
 			)
 		)
 	queue_redraw()
+
+
+## Reads the server world clock and weather. Returns false and clears the clock
+## when the state is missing or not valid, so the client waits instead of
+## inventing a time.
+func apply_world(world) -> bool:
+	if typeof(world) != TYPE_DICTIONARY:
+		return clear_world()
+	var data: Dictionary = world
+	if not data.has("day") or not data.has("minute") or not data.has("weather"):
+		return clear_world()
+	var next_day := int(data.get("day", 0))
+	var next_minute := int(data.get("minute", -1))
+	var next_weather := String(data.get("weather", ""))
+	if next_day < 1 or next_minute < 0 or next_minute >= Light.MINUTES_PER_DAY:
+		return clear_world()
+	if not Light.WEATHERS.has(next_weather):
+		return clear_world()
+	has_clock = true
+	clock_day = next_day
+	clock_minute = next_minute
+	weather = next_weather
+	clock_text = String(data.get("clock", ""))
+	if clock_text.is_empty():
+		clock_text = _clock_label(next_day, next_minute)
+	_sync_light()
+	queue_redraw()
+	return true
+
+
+## Drops the server clock and waits for the next state from the server.
+func clear_world() -> bool:
+	has_clock = false
+	clock_day = 0
+	clock_minute = 0
+	clock_text = ""
+	weather = ""
+	_sync_light()
+	queue_redraw()
+	return false
+
+
+## The clock line in plain words, for example "day 1, 6:40, rain".
+func clock_line() -> String:
+	if not has_clock:
+		return NO_CLOCK_LINE
+	return clock_text + ", " + weather
+
+
+func _clock_label(day_value: int, minute_value: int) -> String:
+	var hour_value := int(minute_value) / 60
+	var minute_part := str(int(minute_value) % 60).pad_zeros(2)
+	return "day " + str(day_value) + ", " + str(hour_value) + ":" + minute_part
+
+
+func _sync_light() -> void:
+	if light == null:
+		return
+	if has_clock:
+		light.use_clock(clock_minute, weather)
+		return
+	light.clear_clock()
+	if map != null:
+		light.time = String(map.time)
+	if not hour.is_empty():
+		light.time = hour
 
 
 func tile_size() -> float:
@@ -270,17 +347,61 @@ func _draw_mark(origin: Vector2) -> void:
 
 func _draw_light(origin: Vector2) -> void:
 	var t := tile_size()
-	draw_rect(
-		Rect2(origin, Vector2(map.width, map.height) * t), palette.faded("dusk", light.darkness())
+	var area := Rect2(origin, Vector2(map.width, map.height) * t)
+	var shade := minf(1.0, light.darkness() + light.weather_shade())
+	if shade > 0.0:
+		draw_rect(area, palette.faded("dusk", shade))
+	if light.lamps_on():
+		for pool: Dictionary in light.pools():
+			var tile: Vector2i = pool["tile"]
+			var centre := origin + (Vector2(tile) + Vector2(0.5, 0.5)) * t
+			draw_circle(
+				centre,
+				float(pool["radius"]) * t,
+				palette.faded(String(pool["color"]), float(pool["alpha"]))
+			)
+	if has_clock and weather == "rain":
+		_draw_rain(area)
+	if awaiting_clock and not has_clock:
+		_draw_wait_line(area)
+
+
+## Rain streaks in a palette colour. Their place comes from the server minute,
+## so every client draws the same rain.
+func _draw_rain(area: Rect2) -> void:
+	var color := palette.faded("water_hi", 0.45)
+	var width := maxf(1.0, area.size.x * 0.0025)
+	var drop := Vector2(area.size.x * 0.012, area.size.y * 0.04)
+	for i in 48:
+		var fx := float((i * 37 + clock_minute * 7) % 101) / 101.0
+		var fy := float((i * 53 + clock_minute * 11) % 101) / 101.0
+		var start := area.position + Vector2(fx * area.size.x, fy * area.size.y)
+		draw_line(start, start + drop, color, width)
+
+
+## The clear line that says the client is waiting for the server clock.
+func _draw_wait_line(area: Rect2) -> void:
+	if _font == null:
+		_font = ThemeDB.fallback_font
+	var font_size := maxi(10, int(area.size.y * 0.05))
+	var label_width := (
+		_font.get_string_size(NO_CLOCK_LINE, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	)
-	for pool: Dictionary in light.pools():
-		var tile: Vector2i = pool["tile"]
-		var centre := origin + (Vector2(tile) + Vector2(0.5, 0.5)) * t
-		draw_circle(
-			centre,
-			float(pool["radius"]) * t,
-			palette.faded(String(pool["color"]), float(pool["alpha"]))
-		)
+	var left := area.position.x + (area.size.x - label_width) * 0.5
+	var baseline := area.position.y + area.size.y * 0.5
+	draw_rect(
+		Rect2(left - 8.0, baseline - font_size, label_width + 16.0, font_size * 1.6),
+		palette.faded("void", 0.75)
+	)
+	draw_string(
+		_font,
+		Vector2(left, baseline),
+		NO_CLOCK_LINE,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1,
+		font_size,
+		palette.color("text")
+	)
 
 
 func _draw_path(origin: Vector2) -> void:

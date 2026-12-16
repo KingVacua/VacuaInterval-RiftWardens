@@ -25,9 +25,11 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`). A client with another version gets
+`PROTOCOL_VERSION`, now 3). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
-login page, instead of failing later on a message whose shape changed.
+login page, instead of failing later on a message whose shape changed. A
+current client gets a handshake answer with the server world clock and weather,
+and every later view carries the same `world` fields.
 
 The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
 plain `ws://` connections, which is fine on a trusted local network. To encrypt
@@ -97,6 +99,39 @@ back, on the same beat.
 
 The town map is `game/world/maps/town.txt`, and both ends load it: run the server with `godot --headless --path game res://server/world.tscn --port=7777` and the client with `godot --path game -- --connect=127.0.0.1:7777`, and the player starts in the town.
 
+## The world clock and the weather
+
+The server owns one clock and one weather state for the whole world. Every
+player sees the same hour, the same weather and the same street lights. A
+client never sets the time and never moves it itself.
+
+The clock starts at day 1, 6:40 and moves one game minute per real second. One
+game day takes 1440 real seconds, or 24 real minutes. The minute wraps from
+1439 to 0 and the day adds 1. The server advances the clock while it runs and
+sends the new state when the minute changes.
+
+Weather is `clear`, `cloud` or `rain`. It changes only at the set hours 0, 6,
+12 and 18 on the server clock. The server holds the seed and the step sequence;
+a client receives only the current state.
+
+The state has these fields, both in the handshake answer and in every view
+under `world`:
+
+| Field | Meaning |
+| --- | --- |
+| `world.day` | day count, starts at 1 |
+| `world.minute` | minute of the day, 0 to 1439 |
+| `world.clock` | plain text, for example `day 1, 6:40` |
+| `world.weather` | `clear`, `cloud` or `rain` |
+
+The client draws the map from that state in palette colours only. The map hour
+is day from 06:00 to 17:59, dusk from 18:00 to 20:59 and night from 21:00 to
+05:59. Dusk and night add a darker tint and turn the lamp pools on. Cloud adds
+a light shade and rain adds a darker shade and rain streaks. When a view has no
+valid `world` clock, the client does not invent one: it shows
+`Waiting for the world clock from the server.` and waits. A client action that
+tries to set the time or the weather is refused with `the server owns the time`.
+
 ## The town
 
 A player joins the town at a free start tile next to the marked tile. Click the
@@ -118,8 +153,10 @@ So a character behind a lamp post (a smaller row) is drawn before the post, and
 a character in front of a fence (a bigger row) is drawn after it.
 
 Light: every lamp gives a warm pool of 3.2 tiles and every window a glow of 1.2
-tiles, in palette colours. The map names its hour (`# time: day` or `dusk`).
-Outside the pools the map sits darker, and more so at dusk.
+tiles, in palette colours. In server play the hour and weather come from the
+server world clock; the pools are on at dusk and at night. In solo play the map
+names its hour (`# time: day` or `dusk`) and outside the pools the map sits
+darker, and more so at dusk.
 
 ## What a client may send
 
@@ -337,9 +374,10 @@ no reset token is written to it.
 ## What the server owns
 
 The die, the skill level bonus, the pass and the fail, health, items,
-experience, the weight table, the trait offers, the skills, the journal and the
-reflection. The rules live in `game/rpg` and are called, not copied. The one
-check rule is `WorldRules.resolve_check`, and the local solo game calls the same
+experience, the weight table, the trait offers, the skills, the journal, the
+reflection, the world clock, the weather, the weather seed and the weather
+steps. The rules live in `game/rpg` and are called, not copied. The one check
+rule is `WorldRules.resolve_check`, and the local solo game calls the same
 function, so a solo run and a server run cannot drift apart.
 
 ## Solo play

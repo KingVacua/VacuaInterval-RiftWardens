@@ -7,6 +7,7 @@ extends SceneTree
 ## Prints "WORLD OK" and exits 0, or lists the failures and exits 1.
 
 const WorldRules := preload("res://server/world_rules.gd")
+const WorldEnv := preload("res://server/world_env.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -35,6 +36,10 @@ func _run() -> void:
 	_test_a_path_to_a_blocked_tile_is_refused()
 	_test_the_server_refuses_a_teleport()
 	_test_two_clients_see_each_other_move()
+	_test_the_world_clock_moves_at_its_rate_and_wraps()
+	_test_the_weather_changes_only_at_its_hours()
+	_test_the_map_draws_from_the_hour_and_the_weather()
+	_test_the_server_refuses_a_client_clock()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -273,6 +278,156 @@ func _test_two_clients_see_each_other_move() -> void:
 			bob_at = entry
 	if int(bob_at.get("x", -1)) != 17 or int(bob_at.get("y", -1)) != 14:
 		_fail("ann does not see bob in the same map: " + str(bob_at))
+
+
+func _test_the_world_clock_moves_at_its_rate_and_wraps() -> void:
+	var env = WorldEnv.new()
+	var start: Dictionary = env.state()
+	if int(start.get("day", 0)) != 1 or int(start.get("minute", -1)) != 400:
+		_fail("the world clock does not start on day 1 at 6:40: " + str(start))
+	if String(start.get("clock", "")) != "day 1, 6:40":
+		_fail("the world clock text is wrong: " + String(start.get("clock", "")))
+	if WorldEnv.MINUTES_PER_REAL_SECOND != 1.0:
+		_fail("the world clock rate is not one game minute per real second")
+	if not WorldEnv.WEATHER_STATES.has(String(start.get("weather", ""))):
+		_fail("the start weather is not a known state: " + String(start.get("weather", "")))
+	env.advance(10.0)
+	if env.day != 1 or env.minute != 410:
+		_fail("ten real seconds did not move ten game minutes: " + str(env.state()))
+	env.advance(0.5)
+	if env.minute != 410:
+		_fail("half a real second moved the clock before one minute")
+	env.advance(0.5)
+	if env.minute != 411:
+		_fail("the second half did not finish the minute: " + str(env.state()))
+	# From 6:51 to the end of the day is 1029 minutes.
+	env.advance(1029.0)
+	if env.day != 2 or env.minute != 0:
+		_fail("the clock did not wrap at the end of the day: " + str(env.state()))
+	if String(env.state().get("clock", "")) != "day 2, 0:00":
+		_fail("the wrapped clock text is wrong: " + str(env.state()))
+	if not env.advance(1.0) or env.minute != 1:
+		_fail("the clock stopped after the wrap: " + str(env.state()))
+
+
+func _test_the_weather_changes_only_at_its_hours() -> void:
+	var env = WorldEnv.new()
+	var last: String = env.weather
+	var changes := 0
+	for i in 2880:
+		env.advance(1.0)
+		if env.weather == last:
+			continue
+		changes += 1
+		var hour_now := int(env.minute) / 60
+		if int(env.minute) % 60 != 0 or not WorldEnv.WEATHER_HOURS.has(hour_now):
+			_fail("the weather changed away from a set hour: " + str(env.state()))
+		last = env.weather
+	if changes < 4:
+		_fail("the weather did not change at its set hours: " + str(changes))
+	var steps: Array = env.steps_for_day(1)
+	if steps.size() != WorldEnv.WEATHER_HOURS.size():
+		_fail("the weather steps of a day are not one per set hour")
+	for index in WorldEnv.WEATHER_HOURS.size():
+		var hour_value: int = WorldEnv.WEATHER_HOURS[index]
+		if String(steps[index]) != env.weather_for(1, hour_value * 60):
+			_fail("the weather step at hour " + str(hour_value) + " is wrong")
+	var twin = WorldEnv.new()
+	if JSON.stringify(twin.state()) != JSON.stringify(WorldEnv.new().state()):
+		_fail("two worlds with the same seed do not start with the same weather")
+	var other = WorldEnv.new(WorldEnv.WEATHER_SEED + 1)
+	if other.weather == env.weather:
+		_fail("the weather seed does not pick the weather state")
+
+
+func _test_the_map_draws_from_the_hour_and_the_weather() -> void:
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(
+		{"world": {"day": 1, "minute": 720, "clock": "day 1, 12:00", "weather": "clear"}}
+	)
+	if not view_node.has_clock or view_node.light.time != "day":
+		_fail("the map did not read the server noon hour: " + view_node.light.time)
+	if view_node.light.lamps_on():
+		_fail("the street lights are on at noon")
+	if view_node.light.weather_shade() != 0.0:
+		_fail("clear weather has shade")
+	var day_dark: float = view_node.light.darkness()
+	(
+		view_node
+		. set_view(
+			{
+				"world":
+				{
+					"day": 1,
+					"minute": 1320,
+					"clock": "day 1, 22:00",
+					"weather": "rain",
+				}
+			}
+		)
+	)
+	if view_node.light.time != "night":
+		_fail("the map did not read the server night hour: " + view_node.light.time)
+	if view_node.light.darkness() <= day_dark:
+		_fail("the night tint is not darker than the day tint")
+	if not view_node.light.lamps_on():
+		_fail("the street lights are off at night")
+	if view_node.weather != "rain" or view_node.light.weather_shade() <= 0.0:
+		_fail("rain adds no shade to the map")
+	if view_node.clock_line() != "day 1, 22:00, rain":
+		_fail("the map clock line is wrong: " + view_node.clock_line())
+	(
+		view_node
+		. set_view(
+			{
+				"world":
+				{
+					"day": 1,
+					"minute": 720,
+					"clock": "day 1, 12:00",
+					"weather": "cloud",
+				}
+			}
+		)
+	)
+	if view_node.light.weather_shade() <= 0.0:
+		_fail("clouds add no shade to the map")
+	# A view with no clock must show the wait line and invent no hour.
+	view_node.awaiting_clock = true
+	view_node.set_view({"world": {}})
+	if view_node.has_clock:
+		_fail("the map accepted a world with no clock")
+	if view_node.clock_day != 0 or view_node.clock_minute != 0 or view_node.weather != "":
+		_fail("the map invented a time without a server clock")
+	if view_node.clock_line() != "Waiting for the world clock from the server.":
+		_fail("the map wait line is wrong: " + view_node.clock_line())
+	view_node.set_view({"world": {"day": 1, "minute": 1500, "weather": "rain"}})
+	if view_node.has_clock:
+		_fail("the map accepted a minute outside the day")
+	view_node.set_view({"world": {"day": 1, "minute": 400, "weather": "snow"}})
+	if view_node.has_clock:
+		_fail("the map accepted an unknown weather state")
+	view_node.queue_free()
+
+
+func _test_the_server_refuses_a_client_clock() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var before := JSON.stringify(rules.env.state())
+	for action: String in ["set_time", "set_clock", "set_hour", "set_weather", "weather"]:
+		var answer: Dictionary = rules.handle(
+			"ann", action, {"day": 9, "minute": 0, "weather": "clear"}, 0
+		)
+		if String(answer.get("ignored", "")) != "the server owns the time":
+			_fail("the server did not refuse " + action + ": " + str(answer.get("ignored", "")))
+	if JSON.stringify(rules.env.state()) != before:
+		_fail("a client action changed the server clock")
+	var seen: Dictionary = rules.view("ann").get("world", {})
+	if int(seen.get("day", 0)) != 1 or int(seen.get("minute", -1)) != 400:
+		_fail("the regular view does not carry the server clock: " + str(seen))
+	if String(seen.get("weather", "")) != rules.env.weather:
+		_fail("the regular view does not carry the server weather: " + str(seen))
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
