@@ -37,7 +37,7 @@ jobs:
           cat .deliver/p0 .deliver/p1 .deliver/p2 .deliver/p3 .deliver/p4 .deliver/p5 .deliver/p6 .deliver/p7 > /tmp/piece12.b64
           echo "1ac9ac1d87e5114683dc5545f92da9ee24c7a4570c8536cbe6e78577ad895691  /tmp/piece12.b64" | sha256sum -c -
           base64 -d /tmp/piece12.b64 | gunzip > /tmp/piece12.patch
-          git apply --binary --whitespace=nowarn /tmp/piece12.patch
+          git apply --binary --whitespace=nowarn --exclude=.github/workflows/godot.yml /tmp/piece12.patch
           rm -rf .deliver .github/workflows/apply-piece12.yml
           git add -A
           cat > /tmp/msg <<'EOF'
