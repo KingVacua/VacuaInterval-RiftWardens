@@ -329,6 +329,25 @@ theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
 text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. Press F on the marked tile for a fight."
 
+[node name="Command" type="LineEdit" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+custom_minimum_size = Vector2(0, 40)
+placeholder_text = "say <text>, who, board, board add <text>, board remove <number>"
+caret_blink = true
+
+[node name="CommandStatus" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
+[node name="TalkLine" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
 [node name="Fight" parent="Margin/Rows/Main" instance=ExtResource("6_fight")]
 visible = false
 layout_mode = 2

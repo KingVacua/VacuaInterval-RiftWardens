@@ -16,6 +16,7 @@ const Accounts := preload("res://server/accounts.gd")
 const MailScript := preload("res://server/mail.gd")
 const StoreScript := preload("res://server/store.gd")
 const NetScript := preload("res://server/net.gd")
+const WorldTalkScript := preload("res://server/world_talk.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -76,6 +77,7 @@ func _run() -> void:
 	_test_two_clients_get_the_same_clock_and_weather()
 	_test_two_clients_get_the_same_townspeople()
 	_test_two_clients_get_the_same_town_life()
+	_test_talk_and_board_between_two_clients()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
@@ -2111,6 +2113,166 @@ func _test_two_clients_get_the_same_town_life() -> void:
 		_fail("two clients see different town life in the same tick after a clock step")
 	if JSON.stringify(life_a) != JSON.stringify(world.rules.town_life()):
 		_fail("a client town life differs from the server on the next tick")
+	world.queue_free()
+
+
+func _test_talk_and_board_between_two_clients() -> void:
+	var world = _world(base + "/talk_board")
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "correct horse", "Wren")
+	var c = _sign_in(world, 3, "c@example.com", "correct horse", "Ash")
+	world.rules.owner_name = "Rook"
+	world.rules.players["Ash"]["x"] = 31
+	world.rules.players["Ash"]["y"] = 14
+	var far_views: Array = []
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.links["Ash"] = func(v: Dictionary) -> void:
+		far_views.append(v)
+		c.receive_view(v)
+	a.speech.clear()
+	b.speech.clear()
+	c.speech.clear()
+	far_views.clear()
+	a.submit_command("say near line")
+	if a.speech.size() != 1 or String(a.speech[0].get("from", "")) != "Rook":
+		_fail("the speaker did not see their own nearby line: " + str(a.speech))
+	if b.speech.size() != 1 or String(b.speech[0].get("from", "")) != "Rook":
+		_fail("a nearby player did not see the line: " + str(b.speech))
+	if String(a.speech[0].get("text", "")) != "near line":
+		_fail("the nearby line text changed: " + str(a.speech))
+	if not c.speech.is_empty():
+		_fail("a far player saw a nearby line: " + str(c.speech))
+	for v: Dictionary in far_views:
+		if v.has("events"):
+			_fail("a far player got a speech event in a view")
+	a.speech.clear()
+	b.speech.clear()
+	c.speech.clear()
+	far_views.clear()
+	b.send("say", {"text": "spoof line", "from": "Rook", "name": "townsperson 1"})
+	if a.speech.size() != 1 or String(a.speech[0].get("from", "")) != "Wren":
+		_fail("a say was not attributed to its sender only: " + str(a.speech))
+	if b.speech.size() != 1 or String(b.speech[0].get("from", "")) != "Wren":
+		_fail("the sender's own view has the wrong name: " + str(b.speech))
+	if not c.speech.is_empty():
+		_fail("a far player saw the spoofed line: " + str(c.speech))
+	var speech_count: int = a.speech.size()
+	world.advance_world(1.0)
+	if a.view.has("events") or b.view.has("events") or c.view.has("events"):
+		_fail("speech stayed in the regular view on a clock tick")
+	if a.speech.size() != speech_count or not c.speech.is_empty():
+		_fail("a clock tick sent speech again")
+	far_views.clear()
+	a.submit_command("who")
+	if a.nearby_names != ["Rook", "Wren"]:
+		_fail("who did not list only nearby character names: " + str(a.nearby_names))
+	if (
+		JSON.stringify(a.nearby_names).find("@") >= 0
+		or JSON.stringify(a.nearby_names).find("Ash") >= 0
+	):
+		_fail("who leaked an account, an email or a far name: " + str(a.nearby_names))
+	for entry: Variant in a.nearby_names:
+		if typeof(entry) != TYPE_STRING:
+			_fail("who sent a non-name entry: " + str(entry))
+	if not a.view.has("nearby"):
+		_fail("the who reply did not reach the client")
+	world.advance_world(1.0)
+	if a.view.has("nearby"):
+		_fail("nearby stayed in the regular view on a clock tick")
+	b.submit_command("board add not allowed")
+	if b.last_refusal != WorldTalkScript.OWNER_ONLY_LINE:
+		_fail("a non-owner notice add was not refused: " + b.last_refusal)
+	if b._command_status.text.find("owner") < 0:
+		_fail("the client did not show the board refusal line: " + b._command_status.text)
+	if not world.rules.talk.notices.is_empty() or not b.board_notices.is_empty():
+		_fail("a non-owner add changed the board")
+	b.submit_command("board remove 1")
+	if b.last_refusal != WorldTalkScript.OWNER_ONLY_LINE:
+		_fail("a non-owner notice remove was not refused: " + b.last_refusal)
+	var direct: Dictionary = world.receive(
+		"Wren", {"action": "set_board", "payload": {"notices": ["x"]}, "seq": 0}
+	)
+	if String(direct.get("ignored", "")) != WorldTalkScript.SERVER_OWNS_BOARD:
+		_fail("a direct board set was not refused: " + str(direct.get("ignored", "")))
+	if not world.rules.talk.notices.is_empty():
+		_fail("a direct board set changed the board")
+	b.board_notices.clear()
+	c.board_notices.clear()
+	a.submit_command("board add first")
+	if a.board_notices != ["first"] or b.board_notices != ["first"] or c.board_notices != ["first"]:
+		_fail("the owner's first notice did not reach every client")
+	if not b.view.has("board"):
+		_fail("the board change was not sent with a view")
+	world.advance_world(1.0)
+	if b.view.has("board"):
+		_fail("the board stayed in the regular view on a clock tick")
+	if b.board_notices != ["first"]:
+		_fail("the client lost the last board after a tick")
+	a.submit_command("board add second")
+	if a.board_notices != ["first", "second"] or b.board_notices != ["first", "second"]:
+		_fail("the owner's second notice is missing or out of order: " + str(b.board_notices))
+	b.submit_command("board")
+	if b.board_notices != ["first", "second"]:
+		_fail("a player could not read the board in order: " + str(b.board_notices))
+	var shown: String = b._command_status.text
+	if shown.find("1. first") < 0 or shown.find("2. second") < 0:
+		_fail("the client did not show the board in order: " + shown)
+	if shown.find("1. first") > shown.find("2. second"):
+		_fail("the client board numbers are out of order: " + shown)
+	if int(b.view.get("board", {}).get("tile", {}).get("x", -1)) != 18:
+		_fail("the client board tile x is wrong: " + str(b.view.get("board", {})))
+	if int(b.view.get("board", {}).get("tile", {}).get("y", -1)) != 14:
+		_fail("the client board tile y is wrong: " + str(b.view.get("board", {})))
+	a.submit_command("board remove 1")
+	if (
+		a.board_notices != ["second"]
+		or b.board_notices != ["second"]
+		or c.board_notices != ["second"]
+	):
+		_fail("the owner's remove did not reach every client: " + str(b.board_notices))
+	b.submit_command("board")
+	if b.board_notices != ["second"]:
+		_fail("the board did not read back after remove: " + str(b.board_notices))
+	var total_now := int(world.rules.env.total_minutes())
+	var clear_total := 1440 + WorldTalkScript.BOARD_CLEAR_HOUR * 60
+	if clear_total <= total_now:
+		clear_total += 1440
+	world.rules.env.advance(float(clear_total - 1 - total_now))
+	world.advance_world(1.0)
+	if not a.board_notices.is_empty() or not b.board_notices.is_empty():
+		_fail("the board did not clear at 6:00 on the clients: " + str(b.board_notices))
+	if not b.view.has("board"):
+		_fail("the board clear was not sent once to the clients")
+	world.advance_world(1.0)
+	if b.view.has("board"):
+		_fail("the cleared board stayed in the regular view")
+	a.last_refusal = ""
+	a.submit_command("say")
+	if a.last_refusal != WorldTalkScript.SAY_BLANK_LINE:
+		_fail("a blank say did not get its refusal line: " + a.last_refusal)
+	a.last_refusal = ""
+	a.send("say", {"text": "\u0001\n"})
+	if a.last_refusal != WorldTalkScript.SAY_BLANK_LINE:
+		_fail("a control-only say did not get its refusal line: " + a.last_refusal)
+	a.last_refusal = ""
+	a.submit_command("say " + "x".repeat(WorldTalkScript.LINE_MAX + 1))
+	if a.last_refusal != WorldTalkScript.SAY_LONG_LINE:
+		_fail("a long say did not get its refusal line: " + a.last_refusal)
+	a.last_refusal = ""
+	a.send("shout", {"text": "x"})
+	if a.last_refusal != "unknown command":
+		_fail("a bad action did not get its refusal line: " + a.last_refusal)
+	a.last_refusal = ""
+	a.submit_command("dance")
+	if a.last_refusal.find("Unknown command") < 0:
+		_fail("a bad plain command did not get a clear line: " + a.last_refusal)
+	for method: String in [
+		"board_add", "board_remove", "set_board", "clear_board", "add_notice", "remove_notice"
+	]:
+		if a.has_method(method):
+			_fail("the client has a method that changes the board: " + method)
 	world.queue_free()
 
 
