@@ -1,3 +1,5 @@
+# Purpose: Run Godot GDScript, contract and headless checks.
+# State: live
 name: godot
 
 on:

@@ -1,3 +1,5 @@
+# Purpose: Run repository audit checks.
+# State: live
 name: audit
 
 on:
