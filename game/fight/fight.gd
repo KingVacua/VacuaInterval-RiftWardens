@@ -24,6 +24,7 @@ extends RefCounted
 
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
+const Progress := preload("res://progress/skills.gd")
 
 const ITEMS_PATH := "res://fight/items.json"
 const SKILLS_PATH := "res://fight/skills.json"
@@ -34,6 +35,7 @@ const CATEGORIES_PATH := "res://fight/categories.json"
 const ENV_PATH := "res://fight/environment.json"
 const MOVES_PATH := "res://fight/moves.json"
 const TRAINER_PATH := "res://fight/trainer.json"
+const PROGRESS_PATH := "res://progress/skills.json"
 
 const MODES := ["npc", "pvp"]
 const PVP_REFUSED := "two players cannot fight yet"
@@ -189,6 +191,7 @@ var props_data: Dictionary = {}
 var places_data: Dictionary = {}
 var npc_data: Dictionary = {}
 var trainer_data: Dictionary = {}
+var progress_data: Dictionary = {}
 var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
 var moves_data: Dictionary = {}
@@ -394,6 +397,7 @@ func _load_data() -> void:
 	places_data = _read(PLACES_PATH)
 	npc_data = _read(NPC_PATH)
 	trainer_data = _read(TRAINER_PATH)
+	progress_data = Progress.load_config(PROGRESS_PATH)
 	categories_data = _read(CATEGORIES_PATH)
 	env_data = _read(ENV_PATH)
 	moves_data = _read(MOVES_PATH)
@@ -405,6 +409,7 @@ func _load_data() -> void:
 		PLACES_PATH,
 		NPC_PATH,
 		TRAINER_PATH,
+		PROGRESS_PATH,
 		CATEGORIES_PATH,
 		ENV_PATH,
 		MOVES_PATH,
@@ -631,9 +636,14 @@ func _player_fighter(
 	for prop_id: String in setup.get("props", []):
 		if prop_id == "lamp" or prop_id == "pond":
 			conditions.append("place:" + prop_id)
-	return _fighter_base(
+	var fighter := _fighter_base(
 		id, owner, false, role, role, stats, skills, held, weapon, conditions, style_in
 	)
+	var progress := Progress.skills_of(character, progress_data)
+	fighter["progress_skills"] = progress
+	var endurance := Progress.bonus_in(progress, "enduring", progress_data)
+	fighter["health_max"] = Rules.HEALTH_MAX + endurance
+	return fighter
 
 
 func _npc_fighter(
@@ -763,7 +773,9 @@ func _trainer_desired_move_id() -> String:
 	var window := maxi(1, _trainer_rule_int("exchange_window", 3))
 	if trainer_history.size() < window:
 		return start
-	var recent: Array = trainer_history.slice(trainer_history.size() - window, trainer_history.size())
+	var recent: Array = trainer_history.slice(
+		trainer_history.size() - window, trainer_history.size()
+	)
 	var counts := {}
 	var last_at := {}
 	for i in recent.size():
@@ -869,7 +881,8 @@ func _trainer_public() -> Dictionary:
 		"difficulty_name": String(data.get("name", "")),
 		"reaction_ticks": _trainer_reaction_ticks(),
 		"read_limit": _trainer_read_limit(),
-		"read_rule": (rule as Dictionary).duplicate(true) if typeof(rule) == TYPE_DICTIONARY else {},
+		"read_rule":
+		(rule as Dictionary).duplicate(true) if typeof(rule) == TYPE_DICTIONARY else {},
 		"history": trainer_history.duplicate(),
 		"ring_losses": trainer_ring_losses,
 		"ring": trainer_desired_ring,
@@ -986,6 +999,8 @@ func _fighter_base(
 		"move_started": -1,
 		"table_plan": {},
 		"table_resolved": false,
+		"progress_skills": {},
+		"progress_earned": 0,
 	}
 
 
@@ -2178,6 +2193,36 @@ func _skill_level(fid: String, sid: String) -> int:
 	return int(f.get("skills", {}).get(sid, 0))
 
 
+## What the progress skill adds right now. Only players carry progress skills;
+## the opponent and the training partner have level 1, so their bonus is 0.
+func _progress_bonus(fid: String, sid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	if bool(f.get("npc", false)):
+		return 0
+	return Progress.bonus_in(f.get("progress_skills", {}), sid, progress_data)
+
+
+## One real fight action gives experience to one skill. A level up prints one
+## short line in the fight log and nothing else. Earned experience stays on the
+## fight copy until the server records a finished fight.
+func _award_skill(fid: String, sid: String, amount := 1) -> void:
+	if not fighters.has(fid):
+		return
+	var f: Dictionary = fighters[fid]
+	if bool(f.get("npc", false)):
+		return
+	var result: Dictionary = Progress.award(f, sid, amount, progress_data)
+	if not bool(result.get("changed", false)):
+		return
+	f["progress_earned"] = int(f.get("progress_earned", 0)) + amount
+	for raw_line: Variant in result.get("lines", []):
+		log.append(_event(f, "level up", String(raw_line)))
+	if bool(result.get("rose", false)) and sid == "enduring":
+		var gained := int(result.get("level", 1)) - int(result.get("before_level", 1))
+		if gained > 0:
+			f["health_max"] = int(f["health_max"]) + gained
+
+
 # gdlint: disable=max-returns
 func _action_info(fid: String, action_id: String) -> Dictionary:
 	var f: Dictionary = fighters.get(fid, {})
@@ -2498,6 +2543,8 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	var env_s := env_sum(fid)
 	var stamina_adj := (int(f["stamina"]) - 5) * 2
 	var item_adj := _carried_item_bonus(fid)
+	var progress_striking := _progress_bonus(fid, "striking")
+	var progress_guarding := _progress_bonus(fid, "guarding")
 	var hit := 0
 	var block := 30
 	var parry := 20
@@ -2513,6 +2560,7 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	parry += int(env_s["parry"])
 	block += int(info["mods"].get("block", 0))
 	parry += int(info["mods"].get("parry", 0))
+	block += progress_guarding
 	if String(f.get("stance", "normal")) == "brace" or int(f.get("guard_defence", 0)) > 0:
 		block += 8
 		parry += 8
@@ -2532,6 +2580,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		var skill_hit := int(info["skill_level"]) * 4
 		hit += skill_hit
 		lines.append("skill %s" % _signed(skill_hit))
+		if progress_striking != 0:
+			hit += progress_striking
+			lines.append("striking %s" % _signed(progress_striking))
 		hit += int(info["mods"].get("hit", 0))
 		if int(info["mods"].get("hit", 0)) != 0:
 			lines.append("category %s" % _signed(int(info["mods"].get("hit", 0))))
@@ -2574,6 +2625,8 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	else:
 		hit = 0
 		lines.append("no hit chance")
+	if progress_guarding != 0:
+		lines.append("guarding %s" % _signed(progress_guarding))
 	block = clampi(block, 5, 95)
 	parry = clampi(parry, 5, 95)
 	var tags: Array = env_tags(fid)
@@ -3640,6 +3693,46 @@ func _current_moment() -> Dictionary:
 	}
 
 
+## A guard turns the shown block percent into an actual block roll. A blocked
+## hit deals no damage and raises Guarding for the defender.
+func _blocked_by_guard(
+	fid: String, defender_id: String, label: String, chance_text: String
+) -> bool:
+	var defender: Dictionary = fighters.get(defender_id, {})
+	if defender.is_empty():
+		return false
+	if (
+		String(defender.get("stance", "normal")) != "brace"
+		and int(defender.get("guard_defence", 0)) <= 0
+	):
+		return false
+	var attacker: Dictionary = fighters[fid]
+	var block_chance := 0
+	var plan: Dictionary = attacker.get("table_plan", {})
+	if not String(attacker.get("move", {}).get("table_id", "")).is_empty() and not plan.is_empty():
+		block_chance = int(plan.get("block", 0))
+	else:
+		var defender_action := String(defender.get("action_id", ""))
+		if defender_action.is_empty():
+			defender_action = "strike"
+		var defender_info := _action_info(defender_id, defender_action)
+		block_chance = int(_percent_core(defender_id, defender_info).get("block", 0))
+	if block_chance <= 0:
+		return false
+	var roll := _rng.randi_range(1, 100)
+	if roll > block_chance:
+		return false
+	attacker["open"] = true
+	_widen_recovery(attacker, 2)
+	log.append(
+		_event(
+			attacker, label, chance_text + " Blocked by %s. No damage." % String(defender["name"])
+		)
+	)
+	_award_skill(defender_id, "guarding")
+	return true
+
+
 func _resolve_table_active(fid: String) -> void:
 	var f: Dictionary = fighters[fid]
 	var other: Dictionary = fighters[opponent_of(fid)]
@@ -3694,6 +3787,8 @@ func _resolve_table_active(fid: String) -> void:
 		_widen_recovery(f, 2)
 		log.append(_event(f, label, chance_text + " Miss."))
 		return
+	if _blocked_by_guard(fid, opponent_of(fid), label, chance_text):
+		return
 	var damage := maxi(1, int(move.get("damage", 1)))
 	var poise_loss := maxi(0, int(move.get("poise", 1)))
 	other["health"] = clampi(int(other["health"]) - damage, 0, int(other["health_max"]))
@@ -3743,6 +3838,9 @@ func _resolve_table_active(fid: String) -> void:
 	if int(other["health"]) <= 0:
 		detail += " %s wins." % String(f["name"])
 	log.append(_event(f, label, detail))
+	_award_skill(fid, "striking")
+	if int(other["health"]) > 0 and not bool(other.get("down", false)):
+		_award_skill(opponent_of(fid), "enduring")
 	_maybe_move_spot(fid, staggered, fell, "normal", false)
 	_check_health_end()
 
@@ -3766,6 +3864,7 @@ func _resolve_active(fid: String) -> void:
 		f["stance"] = "brace"
 		f["guard_defence"] = maxi(2, int(info.get("mods", {}).get("block", 8)) / 4)
 		log.append(_event(f, label, "Guard is up. Block and parry rise until the next move."))
+		_award_skill(fid, "guarding")
 		return
 	if effect == "mend":
 		var before_h := int(f["health"])
@@ -3859,6 +3958,8 @@ func _resolve_active(fid: String) -> void:
 		_widen_recovery(f, 2)
 		log.append(_event(f, label, chance_text + " Miss."))
 		return
+	if _blocked_by_guard(fid, opponent_of(fid), label, chance_text):
+		return
 	if info.get("kind") == "guard":
 		return
 	var parts: Dictionary = move.get("parts", {})
@@ -3932,6 +4033,10 @@ func _resolve_active(fid: String) -> void:
 	if int(other["health"]) <= 0:
 		detail += " %s wins." % String(f["name"])
 	log.append(_event(f, label, detail))
+	if effect == "strike":
+		_award_skill(fid, "striking")
+	if int(other["health"]) > 0 and not bool(other.get("down", false)):
+		_award_skill(opponent_of(fid), "enduring")
 	var pushed_edge := push_steps > 0 and distance_int() >= MAX_DISTANCE
 	if weight_key == "heavy" or fell or pushed_edge:
 		_crowd_on_heavy(fid, fell, pushed_edge)
@@ -4480,6 +4585,9 @@ func state_for(owner: String) -> Dictionary:
 			},
 		},
 		"percent": pct_current,
+		"progress": Progress.public_state(fighters[me] if not me.is_empty() else {}, progress_data),
+		"progress_line":
+		Progress.status_line(fighters[me] if not me.is_empty() else {}, progress_data),
 		"moment": moment,
 		"ring": ring,
 		"parry": parry,

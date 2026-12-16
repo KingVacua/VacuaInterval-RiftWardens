@@ -13,6 +13,7 @@
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
     "training_partner": "server owns the training partner figure, its six-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
+    "fight_skills": "server owns the three fight skills, their curve in game/progress/skills.json, their saved level and experience, and every percent or health bonus they add; a client cannot raise or set a skill",
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
     "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
     "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly"
@@ -21,7 +22,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 9,
+  "protocol_version": 10,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -228,7 +229,7 @@
       "window": "same fixed number of ticks at the start of wind-up for fast and slow moves (signal_ticks in moves.json)",
       "hidden": "the client shows no other move detail for the other side during wind-up or active"
     },
-    "percents": "shown hit and block come from the ring choice, the move match-up and the distance; the shown hit and block equal the values used at the end of the active moment",
+    "percents": "shown hit and block come from the ring choice, the move match-up, the distance and any fight-skill bonus; the shown hit and block equal the values used at the end of the active moment, and a guard turns the shown block percent into an actual block roll",
     "choice_rules": "a fighter with no choice gets no bonus; a correct read gets the match-up bonus; a wrong read takes the match-up penalty; a late choice gets nothing",
     "actions": {
       "ring": "fight_ring with choice press, hold or give_ground",
@@ -241,7 +242,9 @@
       }
     },
     "fields": {
-      "view": "ring, moment, tells, percent, trainer (empty outside a training fight)",
+      "view": "ring, moment, tells, percent, progress, progress_line, trainer (empty outside a training fight)",
+      "progress": "this player's fight skills: each skill's id, name, level_min, level_max, level, experience, to_next and raises line",
+      "progress_line": "one plain HUD line with each fight skill's level and experience to next",
       "trainer": "public training rule state: id, name, difficulty, difficulty_name, reaction_ticks, read_limit, read_rule, history, ring_losses, ring, next_move",
       "ring.choices": "press, hold and give_ground",
       "ring.choice": "this fighter's current ring choice, or empty",
@@ -261,6 +264,26 @@
       "percent.hit": "shown percent to land",
       "percent.block": "shown percent to block"
     }
+  },
+  "fight_skills": {
+    "owner": "server",
+    "config": "game/progress/skills.json",
+    "rule": "game/progress/skills.gd",
+    "names": ["PLACEHOLDER: Striking", "PLACEHOLDER: Guarding", "PLACEHOLDER: Enduring"],
+    "placeholder_for": "Jermont to rename the three skills",
+    "level_min": 1,
+    "level_max": 60,
+    "curve": "experience_to_next in game/progress/skills.json has one plain number per level step from level 1 to 2 up to level 59 to 60; every step asks for more, so rising slows at higher levels",
+    "raises": {
+      "striking": "a landed strike",
+      "guarding": "a blocked hit or a successful guard",
+      "enduring": "taking a hit that leaves the player standing"
+    },
+    "no_rise": "waiting, menu actions, missed strikes, blocked or parried hits that deal no damage, and lethal hits raise nothing",
+    "level_up_log": "one short line in the fight log",
+    "shown_percents": "Striking adds level minus one to shown hit; Guarding adds level minus one to shown block; Enduring adds level minus one to maximum health; every bonus is in the shown number and breakdown line and the active moment uses the same locked values",
+    "saved": "with the character in the party under progress_skills as {skill_id: {level, experience}}, loaded on login",
+    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight keeps only the skills earned before the fight started"
   },
   "training_partner": {
     "owner": "server",
