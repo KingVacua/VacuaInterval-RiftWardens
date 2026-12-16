@@ -252,12 +252,13 @@ func clock_now() -> float:
 	return Time.get_unix_time_from_system()
 
 
-## Moves the world clock by real seconds and sends the new state to every
-## player when the minute or the weather changed. A test calls this directly.
+## Moves the world clock and the townspeople by real seconds and sends the new
+## state to every player when the clock, the weather or a person changed. A
+## test calls this directly.
 func advance_world(delta: float) -> bool:
 	if rules == null or rules.env == null:
 		return false
-	var changed: bool = rules.env.advance(delta)
+	var changed: bool = rules.advance_world(delta)
 	if changed:
 		_broadcast()
 	return changed

@@ -22,6 +22,8 @@ var map
 var light := Light.new()
 ## [{name, role, x, y, now}]
 var players: Array = []
+## [{id, x, y, activity}] from the server view. Empty when the server sent none.
+var townspeople: Array = []
 var you := Vector2i(-1, -1)
 var path: Array = []
 var marked := Vector2i(-1, -1)
@@ -78,6 +80,7 @@ func set_view(view: Dictionary) -> void:
 				}
 			)
 		)
+	townspeople = _people_list(view.get("townspeople", null))
 	queue_redraw()
 
 
@@ -197,6 +200,7 @@ func _draw() -> void:
 	_draw_mark(origin)
 	_draw_light(origin)
 	_draw_path(origin)
+	_draw_townspeople(origin)
 	_draw_players(origin)
 
 
@@ -411,6 +415,44 @@ func _draw_path(origin: Vector2) -> void:
 		draw_circle(centre, maxf(2.0, t * 0.12), palette.faded("now", 0.6))
 
 
+## Draws only the townspeople the server sent. A person with no tile from the
+## server is left out; the client never picks a tile itself.
+func _draw_townspeople(origin: Vector2) -> void:
+	if townspeople.is_empty():
+		return
+	var items: Array = []
+	for person: Dictionary in townspeople:
+		items.append({"x": int(person["x"]), "y": int(person["y"]), "layer": 2, "person": person})
+	for item: Dictionary in MapLoader.draw_order(items):
+		_draw_townsperson(origin, item["person"])
+
+
+func _draw_townsperson(origin: Vector2, person: Dictionary) -> void:
+	var r := _rect(origin, int(person["x"]), int(person["y"]))
+	var t := r.size.x
+	var activity := String(person.get("activity", ""))
+	var body_name := "cloth_mid"
+	match activity:
+		"walking":
+			body_name = "cloth_hi"
+		"working":
+			body_name = "cloth_light"
+		"home":
+			body_name = "cloth_dark"
+	var outline := palette.color("outline")
+	var cx := r.position.x + t * 0.5
+	draw_circle(Vector2(cx, r.position.y + t * 0.84), t * 0.3, palette.faded("shadow", 0.30))
+	var legs := Rect2(cx - t * 0.16, r.position.y + t * 0.64, t * 0.32, t * 0.24)
+	draw_rect(legs, palette.color("trouser_mid"))
+	draw_rect(legs, outline, false, 1.0)
+	var torso := Rect2(cx - t * 0.2, r.position.y + t * 0.36, t * 0.4, t * 0.34)
+	draw_rect(torso, palette.color(body_name))
+	draw_rect(torso, outline, false, 1.0)
+	var head := Vector2(cx, r.position.y + t * 0.27)
+	draw_circle(head, t * 0.16, palette.color("skin_light"))
+	draw_arc(head, t * 0.16, 0.0, TAU, 14, outline, 1.0)
+
+
 func _draw_players(origin: Vector2) -> void:
 	var items: Array = []
 	for p: Dictionary in players:
@@ -465,4 +507,27 @@ func _tile_list(list) -> Array:
 		return out
 	for entry in list:
 		out.append(_tile_of(entry))
+	return out
+
+
+func _people_list(list) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for entry in list:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var p: Dictionary = entry
+		if not p.has("id") or not p.has("x") or not p.has("y"):
+			continue
+		var id := String(p.get("id", ""))
+		if id.is_empty():
+			continue
+		var x := int(p.get("x", -1))
+		var y := int(p.get("y", -1))
+		if x < 0 or y < 0:
+			continue
+		if map != null and (x >= map.width or y >= map.height):
+			continue
+		out.append({"id": id, "x": x, "y": y, "activity": String(p.get("activity", ""))})
 	return out
