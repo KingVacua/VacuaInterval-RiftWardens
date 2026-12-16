@@ -11,7 +11,9 @@ extends Node
 ## shop stock, crowd size and the number of people out. Version 6 adds nearby
 ## talk events, the nearby name list, the town board and refusal lines. Version
 ## 7 adds per-character `inventory` and the server-owned two-player `trade`
-## state, its plain `trade_line` notices and item drop/use changes.
+## state, its plain `trade_line` notices and item drop/use changes. Version 8
+## adds the fight `ring` state, the `moment` land/block percents and the short
+## body-part tell window.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -23,7 +25,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 7
+const PROTOCOL_VERSION := 8
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

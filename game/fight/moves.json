@@ -1,0 +1,91 @@
+{
+  "note": "PLACEHOLDER: Six test moves for Jermont to rename and tune. Every move entry has the body part it aims at, its wind-up, recovery, reach, poise cost, the move it beats and the move that beats it. Rules hold the numbers for the ring, the move match-up, distance and the fixed tell length. All numbers Jermont tunes live in this one file.",
+  "rules": {
+    "ring_bonus": 10,
+    "ring_penalty": 10,
+    "matchup_bonus": 15,
+    "matchup_penalty": 15,
+    "late_choice_bonus": 0,
+    "no_choice_bonus": 0,
+    "distance_hit": [10, 8, 6, 4, 2, 0, -2],
+    "signal_ticks": 2,
+    "active": 3,
+    "damage": 1,
+    "poise_damage": 1,
+    "stamina": 0
+  },
+  "moves": [
+    {
+      "id": "m1",
+      "name": "PLACEHOLDER: Move One",
+      "aim": "head",
+      "windup": 4,
+      "recovery": 4,
+      "reach": 0,
+      "poise": 1,
+      "beats": "m2",
+      "beaten_by": "m6",
+      "accuracy": 12
+    },
+    {
+      "id": "m2",
+      "name": "PLACEHOLDER: Move Two",
+      "aim": "head",
+      "windup": 5,
+      "recovery": 5,
+      "reach": 1,
+      "poise": 1,
+      "beats": "m3",
+      "beaten_by": "m1",
+      "accuracy": 10
+    },
+    {
+      "id": "m3",
+      "name": "PLACEHOLDER: Move Three",
+      "aim": "body",
+      "windup": 6,
+      "recovery": 6,
+      "reach": 2,
+      "poise": 2,
+      "beats": "m4",
+      "beaten_by": "m2",
+      "accuracy": 8
+    },
+    {
+      "id": "m4",
+      "name": "PLACEHOLDER: Move Four",
+      "aim": "body",
+      "windup": 7,
+      "recovery": 8,
+      "reach": 3,
+      "poise": 2,
+      "beats": "m5",
+      "beaten_by": "m3",
+      "accuracy": 6
+    },
+    {
+      "id": "m5",
+      "name": "PLACEHOLDER: Move Five",
+      "aim": "legs",
+      "windup": 8,
+      "recovery": 9,
+      "reach": 4,
+      "poise": 3,
+      "beats": "m6",
+      "beaten_by": "m4",
+      "accuracy": 4
+    },
+    {
+      "id": "m6",
+      "name": "PLACEHOLDER: Move Six",
+      "aim": "legs",
+      "windup": 9,
+      "recovery": 11,
+      "reach": 5,
+      "poise": 3,
+      "beats": "m1",
+      "beaten_by": "m5",
+      "accuracy": 2
+    }
+  ]
+}

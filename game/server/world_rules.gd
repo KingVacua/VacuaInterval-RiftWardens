@@ -597,6 +597,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _fight_pick(name, payload)
 		"fight_move":
 			answer = _fight_move(name, payload)
+		"fight_ring":
+			answer = _fight_ring(name, payload)
 		"fight_press":
 			answer = _fight_press(name, payload)
 		"fight_tick":
@@ -1063,6 +1065,29 @@ func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 	var answer: Dictionary = fight.begin_move(fight.fighter_of(name), action_id)
 	if not bool(answer.get("ok", false)):
 		return _no_change(name, String(answer.get("line", "the move cannot start")))
+	return _fight_result(name, fight, answer.get("lines", []).duplicate())
+
+
+## One ring choice: press, hold or give ground. The server keeps the rule.
+func _fight_ring(name: String, payload: Dictionary) -> Dictionary:
+	if not _in_fight(name):
+		return _no_change(name, "no fight")
+	for key: Variant in payload:
+		if not ["choice", "ring", "side", "fid", "fighter", "owner", "target", "for"].has(
+			String(key)
+		):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var fight = fights.get(String(players[name]["fight_id"]), null)
+	if fight == null:
+		return _no_change(name, "no fight")
+	if _claims_other_side(fight, name, payload):
+		return _no_change(name, "you move only your own fighter")
+	var choice := String(payload.get("choice", payload.get("ring", "")))
+	if choice.is_empty():
+		return _no_change(name, "no ring choice")
+	var answer: Dictionary = fight.choose_ring(fight.fighter_of(name), choice)
+	if not bool(answer.get("ok", false)):
+		return _no_change(name, String(answer.get("line", "that ring choice cannot work")))
 	return _fight_result(name, fight, answer.get("lines", []).duplicate())
 
 

@@ -1,14 +1,14 @@
 {
   "game": "Rift Wardens",
   "status": "prototype",
-  "status_note": "The server gate validates role, rate and payload size only. Movement and combat resolution are not implemented yet.",
+  "status_note": "The server gate validates role, rate and payload size only. The fight engine and server own fights, moves, ring choices, percents and logs.",
   "players": {"min": 2, "max": 4},
   "topology": "dedicated authoritative server (prototype: single process, no host migration)",
   "authority": {
     "role_assignment": "server assigns from its own role queue; clients cannot choose a role",
     "action_filter": "server checks role ability, 100 ms per-peer cooldown and 512-character payload limit",
     "movement": "planned: server validates client input (not implemented)",
-    "combat": "planned: server resolves (not implemented)",
+    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents and log; the client shows the state and sends only its own pick, move, ring choice or timed press",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
@@ -20,7 +20,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 7,
+  "protocol_version": 8,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -210,6 +210,47 @@
       "trade.remaining": "seconds left before the 30 second limit",
       "trade.open": "true while the offer is open",
       "trade_line": "plain notice sent to both sides, for example one side changed the trade or trade complete"
+    }
+  },
+  "fight": {
+    "owner": "server",
+    "numbers_location": "game/fight/moves.json (rules and moves entries); the move names are PLACEHOLDER entries for Jermont to rename and tune",
+    "move_count": 6,
+    "move_fields": ["aim", "windup", "recovery", "reach", "poise", "beats", "beaten_by", "accuracy"],
+    "ring_rule": {
+      "choices": ["press", "hold", "give_ground"],
+      "beats": {"press": "hold", "hold": "give_ground", "give_ground": "press"}
+    },
+    "tell": {
+      "signal": "body part only: HEAD, BODY or LEGS",
+      "window": "same fixed number of ticks at the start of wind-up for fast and slow moves (signal_ticks in moves.json)",
+      "hidden": "the client shows no other move detail for the other side during wind-up or active"
+    },
+    "percents": "shown hit and block come from the ring choice, the move match-up and the distance; the shown hit and block equal the values used at the end of the active moment",
+    "choice_rules": "a fighter with no choice gets no bonus; a correct read gets the match-up bonus; a wrong read takes the match-up penalty; a late choice gets nothing",
+    "actions": {
+      "ring": "fight_ring with choice press, hold or give_ground",
+      "move": "fight_move with id table:<id> for a table move, or the legacy move id"
+    },
+    "fields": {
+      "view": "ring, moment, tells, percent",
+      "ring.choices": "press, hold and give_ground",
+      "ring.choice": "this fighter's current ring choice, or empty",
+      "ring.late": "true when the choice was made in the active moment and gets no bonus",
+      "ring.valid": "true when the choice counts for the moment",
+      "ring.rule": "press beats hold, hold beats give ground, give ground beats press",
+      "moment.attacker": "fighter id of the table move in wind-up or active",
+      "moment.move": "table move id",
+      "moment.aim": "body part aimed at",
+      "moment.signal": "body-part tell signal while shown, else empty",
+      "moment.hit": "percent to land shown before the active moment ends",
+      "moment.block": "percent to block shown before the active moment ends",
+      "moment.lines": "plain percent breakdown lines",
+      "moment.active": "true during the active moment",
+      "moment.locked": "true after the active moment locks the shown percents",
+      "tells[]": "body-part signal only during the fixed wind-up tell window",
+      "percent.hit": "shown percent to land",
+      "percent.block": "shown percent to block"
     }
   },
   "account_limits": {

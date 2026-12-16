@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 7). A client with another version gets
+`PROTOCOL_VERSION`, now 8). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -301,7 +301,13 @@ client in the map gets every position. Press E on the marked tile and the
 chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
-Fight: stand on the marked tile and press F to fight the opponent in the side-view fight scene (E still opens the chapter). For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
+Fight: stand on the marked tile and press F to fight the opponent in the side-view fight scene (E still opens the chapter). For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
+
+Fight choices and numbers: the server keeps one move table in `game/fight/moves.json` with six entries and room for more. Every entry has the body part it aims at (`aim`), its wind-up, recovery, reach, poise cost, the move it `beats`, the move that `beaten_by` it, and its accuracy. The names are marked `PLACEHOLDER` for Jermont to rename. All tuning numbers live in that one file: the top-level `rules` hold the ring bonus and penalty, the match-up bonus and penalty, the `distance_hit` step numbers, the fixed `signal_ticks` tell window, and the default active, damage, poise damage and stamina values. Jermont changes the numbers and placeholder names in `game/fight/moves.json` only.
+
+The ring rule is press beats hold, hold beats give ground, give ground beats press. A fighter sends `fight_ring` with `choice` (or uses the ring buttons) to pick one of the three. The shown hit and block percents come from three things together: the ring choice, the move match-up (one table move beats another as the table says) and the distance between the two fighters. A fighter with no choice gets no bonus; a correct read gets the match-up bonus; a wrong read takes the match-up penalty; a choice made in the active moment is late and gets nothing. The active moment locks the shown hit and block before it ends, and the same values are rolled, so the shown percent always equals the percent used. Distance matters too: a move at distance equal to its reach can land, one step past its reach is refused with `out of reach`, a further-reaching move has a longer recovery, and a close move has a higher chance to land.
+
+During the wind-up the client gets one visible signal for the body part only: `HEAD`, `BODY` or `LEGS`. The signal shows for the same fixed number of ticks (`signal_ticks`) at the start of the wind-up for both a fast and a slow move, and the other side sees no other detail of the move during wind-up or active. The state carries `ring`, `moment` (with `hit`, `block`, `signal` and the plain breakdown), `tells` and `percent`, so the client always shows the percent to land and the percent to block before the moment ends.
 
 The street is owned by the server too. After a stagger, a heavy hit or a fighter pushed to the edge, the fight moves to a second spot in the same street with its own ground, light, cover and clutter; the move is in the fight log and the picture. Props have a standing, moved or broken state that changes the environment values the percents read: a bin rolls and blocks the mid band, a lamp breaks and darkens the street, a bench or car gives cover to one side, a fence breaks, a hedge moves and a pond stirs the ground to mud. A prop already down stays down, and a prop from the first spot does not come back in the second spot. A prop action on a prop already down is refused with `that prop is already down`. A crowd gathers, shouts and scatters, lowers hit and read chance while it is there, and leaves when a fighter is knocked into it. Weather takes another step at the clock marks (rain gets heavier, wind changes) and the light goes from day to dusk to night; every change has its own log line and environment line.
 
@@ -356,7 +362,8 @@ A client sends only these, each with its own sequence number:
 | `fight_challenge` | challenge another player by player name or character id (`target`) |
 | `fight_answer` | accept or decline a challenge (`accept`: true or false; aliases `fight_respond`, `fight_accept`, `fight_decline`) |
 | `fight_pick` | pick one offered move by id; the pick costs a moment on the clock |
-| `fight_move` | begin one move by id, with its parts when it is a chosen move |
+| `fight_move` | begin one move by id, with its parts when it is a chosen move (`table:<id>` for a move table entry) |
+| `fight_ring` | choose the ring response: `choice` is `press`, `hold` or `give_ground` |
 | `fight_press` | one timed press; it lands only inside the parry window |
 | `fight_tick` | one tick of the real-time clock (the server advances it) |
 | `fight_action` | old action id form, kept for compatibility |
@@ -376,8 +383,8 @@ A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
 `set_position`) is ignored: the server moves the character, never the client.
 In a fight the server owns the seed, the tells, the clock, the positions, the
-picks, the percents and the log for both sides: any other key on `fight_pick`,
-`fight_move`, `fight_press`, `fight_tick` or `fight_action` (a result, health,
+picks, the ring, the tells, the percents and the log for both sides: any other key on `fight_pick`,
+`fight_move`, `fight_ring`, `fight_press`, `fight_tick` or `fight_action` (a result, health,
 poise, stamina, percent, position, clock, seed, roll or die), the actions
 `fight_result`, `fight_health`, `fight_position`, `fight_stamina`,
 `fight_percent`, `fight_clock`, `fight_seed` and `fight_roll`, and `roll` are
@@ -387,13 +394,14 @@ A player who sends a pick, move or press naming the other side is refused with
 a challenge unanswered for 20 seconds expires with `challenge expired`; a
 challenge outside fighting distance is refused with `too far to fight`.
 A repeated sequence number changes nothing. A stale one gets the state back. A
-choice from a player whose turn it is not changes nothing.
+choice from a player whose turn it is not changes nothing. The fight move table
+and all of its numbers live in `game/fight/moves.json`.
 
 ## Limits, safe saves and plain events
 
 These limits protect one shared server from a flood, a huge line or a broken
-message. They are counted on the server, before any game rule runs. The
-message shapes do not change, so the protocol stays 7.
+message. They are counted on the server, before any game rule runs. The message shapes do not change, so the protocol is 8.
+
 
 | Limit | Default | What happens |
 | --- | --- | --- |

@@ -32,6 +32,7 @@ const PLACES_PATH := "res://fight/places.json"
 const NPC_PATH := "res://fight/npc.json"
 const CATEGORIES_PATH := "res://fight/categories.json"
 const ENV_PATH := "res://fight/environment.json"
+const MOVES_PATH := "res://fight/moves.json"
 
 const MODES := ["npc", "pvp"]
 const PVP_REFUSED := "two players cannot fight yet"
@@ -46,6 +47,9 @@ const REACH := {"close": 0, "near": 2, "mid": 4, "far": 6}
 
 const STRIKE_BANDS := ["close", "near"]
 const STRIKE_SKILL := "fight hand to hand"
+const RING_CHOICES := ["press", "hold", "give_ground"]
+const RING_BEATS := {"press": "hold", "hold": "give_ground", "give_ground": "press"}
+const RING_RULE := "press beats hold, hold beats give ground, give ground beats press"
 const START_DISTANCE := 4
 const MAX_DISTANCE := 6
 const MAX_ROUNDS := 20
@@ -185,6 +189,8 @@ var places_data: Dictionary = {}
 var npc_data: Dictionary = {}
 var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
+var moves_data: Dictionary = {}
+var move_numbers: Dictionary = {}
 var errors: Array = []
 ## Tests can turn the opponent's brain off and drive both bodies by hand.
 var auto_npc := true
@@ -325,8 +331,17 @@ func _load_data() -> void:
 	npc_data = _read(NPC_PATH)
 	categories_data = _read(CATEGORIES_PATH)
 	env_data = _read(ENV_PATH)
+	moves_data = _read(MOVES_PATH)
+	move_numbers = moves_data.get("rules", {})
 	for path: String in [
-		ITEMS_PATH, SKILLS_PATH, PROPS_PATH, PLACES_PATH, NPC_PATH, CATEGORIES_PATH, ENV_PATH
+		ITEMS_PATH,
+		SKILLS_PATH,
+		PROPS_PATH,
+		PLACES_PATH,
+		NPC_PATH,
+		CATEGORIES_PATH,
+		ENV_PATH,
+		MOVES_PATH,
 	]:
 		if not FileAccess.file_exists(path):
 			errors.append("no fight data at " + path)
@@ -659,6 +674,12 @@ func _fighter_base(
 		"style": style,
 		"chosen": {"start": [], "middle": [], "end": []},
 		"chosen_moves": {},
+		"ring_choice": "",
+		"ring_chosen_clock": -1,
+		"ring_late": false,
+		"move_started": -1,
+		"table_plan": {},
+		"table_resolved": false,
 	}
 
 
@@ -1298,6 +1319,119 @@ static func move_id_for(parts: Dictionary) -> String:
 	)
 
 
+func table_moves() -> Array:
+	var raw: Variant = moves_data.get("moves", [])
+	if typeof(raw) != TYPE_ARRAY:
+		return []
+	return raw
+
+
+func table_move_def(mid: String) -> Dictionary:
+	for raw: Variant in table_moves():
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		if String(entry.get("id", "")) == mid:
+			return entry
+	return {}
+
+
+func _rule_int(key: String, fallback: int) -> int:
+	return int(move_numbers.get(key, fallback))
+
+
+func _distance_hit_mod() -> int:
+	var raw: Variant = move_numbers.get("distance_hit", [])
+	if typeof(raw) != TYPE_ARRAY or (raw as Array).is_empty():
+		return 0
+	var values: Array = raw
+	var index := clampi(distance_int(), 0, values.size() - 1)
+	return int(values[index])
+
+
+func _signal_for(move: Dictionary) -> String:
+	var aim := String(move.get("aim", ""))
+	if not aim.is_empty():
+		return aim.to_upper()
+	var parts: Dictionary = move.get("parts", {})
+	if String(parts.get("line", "high")) == "high":
+		return "HEAD"
+	return "BODY"
+
+
+func _signal_ticks() -> int:
+	return maxi(1, _rule_int("signal_ticks", 2))
+
+
+func _public_tell(fid: String) -> String:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty() or String(f.get("phase", "idle")) != "windup":
+		return ""
+	if clock - int(f.get("phase_start", 0)) >= _signal_ticks():
+		return ""
+	return String(f.get("tell", ""))
+
+
+func _table_bands(reach: int) -> Array:
+	var out: Array = []
+	for band_name: String in BANDS:
+		if int(REACH.get(band_name, 0)) <= reach:
+			out.append(band_name)
+	if out.is_empty():
+		out.append("close")
+	return out
+
+
+func _table_move_from_def(def: Dictionary) -> Dictionary:
+	if def.is_empty():
+		return {}
+	var mid := String(def.get("id", ""))
+	if mid.is_empty():
+		return {}
+	var aim := String(def.get("aim", "head"))
+	var reach := int(def.get("reach", 0))
+	var accuracy := int(def.get("accuracy", 0))
+	var name := String(def.get("name", "PLACEHOLDER: " + mid))
+	return {
+		"id": "table:" + mid,
+		"table_id": mid,
+		"name": name,
+		"label": name,
+		"category": "table",
+		"category_name": "PLACEHOLDER: Move Table",
+		"parts":
+		{
+			"line": "high" if aim == "head" else "low",
+			"angle": "straight",
+			"distance": band_of(reach),
+			"ground": "planted",
+			"when": "during",
+			"weight": "normal",
+			"link": "reset",
+			"category": "table",
+		},
+		"windup": maxi(1, int(def.get("windup", 1))),
+		"active": maxi(1, _rule_int("active", 3)),
+		"recovery": maxi(1, int(def.get("recovery", 1))),
+		"stamina": maxi(0, _rule_int("stamina", 0)),
+		"damage": maxi(1, _rule_int("damage", 1)),
+		"poise": maxi(0, _rule_int("poise_damage", 1)),
+		"poise_cost": maxi(0, int(def.get("poise", 0))),
+		"aim": aim,
+		"beats": String(def.get("beats", "")),
+		"beaten_by": String(def.get("beaten_by", "")),
+		"accuracy": accuracy,
+		"stat": "might",
+		"skill": STRIKE_SKILL,
+		"bands": _table_bands(reach),
+		"effect": "strike",
+		"requires": "",
+		"reach": reach,
+		"mods": {"hit": accuracy, "block": 0, "parry": 0},
+		"table": true,
+	}
+
+
 ## Builds one move from its parts. No move is ever read from a stored list.
 ## The plain name comes from the same parts, so two moves with one part changed
 ## have different names and different ids.
@@ -1682,6 +1816,8 @@ func _move_check(fid: String, move: Dictionary) -> Dictionary:
 		return {"ok": false, "reason": "not enough stamina"}
 	if int(move.get("reach", 0)) < distance_int():
 		return {"ok": false, "reason": "out of reach"}
+	if int(move.get("poise_cost", 0)) > int(f["poise"]):
+		return {"ok": false, "reason": "not enough poise"}
 	return {"ok": true, "reason": ""}
 
 
@@ -1926,6 +2062,27 @@ func _action_info(fid: String, action_id: String) -> Dictionary:
 			info["move"]["damage"] = int(info["damage"])
 			info["move"]["bands"] = (def.get("bands", BANDS) as Array).duplicate()
 		return info
+	if action_id.begins_with("table:"):
+		var tid := action_id.trim_prefix("table:")
+		var def := table_move_def(tid)
+		var table_move := _table_move_from_def(def)
+		if table_move.is_empty():
+			return info
+		info["kind"] = "attack"
+		info["category"] = "table"
+		info["move"] = table_move
+		info["effect"] = "strike"
+		info["stat"] = "might"
+		info["skill"] = STRIKE_SKILL
+		info["skill_level"] = _skill_level(fid, STRIKE_SKILL)
+		info["damage"] = int(table_move["damage"])
+		info["poise"] = int(table_move["poise"])
+		info["stamina"] = int(table_move["stamina"])
+		info["reach"] = int(table_move["reach"])
+		info["bands"] = (table_move["bands"] as Array).duplicate()
+		info["mods"] = (table_move["mods"] as Dictionary).duplicate()
+		info["label"] = String(table_move["name"])
+		return info
 	if action_id.begins_with("move:"):
 		var mid := action_id.trim_prefix("move:")
 		var move: Dictionary = f.get("chosen_moves", {}).get(mid, {})
@@ -2055,6 +2212,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		parry += 8
 	var late := _lateness_for(fid)
 	parry -= late
+	var table_mods := _table_self_mods(fid, info)
+	var table_lines: Array = table_mods.get("lines", [])
+	block += int(table_mods.get("block_mod", 0))
 	var lines: Array = []
 	var kind := String(info["kind"])
 	if kind == "attack" or kind == "talk":
@@ -2101,6 +2261,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		if guard > 0:
 			hit -= guard * 3
 			lines.append("guard %s" % _signed(-guard * 3))
+		hit += int(table_mods.get("hit_mod", 0))
+		for line: Variant in table_lines:
+			lines.append(String(line))
 		hit = clampi(hit, 5, 95)
 	else:
 		hit = 0
@@ -2181,26 +2344,7 @@ func _read_value(fid: String) -> int:
 func _tell_for(move: Dictionary) -> String:
 	if move.is_empty():
 		return ""
-	var parts: Dictionary = move.get("parts", {})
-	var cat := String(move.get("category", ""))
-	var bits: Array = []
-	if cat == "defence_high" or cat == "defence_low" or String(move.get("effect", "")) == "guard":
-		bits.append("turns a shoulder")
-	if cat == "magic":
-		bits.append("raises a hand, long breath")
-	elif cat == "powerful" or String(parts.get("weight", "")) == "heavy":
-		bits.append("plants a foot, heavy step")
-	elif String(parts.get("line", "high")) == "high":
-		bits.append("shifts weight high, raised arm")
-	else:
-		bits.append("drops a shoulder low")
-	if String(move.get("effect", "")) == "close":
-		bits.append("steps in")
-	elif String(move.get("effect", "")) == "back_off":
-		bits.append("steps back")
-	elif String(parts.get("link", "")) == "follow":
-		bits.append("leans on the last step")
-	return ", ".join(PackedStringArray(bits))
+	return _signal_for(move)
 
 
 func _attempt_read(reader_id: String, target_id: String, move: Dictionary) -> bool:
@@ -2233,6 +2377,175 @@ func _attempt_read(reader_id: String, target_id: String, move: Dictionary) -> bo
 		)
 	)
 	return false
+
+
+## One ring choice for the coming moment: press, hold or give ground.
+func choose_ring(fid: String, choice: String) -> Dictionary:
+	if _replaying == false:
+		journal.append({"kind": "ring", "fid": fid, "ring": choice})
+	var before := log.size()
+	if finished:
+		return {"ok": false, "line": "the fight is over"}
+	if not fighters.has(fid):
+		return {"ok": false, "line": "no such fighter"}
+	if not RING_CHOICES.has(choice):
+		return {"ok": false, "line": "unknown ring choice"}
+	var f: Dictionary = fighters[fid]
+	if bool(f["staggered"]) or bool(f["down"]):
+		return {"ok": false, "line": "cannot answer"}
+	var other: Dictionary = fighters[opponent_of(fid)]
+	var late := false
+	var other_move: Dictionary = other.get("move", {})
+	if not String(other_move.get("table_id", "")).is_empty():
+		if String(other.get("phase", "idle")) == "active":
+			late = true
+		elif String(other.get("phase", "idle")) == "windup" and clock >= int(other["phase_end"]):
+			late = true
+	f["ring_choice"] = choice
+	f["ring_chosen_clock"] = clock
+	f["ring_late"] = late
+	var line := ""
+	if late:
+		line = _event(f, "late choice", "Late choice gets nothing.")
+	else:
+		line = _event(f, "ring " + choice, "Ring is %s. %s." % [choice, RING_RULE])
+	log.append(line)
+	last_lines = log.slice(before)
+	return {"ok": true, "line": line, "late": late, "lines": last_lines.duplicate()}
+
+
+func _ring_winner(a_ring: String, b_ring: String) -> String:
+	if a_ring.is_empty() or b_ring.is_empty() or a_ring == b_ring:
+		return ""
+	if String(RING_BEATS.get(a_ring, "")) == b_ring:
+		return "a"
+	if String(RING_BEATS.get(b_ring, "")) == a_ring:
+		return "b"
+	return ""
+
+
+func _table_moment_start(fid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	var other: Dictionary = fighters.get(opponent_of(fid), {})
+	if f.is_empty() or other.is_empty():
+		return -1
+	var f_phase := String(f.get("phase", "idle"))
+	var o_phase := String(other.get("phase", "idle"))
+	var f_table := not String(f.get("move", {}).get("table_id", "")).is_empty()
+	var o_table := not String(other.get("move", {}).get("table_id", "")).is_empty()
+	if o_table and o_phase == "active":
+		return int(other["phase_start"])
+	if f_table and f_phase == "active":
+		return int(f["phase_start"])
+	if o_table and o_phase == "windup":
+		return int(other["phase_end"])
+	if f_table and f_phase == "windup":
+		return int(f["phase_end"])
+	return -1
+
+
+func _valid_ring_at(fid: String, moment_start: int) -> String:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty() or bool(f.get("ring_late", false)):
+		return ""
+	var ring := String(f.get("ring_choice", ""))
+	if ring.is_empty():
+		return ""
+	var chosen := int(f.get("ring_chosen_clock", -1))
+	if chosen < 0:
+		return ""
+	if moment_start >= 0 and chosen >= moment_start:
+		return ""
+	return ring
+
+
+## The ring, move match-up and distance shifts for one fighter's action.
+## The same helper feeds the shown percent and the rolled percent.
+func _table_self_mods(fid: String, info: Dictionary) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	var other: Dictionary = fighters.get(opponent_of(fid), {})
+	var out := {
+		"hit_mod": 0,
+		"block_mod": 0,
+		"lines": [],
+		"ring": "",
+		"ring_win": false,
+		"ring_lose": false,
+		"move_win": false,
+		"move_lose": false,
+		"distance_mod": 0,
+		"late": false,
+	}
+	if f.is_empty() or other.is_empty():
+		return out
+	var moment_start := _table_moment_start(fid)
+	var own_ring := _valid_ring_at(fid, moment_start)
+	var other_ring := _valid_ring_at(opponent_of(fid), moment_start)
+	var hit_mod := 0
+	var block_mod := 0
+	var lines: Array = []
+	var winner := _ring_winner(own_ring, other_ring)
+	if winner == "a":
+		var bonus := _rule_int("ring_bonus", 10)
+		hit_mod += bonus
+		block_mod += bonus
+		out["ring"] = "win"
+		out["ring_win"] = true
+		lines.append("ring %s beats %s +%d" % [own_ring, other_ring, bonus])
+	elif winner == "b":
+		var penalty := _rule_int("ring_penalty", 10)
+		hit_mod -= penalty
+		block_mod -= penalty
+		out["ring"] = "lose"
+		out["ring_lose"] = true
+		lines.append("ring %s loses to %s -%d" % [own_ring, other_ring, penalty])
+	var own_info_move: Dictionary = info.get("move", {})
+	var own_move_def := table_move_def(String(own_info_move.get("table_id", "")))
+	var other_move: Dictionary = other.get("move", {})
+	var other_phase := String(other.get("phase", "idle"))
+	var other_move_def := table_move_def(String(other_move.get("table_id", "")))
+	var own_late := false
+	if moment_start >= 0 and not own_move_def.is_empty():
+		own_late = int(f.get("move_started", -1)) >= moment_start
+	var other_late := false
+	if (
+		moment_start >= 0
+		and not other_move_def.is_empty()
+		and (other_phase == "windup" or other_phase == "active")
+	):
+		other_late = int(other.get("move_started", -1)) >= moment_start
+	if own_late or other_late:
+		out["late"] = true
+	if (
+		not own_move_def.is_empty()
+		and not other_move_def.is_empty()
+		and (other_phase == "windup" or other_phase == "active")
+		and not own_late
+		and not other_late
+	):
+		var own_id := String(own_move_def.get("id", ""))
+		var other_id := String(other_move_def.get("id", ""))
+		if String(own_move_def.get("beats", "")) == other_id:
+			var bonus2 := _rule_int("matchup_bonus", 15)
+			hit_mod += bonus2
+			block_mod += bonus2
+			out["move_win"] = true
+			lines.append("move beats %s +%d" % [other_id, bonus2])
+		elif String(other_move_def.get("beats", "")) == own_id:
+			var penalty2 := _rule_int("matchup_penalty", 15)
+			hit_mod -= penalty2
+			block_mod -= penalty2
+			out["move_lose"] = true
+			lines.append("move loses to %s -%d" % [other_id, penalty2])
+	if not own_move_def.is_empty():
+		var dist_mod := _distance_hit_mod()
+		hit_mod += dist_mod
+		out["distance_mod"] = dist_mod
+		lines.append("distance %s %s" % [band(), _signed(dist_mod)])
+	out["hit_mod"] = hit_mod
+	out["block_mod"] = block_mod
+	out["lines"] = lines
+	return out
 
 
 # --- picking 10, then 5, then 5 --------------------------------------------
@@ -2501,6 +2814,12 @@ func action_check(fid: String, action_id: String) -> Dictionary:
 		if String(f["phase"]) != "idle":
 			return {"ok": false, "reason": "busy"}
 		return {"ok": true, "reason": ""}
+	if action_id.begins_with("table:"):
+		var tid := action_id.trim_prefix("table:")
+		var def := table_move_def(tid)
+		if def.is_empty():
+			return {"ok": false, "reason": "unknown action"}
+		return _move_check(fid, _table_move_from_def(def))
 	if action_id.begins_with("move:"):
 		var mid := action_id.trim_prefix("move:")
 		var move: Dictionary = f.get("chosen_moves", {}).get(mid, {})
@@ -2587,6 +2906,14 @@ func button_defs(fid: String) -> Array:
 		)
 	out.append(_button_def(fid, "brace", "Brace"))
 	out.append(_button_def(fid, "talk", "Talk"))
+	for raw: Variant in table_moves():
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		var tid := String(entry.get("id", ""))
+		if tid.is_empty():
+			continue
+		out.append(_button_def(fid, "table:" + tid, String(entry.get("name", tid))))
 	for stage: String in ["start", "middle", "end"]:
 		for mid: Variant in f["chosen"].get(stage, []):
 			var key := "move:" + String(mid)
@@ -2643,6 +2970,12 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 	if move.is_empty():
 		return {"ok": false, "line": "unknown action"}
 	f["stamina"] = maxi(0, int(f["stamina"]) - int(info.get("stamina", 0)))
+	var poise_cost := int(move.get("poise_cost", 0))
+	if poise_cost > 0:
+		f["poise"] = maxi(0, int(f["poise"]) - poise_cost)
+	f["move_started"] = clock
+	f["table_plan"] = {}
+	f["table_resolved"] = false
 	if action_id.begins_with("item:"):
 		var used_id := action_id.trim_prefix("item:")
 		if not f["used_items"].has(used_id):
@@ -2679,7 +3012,15 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 	if fighters.has(other_id):
 		var other: Dictionary = fighters[other_id]
 		other["open"] = false
-		_attempt_read(other_id, fid, move)
+		var is_table := not String(move.get("table_id", "")).is_empty()
+		if (
+			is_table
+			and String(other.get("phase", "idle")) == "active"
+			and not String(other.get("move", {}).get("table_id", "")).is_empty()
+		):
+			log.append(_event(f, "late choice", "Late choice gets nothing."))
+		if not is_table:
+			_attempt_read(other_id, fid, move)
 	return {"ok": true, "line": line}
 
 
@@ -2800,12 +3141,23 @@ func _tick_fighter(fid: String) -> void:
 		var move: Dictionary = f["move"]
 		var active_len := maxi(1, int(move.get("active", 1)))
 		f["phase_end"] = clock + active_len
+		if not String(move.get("table_id", "")).is_empty():
+			_lock_table_plan(fid)
+			return
 		_resolve_active(fid)
 		if finished:
 			return
 		_tick_fighter(fid)
 		return
 	if phase == "active":
+		var active_move: Dictionary = f["move"]
+		if (
+			not String(active_move.get("table_id", "")).is_empty()
+			and not bool(f.get("table_resolved", false))
+		):
+			_resolve_active(fid)
+			if finished:
+				return
 		f["phase"] = "recovery"
 		f["phase_start"] = clock
 		var move2: Dictionary = f["move"]
@@ -2830,6 +3182,9 @@ func _tick_fighter(fid: String) -> void:
 		f["tell"] = ""
 		f["read_edge"] = 0
 		f["read_against"] = ""
+		f["table_plan"] = {}
+		f["table_resolved"] = false
+		f["move_started"] = -1
 
 
 func _parry_window_for(defender_id: String, attacker_id: String) -> Dictionary:
@@ -2899,11 +3254,186 @@ func timed_press(fid: String) -> Dictionary:
 # --- physical resolution ---------------------------------------------------
 
 
+func _lock_table_plan(fid: String) -> Dictionary:
+	var f: Dictionary = fighters[fid]
+	var other_id := opponent_of(fid)
+	var other: Dictionary = fighters.get(other_id, {})
+	var info := _action_info(fid, String(f.get("action_id", "")))
+	var pct := _percent_core(fid, info)
+	var other_action := String(other.get("action_id", ""))
+	if other_action.is_empty():
+		other_action = "strike"
+	var other_info := _action_info(other_id, other_action)
+	var other_pct := _percent_core(other_id, other_info)
+	var move: Dictionary = f.get("move", {})
+	var plan := {
+		"attacker": fid,
+		"defender": other_id,
+		"move": String(move.get("table_id", "")),
+		"hit": int(pct.get("hit", 0)),
+		"block": int(other_pct.get("block", 0)),
+		"lines": (pct.get("lines", []) as Array).duplicate(),
+		"distance": distance_int(),
+		"locked_clock": clock,
+	}
+	f["table_plan"] = plan
+	return plan
+
+
+func _current_moment() -> Dictionary:
+	var attacker := ""
+	for fid: String in ["left", "right"]:
+		var f: Dictionary = fighters.get(fid, {})
+		var phase := String(f.get("phase", "idle"))
+		if phase != "windup" and phase != "active":
+			continue
+		if String(f.get("move", {}).get("table_id", "")).is_empty():
+			continue
+		if attacker.is_empty() or phase == "active":
+			attacker = fid
+	if attacker.is_empty():
+		return {}
+	var f: Dictionary = fighters[attacker]
+	var defender_id := opponent_of(attacker)
+	var defender: Dictionary = fighters[defender_id]
+	var plan: Dictionary = f.get("table_plan", {})
+	var locked := String(f.get("phase", "")) == "active" and not plan.is_empty()
+	var hit := 0
+	var block := 0
+	var lines: Array = []
+	if locked:
+		hit = int(plan.get("hit", 0))
+		block = int(plan.get("block", 0))
+		lines = (plan.get("lines", []) as Array).duplicate()
+	else:
+		var info := _action_info(attacker, String(f.get("action_id", "")))
+		var pct := _percent_core(attacker, info)
+		hit = int(pct.get("hit", 0))
+		lines = (pct.get("lines", []) as Array).duplicate()
+		var defender_action := String(defender.get("action_id", ""))
+		if defender_action.is_empty():
+			defender_action = "strike"
+		var defender_info := _action_info(defender_id, defender_action)
+		block = int(_percent_core(defender_id, defender_info).get("block", 0))
+	var def := table_move_def(String(f.get("move", {}).get("table_id", "")))
+	return {
+		"attacker": attacker,
+		"defender": defender_id,
+		"move": String(f.get("move", {}).get("table_id", "")),
+		"aim": String(def.get("aim", "")),
+		"signal": _public_tell(attacker),
+		"hit": hit,
+		"block": block,
+		"lines": lines,
+		"phase": String(f.get("phase", "")),
+		"active": String(f.get("phase", "")) == "active",
+		"locked": locked,
+	}
+
+
+func _resolve_table_active(fid: String) -> void:
+	var f: Dictionary = fighters[fid]
+	var other: Dictionary = fighters[opponent_of(fid)]
+	var move: Dictionary = f.get("move", {})
+	if move.is_empty():
+		return
+	var plan: Dictionary = f.get("table_plan", {})
+	if plan.is_empty():
+		plan = _lock_table_plan(fid)
+	var hit_chance := int(plan.get("hit", 0))
+	var block_chance := int(plan.get("block", 0))
+	var chance_text := "Chance: hit %d%%, block %d%%." % [hit_chance, block_chance]
+	f["table_resolved"] = true
+	var label := String(move.get("label", move.get("name", "move")))
+	if distance_int() > int(move.get("reach", 0)):
+		_widen_recovery(f, 2)
+		log.append(
+			_event(f, label, "Miss: out of reach at %d steps. " % distance_int() + chance_text)
+		)
+		return
+	if (
+		bool(other.get("parry_ready", false))
+		and not bool(other.get("staggered", false))
+		and not bool(other.get("down", false))
+	):
+		other["parry_ready"] = false
+		f["open"] = true
+		_widen_recovery(f, 4)
+		log.append(
+			_event(
+				f,
+				label,
+				"Parried by %s. The attacker is off balance and open." % String(other["name"])
+			)
+		)
+		return
+	var roll := _rng.randi_range(1, 100)
+	if roll > hit_chance:
+		f["open"] = true
+		_widen_recovery(f, 2)
+		log.append(_event(f, label, chance_text + " Miss."))
+		return
+	var damage := maxi(1, int(move.get("damage", 1)))
+	var poise_loss := maxi(0, int(move.get("poise", 1)))
+	other["health"] = clampi(int(other["health"]) - damage, 0, int(other["health_max"]))
+	other["poise"] = int(other["poise"]) - poise_loss
+	var staggered := false
+	if int(other["poise"]) <= 0:
+		other["poise"] = POISE_REFILL
+		other["staggered"] = true
+		other["stagger_until"] = clock + STAGGER_TICKS
+		other["parry_ready"] = false
+		staggered = true
+		if String(other["phase"]) != "idle":
+			other["phase"] = "idle"
+			other["move"] = {}
+			other["action_id"] = ""
+			other["tell"] = ""
+	other["balance"] = int(other["balance"]) - 1
+	var fell := false
+	if int(other["balance"]) <= 0:
+		other["balance"] = DOWN_REFILL
+		other["down"] = true
+		other["down_until"] = clock + FALL_TICKS
+		other["staggered"] = false
+		other["parry_ready"] = false
+		fell = true
+		other["phase"] = "idle"
+		other["move"] = {}
+		other["action_id"] = ""
+		other["tell"] = ""
+	other["read_edge"] = 0
+	other["read_against"] = ""
+	f["open"] = false
+	var detail := chance_text + " Hit for %d damage." % damage
+	detail += (
+		" Health is %d, poise is %d, stamina is %d, balance is %d."
+		% [
+			int(other["health"]),
+			int(other["poise"]),
+			int(other["stamina"]),
+			int(other["balance"]),
+		]
+	)
+	if staggered:
+		detail += " Staggered: the next action is lost."
+	if fell:
+		detail += " Falls: balance is gone, down for %d ticks." % FALL_TICKS
+	if int(other["health"]) <= 0:
+		detail += " %s wins." % String(f["name"])
+	log.append(_event(f, label, detail))
+	_maybe_move_spot(fid, staggered, fell, "normal", false)
+	_check_health_end()
+
+
 func _resolve_active(fid: String) -> void:
 	var f: Dictionary = fighters[fid]
 	var other: Dictionary = fighters[opponent_of(fid)]
 	var move: Dictionary = f.get("move", {})
 	if move.is_empty():
+		return
+	if not String(move.get("table_id", "")).is_empty():
+		_resolve_table_active(fid)
 		return
 	var action_id := String(f.get("action_id", ""))
 	var info := _action_info(fid, action_id)
@@ -3353,6 +3883,8 @@ func replay() -> Dictionary:
 			again.begin_move(String(entry["fid"]), String(entry["id"]))
 		elif kind == "press":
 			again.timed_press(String(entry["fid"]))
+		elif kind == "ring":
+			again.choose_ring(String(entry["fid"]), String(entry["ring"]))
 		elif kind == "advance":
 			again.advance(int(entry["ticks"]))
 		elif kind == "act":
@@ -3436,6 +3968,14 @@ func _public_move(move: Dictionary) -> Dictionary:
 
 func _public_fighter(f: Dictionary, mine: String) -> Dictionary:
 	var phase := String(f["phase"])
+	var fid := String(f["id"])
+	var shown_move: Dictionary = f.get("move", {})
+	if (
+		fid != mine
+		and (phase == "windup" or phase == "active")
+		and not String(shown_move.get("table_id", "")).is_empty()
+	):
+		shown_move = {}
 	var span := maxi(1, int(f["phase_end"]) - int(f["phase_start"]))
 	var phase_t := 0.0
 	if phase != "idle":
@@ -3470,8 +4010,8 @@ func _public_fighter(f: Dictionary, mine: String) -> Dictionary:
 		"phase_start": int(f["phase_start"]),
 		"phase_end": int(f["phase_end"]),
 		"phase_t": phase_t,
-		"move": _public_move(f.get("move", {})),
-		"tell": String(f.get("tell", "")),
+		"move": _public_move(shown_move),
+		"tell": _public_tell(fid),
 		"read_edge": int(f.get("read_edge", 0)),
 		"parry_ready": bool(f.get("parry_ready", false)),
 		"style": style_label(String(f["id"])),
@@ -3496,6 +4036,13 @@ func state_for(owner: String) -> Dictionary:
 	var offers: Array = []
 	var pct_current: Dictionary = {}
 	var parry: Dictionary = {"open": -1, "close": -1, "ready": false, "windup": false}
+	var ring: Dictionary = {
+		"choices": RING_CHOICES.duplicate(),
+		"choice": "",
+		"late": false,
+		"valid": false,
+		"rule": RING_RULE,
+	}
 	var stage := ""
 	var need := 0
 	var have := 0
@@ -3520,6 +4067,11 @@ func state_for(owner: String) -> Dictionary:
 		pct_current["link_line"] = link_delta(me, _action_info(me, action_id).get("move", {})).get(
 			"text", "first move +0"
 		)
+		var my_ring := String(f.get("ring_choice", ""))
+		var ring_late := bool(f.get("ring_late", false))
+		ring["choice"] = my_ring
+		ring["late"] = ring_late
+		ring["valid"] = not my_ring.is_empty() and not ring_late
 		var other_id := opponent_of(me)
 		if fighters.has(other_id):
 			var win := _parry_window_for(me, other_id)
@@ -3534,10 +4086,12 @@ func state_for(owner: String) -> Dictionary:
 		view_fighters[fid] = _public_fighter(fighters[fid], me)
 	var tells := {}
 	for fid: String in fighters:
-		if String(fighters[fid]["phase"]) == "windup":
-			tells[fid] = String(fighters[fid]["tell"])
-		else:
-			tells[fid] = ""
+		tells[fid] = _public_tell(fid)
+	var moment := _current_moment()
+	if not moment.is_empty():
+		pct_current["hit"] = int(moment.get("hit", 0))
+		pct_current["block"] = int(moment.get("block", 0))
+		pct_current["moment"] = moment.duplicate(true)
 	return {
 		"mode": mode,
 		"seed": seed_value,
@@ -3591,6 +4145,8 @@ func state_for(owner: String) -> Dictionary:
 			},
 		},
 		"percent": pct_current,
+		"moment": moment,
+		"ring": ring,
 		"parry": parry,
 		"tells": tells,
 		"stop_flash": stop_flash,

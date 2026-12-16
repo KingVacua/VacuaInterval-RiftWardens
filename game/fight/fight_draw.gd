@@ -1331,6 +1331,9 @@ func _fight_panels(state: Dictionary) -> void:
 		_text(px + 10 + (shown % 2) * 280, ey + 68 + (shown / 2) * 18, one, "text_dim", 2)
 		shown += 1
 	var parry: Dictionary = state.get("parry", {})
+	var ring: Dictionary = state.get("ring", {})
+	var ring_now := String(ring.get("choice", "none")).replace("_", " ").to_upper()
+	_text(px + 10, ey + 140, "RING %s | PRESS / HOLD / GIVE GROUND" % ring_now, "text_dim", 1)
 	if bool(parry.get("windup", false)):
 		var win_text := (
 			"PARRY WINDOW %d-%d" % [int(parry.get("open", 0)), int(parry.get("close", 0))]
