@@ -8,6 +8,7 @@ extends SceneTree
 
 const WorldRules := preload("res://server/world_rules.gd")
 const WorldEnv := preload("res://server/world_env.gd")
+const WorldPeople := preload("res://server/world_people.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -40,6 +41,10 @@ func _run() -> void:
 	_test_the_weather_changes_only_at_its_hours()
 	_test_the_map_draws_from_the_hour_and_the_weather()
 	_test_the_server_refuses_a_client_clock()
+	_test_townspeople_start_at_their_planned_places()
+	_test_townspeople_walk_on_walkable_tiles_and_arrive()
+	_test_the_client_draws_only_server_townspeople()
+	_test_the_server_refuses_client_townsperson_moves()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -428,6 +433,186 @@ func _test_the_server_refuses_a_client_clock() -> void:
 		_fail("the regular view does not carry the server clock: " + str(seen))
 	if String(seen.get("weather", "")) != rules.env.weather:
 		_fail("the regular view does not carry the server weather: " + str(seen))
+
+
+func _cross_to_hour(rules, hour_value: int) -> void:
+	var target := hour_value * 60
+	var now := int(rules.env.minute)
+	var gap := target - now
+	if gap <= 0:
+		gap += 1440
+	if gap > 1:
+		rules.env.advance(float(gap - 1))
+		rules.advance_world(1.0)
+	else:
+		rules.advance_world(float(gap))
+
+
+func _walk_until_settled(rules, map, label: String) -> void:
+	var guard := 0
+	while guard < 400:
+		var anyone_walking := false
+		for entry: Dictionary in rules.view("ann").get("townspeople", []):
+			if String(entry.get("activity", "")) == WorldPeople.WALKING:
+				anyone_walking = true
+			var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+			if not map.walkable(tile.x, tile.y):
+				_fail("a townsperson stood on a blocked tile: " + str(tile))
+				return
+		if not anyone_walking:
+			return
+		rules.advance_world(WorldPeople.SECONDS_PER_TILE)
+		guard += 1
+	_fail("the townspeople did not arrive at " + label)
+
+
+func _assert_people_at(rules, activity: String, place_key: String) -> void:
+	for entry: Dictionary in rules.view("ann").get("townspeople", []):
+		var id := String(entry.get("id", ""))
+		if String(entry.get("activity", "")) != activity:
+			_fail(id + " has activity " + String(entry.get("activity", "")) + " not " + activity)
+		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		for def: Dictionary in WorldPeople.DEFINITIONS:
+			if String(def["id"]) != id:
+				continue
+			var place: Vector2i = def[place_key]
+			if here != place:
+				_fail(id + " is not at its " + place_key + " tile: " + str(here))
+
+
+func _test_townspeople_start_at_their_planned_places() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var map = MapLoader.new()
+	map.load_file(TOWN)
+	var people: Array = rules.view("ann").get("townspeople", [])
+	if people.size() < 4 or people.size() > 6:
+		_fail("the town does not have 4 to 6 townspeople: " + str(people.size()))
+	if people.size() != WorldPeople.DEFINITIONS.size():
+		_fail("the view does not carry every townsperson")
+	var ids := {}
+	for entry: Dictionary in people:
+		var id := String(entry.get("id", ""))
+		if id.is_empty() or ids.has(id):
+			_fail("a townsperson has no id or repeats one: " + str(entry))
+		ids[id] = true
+		if String(entry.get("activity", "")) != "home":
+			_fail("a townsperson at 6:40 is not at home: " + str(entry))
+		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if not map.walkable(here.x, here.y):
+			_fail("a townsperson starts on a blocked tile: " + str(here))
+		var found := false
+		for def: Dictionary in WorldPeople.DEFINITIONS:
+			if String(def["id"]) != id:
+				continue
+			found = true
+			var home_tile: Vector2i = def["home"]
+			var work_tile: Vector2i = def["work"]
+			var rest_tile: Vector2i = def["resting"]
+			if here != home_tile:
+				_fail("a townsperson is not at its home tile at 6:40: " + id)
+			for tile: Vector2i in [home_tile, work_tile, rest_tile]:
+				if not map.walkable(tile.x, tile.y):
+					_fail(id + " has a blocked place tile: " + str(tile))
+			if PathFinder.find(map, home_tile, work_tile).is_empty():
+				_fail(id + " cannot walk from home to work")
+			if PathFinder.find(map, work_tile, rest_tile).is_empty():
+				_fail(id + " cannot walk from work to resting")
+			if PathFinder.find(map, rest_tile, home_tile).is_empty():
+				_fail(id + " cannot walk from resting to home")
+		if not found:
+			_fail("a townsperson is not in the fixed set: " + id)
+
+
+func _test_townspeople_walk_on_walkable_tiles_and_arrive() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var map = rules.map
+	_cross_to_hour(rules, 9)
+	var walking := 0
+	for entry: Dictionary in rules.view("ann").get("townspeople", []):
+		if String(entry.get("activity", "")) == WorldPeople.WALKING:
+			walking += 1
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if not map.walkable(tile.x, tile.y):
+			_fail("a townsperson stepped on a blocked tile: " + str(tile))
+	if walking == 0:
+		_fail("no townsperson started walking when the clock reached 9:00")
+	_walk_until_settled(rules, map, "working")
+	_assert_people_at(rules, "working", "work")
+	_cross_to_hour(rules, 17)
+	_walk_until_settled(rules, map, "home")
+	_assert_people_at(rules, "home", "home")
+	_cross_to_hour(rules, 21)
+	_walk_until_settled(rules, map, "resting")
+	_assert_people_at(rules, "resting", "resting")
+	_cross_to_hour(rules, 6)
+	_walk_until_settled(rules, map, "home")
+	_assert_people_at(rules, "home", "home")
+
+
+func _view_with_people(people = null) -> Dictionary:
+	var out := {
+		"world": {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"},
+	}
+	if people != null:
+		out["townspeople"] = people
+	return out
+
+
+func _test_the_client_draws_only_server_townspeople() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var sent: Dictionary = rules.view("ann")
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(sent)
+	var expected: Array = sent.get("townspeople", [])
+	if expected.size() < 4 or view_node.townspeople.size() != expected.size():
+		_fail(
+			"the client did not take the server townspeople: " + str(view_node.townspeople.size())
+		)
+	else:
+		for i in expected.size():
+			var from_server: Dictionary = expected[i]
+			var drawn: Dictionary = view_node.townspeople[i]
+			if String(drawn.get("id", "")) != String(from_server.get("id", "")):
+				_fail("a client townsperson id differs from the server")
+			if (
+				int(drawn.get("x", -1)) != int(from_server.get("x", -2))
+				or int(drawn.get("y", -1)) != int(from_server.get("y", -2))
+			):
+				_fail("a client townsperson tile differs from the server")
+			if String(drawn.get("activity", "")) != String(from_server.get("activity", "")):
+				_fail("a client townsperson activity differs from the server")
+	view_node.set_view(_view_with_people())
+	if not view_node.townspeople.is_empty():
+		_fail("a client with no townspeople data drew some: " + str(view_node.townspeople))
+	view_node.set_view(_view_with_people([{"id": "townsperson 1", "activity": "working"}]))
+	if not view_node.townspeople.is_empty():
+		_fail("a client invented a tile for a townsperson with no tile")
+	view_node.set_view(
+		{"world": {"day": 1, "minute": 400, "weather": "clear"}, "townspeople": "bad"}
+	)
+	if not view_node.townspeople.is_empty():
+		_fail("a client accepted a bad townspeople list")
+	view_node.queue_free()
+
+
+func _test_the_server_refuses_client_townsperson_moves() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var before := JSON.stringify(rules.view("ann").get("townspeople", []))
+	for action: String in [
+		"move_townsperson", "set_townsperson", "place_townsperson", "set_townspeople"
+	]:
+		var answer: Dictionary = rules.handle(
+			"ann", action, {"id": "townsperson 1", "x": 3, "y": 2, "activity": "working"}, 0
+		)
+		if String(answer.get("ignored", "")) != "the server moves the townspeople":
+			_fail("the server did not refuse " + action + ": " + str(answer.get("ignored", "")))
+	if JSON.stringify(rules.view("ann").get("townspeople", [])) != before:
+		_fail("a client action moved a townsperson")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:

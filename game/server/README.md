@@ -25,11 +25,12 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 3). A client with another version gets
+`PROTOCOL_VERSION`, now 4). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
-and every later view carries the same `world` fields.
+and every later view carries the same `world` fields. Every view also carries
+the server `townspeople`.
 
 The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
 plain `ws://` connections, which is fine on a trusted local network. To encrypt
@@ -131,6 +132,43 @@ a light shade and rain adds a darker shade and rain streaks. When a view has no
 valid `world` clock, the client does not invent one: it shows
 `Waiting for the world clock from the server.` and waits. A client action that
 tries to set the time or the weather is refused with `the server owns the time`.
+
+## The townspeople
+
+The server keeps five townspeople, `townsperson 1` to `townsperson 5`. Each one
+has a home tile, a work tile and a resting tile on the town map. The set is
+fixed and uses plain ids, with no place names or story.
+
+The daily plan has set hours 6, 9, 17 and 21. Each one changes the place:
+
+| Hours | Activity | Place |
+| --- | --- | --- |
+| 0:00 to 5:59 | resting | resting tile |
+| 6:00 to 8:59 | home | home tile |
+| 9:00 to 16:59 | working | work tile |
+| 17:00 to 20:59 | home | home tile |
+| 21:00 to 23:59 | resting | resting tile |
+
+At the start hour 6:40 every townsperson is at its home tile. When the clock
+passes a set hour, the server finds a path over walkable tiles to the next
+place and moves the person along it at 0.25 real seconds per tile, or 4 tiles
+per second. The server owns every position and never lets a person stand on a
+blocked tile. The client draws the people with palette colours from the server
+tiles only and never moves one itself.
+
+The regular view carries a small `townspeople` list, with no full map:
+
+| Field | Meaning |
+| --- | --- |
+| `townspeople[].id` | plain id, for example `townsperson 1` |
+| `townspeople[].x` | tile x on the town map |
+| `townspeople[].y` | tile y on the town map |
+| `townspeople[].activity` | `walking`, `working`, `resting` or `home` |
+
+A view with no `townspeople` data draws none, and the client does not invent
+one. A client action that tries to move or place a townsperson
+(`move_townsperson`, `set_townsperson`, `place_townsperson`, `set_townspeople`)
+is refused with `the server moves the townspeople`.
 
 ## The town
 
@@ -376,7 +414,8 @@ no reset token is written to it.
 The die, the skill level bonus, the pass and the fail, health, items,
 experience, the weight table, the trait offers, the skills, the journal, the
 reflection, the world clock, the weather, the weather seed and the weather
-steps. The rules live in `game/rpg` and are called, not copied. The one check
+steps, and the townspeople: their places, daily plan, paths and tiles. The
+rules live in `game/rpg` and are called, not copied. The one check
 rule is `WorldRules.resolve_check`, and the local solo game calls the same
 function, so a solo run and a server run cannot drift apart.
 

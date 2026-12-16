@@ -10,13 +10,14 @@
     "movement": "planned: server validates client input (not implemented)",
     "combat": "planned: server resolves (not implemented)",
     "inventory": "planned: server owns state (not implemented)",
-    "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time"
+    "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
+    "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them"
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 3,
+  "protocol_version": 4,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -34,6 +35,30 @@
       "world.minute": "minute of the day, 0 to 1439",
       "world.clock": "plain text, for example day 1, 6:40",
       "world.weather": "clear, cloud or rain"
+    }
+  },
+  "townspeople": {
+    "count": 5,
+    "ids": ["townsperson 1", "townsperson 2", "townsperson 3", "townsperson 4", "townsperson 5"],
+    "owner": "server",
+    "map": "res://world/maps/town.txt",
+    "places": "each townsperson has a home tile, a work tile and a resting tile on the town map",
+    "plan_hours": [6, 9, 17, 21],
+    "before_hour_6": {"activity": "resting", "place": "resting"},
+    "plan": [
+      {"hour": 6, "activity": "home", "place": "home"},
+      {"hour": 9, "activity": "working", "place": "work"},
+      {"hour": 17, "activity": "home", "place": "home"},
+      {"hour": 21, "activity": "resting", "place": "resting"}
+    ],
+    "walk": {"seconds_per_tile": 0.25, "tiles_per_second": 4, "path": "walkable tiles only, found by the server"},
+    "activities": ["walking", "working", "resting", "home"],
+    "fields": {
+      "view": "townspeople",
+      "townspeople[].id": "plain id, for example townsperson 1",
+      "townspeople[].x": "tile x on the town map",
+      "townspeople[].y": "tile y on the town map",
+      "townspeople[].activity": "walking, working, resting or home"
     }
   },
   "account_limits": {

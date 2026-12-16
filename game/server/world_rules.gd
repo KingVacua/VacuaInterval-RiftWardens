@@ -23,6 +23,7 @@ const MapLoader := preload("res://world/map.gd")
 const PathFinder := preload("res://world/path.gd")
 const Fight := preload("res://fight/fight.gd")
 const WorldEnv := preload("res://server/world_env.gd")
+const WorldPeople := preload("res://server/world_people.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -39,6 +40,19 @@ const TIME_ACTIONS := [
 	"set_world_weather",
 	"clock",
 	"weather",
+]
+## The line a client gets when it tries to move or place a townsperson.
+const SERVER_MOVES_PEOPLE := "the server moves the townspeople"
+## Actions that ask a client to place or move a townsperson.
+const PEOPLE_ACTIONS := [
+	"move_townsperson",
+	"set_townsperson",
+	"place_townsperson",
+	"set_townspeople",
+	"townsperson",
+	"townspeople",
+	"move_npc",
+	"set_npc",
 ]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
@@ -84,6 +98,8 @@ var map
 var map_name := "town"
 ## The server world clock and weather, shared by every player in the world.
 var env
+## The townspeople and their daily plan, owned by the server.
+var people
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -122,6 +138,8 @@ func start(path: String, save_path := "") -> bool:
 	challenges = {}
 	challenge_seq = 0
 	env = WorldEnv.new()
+	people = WorldPeople.new()
+	people.setup(map, env.minute)
 	return true
 
 
@@ -186,6 +204,7 @@ func view(name: String) -> Dictionary:
 		"role": role,
 		"map": map_name,
 		"world": env.state() if env != null else {},
+		"townspeople": people.state() if people != null else [],
 		"page": bool(p.get("page", false)),
 		"line": String(p.get("line", "")),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
@@ -211,6 +230,16 @@ func view(name: String) -> Dictionary:
 		"fight": _fight_view(name),
 		"challenge": _challenge_for(name),
 	}
+
+
+## Moves the world clock and every townsperson on a path by real seconds.
+func advance_world(delta: float) -> bool:
+	if env == null:
+		return false
+	var changed: bool = env.advance(delta)
+	if people != null and people.advance(delta, env.minute):
+		changed = true
+	return changed
 
 
 ## One message from one player. `seq` is the client's own counter: a repeat is
@@ -385,8 +414,9 @@ func _hello(name: String, seq: int) -> Dictionary:
 
 func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	var answer := {"view": view(name), "changed": false, "ignored": "unknown action"}
-	if action in TIME_ACTIONS:
-		return _no_change(name, SERVER_OWNS_CLOCK)
+	if action in TIME_ACTIONS or action in PEOPLE_ACTIONS:
+		var refusal := SERVER_MOVES_PEOPLE if action in PEOPLE_ACTIONS else SERVER_OWNS_CLOCK
+		return _no_change(name, refusal)
 	if action in ["move", "teleport", "position", "set_position"]:
 		return _no_change(name, "the server moves you")
 	if (

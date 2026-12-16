@@ -74,8 +74,10 @@ func _run() -> void:
 	_test_client_returns_to_login_when_the_server_closes()
 	_test_the_handshake_carries_the_clock_and_weather()
 	_test_two_clients_get_the_same_clock_and_weather()
+	_test_two_clients_get_the_same_townspeople()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
+	_test_the_client_never_places_a_townsperson()
 	_test_idle_sessions_end()
 	await _test_a_real_server_prints_the_reset_token()
 	await _test_a_real_server_over_tls()
@@ -2029,6 +2031,46 @@ func _test_two_clients_get_the_same_clock_and_weather() -> void:
 	world.queue_free()
 
 
+func _test_two_clients_get_the_same_townspeople() -> void:
+	var world = _world(base + "/world_people")
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.advance_world(139.0)
+	world.advance_world(1.0)
+	var people_a: Array = a.view.get("townspeople", [])
+	var people_b: Array = b.view.get("townspeople", [])
+	var server := JSON.stringify(world.rules.people.state())
+	if people_a.is_empty() or people_b.is_empty():
+		_fail("a client view has no townspeople")
+		world.queue_free()
+		return
+	if JSON.stringify(people_a) != JSON.stringify(people_b):
+		_fail("two clients on one server see different townspeople in the same tick")
+	if JSON.stringify(people_a) != server:
+		_fail("the client townspeople differ from the server: " + JSON.stringify(people_a))
+	if JSON.stringify(a._town.townspeople) != JSON.stringify(people_a):
+		_fail("the first client town view does not match its view")
+	if JSON.stringify(b._town.townspeople) != JSON.stringify(people_b):
+		_fail("the second client town view does not match its view")
+	var walking := 0
+	for entry: Dictionary in people_a:
+		if String(entry.get("activity", "")) == "walking":
+			walking += 1
+	if walking == 0:
+		_fail("the townspeople are not walking in the same tick after 9:00")
+	world.advance_world(0.25)
+	people_a = a.view.get("townspeople", [])
+	people_b = b.view.get("townspeople", [])
+	if JSON.stringify(people_a) != JSON.stringify(people_b):
+		_fail("two clients see different townspeople on the next step")
+	if JSON.stringify(people_a) != JSON.stringify(world.rules.people.state()):
+		_fail("a client townsperson differs from the server on the next step")
+	world.queue_free()
+
+
 func _test_the_client_waits_without_a_clock() -> void:
 	var client = ClientScene.instantiate()
 	client.address = ""
@@ -2111,6 +2153,72 @@ func _test_the_client_never_moves_the_clock() -> void:
 			_fail("the server accepted a client time action: " + action)
 	if JSON.stringify(world.rules.env.state()) != before_server:
 		_fail("a client time action changed the server clock")
+	world.queue_free()
+
+
+func _test_the_client_never_places_a_townsperson() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(_message: Dictionary) -> void: pass
+	var clock := {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"}
+	client.receive_view(_plain_view(clock))
+	if not client._town.townspeople.is_empty():
+		_fail("a client with no townspeople data placed one: " + str(client._town.townspeople))
+	var one := _plain_view(clock)
+	one["townspeople"] = [{"id": "townsperson 1", "x": 9, "y": 10, "activity": "home"}]
+	client.receive_view(one)
+	if client._town.townspeople.size() != 1:
+		_fail("the client did not take the server townsperson")
+		client.queue_free()
+		return
+	var before := JSON.stringify(client._town.townspeople)
+	for i in 60:
+		client._process(5.0)
+	if JSON.stringify(client._town.townspeople) != before:
+		_fail("the client moved a townsperson without the server: " + before)
+	client.receive_view(_plain_view(clock))
+	if not client._town.townspeople.is_empty():
+		_fail("the client kept a townsperson after a view with none")
+	for method: String in [
+		"move_townsperson",
+		"set_townsperson",
+		"place_townsperson",
+		"set_townspeople",
+		"advance_townspeople",
+	]:
+		if client.has_method(method) or client._town.has_method(method):
+			_fail("the client has a method that places a townsperson: " + method)
+	for path: String in ["res://server/client.gd", "res://world/town_view.gd"]:
+		var text := FileAccess.get_file_as_string(path)
+		if text.find("WorldPeople") >= 0 or text.find("PathFinder") >= 0:
+			_fail("a client file can plan a townsperson path itself: " + path)
+		if text.find("townsperson 1") >= 0:
+			_fail("a client file names a townsperson itself: " + path)
+	client.queue_free()
+	var world = _world(base + "/client_people")
+	world.now_override = 2000.0
+	_sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	world.links["Rook"] = func(_view: Dictionary) -> void: pass
+	var before_server := JSON.stringify(world.rules.people.state())
+	for action: String in [
+		"move_townsperson", "set_townsperson", "place_townsperson", "set_townspeople"
+	]:
+		var refused: Dictionary = (
+			world
+			. receive(
+				"Rook",
+				{
+					"action": action,
+					"payload": {"id": "townsperson 1", "x": 3, "y": 2, "activity": "working"},
+					"seq": 0,
+				},
+			)
+		)
+		if String(refused.get("ignored", "")) != "the server moves the townspeople":
+			_fail("the server accepted a client townsperson action: " + action)
+	if JSON.stringify(world.rules.people.state()) != before_server:
+		_fail("a client townsperson action changed the server positions")
 	world.queue_free()
 
 
