@@ -1,5 +1,5 @@
 {
-  "note": "PLACEHOLDER: Training partner figure and rules for Jermont to rename and tune. The figure is one fixed townsperson and uses only the six moves in game/fight/moves.json, the same ring rule and the same percent display as a player. All numbers and the three difficulty steps live in this one file.",
+  "note": "PLACEHOLDER: Training partner figure and rules for Jermont to rename and tune. The figure is one fixed townsperson and uses only the ten moves in game/fight/moves.json, the same ring rule and the same percent display as a player. All numbers and the three difficulty steps live in this one file.",
   "id": "training partner",
   "name": "PLACEHOLDER: Training Partner",
   "colour": "sentinel",
