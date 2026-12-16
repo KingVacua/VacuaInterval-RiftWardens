@@ -73,6 +73,8 @@ func _run() -> void:
 	_test_character_ids_and_tokens_are_checked()
 	_test_easy_passwords_are_refused()
 	_test_a_bad_save_falls_back_to_the_backup()
+	await _test_a_half_save_is_ignored_and_last_good_save_loads()
+	_test_plain_event_lines_appear_once()
 	_test_client_returns_to_login_when_the_server_closes()
 	_test_the_handshake_carries_the_clock_and_weather()
 	_test_two_clients_get_the_same_clock_and_weather()
@@ -1876,8 +1878,17 @@ func _test_character_ids_and_tokens_are_checked() -> void:
 	a.send("reset_password", {"token": "a".repeat(100000), "password": "new horse"})
 	if bool(a.login_result.get("ok", false)):
 		_fail("a huge reset token was accepted")
+	if String(a.login_result.get("line", "")) != "that command is too large":
+		_fail(
+			"a huge reset token did not hit the byte cap: " + String(a.login_result.get("line", ""))
+		)
+	a.send("reset_password", {"token": "a".repeat(100), "password": "new horse"})
+	if bool(a.login_result.get("ok", false)):
+		_fail("a long malformed reset token was accepted")
 	if String(a.login_result.get("line", "")) != "That reset token is not valid.":
-		_fail("a huge reset token got the wrong line: " + String(a.login_result.get("line", "")))
+		_fail(
+			"a malformed reset token got the wrong line: " + String(a.login_result.get("line", ""))
+		)
 	world.queue_free()
 
 
@@ -1917,6 +1928,122 @@ func _test_a_bad_save_falls_back_to_the_backup() -> void:
 	var back: Dictionary = world.store.load_character(id)
 	if String(back.get("id", "")) != id or String(back.get("name", "")) != "Rook":
 		_fail("a broken character file did not fall back to the .bak file")
+	world.queue_free()
+
+
+func _event_count(world, phrase: String) -> int:
+	var count := 0
+	for line: Variant in world.events:
+		if String(line) == phrase:
+			count += 1
+	return count
+
+
+func _test_a_half_save_is_ignored_and_last_good_save_loads() -> void:
+	var path := base + "/half_save"
+	var world = _world(path)
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players["Rook"]["character"])
+	a.send("advance", {})
+	a.send("choose", {"index": 0})
+	var file: String = world.store.character_path(id)
+	if not FileAccess.file_exists(file) or not FileAccess.file_exists(file + ".bak"):
+		_fail("the half save test did not get a main and backup file")
+	world.queue_free()
+	await process_frame
+	var broken := FileAccess.open(file, FileAccess.WRITE)
+	broken.store_string('{"id": "' + id + '", "name": "Ro')
+	broken.close()
+	var good_text := FileAccess.get_file_as_string(file + ".bak")
+	var good: Variant = JSON.parse_string(good_text)
+	var again = _world(path)
+	var base_name := file.get_file()
+	var expected_line := "ignored half save: " + base_name
+	if _event_count(again, expected_line) != 1:
+		_fail("the half save did not log one plain line: " + str(again.events))
+	for line: Variant in again.events:
+		var text := String(line)
+		if text.contains("characters/") or text.contains("user://"):
+			_fail("the half save log line holds a private path: " + text)
+	if FileAccess.file_exists(file):
+		_fail("the half save file was not ignored and removed")
+	var loaded: Dictionary = again.store.load_character(id)
+	if typeof(good) == TYPE_DICTIONARY:
+		if JSON.stringify(loaded) != JSON.stringify(good):
+			_fail("the loaded character is not the last good save")
+	var b = _client(again, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after a half save failed: " + String(b.login_result.get("line", "")))
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail(
+			(
+				"the character did not load from the last good save: "
+				+ String(b.login_result.get("line", ""))
+			)
+		)
+		again.queue_free()
+		return
+	if String(again.rules.players.get("Rook", {}).get("character", "")) != id:
+		_fail("the character did not take its seat from the last good save")
+	again.queue_free()
+
+
+func _test_plain_event_lines_appear_once() -> void:
+	var world = _world(base + "/events")
+	world.now_override = 7000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	world.links["Rook"] = a.receive_view
+	if _event_count(world, "player joined") != 1:
+		_fail("player joined did not appear once: " + str(world.events))
+	var id := String(world.rules.players["Rook"]["character"])
+	var doc: Dictionary = world.store.load_character(id)
+	world.events.clear()
+	if not world.store.save_character(doc):
+		_fail("a direct character save failed")
+	if _event_count(world, "save wrote") != 1:
+		_fail("save wrote did not appear once: " + str(world.events))
+	world.events.clear()
+	world.store.fail_before_rename = true
+	world.store.save_character(doc)
+	world.store.fail_before_rename = false
+	if _event_count(world, "save failed") != 1:
+		_fail("save failed did not appear once: " + str(world.events))
+	world.events.clear()
+	a.last_refusal = ""
+	a.send("say", {"text": "x".repeat(20000)})
+	if _event_count(world, "line refused") != 1:
+		_fail("line refused did not appear once: " + str(world.events))
+	if a.last_refusal != "that command is too large":
+		_fail("the huge command did not get the plain refusal line: " + a.last_refusal)
+	world.events.clear()
+	a.send("logout", {})
+	if _event_count(world, "player left") != 1:
+		_fail("player left did not appear once: " + str(world.events))
+	world._release_claim(1)
+	if _event_count(world, "player left") != 1:
+		_fail("a second release logged another left: " + str(world.events))
+	var log_path: String = world.store.root.path_join("events.log")
+	var log_text := FileAccess.get_file_as_string(log_path)
+	if log_text.is_empty():
+		_fail("the event log file is missing or empty")
+	if log_text.contains("a@example.com") or log_text.contains("Rook"):
+		_fail("the event log holds an account or character name")
+	if log_text.contains("user://") or log_text.contains("characters/"):
+		_fail("the event log holds a private path")
+	for phrase: String in ["player joined", "save failed", "line refused", "player left"]:
+		if log_text.count(phrase) != 1:
+			_fail("the event log did not hold " + phrase + " once: " + str(log_text.count(phrase)))
+	world.events.clear()
+	a.send("login", {"email": "a@example.com", "password": "correct horse"})
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the player could not join again: " + String(a.login_result.get("line", "")))
+	if _event_count(world, "player joined") != 1:
+		_fail("a new join after leaving logged the wrong number: " + str(world.events))
+	a.queue_free()
 	world.queue_free()
 
 

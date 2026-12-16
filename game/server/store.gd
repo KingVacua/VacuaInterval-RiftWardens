@@ -1,3 +1,4 @@
+# gdlint: disable=max-public-methods
 extends RefCounted
 ## Every read and every write of saved data goes through this one file.
 ##
@@ -31,6 +32,8 @@ const LOCK_NAME := "server.lock"
 const BACKUP_DIR := "backups"
 const KEEP_BACKUPS := 5
 const AUDIT_NAME := "audit.log"
+## Plain server event lines: joins, leaves, saves, refused lines and trades.
+const EVENTS_NAME := "events.log"
 ## The audit file rolls over to `audit.log.1` at this size.
 const AUDIT_MAX_BYTES := 262144
 
@@ -38,6 +41,8 @@ var root := ""
 ## A test sets this to true to stop a write just before the rename, as a crash
 ## would. The old file then stays exactly as it was.
 var fail_before_rename := false
+## Plain event lines for this server run, shared with world.gd.
+var events: Array = []
 var _lock_held := false
 
 
@@ -72,6 +77,7 @@ func acquire_lock() -> bool:
 	file.close()
 	_restrict(path, FILE_MODE)
 	_lock_held = true
+	_recover_half_files()
 	return true
 
 
@@ -223,7 +229,56 @@ func _parse_json_file(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
 		return null
 	var text := FileAccess.get_file_as_string(path)
-	return JSON.parse_string(text)
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		return null
+	return parser.data
+
+
+## On start, ignores a half-written character file or a leftover temporary
+## file, logs one plain line with the file name, and lets the last good save
+## load. A broken main file is removed so the next save cannot copy it over
+## the good `.bak` file.
+func _recover_half_files() -> void:
+	var folder := root.path_join(CHARACTERS)
+	if not DirAccess.dir_exists_absolute(folder):
+		return
+	for file: String in DirAccess.get_files_at(folder):
+		var path := folder.path_join(file)
+		if file.ends_with(".tmp"):
+			DirAccess.remove_absolute(path)
+			event("ignored half save: " + file)
+			continue
+		if not file.ends_with(".json"):
+			continue
+		var data: Variant = _parse_json_file(path)
+		if typeof(data) != TYPE_DICTIONARY:
+			DirAccess.remove_absolute(path)
+			event("ignored half save: " + file)
+
+
+## Adds one plain event line with no account name, email or private path. The
+## line is printed once and appended to the owner-only `events.log`.
+func event(line: String) -> void:
+	if line.is_empty():
+		return
+	events.append(line)
+	print(line)
+	if root.is_empty():
+		return
+	var path := root.path_join(EVENTS_NAME)
+	var file: FileAccess
+	if FileAccess.file_exists(path):
+		file = FileAccess.open(path, FileAccess.READ_WRITE)
+		if file != null:
+			file.seek_end()
+	else:
+		file = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_line(Time.get_datetime_string_from_system(true) + " " + line)
+	file.close()
+	_restrict(path, FILE_MODE)
 
 
 ## Writes one file the safe way: a temporary file first, then a rename. The old
@@ -294,7 +349,12 @@ func load_character(id: String) -> Dictionary:
 
 
 func save_character(doc: Dictionary) -> bool:
-	return write_json(character_path(String(doc.get("id", ""))), doc)
+	var ok := write_json(character_path(String(doc.get("id", ""))), doc)
+	if ok:
+		event("save wrote")
+	else:
+		event("save failed")
+	return ok
 
 
 ## Removes the file of one character and its backup. Returns true when a file
@@ -357,7 +417,9 @@ func clear() -> void:
 		var path := root.path_join(folder)
 		for file: String in DirAccess.get_files_at(path):
 			DirAccess.remove_absolute(path.path_join(file))
-	for name: String in ["limits.json", "limits.json.bak", AUDIT_NAME, AUDIT_NAME + ".1"]:
+	for name: String in [
+		"limits.json", "limits.json.bak", AUDIT_NAME, AUDIT_NAME + ".1", EVENTS_NAME
+	]:
 		var path := root.path_join(name)
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
