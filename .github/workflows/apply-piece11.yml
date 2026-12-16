@@ -1,0 +1,28 @@
+name: Apply piece11 patch
+on:
+  push:
+    branches: [piece11-fight-choices]
+    paths: ['.deliver/READY']
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.repository == 'KingVacua/VacuaInterval-RiftWardens'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          test -f .deliver/READY
+          cat .deliver/part-* | tr -d '\n' | base64 -d | xz -d > /tmp/piece11.patch
+          echo "dbd80466f4d36de8462b23151dd5045db3607f4624dd00a424b05734843ecdbe  /tmp/piece11.patch" | sha256sum -c -
+          git apply --binary --whitespace=nowarn /tmp/piece11.patch
+          rm -rf .deliver .github/workflows/apply-piece11.yml
+          git config user.name "KingVacua"
+          git config user.email "kingvacua@users.noreply.github.com"
+          git add -A
+          git commit -m "Add fight move table, ring choices and body-part tells"
+          git push
