@@ -40,6 +40,7 @@ func _run() -> void:
 	_test_a_reused_reset_token_is_refused()
 	_test_a_bad_email_is_refused()
 	_test_a_reset_ends_a_live_session()
+	_test_a_reset_ends_every_session_of_the_account()
 	await _test_a_real_server_prints_the_reset_token()
 	_test_the_client_starts_on_a_login_page()
 	_remove(base)
@@ -595,6 +596,75 @@ func _test_a_reset_ends_a_live_session() -> void:
 	a.send("enter", {"character": id})
 	if not bool(a.login_result.get("ok", false)):
 		_fail("the character did not come back after the reset")
+	world.queue_free()
+
+
+func _test_a_reset_ends_every_session_of_the_account() -> void:
+	var world = _world(base + "/reset_account_sessions")
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	var rook_id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var b = _client(world, 2)
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the second peer did not log in to the same account")
+	b.send("create_character", {"name": "Wren"})
+	var wren_id := _id_of(b, "Wren")
+	if wren_id.is_empty():
+		_fail("the second character was not made")
+		world.queue_free()
+		return
+	b.send("enter", {"character": wren_id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the second character did not enter: " + String(b.login_result.get("line", "")))
+	var idle = _client(world, 3)
+	idle.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(idle.login_result.get("ok", false)):
+		_fail("the idle login did not log in")
+	_sign_in(world, 4, "b@example.com", "other horse", "Other")
+	var other_id := String(world.rules.players.get("Other", {}).get("character", ""))
+	if not world.sessions.has(1) or not world.sessions.has(2) or not world.sessions.has(3):
+		_fail("the account sessions were not all live before the reset")
+	idle.send("request_reset", {"name": "Rook"})
+	var token := _reset_token(world, "Rook")
+	if token.is_empty():
+		_fail("the account session reset test got no token")
+		world.queue_free()
+		return
+	idle.send("reset_password", {"token": token, "password": "new horse"})
+	if not bool(idle.login_result.get("ok", false)):
+		_fail("the account session reset was refused")
+	for peer: int in [1, 2, 3]:
+		if world.sessions.has(peer):
+			_fail("the reset left peer " + str(peer) + " logged in")
+	for name: String in ["Rook", "Wren"]:
+		if bool(world.rules.players.get(name, {}).get("online", true)):
+			_fail("the reset left " + name + " online in the party")
+	for id: String in [rook_id, wren_id]:
+		var doc: Dictionary = world.store.load_character(id)
+		if not String(doc.get("session_id", "")).is_empty():
+			_fail("the reset left a session id on character " + id)
+	if idle.login_result.has("view"):
+		_fail("the reset login answer still carried a view")
+	idle.send("enter", {"character": wren_id})
+	if bool(idle.login_result.get("ok", false)):
+		_fail("an ended idle login could still enter a character")
+	if not world.sessions.has(4):
+		_fail("the reset ended a session of another account")
+	if bool(world.rules.players.get("Other", {}).get("online", false)) == false:
+		_fail("the reset took another account's character out of play")
+	var other_doc: Dictionary = world.store.load_character(other_id)
+	if String(other_doc.get("session_id", "")).is_empty():
+		_fail("the reset cleared another account's character lock")
+	a.send("login", {"email": "a@example.com", "password": "new horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the new password did not log in after the reset")
+	a.send("enter", {"character": rook_id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not come back after the reset")
+	b.send("login", {"email": "a@example.com", "password": "new horse"})
+	b.send("enter", {"character": wren_id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the other character did not come back after the reset")
 	world.queue_free()
 
 
