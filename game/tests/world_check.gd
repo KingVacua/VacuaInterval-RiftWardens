@@ -672,7 +672,7 @@ func _assert_night_plan(rules) -> void:
 				_fail(id + " is not at its night tile: " + str(here))
 	if out_count < 1 or out_count > 2:
 		_fail("the night keeps " + str(out_count) + " people out, not one or two")
-	if rest_count != 5 - out_count:
+	if rest_count != WorldPeople.DEFINITIONS.size() - out_count:
 		_fail("the night does not send the rest to rest: " + str(rest_count))
 	if int(rules.town_life().get("people_out", -1)) != out_count:
 		_fail("the people_out count differs from the night plan: " + str(rules.town_life()))
@@ -779,8 +779,8 @@ func _test_night_keeps_two_out_and_sends_the_rest_to_rest() -> void:
 	_jump_to_minute(rules, 20 * 60 + 59)
 	_walk_until_settled(rules, map, "home")
 	var before_out := int(rules.view("ann").get("town_life", {}).get("people_out", -1))
-	if before_out != 5:
-		_fail("not all five townspeople are out before night: " + str(before_out))
+	if before_out != WorldPeople.DEFINITIONS.size():
+		_fail("not all townspeople are out before night: " + str(before_out))
 	rules.advance_world(1.0)
 	_walk_until_settled(rules, map, "night")
 	_assert_night_plan(rules)

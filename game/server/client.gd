@@ -671,7 +671,7 @@ func _show_view() -> void:
 				if not line.is_empty()
 				else (
 					"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
-					+ "Press F on the marked tile for a fight."
+					+ "Press F next to the training partner for a fight."
 				)
 			)
 			_town_line.text = _town.clock_line() + ". " + tip

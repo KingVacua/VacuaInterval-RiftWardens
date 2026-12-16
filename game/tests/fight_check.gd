@@ -74,6 +74,13 @@ func _run() -> void:
 	_test_table_distance_percent_and_late()
 	_test_table_choices_change_the_outcome()
 	_test_table_client_and_server()
+	_test_training_partner_config()
+	_test_training_partner_only_table_moves_and_timing()
+	_test_training_partner_reading_rule()
+	_test_training_partner_percent_shown_equals_used()
+	_test_training_fight_ends_cleanly()
+	_test_training_server_leave_win_lose_and_refusals()
+	await _test_training_fight_crash_keeps_character()
 	await _test_the_client_and_the_start_keys()
 	_remove(base)
 	if failures.is_empty():
@@ -1479,7 +1486,9 @@ func _test_the_server_owns_the_fight() -> void:
 		bool(away.get("changed", false))
 		or not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty()
 	):
-		_fail("a fight started away from the marked tile")
+		_fail("a fight started away from the training partner")
+	if String(away.get("ignored", "")) != "no one here to train with":
+		_fail("a fight away from the partner gave the wrong line: " + str(away.get("ignored", "")))
 	_to_mark(world, "A")
 	world.rules.handle("A", "press", {}, 2)
 	if not bool(world.rules.view("A").get("page", false)):
@@ -1613,10 +1622,12 @@ func _test_the_server_owns_the_fight() -> void:
 
 	if String(denied.get("ignored", "")) == "":
 		_fail("a press with no tell was accepted")
-	var early: Dictionary = world.receive("A", {"action": "fight_close", "payload": {}, "seq": 400})
+	var early: Dictionary = world.receive("A", {"action": "fight_close", "payload": {}, "seq": 501})
 
-	if bool(early.get("changed", true)):
-		_fail("an unfinished fight was closed")
+	if not bool(early.get("changed", false)):
+		_fail("an unfinished fight was not left cleanly")
+	if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
+		_fail("leaving did not close the fight")
 	client.link = Callable()
 	client.queue_free()
 	world.queue_free()
@@ -1705,7 +1716,11 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 		if not line.begins_with("t="):
 			_fail("a log line does not start with the time: " + line)
 			break
-		if not (line.contains(": vanguard: ") or line.contains(": PLACEHOLDER: Foe: ")):
+		if not (
+			line.contains(": vanguard: ")
+			or line.contains(": PLACEHOLDER: Training Partner: ")
+			or line.contains(": PLACEHOLDER: Foe: ")
+		):
 			_fail("a log line does not name who: " + line)
 			break
 		if not line.contains(". ") or not line.contains("No roll."):
@@ -2666,6 +2681,23 @@ func _table_fight(seed_in := 7) -> Fight:
 	return f
 
 
+func _training_fight(seed_in := 7, step := -1) -> Fight:
+	var party := _party()
+	var f := Fight.new()
+	f.start_training(seed_in, "you", "vanguard", party, roles, rpg_skills, {}, step)
+	f.auto_npc = true
+	return f
+
+
+func _trainer_lines(f: Fight) -> Array:
+	var out: Array = []
+	for raw: Variant in f.log:
+		var line := String(raw)
+		if line.contains(": PLACEHOLDER: Training Partner: "):
+			out.append(line)
+	return out
+
+
 func _lines_have(lines: Array, wanted: String) -> bool:
 	for raw: Variant in lines:
 		if String(raw).contains(wanted):
@@ -3166,6 +3198,461 @@ func _test_table_client_and_server() -> void:
 	wclient.link = Callable()
 	wclient.queue_free()
 	world.queue_free()
+
+
+func _test_training_partner_config() -> void:
+	var data: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string("res://fight/trainer.json")
+	)
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("trainer.json did not parse")
+		return
+	var doc: Dictionary = data
+	if String(doc.get("id", "")) != "training partner":
+		_fail("trainer.json does not name the training partner")
+	if not String(doc.get("name", "")).begins_with("PLACEHOLDER:"):
+		_fail("the training partner name is not a placeholder")
+	if not String(doc.get("note", "")).contains("Jermont"):
+		_fail("trainer.json does not mark the figure for Jermont")
+	if int(doc.get("poise", 0)) != 6:
+		_fail("the training partner poise is not fixed at 6")
+	var diff: Dictionary = doc.get("difficulty", {})
+	var steps: Array = diff.get("steps", [])
+	if int(diff.get("default", 0)) != 2 or steps.size() != 3:
+		_fail("the difficulty is not one setting with three steps: " + str(diff))
+	var last_reaction := 99
+	var last_read := 0
+	for raw: Variant in steps:
+		if typeof(raw) != TYPE_DICTIONARY:
+			_fail("a training difficulty step is not an object")
+			continue
+		var step: Dictionary = raw
+		var reaction := int(step.get("reaction_ticks", 0))
+		var read_limit := int(step.get("read_limit", 0))
+		if reaction < 1 or reaction >= last_reaction:
+			_fail("training reaction steps are not bounded: " + str(step))
+		if read_limit > 90 or read_limit <= last_read:
+			_fail("training read steps are not capped at 90: " + str(step))
+		last_reaction = reaction
+		last_read = read_limit
+	var rule: Dictionary = doc.get("read_rule", {})
+	if int(rule.get("exchange_window", 0)) != 3:
+		_fail("the training partner exchange window is not 3")
+	if int(rule.get("ring_losses_in_a_row", 0)) != 2:
+		_fail("the training partner ring change is not after 2 losses")
+	for path: String in ["res://README.md", "res://server/README.md"]:
+		var text := FileAccess.get_file_as_string(path)
+		if not text.contains("PLACEHOLDER: Training Partner") or not text.contains("Jermont"):
+			_fail("a README does not mark the placeholder for Jermont: " + path)
+	var limits := {1: 60, 2: 75, 3: 90}
+	for step: int in [1, 2, 3]:
+		var f := _training_fight(7, step)
+		if int(f.fighters["right"]["poise"]) != 6 or int(f.fighters["right"]["poise_max"]) != 6:
+			_fail("training partner poise changed with step " + str(step))
+		if f.read_percent("right") > int(limits[step]) or f.read_percent("right") > 90:
+			_fail("training partner read is better than its cap or a player's best: " + str(step))
+		var state: Dictionary = f.state_for("you")
+		if String(state.get("trainer", {}).get("id", "")) != "training partner":
+			_fail("the fight state has no training partner rule state")
+		if int(state.get("trainer", {}).get("difficulty", 0)) != step:
+			_fail("the training state does not show the selected step: " + str(step))
+
+
+func _test_training_partner_only_table_moves_and_timing() -> void:
+	var f := _training_fight(7)
+	_clean_env(f)
+	f.set_distance(0)
+	f.advance(55)
+	var names := {}
+	for raw: Variant in f.table_moves():
+		if typeof(raw) == TYPE_DICTIONARY:
+			names[String((raw as Dictionary).get("name", ""))] = raw
+	var begins: Array = []
+	for line: String in _trainer_lines(f):
+		if line.contains(": begins "):
+			begins.append(line)
+	if begins.is_empty():
+		_fail("the training partner did not begin a move")
+		return
+	for line: String in begins:
+		var start_at := line.find(": begins ") + 9
+		var end_at := line.find(". No roll.", start_at)
+		if end_at < 0:
+			_fail("a training partner line has no move name: " + line)
+			continue
+		var label := line.substr(start_at, end_at - start_at)
+		if not names.has(label):
+			_fail("the training partner used a move outside the six: " + label)
+			continue
+		var def: Dictionary = names[label]
+		var at := line.find("Wind-up ")
+		if at < 0:
+			_fail("a training partner move has no stated timing: " + line)
+			continue
+		var parts := line.substr(at).split(",")
+		if parts.size() < 3:
+			_fail("a training partner move has no full timing: " + line)
+			continue
+		var wind := int(String(parts[0]).trim_prefix("Wind-up ").strip_edges())
+		var active := int(String(parts[1]).trim_prefix("active ").strip_edges())
+		var rec := int(String(parts[2]).split(".")[0].trim_prefix("recovery ").strip_edges())
+		if wind != int(def.get("windup", -1)) or active != 3 or rec != int(def.get("recovery", -1)):
+			_fail("the training partner beat the timing table: " + line)
+	var first_clock := -1
+	for raw: Variant in f.log:
+		var line := String(raw)
+		if line.contains(": PLACEHOLDER: Training Partner: begins "):
+			var colon := line.find(":")
+			first_clock = int(round(float(line.substr(2, colon - 2)) * 10.0))
+			break
+	if first_clock < 2:
+		_fail("the training partner chose before its reaction delay: " + str(first_clock))
+
+
+func _test_training_partner_reading_rule() -> void:
+	var f := _training_fight(7)
+	if f._trainer_desired_move_id() != "m1" or f.trainer_desired_ring != "press":
+		_fail("the training partner did not start with the stated move and ring")
+	f._trainer_record_exchange("m1", "give_ground", "press")
+	f._trainer_record_exchange("m1", "give_ground", "press")
+	if f.trainer_desired_ring != "hold":
+		_fail("the training partner did not change ring after two losses: " + f.trainer_desired_ring)
+	if f._trainer_desired_move_id() != "m1":
+		_fail("the training partner changed move before three exchanges")
+	f._trainer_record_exchange("m1", "give_ground", "hold")
+	if f.trainer_ring_losses != 0:
+		_fail("a ring win did not reset the loss count")
+	if f._trainer_desired_move_id() != "m6":
+		_fail(
+			"the partner did not answer the most used move after three: "
+			+ f._trainer_desired_move_id()
+		)
+	f.trainer_history = ["m1", "m2", "m3"]
+	if f._trainer_desired_move_id() != "m2":
+		_fail("a tie did not pick the most recent move in the window")
+	# In a live fight the partner switches ring after two losses and move after three.
+	var g := _training_fight(7)
+	_clean_env(g)
+	g.set_distance(0)
+	g.choose_ring("left", "give_ground")
+	for i in 2:
+		var started: Dictionary = g.begin_move("left", "table:m1")
+		if not bool(started.get("ok", false)):
+			_fail("a player training move did not start: " + str(started))
+			return
+		var guard := 0
+		while guard < 80 and not g.finished and String(g.fighters["left"]["phase"]) != "idle":
+			g.advance(1)
+			guard += 1
+		if guard >= 80:
+			_fail("a player training move did not settle")
+			return
+	if String(g.fighters["right"]["ring_choice"]) != "hold":
+		_fail(
+			"the partner did not switch ring after two losses in a fight: "
+			+ String(g.fighters["right"]["ring_choice"])
+		)
+	var started3: Dictionary = g.begin_move("left", "table:m1")
+	if not bool(started3.get("ok", false)):
+		_fail("the third player training move did not start: " + str(started3))
+		return
+	var guard3 := 0
+	while guard3 < 80 and not g.finished and String(g.fighters["left"]["phase"]) != "idle":
+		g.advance(1)
+		guard3 += 1
+	if g.trainer_history.size() != 3:
+		_fail("the partner did not keep three completed moves: " + str(g.trainer_history))
+	if g._trainer_desired_move_id() != "m6":
+		_fail("the partner did not plan the answer move after three")
+	if String(g.state_for("you").get("trainer", {}).get("next_move", "")) != "m6":
+		_fail("the training state did not show the answer move after three")
+	# With enough poise left, the next move is the answer itself.
+	g.fighters["right"]["poise"] = 6
+	guard3 = 0
+	var saw_m6 := false
+	while guard3 < 160 and not g.finished:
+		g.advance(1)
+		guard3 += 1
+		if _lines_have(g.log, "begins PLACEHOLDER: Move Six"):
+			saw_m6 = true
+			break
+	if not saw_m6:
+		_fail("the partner did not switch to the answer move after three: " + str(g.log))
+
+
+func _test_training_partner_percent_shown_equals_used() -> void:
+	var f := _training_fight(7)
+	_clean_env(f)
+	f.set_distance(0)
+	var shown := {}
+	var guard := 0
+	while guard < 80 and not f.finished:
+		f.advance(1)
+		guard += 1
+		var moment: Dictionary = f.state_for("you").get("moment", {})
+		if String(moment.get("attacker", "")) == "right" and bool(moment.get("locked", false)):
+			shown = moment.duplicate(true)
+			break
+	if shown.is_empty():
+		_fail("no locked training moment was shown")
+		return
+	var before_log := f.log.size()
+	var used := {}
+	guard = 0
+	while guard < 20 and used.is_empty() and not f.finished:
+		f.advance(1)
+		guard += 1
+		for i in range(before_log, f.log.size()):
+			var line := String(f.log[i])
+			if line.contains(": PLACEHOLDER: Training Partner: ") and line.contains("Chance: hit "):
+				used = _chance_from_line(line)
+	if used.is_empty():
+		_fail("the training partner move did not log its used percent: " + str(f.log))
+	elif (
+		int(shown.get("hit", -1)) != int(used.get("hit", -2))
+		or int(shown.get("block", -1)) != int(used.get("block", -2))
+	):
+		_fail(
+			"the training shown percent differs from the used percent: "
+			+ str(shown)
+			+ " vs "
+			+ str(used)
+		)
+
+
+func _test_training_fight_ends_cleanly() -> void:
+	var party := _party(["item-might"])
+	var win := Fight.new()
+	win.start_training(7, "you", "vanguard", party, roles, rpg_skills)
+	win.auto_npc = false
+	var items_before := (win.fighters["left"]["items"] as Array).duplicate()
+	win.fighters["right"]["health"] = 0
+	win._check_health_end()
+	if not win.finished or String(win.result.get("winner", "")) != "left":
+		_fail("a won training fight did not end cleanly: " + str(win.result))
+	if win.fighters["left"]["items"] != items_before:
+		_fail("a won training fight changed items")
+	var lose := _training_fight(7)
+	lose.auto_npc = false
+	lose.fighters["left"]["health"] = 0
+	lose._check_health_end()
+	if not lose.finished or String(lose.result.get("winner", "")) != "right":
+		_fail("a lost training fight did not end cleanly: " + str(lose.result))
+	if String(lose.result.get("reason", "")) != "health":
+		_fail("a lost training fight has no health end reason: " + str(lose.result))
+
+
+func _test_training_server_leave_win_lose_and_refusals() -> void:
+	var world = _world()
+	var client = _client(world, "A")
+	var found_trainer := false
+	for entry: Dictionary in world.rules.view("A").get("townspeople", []):
+		if String(entry.get("id", "")) == "training partner":
+			found_trainer = int(entry.get("x", -1)) == 17 and int(entry.get("y", -1)) == 13
+	if not found_trainer:
+		_fail("the town view has no training partner at 17, 13")
+	_to_mark(world, "A")
+	world.rules.fixed_fight_seed = 31415
+	var started: Dictionary = _ask(world, "A", "start_fight", {})
+	if String(started.get("ignored", "")) != "":
+		_fail("starting a training fight was refused: " + str(started.get("ignored", "")))
+	var fv: Dictionary = world.rules.view("A").get("fight", {})
+	if fv.is_empty():
+		_fail("the training fight did not start")
+		client.link = Callable()
+		client.queue_free()
+		world.queue_free()
+		return
+	if String(fv.get("mode", "")) != "npc":
+		_fail("the training fight is not in npc mode")
+	if String(fv.get("trainer", {}).get("id", "")) != "training partner":
+		_fail("the training fight has no training partner state")
+	var right_name := String(fv.get("fighters", {}).get("right", {}).get("name", ""))
+	if right_name != "PLACEHOLDER: Training Partner":
+		_fail("the training fight does not use the training partner figure")
+	if int(fv.get("fighters", {}).get("right", {}).get("poise", 0)) != 6:
+		_fail("the training fight does not use fixed poise 6")
+	var before_you := JSON.stringify(world.rules.view("A").get("you", {}))
+	var before_party := JSON.stringify(world.rules.view("A").get("party", {}))
+	var before_inv := JSON.stringify(world.rules.view("A").get("inventory", []))
+	var again: Dictionary = _ask(world, "A", "start_fight", {})
+	if String(again.get("ignored", "")) != "you are already in a fight":
+		_fail("a start while in a fight gave the wrong line: " + str(again.get("ignored", "")))
+	var left: Dictionary = _ask(world, "A", "fight_leave", {})
+	if not bool(left.get("changed", false)):
+		_fail("leaving a training fight did not make a change")
+	if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
+		_fail("leaving a training fight did not close it")
+	if JSON.stringify(world.rules.view("A").get("you", {})) != before_you:
+		_fail("leaving a training fight moved the player")
+	if JSON.stringify(world.rules.view("A").get("party", {})) != before_party:
+		_fail("leaving a training fight changed the character party")
+	if JSON.stringify(world.rules.view("A").get("inventory", [])) != before_inv:
+		_fail("leaving a training fight changed items")
+	# A won training fight ends, records once, refuses later actions and closes cleanly.
+	world.rules.fixed_fight_seed = 31415
+	_ask(world, "A", "start_fight", {})
+	var fid := String(world.rules.players["A"].get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail("the won training fight did not start")
+	else:
+		fight.fighters["right"]["health"] = 0
+		fight._check_health_end()
+		_ask(world, "A", "fight_tick", {})
+		var won: Dictionary = world.rules.view("A").get("fight", {})
+		if (
+			not bool(won.get("finished", false))
+			or String(won.get("result", {}).get("winner", "")) != "left"
+		):
+			_fail("a won training fight did not finish cleanly: " + str(won.get("result", {})))
+		var over: Dictionary = _ask(world, "A", "fight_move", {"id": "table:m1"})
+		if String(over.get("ignored", "")) != "that fight is over":
+			_fail("an action after a won fight gave the wrong line: " + str(over.get("ignored", "")))
+		var over_start: Dictionary = _ask(world, "A", "start_fight", {})
+		if String(over_start.get("ignored", "")) != "that fight is over":
+			_fail("a start after a won fight gave the wrong line: " + str(over_start.get("ignored", "")))
+		var closed: Dictionary = _ask(world, "A", "fight_close", {})
+		if not bool(closed.get("changed", false)):
+			_fail("closing a won training fight did not make a change")
+		if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
+			_fail("closing a won training fight did not return to town")
+	if JSON.stringify(world.rules.view("A").get("party", {})) != before_party:
+		_fail("a won training fight changed the character party")
+	if JSON.stringify(world.rules.view("A").get("inventory", [])) != before_inv:
+		_fail("a won training fight changed items")
+	# A lost training fight also ends and closes cleanly.
+	world.rules.fixed_fight_seed = 31415
+	_ask(world, "A", "start_fight", {})
+	fid = String(world.rules.players["A"].get("fight_id", ""))
+	fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail("the lost training fight did not start")
+	else:
+		fight.fighters["left"]["health"] = 0
+		fight._check_health_end()
+		_ask(world, "A", "fight_tick", {})
+		var lost: Dictionary = world.rules.view("A").get("fight", {})
+		if (
+			not bool(lost.get("finished", false))
+			or String(lost.get("result", {}).get("winner", "")) != "right"
+		):
+			_fail("a lost training fight did not finish cleanly: " + str(lost.get("result", {})))
+		_ask(world, "A", "fight_close", {})
+		if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
+			_fail("closing a lost training fight did not return to town")
+		if JSON.stringify(world.rules.view("A").get("party", {})) != before_party:
+			_fail("a lost training fight changed the character party")
+		if JSON.stringify(world.rules.view("A").get("inventory", [])) != before_inv:
+			_fail("a lost training fight changed items")
+	# Walking away ends the fight and starts the walk.
+	world.rules.fixed_fight_seed = 31415
+	_ask(world, "A", "start_fight", {})
+	var walked: Dictionary = _ask(world, "A", "walk", {"to": {"x": 16, "y": 14}})
+	if not bool(walked.get("changed", false)):
+		_fail("walking away from the training partner did not make a change")
+	if not (world.rules.view("A").get("fight", {}) as Dictionary).is_empty():
+		_fail("walking away did not end the training fight")
+	if JSON.stringify(world.rules.view("A").get("party", {})) != before_party:
+		_fail("walking away changed the character party")
+	client.link = Callable()
+	client.queue_free()
+	world.queue_free()
+
+
+func _test_training_fight_crash_keeps_character() -> void:
+	var path := base + "/trainer_crash"
+	var world = _world(path)
+	var client = _sign_in(world, 1, "train@example.com", "correct horse", "Train")
+	var id := String(world.rules.players.get("Train", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the crash test character did not enter")
+		world.queue_free()
+		return
+	world.links["Train"] = client.receive_view
+	var doc_before: Dictionary = world.store.read_json(world.store.character_path(id))
+	var doc_party_before := JSON.stringify(doc_before.get("party", {}))
+	var doc_inv_before := JSON.stringify(doc_before.get("inventory", []))
+	var view_before: Dictionary = world.rules.view("Train")
+	var party_before: Dictionary = (view_before.get("party", {}) as Dictionary).duplicate(true)
+	var inv_before: Array = (view_before.get("inventory", []) as Array).duplicate(true)
+	var role_before := String(doc_before.get("role", ""))
+	var beat_before := String(doc_before.get("beat", ""))
+	client.send("walk", {"to": {"x": 16, "y": 13}})
+	var guard := 0
+	while not (world.rules.players["Train"]["path"] as Array).is_empty() and guard < 50:
+		world.rules.step()
+		guard += 1
+	world.rules.fixed_fight_seed = 31415
+	var started: Dictionary = _ask(world, "Train", "start_fight", {})
+	if (
+		String(started.get("ignored", "")) != ""
+		or (world.rules.view("Train").get("fight", {}) as Dictionary).is_empty()
+	):
+		_fail("the crash test training fight did not start")
+	else:
+		_ask(world, "Train", "fight_ring", {"choice": "give_ground"})
+		_ask(world, "Train", "fight_move", {"id": "table:m1"})
+		for i in 6:
+			_ask(world, "Train", "fight_tick", {})
+		var doc_mid: Dictionary = world.store.read_json(world.store.character_path(id))
+		if JSON.stringify(doc_mid.get("party", {})) != doc_party_before:
+			_fail("a mid-fight save changed the character party")
+		if JSON.stringify(doc_mid.get("inventory", [])) != doc_inv_before:
+			_fail("a mid-fight save changed the character items")
+		if doc_mid.has("fight") or doc_mid.has("fight_id"):
+			_fail("the fight state was saved with the character")
+	client.link = Callable()
+	client.queue_free()
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	var back = _account_client(again, 2)
+	back.send("login", {"email": "train@example.com", "password": "correct horse"})
+	back.send("enter", {"character": id})
+	again.links["Train"] = back.receive_view
+	if not bool(back.login_result.get("ok", false)):
+		_fail("the crash test character did not load again: " + str(back.login_result.get("line", "")))
+	else:
+		var view: Dictionary = again.rules.view("Train")
+		if (view.get("fight", {}) as Dictionary).size() != 0:
+			_fail("a crash mid-fight left a saved fight")
+		if not _same_state(view.get("party", {}), party_before):
+			_fail("a crash mid-fight changed the character party")
+		if not _same_state(view.get("inventory", []), inv_before):
+			_fail("a crash mid-fight changed the character items")
+		if String(view.get("role", "")) != role_before or String(view.get("beat", "")) != beat_before:
+			_fail("a crash mid-fight changed the character progress")
+	again.queue_free()
+
+
+# gdlint: disable=max-returns
+func _same_state(a: Variant, b: Variant) -> bool:
+	if typeof(a) != typeof(b):
+		var a_num := typeof(a) == TYPE_INT or typeof(a) == TYPE_FLOAT
+		var b_num := typeof(b) == TYPE_INT or typeof(b) == TYPE_FLOAT
+		if a_num and b_num:
+			return is_equal_approx(float(a), float(b))
+		return false
+	if typeof(a) == TYPE_DICTIONARY:
+		if (a as Dictionary).size() != (b as Dictionary).size():
+			return false
+		for key: Variant in a:
+			if not (b as Dictionary).has(key):
+				return false
+			if not _same_state(a[key], b[key]):
+				return false
+		return true
+	if typeof(a) == TYPE_ARRAY:
+		if (a as Array).size() != (b as Array).size():
+			return false
+		for i in (a as Array).size():
+			if not _same_state(a[i], b[i]):
+				return false
+		return true
+	if typeof(a) == TYPE_INT or typeof(a) == TYPE_FLOAT:
+		return is_equal_approx(float(a), float(b))
+	return a == b
 
 
 func _remove(path: String) -> void:

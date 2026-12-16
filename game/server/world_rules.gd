@@ -31,6 +31,19 @@ const WorldTrade := preload("res://server/world_trade.gd")
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
 const TOWN := "res://world/maps/town.txt"
+const TRAINER := "res://fight/trainer.json"
+const TRAINER_RANGE := 1
+const TRAINER_EMPTY_LINE := "no one here to train with"
+const ALREADY_FIGHTING_LINE := "you are already in a fight"
+const FIGHT_OVER_LINE := "that fight is over"
+const TRAINER_TARGETS := [
+	"",
+	"npc",
+	"trainer",
+	"training partner",
+	"PLACEHOLDER: Training Partner",
+	"PLACEHOLDER: Foe",
+]
 ## The line a client gets when it tries to set the time or the weather.
 const SERVER_OWNS_CLOCK := "the server owns the time"
 ## Actions that ask a client to set the world clock or the weather.
@@ -120,6 +133,8 @@ var order: Array = []
 var store
 ## The chapter file this world plays, saved with every character.
 var chapter_path := ""
+## The training partner figure and its stated reading rule.
+var trainer_conf: Dictionary = {}
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -185,6 +200,12 @@ func start(path: String, save_path := "") -> bool:
 	talk.setup(env.total_minutes())
 	trade = WorldTrade.new()
 	trade.setup()
+	trainer_conf = {}
+	var trainer_text := FileAccess.get_file_as_string(TRAINER)
+	if not trainer_text.is_empty():
+		var parsed_trainer: Variant = JSON.parse_string(trainer_text)
+		if typeof(parsed_trainer) == TYPE_DICTIONARY:
+			trainer_conf = parsed_trainer
 	_trade_pending = {}
 	_expired_trade_names = {}
 	_board_cleared = false
@@ -235,6 +256,8 @@ func join(name: String, peer := 0) -> Dictionary:
 func leave(name: String) -> void:
 	if not players.has(name):
 		return
+	if _in_fight(name):
+		_end_fight_state(name)
 	players[name]["online"] = false
 	players[name]["peer"] = 0
 	_cancel_trade_for_player(name, WorldTrade.LEFT_LINE, true)
@@ -574,6 +597,7 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"drop_item",
 			]
 		)
+		and not ((action == "walk" or action == "stop") and _is_training_fight(name))
 	):
 		return _no_change(name, "the fight is open")
 	match action:
@@ -604,6 +628,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		"fight_tick":
 			answer = _fight_tick(name, payload)
 		"fight_close":
+			answer = _fight_close(name)
+		"fight_leave", "leave_fight", "walk_away":
 			answer = _fight_close(name)
 		"choose":
 			answer = _choose(name, payload)
@@ -675,28 +701,83 @@ func step() -> bool:
 ## "Walk to this tile". The server checks the tile and finds the path itself,
 ## so a client never says where its character is.
 func _walk(name: String, payload: Dictionary) -> Dictionary:
+	var left_fight := false
+	if _in_fight(name) and _is_training_fight(name):
+		left_fight = _end_fight_state(name)
 	if map == null:
-		return _no_change(name, "no map")
+		return {"view": view(name), "changed": left_fight, "ignored": "no map"}
 	var p: Dictionary = players[name]
 	if bool(p.get("page", false)):
-		return _no_change(name, "the chapter is open")
+		return {
+			"view": view(name), "changed": left_fight, "ignored": "the chapter is open"
+		}
 	var to := _tile_of(payload.get("to", {}))
 	if to.x < 0:
-		return _no_change(name, "no tile")
+		return {"view": view(name), "changed": left_fight, "ignored": "no tile"}
 	if not map.walkable(to.x, to.y):
-		return _no_change(name, "that tile is blocked")
+		return {"view": view(name), "changed": left_fight, "ignored": "that tile is blocked"}
 	var from := Vector2i(int(p["x"]), int(p["y"]))
 	var route: Array = PathFinder.find(map, from, to)
 	if route.is_empty():
-		return _no_change(name, "no way there")
+		return {"view": view(name), "changed": left_fight, "ignored": "no way there"}
 	p["path"] = route
 	p["line"] = ""
 	return {"view": view(name), "changed": true}
 
 
 func _stop(name: String) -> Dictionary:
+	if _in_fight(name) and _is_training_fight(name):
+		_end_fight_state(name)
 	players[name]["path"] = []
 	return {"view": view(name), "changed": true}
+
+
+func _is_trainer_target(target: String) -> bool:
+	return TRAINER_TARGETS.has(target)
+
+
+func _trainer_id() -> String:
+	return String(trainer_conf.get("id", "training partner"))
+
+
+func _trainer_tile() -> Vector2i:
+	var tid := _trainer_id()
+	if people != null:
+		for entry: Dictionary in people.state():
+			if String(entry.get("id", "")) == tid:
+				return Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+	var tile: Variant = trainer_conf.get("tile", {})
+	if typeof(tile) == TYPE_DICTIONARY:
+		var d: Dictionary = tile
+		return Vector2i(int(d.get("x", -1)), int(d.get("y", -1)))
+	return Vector2i(-1, -1)
+
+
+func _is_training_fight(name: String) -> bool:
+	var fid := String(players.get(name, {}).get("fight_id", ""))
+	var fight = fights.get(fid, null)
+	return fight != null and bool(fight.get("trainer_mode"))
+
+
+func _fight_finished(name: String) -> bool:
+	var fid := String(players.get(name, {}).get("fight_id", ""))
+	var fight = fights.get(fid, null)
+	return fight != null and bool(fight.get("finished"))
+
+
+func _end_fight_state(name: String) -> bool:
+	var fid := String(players.get(name, {}).get("fight_id", ""))
+	if fid.is_empty():
+		return false
+	players[name]["fight_id"] = ""
+	var kept := false
+	for other: String in players:
+		if String(players[other].get("fight_id", "")) == fid:
+			kept = true
+			break
+	if not kept:
+		fights.erase(fid)
+	return true
 
 
 ## The key. On a door it names the door; on the marked tile it opens the chapter.
@@ -721,9 +802,9 @@ func _close(name: String) -> Dictionary:
 	return {"view": view(name), "changed": true}
 
 
-## F on the marked tile starts a fight against the opponent in npc.json. A
-## target player instead receives a challenge, which that player accepts or
-## declines. The server picks the seed, makes the setup and keeps every number.
+## F near the training partner starts a fight against the figure in
+## trainer.json. A target player instead receives a challenge, which that
+## player accepts or declines. The server picks the seed and keeps every number.
 # gdlint: disable=max-returns
 func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 	for key: Variant in payload:
@@ -735,22 +816,28 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 		if target.is_empty() or target == "pvp":
 			return _no_change(name, "name a player to challenge")
 		return _challenge(name, {"target": target})
-	if not target.is_empty() and target != "npc" and target != "PLACEHOLDER: Foe":
+	if not _is_trainer_target(target):
 		if target == name:
 			return _no_change(name, "you cannot challenge yourself")
 		return _challenge(name, {"target": target})
 	var p: Dictionary = players[name]
 	if _in_fight(name):
-		return _no_change(name, "already in a fight")
+		if _fight_finished(name):
+			return _no_change(name, FIGHT_OVER_LINE)
+		return _no_change(name, ALREADY_FIGHTING_LINE)
 	if bool(p.get("page", false)):
 		return _no_change(name, "the chapter is open")
 	var here := Vector2i(int(p["x"]), int(p["y"]))
-	if map == null or here != map.mark:
-		return _no_change(name, "stand on the marked tile to start a fight")
+	var trainer_at := _trainer_tile()
+	if (
+		trainer_at.x < 0
+		or absi(here.x - trainer_at.x) + absi(here.y - trainer_at.y) > TRAINER_RANGE
+	):
+		return _no_change(name, TRAINER_EMPTY_LINE)
 	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
 	var fight = Fight.new()
 	var style_in: Dictionary = p.get("last_fight", {}).get("style", {}).get("left", {})
-	if not fight.start_npc(pick, name, String(p["role"]), party, roles, skills, style_in):
+	if not fight.start_training(pick, name, String(p["role"]), party, roles, skills, style_in):
 		return _no_change(name, "the fight cannot start")
 	fight_seq += 1
 	var fight_id := "fight-" + str(fight_seq)
@@ -779,7 +866,9 @@ func _challenge(name: String, payload: Dictionary) -> Dictionary:
 	if to == name:
 		return _no_change(name, "you cannot challenge yourself")
 	if _in_fight(name):
-		return _no_change(name, "already in a fight")
+		return _no_change(
+			name, FIGHT_OVER_LINE if _fight_finished(name) else ALREADY_FIGHTING_LINE
+		)
 	if _in_fight(to):
 		return _no_change(name, "the other fighter is busy")
 	for cid: String in challenges:
@@ -945,7 +1034,7 @@ func _start_pvp_fight(a: String, b: String) -> String:
 	if not players.has(a) or not players.has(b):
 		return "no such player"
 	if _in_fight(a) or _in_fight(b):
-		return "already in a fight"
+		return ALREADY_FIGHTING_LINE
 	if not _in_fight_band(a, b):
 		return "too far to fight"
 	var role_a := String(players[a].get("role", ""))
@@ -989,7 +1078,7 @@ func _claims_other_side(fight, name: String, payload: Dictionary) -> bool:
 ## action id and, when it needs one, the target. Any other key is refused.
 func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	for key: Variant in payload:
 		if not ["id", "target"].has(String(key)):
 			return _no_change(name, Fight.SERVER_OWNS)
@@ -1000,7 +1089,9 @@ func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 	var p: Dictionary = players[name]
 	var fight = fights.get(String(p["fight_id"]), null)
 	if fight == null:
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
+	if bool(fight.get("finished")):
+		return _no_change(name, FIGHT_OVER_LINE)
 	if not target.is_empty() and not fight.fighters.has(target):
 		var known := false
 		for fid: String in fight.fighters:
@@ -1021,13 +1112,15 @@ func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 ## other side is refused: a player moves only his own fighter.
 func _fight_pick(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	for key: Variant in payload:
 		if not ["id", "side", "fid", "fighter", "owner", "target", "for"].has(String(key)):
 			return _no_change(name, Fight.SERVER_OWNS)
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
+	if bool(fight.get("finished")):
+		return _no_change(name, FIGHT_OVER_LINE)
 	if _claims_other_side(fight, name, payload):
 		return _no_change(name, "you move only your own fighter")
 	var move_id := String(payload.get("id", ""))
@@ -1043,13 +1136,15 @@ func _fight_pick(name: String, payload: Dictionary) -> Dictionary:
 ## parts for a chosen move. No number, percent or result is accepted.
 func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	for key: Variant in payload:
 		if not ["id", "parts", "side", "fid", "fighter", "owner", "target", "for"].has(String(key)):
 			return _no_change(name, Fight.SERVER_OWNS)
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
+	if bool(fight.get("finished")):
+		return _no_change(name, FIGHT_OVER_LINE)
 	if _claims_other_side(fight, name, payload):
 		return _no_change(name, "you move only your own fighter")
 	var action_id := String(payload.get("id", ""))
@@ -1071,7 +1166,7 @@ func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 ## One ring choice: press, hold or give ground. The server keeps the rule.
 func _fight_ring(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	for key: Variant in payload:
 		if not ["choice", "ring", "side", "fid", "fighter", "owner", "target", "for"].has(
 			String(key)
@@ -1079,7 +1174,9 @@ func _fight_ring(name: String, payload: Dictionary) -> Dictionary:
 			return _no_change(name, Fight.SERVER_OWNS)
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
+	if bool(fight.get("finished")):
+		return _no_change(name, FIGHT_OVER_LINE)
 	if _claims_other_side(fight, name, payload):
 		return _no_change(name, "you move only your own fighter")
 	var choice := String(payload.get("choice", payload.get("ring", "")))
@@ -1094,13 +1191,15 @@ func _fight_ring(name: String, payload: Dictionary) -> Dictionary:
 ## A timed press. It lands only inside the parry window the tell shows.
 func _fight_press(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	for key: Variant in payload:
 		if not ["side", "fid", "fighter", "owner", "target", "for"].has(String(key)):
 			return _no_change(name, Fight.SERVER_OWNS)
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
+	if bool(fight.get("finished")):
+		return _no_change(name, FIGHT_OVER_LINE)
 	if _claims_other_side(fight, name, payload):
 		return _no_change(name, "you move only your own fighter")
 	var answer: Dictionary = fight.timed_press(fight.fighter_of(name))
@@ -1113,12 +1212,16 @@ func _fight_press(name: String, payload: Dictionary) -> Dictionary:
 ## no number.
 func _fight_tick(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	if not payload.is_empty():
 		return _no_change(name, Fight.SERVER_OWNS)
 	var fight = fights.get(String(players[name]["fight_id"]), null)
 	if fight == null:
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
+	if bool(fight.get("finished")):
+		if not bool(fight.get("recorded")):
+			return _fight_result(name, fight, [])
+		return _no_change(name, FIGHT_OVER_LINE)
 	var lines: Array = fight.advance(1)
 	return _fight_result(name, fight, lines)
 
@@ -1174,18 +1277,12 @@ func _record_fight(fight) -> void:
 
 func _fight_close(name: String) -> Dictionary:
 	if not _in_fight(name):
-		return _no_change(name, "no fight")
+		return _no_change(name, FIGHT_OVER_LINE)
 	var fid := String(players[name]["fight_id"])
 	var fight = fights.get(fid, null)
-	if fight != null and not bool(fight.finished):
-		return _no_change(name, "the fight is not over")
-	players[name]["fight_id"] = ""
-	var kept := false
-	for other: String in players:
-		if String(players[other].get("fight_id", "")) == fid:
-			kept = true
-	if not kept:
-		fights.erase(fid)
+	if fight != null and bool(fight.get("finished")):
+		_record_fight(fight)
+	_end_fight_state(name)
 	return {"view": view(name), "changed": true}
 
 

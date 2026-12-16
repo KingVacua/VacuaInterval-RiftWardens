@@ -2,8 +2,9 @@ extends RefCounted
 ## The townspeople and their daily plan. The server owns every place, every
 ## path and every tile. A client only draws what the server sends.
 ##
-## The set is fixed and plain: townsperson 1 to townsperson 5. Each one has a
-## home tile, a work tile and a resting tile on the town map.
+## The set is fixed and plain: townsperson 1 to townsperson 5 and the training
+## partner figure (a placeholder for Jermont to rename). Each one has a home
+## tile, a work tile and a resting tile on the town map.
 ##
 ## The daily plan:
 ##   0:00 to 5:59   night: townsperson 1 and 4 out at work, the rest resting
@@ -63,6 +64,12 @@ const DEFINITIONS := [
 		"home": Vector2i(10, 19),
 		"work": Vector2i(16, 19),
 		"resting": Vector2i(14, 19),
+	},
+	{
+		"id": "training partner",
+		"home": Vector2i(17, 13),
+		"work": Vector2i(16, 14),
+		"resting": Vector2i(15, 13),
 	},
 ]
 

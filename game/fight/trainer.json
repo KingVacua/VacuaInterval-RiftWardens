@@ -1,0 +1,28 @@
+{
+  "note": "PLACEHOLDER: Training partner figure and rules for Jermont to rename and tune. The figure is one fixed townsperson and uses only the six moves in game/fight/moves.json, the same ring rule and the same percent display as a player. All numbers and the three difficulty steps live in this one file.",
+  "id": "training partner",
+  "name": "PLACEHOLDER: Training Partner",
+  "colour": "sentinel",
+  "tile": {"x": 17, "y": 13},
+  "health": 8,
+  "poise": 6,
+  "stats": {"might": 3, "wits": 10, "nerve": 3},
+  "skills": [{"id": "fight hand to hand", "level": 1}],
+  "start_move": "m1",
+  "start_ring": "press",
+  "read_rule": {
+    "exchange_window": 3,
+    "move": "before 3 player moves use start_move; after that choose the table move whose beats is the most used player move in the last 3 exchanges; ties pick the most recent move in the window",
+    "fallback": "if the chosen answer is out of reach or costs more poise than the trainer has, begin the first table move in table order that works",
+    "ring": "start at start_ring; after 2 ring losses in a row change to the ring that beats the player's last ring; a ring win or tie resets the count",
+    "ring_losses_in_a_row": 2
+  },
+  "difficulty": {
+    "default": 2,
+    "steps": [
+      {"step": 1, "name": "slow", "reaction_ticks": 4, "read_limit": 60},
+      {"step": 2, "name": "steady", "reaction_ticks": 2, "read_limit": 75},
+      {"step": 3, "name": "sharp", "reaction_ticks": 1, "read_limit": 90}
+    ]
+  }
+}

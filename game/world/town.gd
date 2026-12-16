@@ -81,6 +81,8 @@ func _unhandled_input(event: InputEvent) -> void:
 ## click re-paths from where the character is now. Returns true when the walk
 ## was accepted.
 func walk_to(tile: Vector2i) -> bool:
+	if _fight_view != null:
+		_on_fight_close()
 	if map == null or _runner != null or _fight_view != null:
 		return false
 	if not map.walkable(tile.x, tile.y):
@@ -99,6 +101,8 @@ func walk_to(tile: Vector2i) -> bool:
 
 ## Right click or a second click stops the walk. The next click re-paths.
 func stop() -> void:
+	if _fight_view != null:
+		_on_fight_close()
 	path = []
 	_say("PLACEHOLDER: Walking stopped.")
 	_refresh()
@@ -129,19 +133,19 @@ func fight_open() -> bool:
 	return _fight_view != null
 
 
-## F on the marked tile: one fight against the opponent in npc.json, played in
-## this process with the same fight engine the server uses. The chapter path
-## (E) is unchanged.
+## F near the training partner: one fight against the figure in trainer.json,
+## played in this process with the same fight engine the server uses. The
+## chapter path (E) is unchanged.
 func start_fight() -> bool:
 	if _runner != null or _fight_view != null or map == null:
 		return false
 	if you != map.mark:
-		_say("PLACEHOLDER: Stand on the marked tile to start a fight.")
+		_say("PLACEHOLDER: Stand next to the training partner to start a fight.")
 		return false
 	var roles: Array = Rules.load_roles()
 	var party := Rules.new_party([role], roles, {})
 	_fight = Fight.new()
-	if not _fight.start_npc(
+	if not _fight.start_training(
 		randi_range(1, 999999999), "you", role, party, roles, Skills.load_skills()
 	):
 		_say("PLACEHOLDER: The fight cannot start.")
