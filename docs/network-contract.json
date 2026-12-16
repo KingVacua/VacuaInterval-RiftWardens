@@ -14,12 +14,17 @@
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
-  "auth": "email and password on the server; a new account needs the invite code when the server has one",
+  "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
+  "protocol_version": 2,
   "account_limits": {
     "characters_per_account": 8,
     "tries_per_minute": 10,
     "counted_by": ["connection", "network address", "account"],
-    "stored_in": "limits.json in the data folder, hashed keys only"
+    "stored_in": "limits.json in the data folder, hashed keys only",
+    "password_hashing": "PBKDF2-HMAC-SHA256, 100000 rounds, on a worker thread in a listening server",
+    "min_password": 8,
+    "sessions_end_after_idle_seconds": 3600,
+    "data_folder": "owner-only files, server.lock, backups/, audit.log, per-file .bak fallback"
   },
   "reconnect": "planned: 60s grace slot (not implemented)",
   "host_loss": "server-only; no host migration",

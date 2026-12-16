@@ -296,6 +296,17 @@ layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
 text = "Change email"
 
+[node name="ConfirmEmail" type="LineEdit" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+placeholder_text = "Email change code"
+caret_blink = true
+
+[node name="ConfirmEmailChange" type="Button" parent="Margin/Rows/Main/Characters"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+text = "Confirm email change"
+
 [node name="DeleteAccount" type="Button" parent="Margin/Rows/Main/Characters"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)

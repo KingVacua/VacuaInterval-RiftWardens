@@ -21,10 +21,15 @@ const Store := preload("res://server/store.gd")
 const Accounts := preload("res://server/accounts.gd")
 const Mail := preload("res://server/mail.gd")
 const Limits := preload("res://server/limits.gd")
+const NetScript := preload("res://server/net.gd")
 ## One tile a step, for every character on a path.
 const STEP_SECONDS := 0.15
 ## A claim whose last-seen time is older than this is free again.
 const LOCK_SECONDS := 60.0
+## A touched last-seen time is written to the character file at most this often.
+const SEEN_SAVE_SECONDS := 15.0
+## A session that sends nothing for this long is ended.
+const SESSION_IDLE_SECONDS := 3600.0
 ## Account actions that check a password or a token allow this many tries in
 ## ACCOUNT_WINDOW seconds from one connection, and a login also from one email.
 const ACCOUNT_TRIES := 10
@@ -35,7 +40,11 @@ const TAKEOVER_LINE := "Your character is now in play elsewhere. Log in again."
 ## Actions that stay on the current page, so the client keeps its place and
 ## shows the line in the status text.
 const STAY_ACTIONS := [
-	"change_password", "rename_character", "delete_character", "change_account_email"
+	"change_password",
+	"rename_character",
+	"delete_character",
+	"change_account_email",
+	"confirm_email_change",
 ]
 ## Actions that ask the server the client talks to for an account action.
 const ACCOUNT_ACTIONS := [
@@ -52,6 +61,7 @@ const ACCOUNT_ACTIONS := [
 	"delete_character",
 	"delete_account",
 	"change_account_email",
+	"confirm_email_change",
 ]
 ## The bucket of each action that has a try limit.
 const LIMITED := {
@@ -62,6 +72,7 @@ const LIMITED := {
 	"change_password": "password",
 	"delete_account": "password",
 	"change_account_email": "password",
+	"confirm_email_change": "email",
 }
 
 @export var port := 7777
@@ -84,6 +95,10 @@ var accounts: Accounts
 var limits: Limits
 ## The mail sender. Null when the server keeps no accounts.
 var mail: Mail
+## When true, password hashing runs on a worker thread so the main loop keeps
+## serving other players. A listening server turns it on; a test leaves it off
+## unless it checks the off-loop path on purpose.
+var offload_hashing := false
 ## name -> Callable, for a test that runs the server and its clients in one
 ## process. Empty in a real run, where the RPC below carries the view.
 var links := {}
@@ -95,6 +110,16 @@ var sessions := {}
 var peer_addresses := {}
 var _peers := {}
 var _step_time := 0.0
+## character id -> last-seen time not yet written to the character file.
+var _seen := {}
+var _seen_save_time := 0.0
+## Hashing jobs waiting for the one worker thread, and the one running now.
+var _jobs: Array = []
+var _job_thread: Thread
+var _job: Dictionary = {}
+var _job_peer := 0
+var _job_action := ""
+var _gone_peers := {}
 
 @onready var _net: Node = $Net
 
@@ -104,10 +129,17 @@ func _ready() -> void:
 	chapter_path = _arg("--chapter=", chapter_path)
 	data_path = _arg("--data=", data_path)
 	invite = _arg("--invite=", OS.get_environment("RIFT_INVITE"))
+	offload_hashing = listen
+	var backup_path := ""
 	if store_data:
 		if data_path.is_empty():
 			data_path = default_data_path()
 		store = Store.new(data_path)
+		if not store.acquire_lock():
+			push_error("world: the data folder is in use")
+			store = null
+			return
+		backup_path = store.backup()
 		accounts = Accounts.new(store)
 		limits = Limits.new(store, ACCOUNT_WINDOW, ACCOUNT_TRIES)
 		accounts.invite = invite
@@ -141,6 +173,8 @@ func _ready() -> void:
 	print("WORLD READY " + str(port))
 	if store != null:
 		print("WORLD DATA " + data_path)
+		if not backup_path.is_empty():
+			print("WORLD BACKUP " + backup_path)
 	if rules.map != null:
 		print(
 			"WORLD MAP " + rules.map_name + " " + str(rules.map.width) + "x" + str(rules.map.height)
@@ -182,8 +216,12 @@ func _make_tls(cert_path: String, key_path: String) -> TLSOptions:
 
 ## Moves every character on a path one tile, then tells every client.
 func _process(delta: float) -> void:
+	var now := clock_now()
+	_finish_hash_job()
 	if limits != null:
-		limits.flush(clock_now())
+		limits.flush(now)
+	_flush_last_seen(now)
+	_expire_idle_sessions(now)
 	if rules == null or not listen:
 		return
 	_step_time += delta
@@ -226,8 +264,10 @@ func expire_now() -> bool:
 func request(peer: int, message: Dictionary) -> Dictionary:
 	if rules == null:
 		return {}
-	if rules != null:
-		rules.now_time = clock_now()
+	_gone_peers.erase(peer)
+	rules.now_time = clock_now()
+	if sessions.has(peer):
+		sessions[peer]["last_seen"] = rules.now_time
 	var action := String(message.get("action", ""))
 	if action == "ping":
 		_touch_lock(String(_peers.get(peer, "")))
@@ -271,6 +311,16 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 	var blocked := _throttled(peer, action, payload)
 	if not blocked.is_empty():
 		return _reply(peer, blocked)
+	if action in Accounts.HASH_ACTIONS:
+		var job := accounts.prepare_job(action, _job_args(peer, action, payload))
+		if job.has("answer"):
+			return _account_finished(peer, action, job)
+		if offload_hashing:
+			_jobs.append({"peer": peer, "action": action, "job": job})
+			_start_next_job()
+			return {}
+		accounts.run_job(job)
+		return _account_finished(peer, action, job)
 	if action == "request_reset":
 		return _reply(
 			peer,
@@ -278,26 +328,12 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 				String(payload.get("name", "")), String(payload.get("email", ""))
 			)
 		)
-	if action == "reset_password":
-		var reset := accounts.reset_password(
-			String(payload.get("token", "")), String(payload.get("password", ""))
+	if action == "confirm_email_change":
+		var confirmed := accounts.confirm_email_change(
+			String(sessions.get(peer, {}).get("account", "")), String(payload.get("token", ""))
 		)
-		if bool(reset.get("ok", false)):
-			_end_sessions_for_account(String(reset.get("account", "")), peer)
-		return _reply(peer, reset)
+		return _reply(peer, _with_characters(peer, _stay(action, confirmed)))
 	var account_id := String(sessions.get(peer, {}).get("account", ""))
-	if action == "change_password":
-		var changed := (
-			accounts
-			. change_password(
-				account_id,
-				String(payload.get("current", "")),
-				String(payload.get("password", "")),
-			)
-		)
-		if bool(changed.get("ok", false)):
-			_end_other_sessions(account_id, peer)
-		return _reply(peer, _with_characters(peer, _stay(action, changed)))
 	if action == "set_email":
 		var saved := (
 			accounts
@@ -316,41 +352,117 @@ func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 	if action == "delete_character":
 		var removed_character := _delete_character(account_id, String(payload.get("character", "")))
 		return _reply(peer, _with_characters(peer, _stay(action, removed_character)))
+	if action == "create_character":
+		var made := accounts.create_character(
+			account_id, String(payload.get("name", "")), String(payload.get("email", ""))
+		)
+		return _reply(peer, _with_characters(peer, made))
+	return _reply(peer, _with_characters(peer, {"ok": false, "line": "Unknown action."}))
+
+
+## The arguments one hashing action needs, from the message and the session.
+func _job_args(peer: int, action: String, payload: Dictionary) -> Dictionary:
+	var account_id := String(sessions.get(peer, {}).get("account", ""))
+	match action:
+		"login":
+			return {
+				"email": String(payload.get("email", "")),
+				"password": String(payload.get("password", "")),
+			}
+		"create_account":
+			return {
+				"email": String(payload.get("email", "")),
+				"password": String(payload.get("password", "")),
+				"code": String(payload.get("invite", "")),
+			}
+		"reset_password":
+			return {
+				"token": String(payload.get("token", "")),
+				"password": String(payload.get("password", "")),
+			}
+		"change_password":
+			return {
+				"account_id": account_id,
+				"current": String(payload.get("current", "")),
+				"password": String(payload.get("password", "")),
+			}
+		"change_account_email":
+			return {
+				"account_id": account_id,
+				"password": String(payload.get("password", "")),
+				"email": String(payload.get("email", "")),
+			}
+		"delete_account":
+			return {"account_id": account_id, "password": String(payload.get("password", ""))}
+	return {}
+
+
+## Applies a finished account job on the main thread: session changes, notices
+## and the reply. Shared by the sync path and the worker-thread path.
+# gdlint: disable=max-returns
+func _account_finished(peer: int, action: String, job: Dictionary) -> Dictionary:
+	var answer := accounts.finish_job(job)
+	var account_id := String(sessions.get(peer, {}).get("account", ""))
+	if action in ["login", "create_account"]:
+		if bool(answer.get("ok", false)):
+			if sessions.has(peer):
+				_release_claim(peer)
+			sessions[peer] = {
+				"account": String(answer["id"]),
+				"character": "",
+				"session": _new_session_id(),
+				"last_seen": clock_now(),
+			}
+		return _reply(peer, _with_characters(peer, answer))
+	if action == "reset_password":
+		if bool(answer.get("ok", false)):
+			_end_sessions_for_account(String(answer.get("account", "")), peer)
+		return _reply(peer, answer)
+	if action == "change_password":
+		if bool(answer.get("ok", false)):
+			_end_other_sessions(account_id, peer)
+		return _reply(peer, _with_characters(peer, _stay(action, answer)))
 	if action == "change_account_email":
-		var moved := accounts.change_account_email(
-			account_id, String(payload.get("password", "")), String(payload.get("email", ""))
-		)
-		return _reply(peer, _with_characters(peer, _stay(action, moved)))
+		return _reply(peer, _with_characters(peer, _stay(action, answer)))
 	if action == "delete_account":
-		var allowed := accounts.check_account_password(
-			account_id, String(payload.get("password", ""))
-		)
-		if not bool(allowed.get("ok", false)):
-			return _reply(peer, allowed)
+		if not bool(answer.get("ok", false)):
+			return _reply(peer, answer)
 		_end_sessions_for_account(account_id, peer)
 		var removed := accounts.delete_account_data(account_id)
 		if bool(removed.get("ok", false)):
 			removed["deleted"] = true
 		return _reply(peer, removed)
-	var email := String(payload.get("email", ""))
-	var password := String(payload.get("password", ""))
-	var answer := {"ok": false, "line": "Unknown action."}
-	match action:
-		"login":
-			answer = accounts.login(email, password)
-		"create_account":
-			answer = accounts.create(email, password, String(payload.get("invite", "")))
-		"create_character":
-			answer = accounts.create_character(
-				account_id, String(payload.get("name", "")), String(payload.get("email", ""))
-			)
-	if bool(answer.get("ok", false)) and action in ["login", "create_account"]:
-		if sessions.has(peer):
-			_release_claim(peer)
-		sessions[peer] = {
-			"account": String(answer["id"]), "character": "", "session": _new_session_id()
-		}
-	return _reply(peer, _with_characters(peer, answer))
+	return _reply(peer, answer)
+
+
+## Starts the next queued hashing job on the one worker thread.
+func _start_next_job() -> void:
+	if _job_thread != null or _jobs.is_empty():
+		return
+	var next: Dictionary = _jobs.pop_front()
+	_job_peer = int(next.get("peer", 0))
+	_job_action = String(next.get("action", ""))
+	_job = next.get("job", {})
+	_job_thread = Thread.new()
+	_job_thread.start(accounts.run_job.bind(_job))
+
+
+## Collects a finished hashing job on the main thread and sends its reply. The
+## main loop is never blocked while the worker runs the PBKDF2 rounds.
+func _finish_hash_job() -> void:
+	if _job_thread == null or _job_thread.is_alive():
+		return
+	_job_thread.wait_to_finish()
+	_job_thread = null
+	var peer := _job_peer
+	var action := _job_action
+	var job := _job
+	_job = {}
+	if _gone_peers.has(peer):
+		_gone_peers.erase(peer)
+	else:
+		_account_finished(peer, action, job)
+	_start_next_job()
 
 
 ## Adds `stay` so the client keeps its page and shows the line in place.
@@ -396,7 +508,16 @@ func _identity(action: String, peer: int, payload: Dictionary) -> Array:
 		return ["email", String(payload.get("email", "")).strip_edges().to_lower()]
 	if action == "request_reset":
 		return ["name", String(payload.get("name", "")).strip_edges().to_lower()]
-	if action in ["create_character", "change_password", "delete_account", "change_account_email"]:
+	if (
+		action
+		in [
+			"create_character",
+			"change_password",
+			"delete_account",
+			"change_account_email",
+			"confirm_email_change",
+		]
+	):
 		return ["account", String(sessions.get(peer, {}).get("account", ""))]
 	return []
 
@@ -466,7 +587,9 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 		sessions[peer]["session"] = session_id
 	var now := clock_now()
 	var held_session := String(doc.get("session_id", ""))
-	var held_seen := float(doc.get("last_seen", 0.0))
+	# The in-memory time is fresher than the file between batched saves, so a
+	# live claim is never freed because its last-seen write is still waiting.
+	var held_seen := float(_seen.get(character_id, doc.get("last_seen", 0.0)))
 	if (
 		not held_session.is_empty()
 		and held_session != session_id
@@ -488,6 +611,7 @@ func _enter(peer: int, character_id: String) -> Dictionary:
 	sessions[peer]["character"] = character_id
 	sessions[peer]["login_time"] = now
 	sessions[peer]["last_seen"] = now
+	_seen.erase(character_id)
 	_peers[peer] = name
 	doc["session_id"] = session_id
 	doc["login_time"] = now
@@ -548,6 +672,7 @@ func _release_claim(peer: int) -> void:
 				doc["session_id"] = ""
 				doc["login_time"] = 0
 				doc["last_seen"] = 0
+				_seen.erase(character_id)
 				store.save_character(doc)
 	if not name.is_empty():
 		_peers.erase(peer)
@@ -556,7 +681,9 @@ func _release_claim(peer: int) -> void:
 	sessions.erase(peer)
 
 
-## Refreshes the last-seen time on every request a player makes.
+## Refreshes the last-seen time on every request a player makes. The time is
+## kept in memory and written to the character file in batches, so a busy
+## player does not write the file on every step.
 func _touch_lock(name: String) -> void:
 	if store == null or rules == null:
 		return
@@ -566,8 +693,52 @@ func _touch_lock(name: String) -> void:
 	var doc: Dictionary = store.load_character(character_id)
 	if doc.is_empty() or String(doc.get("session_id", "")).is_empty():
 		return
-	doc["last_seen"] = clock_now()
-	store.save_character(doc)
+	if _seen.is_empty():
+		_seen_save_time = clock_now()
+	_seen[character_id] = clock_now()
+
+
+## Writes the touched last-seen times at most once every SEEN_SAVE_SECONDS.
+## `force` writes now, on a test, or before a claim is dropped.
+func _flush_last_seen(now: float, force := false) -> void:
+	if store == null or _seen.is_empty():
+		return
+	if not force and now - _seen_save_time < SEEN_SAVE_SECONDS:
+		return
+	for character_id: String in _seen.keys():
+		var doc: Dictionary = store.load_character(character_id)
+		if doc.is_empty() or String(doc.get("session_id", "")).is_empty():
+			_seen.erase(character_id)
+			continue
+		doc["last_seen"] = float(_seen[character_id])
+		store.save_character(doc)
+	_seen.clear()
+	_seen_save_time = now
+
+
+## Writes pending last-seen times now. A test uses this instead of waiting.
+func flush_last_seen() -> void:
+	_flush_last_seen(clock_now(), true)
+
+
+## Ends every session that sent nothing for SESSION_IDLE_SECONDS and tells its
+## peer. Returns the number of ended sessions.
+func _expire_idle_sessions(now: float) -> int:
+	var ended: Array = []
+	for peer: int in sessions.keys():
+		if now - float(sessions[peer].get("last_seen", 0.0)) > SESSION_IDLE_SECONDS:
+			ended.append(peer)
+	for peer: int in ended:
+		_release_claim(peer)
+		_reply(peer, {"ok": false, "ended": true, "line": SESSION_ENDED_LINE})
+	if not ended.is_empty():
+		_broadcast()
+	return ended.size()
+
+
+## Ends idle sessions now. A test can call this after moving the clock.
+func expire_idle_sessions() -> void:
+	_expire_idle_sessions(clock_now())
 
 
 func _with_characters(peer: int, answer: Dictionary) -> Dictionary:
@@ -602,9 +773,13 @@ func _send_to(name: String, view: Dictionary) -> void:
 		_net.receive_view.rpc_id(peer, view)
 
 
-func _on_hello(peer: int, name: String) -> void:
+func _on_hello(peer: int, name: String, version: int) -> void:
 	if peer == 0:
 		return
+	if version != NetScript.PROTOCOL_VERSION:
+		_reply(peer, {"ok": false, "ended": true, "line": NetScript.OUTDATED_LINE})
+		return
+	_gone_peers.erase(peer)
 	var clean := name.strip_edges().substr(0, WorldRules.MAX_NAME)
 	if clean.is_empty():
 		return
@@ -620,7 +795,13 @@ func _on_message(peer: int, action: String, payload: Dictionary, seq: int) -> vo
 
 func _on_peer_disconnected(id: int) -> void:
 	var had_peer := _peers.has(id) or sessions.has(id)
+	_gone_peers[id] = true
 	peer_addresses.erase(id)
+	var kept: Array = []
+	for entry: Dictionary in _jobs:
+		if int(entry.get("peer", 0)) != id:
+			kept.append(entry)
+	_jobs = kept
 	_release_claim(id)
 	if had_peer:
 		_broadcast()
@@ -628,6 +809,11 @@ func _on_peer_disconnected(id: int) -> void:
 
 ## A clean stop drops every live claim, so a restart never locks a player out.
 func _exit_tree() -> void:
+	if _job_thread != null:
+		_job_thread.wait_to_finish()
+		_job_thread = null
+	_jobs.clear()
+	_seen.clear()
 	if store != null:
 		for peer: int in sessions.keys():
 			var session: Dictionary = sessions[peer]
@@ -647,6 +833,8 @@ func _exit_tree() -> void:
 		limits.flush(clock_now(), true)
 	if rules != null:
 		rules.save_all()
+	if store != null:
+		store.release_lock()
 
 
 ## Reads `--name=value` after the scene path, and after `--` too.
