@@ -14,6 +14,7 @@ const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
+const Progress := preload("res://progress/skills.gd")
 const WorldScene := preload("res://server/world.tscn")
 const ClientScene := preload("res://server/client.tscn")
 const TownScene := preload("res://world/town.tscn")
@@ -80,6 +81,10 @@ func _run() -> void:
 	_test_training_partner_percent_shown_equals_used()
 	_test_training_fight_ends_cleanly()
 	_test_training_server_leave_win_lose_and_refusals()
+	_test_fight_skill_config_and_curve()
+	_test_fight_skill_actions()
+	_test_fight_skill_percents_shown_and_used()
+	await _test_fight_skills_server_save_and_login()
 	await _test_training_fight_crash_keeps_character()
 	await _test_the_client_and_the_start_keys()
 	_remove(base)
@@ -3201,9 +3206,7 @@ func _test_table_client_and_server() -> void:
 
 
 func _test_training_partner_config() -> void:
-	var data: Variant = JSON.parse_string(
-		FileAccess.get_file_as_string("res://fight/trainer.json")
-	)
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/trainer.json"))
 	if typeof(data) != TYPE_DICTIONARY:
 		_fail("trainer.json did not parse")
 		return
@@ -3316,7 +3319,9 @@ func _test_training_partner_reading_rule() -> void:
 	f._trainer_record_exchange("m1", "give_ground", "press")
 	f._trainer_record_exchange("m1", "give_ground", "press")
 	if f.trainer_desired_ring != "hold":
-		_fail("the training partner did not change ring after two losses: " + f.trainer_desired_ring)
+		_fail(
+			"the training partner did not change ring after two losses: " + f.trainer_desired_ring
+		)
 	if f._trainer_desired_move_id() != "m1":
 		_fail("the training partner changed move before three exchanges")
 	f._trainer_record_exchange("m1", "give_ground", "hold")
@@ -3324,8 +3329,10 @@ func _test_training_partner_reading_rule() -> void:
 		_fail("a ring win did not reset the loss count")
 	if f._trainer_desired_move_id() != "m6":
 		_fail(
-			"the partner did not answer the most used move after three: "
-			+ f._trainer_desired_move_id()
+			(
+				"the partner did not answer the most used move after three: "
+				+ f._trainer_desired_move_id()
+			)
 		)
 	f.trainer_history = ["m1", "m2", "m3"]
 	if f._trainer_desired_move_id() != "m2":
@@ -3349,8 +3356,10 @@ func _test_training_partner_reading_rule() -> void:
 			return
 	if String(g.fighters["right"]["ring_choice"]) != "hold":
 		_fail(
-			"the partner did not switch ring after two losses in a fight: "
-			+ String(g.fighters["right"]["ring_choice"])
+			(
+				"the partner did not switch ring after two losses in a fight: "
+				+ String(g.fighters["right"]["ring_choice"])
+			)
 		)
 	var started3: Dictionary = g.begin_move("left", "table:m1")
 	if not bool(started3.get("ok", false)):
@@ -3413,10 +3422,12 @@ func _test_training_partner_percent_shown_equals_used() -> void:
 		or int(shown.get("block", -1)) != int(used.get("block", -2))
 	):
 		_fail(
-			"the training shown percent differs from the used percent: "
-			+ str(shown)
-			+ " vs "
-			+ str(used)
+			(
+				"the training shown percent differs from the used percent: "
+				+ str(shown)
+				+ " vs "
+				+ str(used)
+			)
 		)
 
 
@@ -3508,10 +3519,17 @@ func _test_training_server_leave_win_lose_and_refusals() -> void:
 			_fail("a won training fight did not finish cleanly: " + str(won.get("result", {})))
 		var over: Dictionary = _ask(world, "A", "fight_move", {"id": "table:m1"})
 		if String(over.get("ignored", "")) != "that fight is over":
-			_fail("an action after a won fight gave the wrong line: " + str(over.get("ignored", "")))
+			_fail(
+				"an action after a won fight gave the wrong line: " + str(over.get("ignored", ""))
+			)
 		var over_start: Dictionary = _ask(world, "A", "start_fight", {})
 		if String(over_start.get("ignored", "")) != "that fight is over":
-			_fail("a start after a won fight gave the wrong line: " + str(over_start.get("ignored", "")))
+			_fail(
+				(
+					"a start after a won fight gave the wrong line: "
+					+ str(over_start.get("ignored", ""))
+				)
+			)
 		var closed: Dictionary = _ask(world, "A", "fight_close", {})
 		if not bool(closed.get("changed", false)):
 			_fail("closing a won training fight did not make a change")
@@ -3612,7 +3630,9 @@ func _test_training_fight_crash_keeps_character() -> void:
 	back.send("enter", {"character": id})
 	again.links["Train"] = back.receive_view
 	if not bool(back.login_result.get("ok", false)):
-		_fail("the crash test character did not load again: " + str(back.login_result.get("line", "")))
+		_fail(
+			"the crash test character did not load again: " + str(back.login_result.get("line", ""))
+		)
 	else:
 		var view: Dictionary = again.rules.view("Train")
 		if (view.get("fight", {}) as Dictionary).size() != 0:
@@ -3621,9 +3641,566 @@ func _test_training_fight_crash_keeps_character() -> void:
 			_fail("a crash mid-fight changed the character party")
 		if not _same_state(view.get("inventory", []), inv_before):
 			_fail("a crash mid-fight changed the character items")
-		if String(view.get("role", "")) != role_before or String(view.get("beat", "")) != beat_before:
+		if (
+			String(view.get("role", "")) != role_before
+			or String(view.get("beat", "")) != beat_before
+		):
 			_fail("a crash mid-fight changed the character progress")
 	again.queue_free()
+
+
+func _skill_fight(seed_in := 7) -> Fight:
+	var f := _fight(seed_in, [], "vanguard", false)
+	_reset(f, 0)
+	_clean_env(f)
+	f.setup["props"] = []
+	f.prop_states = {}
+	f.auto_npc = false
+	return f
+
+
+func _progress_state(f: Fight, fid := "left") -> Dictionary:
+	var table: Variant = f.fighters.get(fid, {}).get("progress_skills", {})
+	if typeof(table) != TYPE_DICTIONARY:
+		return {}
+	return (table as Dictionary).duplicate(true)
+
+
+func _test_fight_skill_config_and_curve() -> void:
+	var data: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string("res://progress/skills.json")
+	)
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("progress/skills.json did not parse")
+		return
+	var cfg: Dictionary = data
+	if not String(cfg.get("note", "")).contains("Jermont"):
+		_fail("progress/skills.json does not mark the names and curve for Jermont")
+	if int(cfg.get("level_min", 0)) != 1 or int(cfg.get("level_max", 0)) != 60:
+		_fail("the fight skill level range is not 1 to 60")
+	var curve: Array = cfg.get("experience_to_next", [])
+	if curve.size() != 59:
+		_fail("experience_to_next holds " + str(curve.size()) + " numbers, not 59")
+	var previous := 0
+	for raw_value: Variant in curve:
+		var need := int(raw_value)
+		if need <= previous:
+			_fail("the fight skill curve does not slow at every higher level: " + str(curve))
+			break
+		previous = need
+	var entries: Array = cfg.get("skills", [])
+	var want_ids := ["striking", "guarding", "enduring"]
+	var want_names := ["PLACEHOLDER: Striking", "PLACEHOLDER: Guarding", "PLACEHOLDER: Enduring"]
+	if entries.size() != 3:
+		_fail("progress/skills.json holds " + str(entries.size()) + " skills, not 3")
+	for i in 3:
+		if i >= entries.size():
+			break
+		var entry: Dictionary = entries[i]
+		if String(entry.get("id", "")) != String(want_ids[i]):
+			_fail("fight skill " + str(i + 1) + " has the wrong id: " + str(entry))
+		if String(entry.get("name", "")) != String(want_names[i]):
+			_fail("fight skill " + str(i + 1) + " has the wrong placeholder name: " + str(entry))
+		if int(entry.get("level_min", 0)) != 1 or int(entry.get("level_max", 0)) != 60:
+			_fail("a fight skill does not run from level 1 to 60: " + str(entry))
+		var raises := String(entry.get("raises", ""))
+		if raises.is_empty() or not raises.contains("raises"):
+			_fail("a fight skill has no plain line saying what raises it: " + str(entry))
+	var config := Progress.load_config()
+	var low_need := Progress.need_for(1, config)
+	var high_need := Progress.need_for(40, config)
+	if low_need <= 0 or high_need <= low_need:
+		_fail("the fight skill curve is not slower at level 40 than level 1")
+	var low := {"progress_skills": Progress.new_state(config)}
+	Progress.award(low, "striking", low_need - 1, config)
+	if Progress.level_of(low, "striking", config) != 1:
+		_fail("one point before the curve opened a level")
+	Progress.award(low, "striking", 1, config)
+	if Progress.level_of(low, "striking", config) != 2:
+		_fail("reaching the curve number did not open level 2")
+	var high := {"progress_skills": {"striking": {"level": 40, "experience": 0}}}
+	Progress.award(high, "striking", high_need - 1, config)
+	if Progress.level_of(high, "striking", config) != 40:
+		_fail("one point before the high-level curve opened a level")
+	Progress.award(high, "striking", 1, config)
+	if Progress.level_of(high, "striking", config) != 41:
+		_fail("reaching the high-level curve did not open level 41")
+	var pub := Progress.public_state(low, config)
+	if (
+		pub.size() != 3
+		or not pub.has("striking")
+		or not pub.has("guarding")
+		or not pub.has("enduring")
+	):
+		_fail("the public fight skill state does not hold all three skills: " + str(pub))
+	if int(pub.get("striking", {}).get("to_next", -1)) != Progress.to_next(low, "striking", config):
+		_fail("the public experience to next does not match the curve")
+
+
+func _test_fight_skill_actions() -> void:
+	# a successful guard raises Guarding only
+	var guard_f := _skill_fight(7)
+	var braced: Dictionary = guard_f.act("left", "brace")
+	if not bool(braced.get("ok", false)):
+		_fail("the guard test brace did not work: " + str(braced))
+	var guarded := _progress_state(guard_f)
+	if int(guarded.get("guarding", {}).get("experience", -1)) != 1:
+		_fail("a successful guard did not raise Guarding: " + str(guarded))
+	if (
+		int(guarded.get("striking", {}).get("experience", -1)) != 0
+		or int(guarded.get("enduring", {}).get("experience", -1)) != 0
+	):
+		_fail("a successful guard raised another fight skill: " + str(guarded))
+	# a blocked hit raises Guarding only
+	var block_f := _skill_fight(7)
+	block_f.act("left", "brace")
+	var config := Progress.load_config()
+	var blocked := false
+	var tries := 0
+	while tries < 80 and not blocked and not block_f.finished:
+		tries += 1
+		block_f.fighters["left"]["progress_skills"] = Progress.new_state(config)
+		block_f.fighters["left"]["progress_earned"] = 0
+		block_f.fighters["left"]["health"] = 8
+		var before_log := block_f.log.size()
+		var attack: Dictionary = block_f.act("right", "strike")
+		if not bool(attack.get("ok", false)):
+			_fail("the right strike did not work for the block test: " + str(attack))
+			break
+		for i in range(before_log, block_f.log.size()):
+			if String(block_f.log[i]).contains("Blocked by "):
+				blocked = true
+		if blocked and int(block_f.fighters["left"]["health"]) != 8:
+			_fail("a blocked hit still changed health")
+	if not blocked:
+		_fail("no guarded attack was blocked in 80 tries")
+	else:
+		var blocked_state := _progress_state(block_f)
+		if int(blocked_state.get("guarding", {}).get("experience", -1)) != 1:
+			_fail("a blocked hit did not raise Guarding: " + str(blocked_state))
+		if (
+			int(blocked_state.get("striking", {}).get("experience", -1)) != 0
+			or int(blocked_state.get("enduring", {}).get("experience", -1)) != 0
+		):
+			_fail("a blocked hit raised another fight skill: " + str(blocked_state))
+	# a landed strike raises Striking only
+	var strike_f := _skill_fight(7)
+	var landed := false
+	tries = 0
+	while tries < 80 and not landed and not strike_f.finished:
+		tries += 1
+		var right_health := int(strike_f.fighters["right"]["health"])
+		var acted: Dictionary = strike_f.act("left", "strike")
+		if not bool(acted.get("ok", false)):
+			_fail("the left strike did not work for the strike test: " + str(acted))
+			break
+		if int(strike_f.fighters["right"]["health"]) < right_health:
+			landed = true
+	if not landed:
+		_fail("no left strike landed in 80 tries")
+	else:
+		var struck := _progress_state(strike_f)
+		if int(struck.get("striking", {}).get("experience", -1)) != 1:
+			_fail("a landed strike did not raise Striking: " + str(struck))
+		if (
+			int(struck.get("guarding", {}).get("experience", -1)) != 0
+			or int(struck.get("enduring", {}).get("experience", -1)) != 0
+		):
+			_fail("a landed strike raised another fight skill: " + str(struck))
+	# a hit taken that leaves the player standing raises Enduring only
+	var endure_f := _skill_fight(7)
+	var took := false
+	tries = 0
+	while tries < 80 and not took and not endure_f.finished:
+		tries += 1
+		var left_health := int(endure_f.fighters["left"]["health"])
+		var attack: Dictionary = endure_f.act("right", "strike")
+		if not bool(attack.get("ok", false)):
+			_fail("the right strike did not work for the endure test: " + str(attack))
+			break
+		if int(endure_f.fighters["left"]["health"]) < left_health:
+			took = true
+	if not took:
+		_fail("no right strike landed on the player in 80 tries")
+	else:
+		if int(endure_f.fighters["left"]["health"]) <= 0:
+			_fail("the endure test hit broke the player")
+		var endured := _progress_state(endure_f)
+		if int(endured.get("enduring", {}).get("experience", -1)) != 1:
+			_fail("a hit taken did not raise Enduring: " + str(endured))
+		if (
+			int(endured.get("striking", {}).get("experience", -1)) != 0
+			or int(endured.get("guarding", {}).get("experience", -1)) != 0
+		):
+			_fail("a hit taken raised another fight skill: " + str(endured))
+	# a lethal hit does not raise Enduring
+	var lethal_f := _skill_fight(7)
+	lethal_f.fighters["left"]["health"] = 1
+	tries = 0
+	while tries < 80 and not lethal_f.finished:
+		tries += 1
+		var hit: Dictionary = lethal_f.act("right", "strike")
+		if not bool(hit.get("ok", false)):
+			_fail("the right strike did not work for the lethal test: " + str(hit))
+			break
+	if not lethal_f.finished:
+		_fail("the lethal hit did not break the player")
+	else:
+		var broken := _progress_state(lethal_f)
+		if int(broken.get("enduring", {}).get("experience", -1)) != 0:
+			_fail("a lethal hit raised Enduring: " + str(broken))
+	# a long idle fight raises nothing
+	var idle_f := _skill_fight(7)
+	idle_f.advance(Fight.MAX_CLOCK)
+	if not bool(idle_f.finished):
+		_fail("the idle fight did not finish on the clock")
+	var idle_state := _progress_state(idle_f)
+	for id: String in ["striking", "guarding", "enduring"]:
+		if (
+			int(idle_state.get(id, {}).get("level", 0)) != 1
+			or int(idle_state.get(id, {}).get("experience", -1)) != 0
+		):
+			_fail("an idle fight raised " + id + ": " + str(idle_state))
+	if int(idle_f.fighters["left"].get("progress_earned", -1)) != 0:
+		_fail("an idle fight marked skill progress as earned")
+	# a level up prints one short line
+	var line_f := _skill_fight(7)
+	var strikes := 0
+	tries = 0
+	var level_lines := 0
+	while tries < 80 and strikes < 2 and not line_f.finished:
+		tries += 1
+		var right_before := int(line_f.fighters["right"]["health"])
+		var acted: Dictionary = line_f.act("left", "strike")
+		if not bool(acted.get("ok", false)):
+			_fail("a strike did not work for the level up test: " + str(acted))
+			break
+		if int(line_f.fighters["right"]["health"]) < right_before:
+			strikes += 1
+			level_lines = 0
+			for raw_line: Variant in line_f.log:
+				if String(raw_line).contains("level up"):
+					level_lines += 1
+			if strikes == 1 and level_lines != 0:
+				_fail("a level up line printed before the curve was reached")
+	if strikes < 2:
+		_fail("two strikes did not land for the level up test")
+	else:
+		if level_lines != 1:
+			_fail("a level up printed " + str(level_lines) + " lines, not one")
+		for raw_line: Variant in line_f.log:
+			var text := String(raw_line)
+			if not text.contains("level up"):
+				continue
+			if not text.contains("PLACEHOLDER: Striking") or not text.contains("level 2"):
+				_fail("the level up line does not name the skill and level: " + text)
+			if (
+				not text.begins_with("t=")
+				or not text.contains(". ")
+				or not text.contains("No roll.")
+			):
+				_fail("the level up line is not a normal fight log line: " + text)
+		var leveled := _progress_state(line_f)
+		if (
+			int(leveled.get("striking", {}).get("level", 0)) != 2
+			or int(leveled.get("striking", {}).get("experience", -1)) != 0
+		):
+			_fail(
+				(
+					"two landed strikes did not reach level 2 with 0 carried experience: "
+					+ str(leveled)
+				)
+			)
+		if (
+			int(leveled.get("guarding", {}).get("level", 0)) != 1
+			or int(leveled.get("enduring", {}).get("level", 0)) != 1
+		):
+			_fail("the level up test raised another fight skill: " + str(leveled))
+
+
+func _test_fight_skill_percents_shown_and_used() -> void:
+	var base_party := _party()
+	var skill_party := _party()
+	skill_party["characters"] = {
+		"vanguard":
+		{
+			"progress_skills":
+			{
+				"striking": {"level": 3, "experience": 0},
+				"guarding": {"level": 3, "experience": 0},
+				"enduring": {"level": 4, "experience": 0},
+			}
+		}
+	}
+	var base_f := Fight.new()
+	var skill_f := Fight.new()
+	if not base_f.start_training(7, "you", "vanguard", base_party, roles, rpg_skills):
+		_fail("the base fight for the percent test did not start")
+		return
+	if not skill_f.start_training(7, "you", "vanguard", skill_party, roles, rpg_skills):
+		_fail("the skilled fight for the percent test did not start")
+		return
+	if int(skill_f.fighters["left"]["health_max"]) != 13:
+		_fail(
+			(
+				"Enduring level 4 did not raise maximum health to 13: "
+				+ str(skill_f.fighters["left"]["health_max"])
+			)
+		)
+	for f: Fight in [base_f, skill_f]:
+		f.auto_npc = false
+		_reset(f, 0)
+		_clean_env(f)
+		f.setup["props"] = []
+		f.prop_states = {}
+	var base_pct: Dictionary = base_f.percent_for_action("left", "strike")
+	var skill_pct: Dictionary = skill_f.percent_for_action("left", "strike")
+	if int(skill_pct.get("hit", 0)) != int(base_pct.get("hit", 0)) + 2:
+		_fail(
+			(
+				"Striking level 3 did not add +2 to the shown hit percent: "
+				+ str(base_pct)
+				+ " vs "
+				+ str(skill_pct)
+			)
+		)
+	if int(skill_pct.get("block", 0)) != int(base_pct.get("block", 0)) + 2:
+		_fail(
+			(
+				"Guarding level 3 did not add +2 to the shown block percent: "
+				+ str(base_pct)
+				+ " vs "
+				+ str(skill_pct)
+			)
+		)
+	var has_striking_line := false
+	var has_guarding_line := false
+	for raw_line: Variant in skill_pct.get("lines", []):
+		var text := String(raw_line)
+		if text.contains("striking +2"):
+			has_striking_line = true
+		if text.contains("guarding +2"):
+			has_guarding_line = true
+	if not has_striking_line or not has_guarding_line:
+		_fail(
+			(
+				"the shown fight skill bonuses are missing from the breakdown: "
+				+ str(skill_pct.get("lines", []))
+			)
+		)
+	var skill_state: Dictionary = skill_f.state_for("you")
+	var shown_progress: Dictionary = skill_state.get("progress", {})
+	if int(shown_progress.get("striking", {}).get("level", 0)) != 3:
+		_fail("the fight state does not show the loaded Striking level: " + str(shown_progress))
+	if not String(skill_state.get("progress_line", "")).contains("PLACEHOLDER: Striking"):
+		_fail(
+			(
+				"the fight state has no HUD fight skill line: "
+				+ str(skill_state.get("progress_line", ""))
+			)
+		)
+	var started: Dictionary = skill_f.begin_move("left", "table:m1")
+	if not bool(started.get("ok", false)):
+		_fail("the skilled table move did not start: " + str(started))
+		return
+	var shown_moment := {}
+	var tries := 0
+	while tries < 20 and shown_moment.is_empty() and not skill_f.finished:
+		tries += 1
+		skill_f.advance(1)
+		var moment: Dictionary = skill_f.state_for("you").get("moment", {})
+		if String(moment.get("attacker", "")) == "left" and bool(moment.get("locked", false)):
+			shown_moment = moment.duplicate(true)
+	if shown_moment.is_empty():
+		_fail("no locked left moment was shown with fight skills")
+		return
+	var before_log := skill_f.log.size()
+	var used := {}
+	tries = 0
+	while tries < 20 and used.is_empty() and not skill_f.finished:
+		tries += 1
+		skill_f.advance(1)
+		for i in range(before_log, skill_f.log.size()):
+			var line := String(skill_f.log[i])
+			if line.contains(": vanguard: ") and line.contains("Chance: hit "):
+				used = _chance_from_line(line)
+	if used.is_empty():
+		_fail("the skilled table move did not log its used percent: " + str(skill_f.log))
+	elif (
+		int(shown_moment.get("hit", -1)) != int(used.get("hit", -2))
+		or int(shown_moment.get("block", -1)) != int(used.get("block", -2))
+	):
+		_fail(
+			(
+				"the shown fight skill percent differs from the used percent: "
+				+ str(shown_moment)
+				+ " vs "
+				+ str(used)
+			)
+		)
+
+
+func _test_fight_skills_server_save_and_login() -> void:
+	var path := base + "/skill_save"
+	var world = _world(path)
+	var client = _sign_in(world, 1, "skill@example.com", "correct horse", "Skilled")
+	var id := String(world.rules.players.get("Skilled", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the fight skill save test character did not enter")
+		world.queue_free()
+		return
+	world.links["Skilled"] = client.receive_view
+	_to_mark(world, "Skilled")
+	var role := String(world.rules.players["Skilled"].get("role", ""))
+	world.rules.fixed_fight_seed = 31415
+	var started: Dictionary = _ask(world, "Skilled", "start_fight", {})
+	if (
+		String(started.get("ignored", "")) != ""
+		or (world.rules.view("Skilled").get("fight", {}) as Dictionary).is_empty()
+	):
+		_fail("the fight skill save test fight did not start")
+		client.link = Callable()
+		client.queue_free()
+		world.queue_free()
+		return
+	var fid := String(world.rules.players["Skilled"].get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail("the fight skill save test has no fight object")
+		client.link = Callable()
+		client.queue_free()
+		world.queue_free()
+		return
+	fight.auto_npc = false
+	fight.set_distance(0)
+	_clean_env(fight)
+	fight.setup["props"] = []
+	fight.prop_states = {}
+	var landed := 0
+	var tries := 0
+	while tries < 80 and landed < 2 and not fight.finished:
+		tries += 1
+		var right_before := int(fight.fighters["right"]["health"])
+		fight.act("left", "strike")
+		if int(fight.fighters["right"]["health"]) < right_before:
+			landed += 1
+	if landed < 2:
+		_fail("the server fight skill test did not land two strikes")
+	else:
+		fight.fighters["right"]["health"] = 0
+		fight._check_health_end()
+		_ask(world, "Skilled", "fight_tick", {})
+		var first_doc: Dictionary = world.store.load_character(id)
+		var first_character: Dictionary = first_doc.get("party", {}).get("characters", {}).get(
+			role, {}
+		)
+		var first_state := Progress.skills_of(first_character, Progress.load_config())
+		if (
+			int(first_state.get("striking", {}).get("level", 0)) != 2
+			or int(first_state.get("striking", {}).get("experience", -1)) != 0
+		):
+			_fail("a finished fight did not save Striking at level 2: " + str(first_state))
+		if (
+			int(first_state.get("guarding", {}).get("level", 0)) != 1
+			or int(first_state.get("enduring", {}).get("level", 0)) != 1
+		):
+			_fail("a finished fight raised another saved fight skill: " + str(first_state))
+	_ask(world, "Skilled", "fight_close", {})
+	# A second fight earns one strike, is saved mid-fight, then is left early.
+	world.rules.fixed_fight_seed = 31415
+	_ask(world, "Skilled", "start_fight", {})
+	fid = String(world.rules.players["Skilled"].get("fight_id", ""))
+	fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail("the second fight for the mid-fight leave test did not start")
+	else:
+		fight.auto_npc = false
+		fight.set_distance(0)
+		_clean_env(fight)
+		fight.setup["props"] = []
+		fight.prop_states = {}
+		var one_landed := false
+		tries = 0
+		while tries < 80 and not one_landed and not fight.finished:
+			tries += 1
+			var right_before := int(fight.fighters["right"]["health"])
+			fight.act("left", "strike")
+			if int(fight.fighters["right"]["health"]) < right_before:
+				one_landed = true
+		if not one_landed:
+			_fail("the mid-fight leave test did not land one strike")
+		else:
+			var earned := _progress_state(fight)
+			if int(earned.get("striking", {}).get("experience", -1)) != 1:
+				_fail("the mid-fight leave test did not earn experience: " + str(earned))
+			# A server tick saves the character while the unfinished fight is running.
+			_ask(world, "Skilled", "fight_tick", {})
+			var mid_doc: Dictionary = world.store.load_character(id)
+			var mid_character: Dictionary = mid_doc.get("party", {}).get("characters", {}).get(
+				role, {}
+			)
+			var mid_state := Progress.skills_of(mid_character, Progress.load_config())
+			if (
+				int(mid_state.get("striking", {}).get("level", 0)) != 2
+				or int(mid_state.get("striking", {}).get("experience", -1)) != 0
+			):
+				_fail("a mid-fight save kept half of a fight: " + str(mid_state))
+			_ask(world, "Skilled", "fight_leave", {})
+			var left_doc: Dictionary = world.store.load_character(id)
+			var left_character: Dictionary = left_doc.get("party", {}).get("characters", {}).get(
+				role, {}
+			)
+			var left_state := Progress.skills_of(left_character, Progress.load_config())
+			if (
+				int(left_state.get("striking", {}).get("level", 0)) != 2
+				or int(left_state.get("striking", {}).get("experience", -1)) != 0
+			):
+				_fail("leaving mid-fight kept half of a fight: " + str(left_state))
+	client.link = Callable()
+	client.queue_free()
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	var back = _account_client(again, 2)
+	back.send("login", {"email": "skill@example.com", "password": "correct horse"})
+	back.send("enter", {"character": id})
+	again.links["Skilled"] = back.receive_view
+	if not bool(back.login_result.get("ok", false)):
+		_fail("the fight skill save test login failed: " + str(back.login_result.get("line", "")))
+	else:
+		var view: Dictionary = again.rules.view("Skilled")
+		var loaded_character: Dictionary = view.get("party", {}).get("characters", {}).get(role, {})
+		var loaded := Progress.skills_of(loaded_character, Progress.load_config())
+		if (
+			int(loaded.get("striking", {}).get("level", 0)) != 2
+			or int(loaded.get("striking", {}).get("experience", -1)) != 0
+		):
+			_fail("saved fight skills did not load after login: " + str(loaded))
+		_to_mark(again, "Skilled")
+		again.rules.fixed_fight_seed = 31415
+		var restarted: Dictionary = _ask(again, "Skilled", "start_fight", {})
+		if String(restarted.get("ignored", "")) != "":
+			_fail("a new fight after login was refused: " + str(restarted.get("ignored", "")))
+		else:
+			var fid2 := String(again.rules.players["Skilled"].get("fight_id", ""))
+			var fight2 = again.rules.fights.get(fid2, null)
+			if fight2 == null:
+				_fail("the fight after login has no fight object")
+			else:
+				var next_state := Progress.skills_of(
+					fight2.fighters["left"], Progress.load_config()
+				)
+				if (
+					int(next_state.get("striking", {}).get("level", 0)) != 2
+					or int(next_state.get("striking", {}).get("experience", -1)) != 0
+				):
+					_fail(
+						"a new fight did not start from the loaded fight skills: " + str(next_state)
+					)
+	back.link = Callable()
+	back.queue_free()
+	again.queue_free()
+	await process_frame
 
 
 # gdlint: disable=max-returns

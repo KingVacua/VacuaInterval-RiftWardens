@@ -223,7 +223,7 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 			]
 		)
 	ring_line = ring_line.replace("%", "%%")
-	return (
+	var text := (
 		(
 			"PLACEHOLDER: Clock %.1fs, round %d of %d. Distance %d (%s).\n"
 			+ pick_line
@@ -261,6 +261,10 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 			env_text,
 		]
 	)
+	var progress_line := String(state.get("progress_line", ""))
+	if not progress_line.is_empty():
+		return text + "\n" + progress_line + "\n"
+	return text
 
 
 func _result_text(state: Dictionary) -> String:

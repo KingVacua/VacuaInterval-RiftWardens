@@ -18,6 +18,7 @@ extends RefCounted
 const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
+const Progress := preload("res://progress/skills.gd")
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const MapLoader := preload("res://world/map.gd")
 const PathFinder := preload("res://world/path.gd")
@@ -708,9 +709,7 @@ func _walk(name: String, payload: Dictionary) -> Dictionary:
 		return {"view": view(name), "changed": left_fight, "ignored": "no map"}
 	var p: Dictionary = players[name]
 	if bool(p.get("page", false)):
-		return {
-			"view": view(name), "changed": left_fight, "ignored": "the chapter is open"
-		}
+		return {"view": view(name), "changed": left_fight, "ignored": "the chapter is open"}
 	var to := _tile_of(payload.get("to", {}))
 	if to.x < 0:
 		return {"view": view(name), "changed": left_fight, "ignored": "no tile"}
@@ -866,9 +865,7 @@ func _challenge(name: String, payload: Dictionary) -> Dictionary:
 	if to == name:
 		return _no_change(name, "you cannot challenge yourself")
 	if _in_fight(name):
-		return _no_change(
-			name, FIGHT_OVER_LINE if _fight_finished(name) else ALREADY_FIGHTING_LINE
-		)
+		return _no_change(name, FIGHT_OVER_LINE if _fight_finished(name) else ALREADY_FIGHTING_LINE)
 	if _in_fight(to):
 		return _no_change(name, "the other fighter is busy")
 	for cid: String in challenges:
@@ -1250,6 +1247,7 @@ func _record_fight(fight) -> void:
 	if bool(fight.get("recorded")):
 		return
 	fight.recorded = true
+	_commit_fight_skills(fight)
 	var pvp := String(fight.mode) == "pvp"
 	var winner_owner := ""
 	if pvp:
@@ -1273,6 +1271,27 @@ func _record_fight(fight) -> void:
 				players[owner]["fight_log"] = joined
 		else:
 			players[owner]["fight_log"] = fight.log.duplicate()
+
+
+## Writes fight-skill gains into the player's saved character once the fight is
+## recorded. A fight left early never reaches here, so it keeps only the
+## skills the character had before the fight started.
+func _commit_fight_skills(fight) -> void:
+	var config := Progress.load_config()
+	for fid: String in fight.fighters:
+		var fighter: Dictionary = fight.fighters[fid]
+		if bool(fighter.get("npc", false)):
+			continue
+		if int(fighter.get("progress_earned", 0)) <= 0:
+			continue
+		var owner := String(fighter.get("owner", ""))
+		if owner.is_empty() or not players.has(owner):
+			continue
+		var role := String(players[owner].get("role", ""))
+		if role.is_empty():
+			continue
+		var character: Dictionary = Method.character(party, role)
+		Progress.commit(character, fighter.get("progress_skills", {}), config)
 
 
 func _fight_close(name: String) -> Dictionary:
