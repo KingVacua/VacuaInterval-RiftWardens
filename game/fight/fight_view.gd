@@ -24,6 +24,7 @@ var _timer: Timer
 @onready var _status: Label = $Panel/Margin/Rows/Status
 @onready var _result: Label = $Panel/Margin/Rows/Result
 @onready var _log: Label = $Panel/Margin/Rows/Scroll/Log
+@onready var _moves: GridContainer = $Panel/Margin/Rows/Moves
 @onready var _buttons: GridContainer = $Panel/Margin/Rows/Buttons
 @onready var _back: Button = $Panel/Margin/Rows/Back
 
@@ -82,6 +83,22 @@ func _add_button(text: String, disabled: bool, callback: Callable) -> void:
 	_buttons.add_child(node)
 
 
+func _add_move_button(
+	text: String, disabled: bool, tip: String, callback: Callable
+) -> void:
+	var node := Button.new()
+	node.text = text
+	node.tooltip_text = tip
+	node.disabled = disabled
+	node.custom_minimum_size = Vector2(0, 26)
+	node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	node.add_theme_font_size_override("font_size", 10)
+	node.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	node.clip_text = true
+	node.pressed.connect(callback)
+	_moves.add_child(node)
+
+
 func _add_offer_buttons() -> void:
 	var picks: Dictionary = state.get("picks", {})
 	if String(picks.get("stage", "")).is_empty():
@@ -131,6 +148,24 @@ func _add_action_buttons() -> void:
 		var label := String(button.get("label", ""))
 		var reason := String(button.get("reason", ""))
 		var disabled := bool(button.get("disabled", false))
+		var action_id := String(button.get("id", ""))
+		var parts: Dictionary = button.get("parts", {})
+		if action_id.begins_with("table:"):
+			var pct: Dictionary = button.get("percents", {})
+			var short_label := label.trim_prefix("PLACEHOLDER: ")
+			var text := (
+				"%s H%d B%d"
+				% [short_label, int(pct.get("hit", 0)), int(pct.get("block", 0))]
+			)
+			if disabled and not reason.is_empty():
+				text += " - " + reason
+			var tip := String(button.get("line", ""))
+			if tip.is_empty():
+				tip = String(button.get("percent_line", ""))
+			_add_move_button(
+				text, disabled, tip, func() -> void: _emit_move(action_id, parts)
+			)
+			continue
 		var text := label
 		if disabled and not reason.is_empty():
 			text += " - " + reason
@@ -144,8 +179,6 @@ func _add_action_buttons() -> void:
 				+ " | "
 				+ String(button.get("link_line", ""))
 			)
-		var action_id := String(button.get("id", ""))
-		var parts: Dictionary = button.get("parts", {})
 		_add_button(text, disabled, func() -> void: _emit_move(action_id, parts))
 
 
@@ -175,6 +208,16 @@ func _add_parry_button() -> void:
 func button_texts() -> Array:
 	var out: Array = []
 	for child: Node in _buttons.get_children():
+		var button := child as Button
+		if button != null:
+			out.append(button.text)
+	out.append_array(move_button_texts())
+	return out
+
+
+func move_button_texts() -> Array:
+	var out: Array = []
+	for child: Node in _moves.get_children():
 		var button := child as Button
 		if button != null:
 			out.append(button.text)
@@ -286,6 +329,7 @@ func _result_text(state: Dictionary) -> String:
 
 
 func _clear_buttons() -> void:
-	for child: Node in _buttons.get_children():
-		_buttons.remove_child(child)
-		child.queue_free()
+	for grid: GridContainer in [_moves, _buttons]:
+		for child: Node in grid.get_children():
+			grid.remove_child(child)
+			child.queue_free()

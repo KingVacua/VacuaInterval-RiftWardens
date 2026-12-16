@@ -17,6 +17,10 @@ extends Node
 ## reading state, clean fight leave and walk-away, and the training refusal lines.
 ## Version 10 adds the three fight skills: the `progress` and `progress_line`
 ## state fields, saved skill levels and experience, and one level-up log line.
+## Version 11 adds the last four starting moves: ten moves in the table, each
+## move's kind, tell, active ticks, block base and plain line, and the four new
+## uses: gain ground, guard while giving ground, punish a held guard and work
+## only at short reach.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -28,7 +32,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 10
+const PROTOCOL_VERSION := 11
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

@@ -12,7 +12,7 @@
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
-    "training_partner": "server owns the training partner figure, its six-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
+    "training_partner": "server owns the training partner figure, its ten-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
     "fight_skills": "server owns the three fight skills, their curve in game/progress/skills.json, their saved level and experience, and every percent or health bonus they add; a client cannot raise or set a skill",
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
     "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
@@ -22,7 +22,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 10,
+  "protocol_version": 11,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -218,8 +218,21 @@
   "fight": {
     "owner": "server",
     "numbers_location": "game/fight/moves.json (rules and moves entries); the move names are PLACEHOLDER entries for Jermont to rename and tune",
-    "move_count": 6,
-    "move_fields": ["aim", "windup", "recovery", "reach", "poise", "beats", "beaten_by", "accuracy"],
+    "move_count": 10,
+    "move_fields": ["kind", "aim", "tell", "windup", "active", "recovery", "reach", "poise", "beats", "beaten_by", "accuracy", "block", "line"],
+    "move_optional_fields": ["special", "effect", "damage", "poise_damage"],
+    "move_kinds": {
+      "choices": ["press", "hold", "give_ground"],
+      "rule": "press beats hold, hold beats ground, ground beats press",
+      "counts": {"press": 4, "hold": 3, "give_ground": 3},
+      "balance": "at least one move of each kind among the ten, and no kind has more than four"
+    },
+    "move_uses": {
+      "m7": "gains ground: steps in up to two steps at the start of its wind-up, then strikes",
+      "m8": "gives ground while guarding: steps back up to two steps and raises a guard at its active moment",
+      "m9": "punishes a held guard: lands only when the defender has a guard up, breaks that guard and never rolls the block percent",
+      "m10": "short reach only: works at reach 0 and is refused past close range"
+    },
     "ring_rule": {
       "choices": ["press", "hold", "give_ground"],
       "beats": {"press": "hold", "hold": "give_ground", "give_ground": "press"}
@@ -229,7 +242,7 @@
       "window": "same fixed number of ticks at the start of wind-up for fast and slow moves (signal_ticks in moves.json)",
       "hidden": "the client shows no other move detail for the other side during wind-up or active"
     },
-    "percents": "shown hit and block come from the ring choice, the move match-up, the distance and any fight-skill bonus; the shown hit and block equal the values used at the end of the active moment, and a guard turns the shown block percent into an actual block roll",
+    "percents": "shown hit and block come from the move block base, the ring choice, the move match-up, the distance and any fight-skill bonus; the shown hit and block equal the values used at the end of the active moment, and a guard turns the shown block percent into an actual block roll",
     "choice_rules": "a fighter with no choice gets no bonus; a correct read gets the match-up bonus; a wrong read takes the match-up penalty; a late choice gets nothing",
     "actions": {
       "ring": "fight_ring with choice press, hold or give_ground",
@@ -289,7 +302,7 @@
     "owner": "server",
     "figure": {"id": "training partner", "name": "PLACEHOLDER: Training Partner", "tile": {"x": 17, "y": 13}, "placeholder_for": "Jermont to rename"},
     "config": "game/fight/trainer.json",
-    "moves": "only the six table moves in game/fight/moves.json, with the same wind-up and recovery table, the same ring rule and the same percent display",
+    "moves": "only the ten table moves in game/fight/moves.json, with the same wind-up, active and recovery table, the same ring rule and the same percent display",
     "poise": 6,
     "reading": {
       "exchange_window": 3,

@@ -199,7 +199,7 @@ var move_numbers: Dictionary = {}
 var errors: Array = []
 ## Tests can turn the opponent's brain off and drive both bodies by hand.
 var auto_npc := true
-## The training partner uses only the six moves, the ring rule and this rule.
+## The training partner uses only the ten table moves, the ring rule and this rule.
 var trainer_mode := false
 var trainer_step := 2
 var trainer_history: Array = []
@@ -261,7 +261,7 @@ func start_npc(
 ## Starts a fight between two players. The engine holds both sides; both
 ## sides send their own picks and their own presses.
 ## Starts a fight against the training partner in trainer.json. The partner
-## uses the same six moves, ring rule and percent display as a player, and it
+## uses the same ten moves, ring rule and percent display as a player, and it
 ## reads only the player's completed moves and ring outcomes.
 func start_training(
 	seed_in: int,
@@ -1671,6 +1671,9 @@ func _distance_hit_mod() -> int:
 
 
 func _signal_for(move: Dictionary) -> String:
+	var tell := String(move.get("tell", ""))
+	if not tell.is_empty():
+		return tell.to_upper()
 	var aim := String(move.get("aim", ""))
 	if not aim.is_empty():
 		return aim.to_upper()
@@ -1713,6 +1716,10 @@ func _table_move_from_def(def: Dictionary) -> Dictionary:
 	var reach := int(def.get("reach", 0))
 	var accuracy := int(def.get("accuracy", 0))
 	var name := String(def.get("name", "PLACEHOLDER: " + mid))
+	var effect := String(def.get("effect", "strike"))
+	var mods := {"hit": accuracy, "block": 0, "parry": 0}
+	if effect == "guard":
+		mods = {"hit": 0, "block": 10, "parry": 8}
 	return {
 		"id": "table:" + mid,
 		"table_id": mid,
@@ -1732,23 +1739,28 @@ func _table_move_from_def(def: Dictionary) -> Dictionary:
 			"category": "table",
 		},
 		"windup": maxi(1, int(def.get("windup", 1))),
-		"active": maxi(1, _rule_int("active", 3)),
+		"active": maxi(1, int(def.get("active", _rule_int("active", 3)))),
 		"recovery": maxi(1, int(def.get("recovery", 1))),
 		"stamina": maxi(0, _rule_int("stamina", 0)),
-		"damage": maxi(1, _rule_int("damage", 1)),
-		"poise": maxi(0, _rule_int("poise_damage", 1)),
+		"damage": maxi(0, int(def.get("damage", _rule_int("damage", 1)))),
+		"poise": maxi(0, int(def.get("poise_damage", _rule_int("poise_damage", 1)))),
 		"poise_cost": maxi(0, int(def.get("poise", 0))),
 		"aim": aim,
+		"tell": String(def.get("tell", aim.to_upper())),
+		"kind": String(def.get("kind", "")),
+		"line": String(def.get("line", "")),
 		"beats": String(def.get("beats", "")),
 		"beaten_by": String(def.get("beaten_by", "")),
 		"accuracy": accuracy,
+		"block_base": int(def.get("block", 30)),
+		"special": String(def.get("special", "")),
 		"stat": "might",
 		"skill": STRIKE_SKILL,
 		"bands": _table_bands(reach),
-		"effect": "strike",
+		"effect": effect,
 		"requires": "",
 		"reach": reach,
-		"mods": {"hit": accuracy, "block": 0, "parry": 0},
+		"mods": mods,
 		"table": true,
 	}
 
@@ -2419,10 +2431,10 @@ func _action_info(fid: String, action_id: String) -> Dictionary:
 		var table_move := _table_move_from_def(def)
 		if table_move.is_empty():
 			return info
-		info["kind"] = "attack"
 		info["category"] = "table"
 		info["move"] = table_move
-		info["effect"] = "strike"
+		info["effect"] = String(table_move.get("effect", "strike"))
+		info["kind"] = "guard" if String(info["effect"]) == "guard" else "attack"
 		info["stat"] = "might"
 		info["skill"] = STRIKE_SKILL
 		info["skill_level"] = _skill_level(fid, STRIKE_SKILL)
@@ -2547,6 +2559,11 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	var progress_guarding := _progress_bonus(fid, "guarding")
 	var hit := 0
 	var block := 30
+	var other_table_id := String(other.get("move", {}).get("table_id", ""))
+	if not other_table_id.is_empty():
+		var other_table_def := table_move_def(other_table_id)
+		if not other_table_def.is_empty():
+			block = int(other_table_def.get("block", 30))
 	var parry := 20
 	block += int(BAND_BLOCK.get(band_name, 0))
 	parry += int(BAND_PARRY.get(band_name, 0))
@@ -2625,6 +2642,8 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	else:
 		hit = 0
 		lines.append("no hit chance")
+		for line: Variant in table_lines:
+			lines.append(String(line))
 	if progress_guarding != 0:
 		lines.append("guarding %s" % _signed(progress_guarding))
 	block = clampi(block, 5, 95)
@@ -3234,6 +3253,9 @@ func _button_def(fid: String, action_id: String, label: String) -> Dictionary:
 		"disabled": not bool(check.get("ok", false)),
 		"reason": String(check.get("reason", "")),
 		"category": String(info.get("category", "")),
+		"kind": String(move.get("kind", "")),
+		"line": String(move.get("line", "")),
+		"tell": String(move.get("tell", "")),
 		"parts": move.get("parts", {}).duplicate(true) if not move.is_empty() else {},
 		"percents": pct,
 		"percent_line": percent_line(pct),
@@ -3355,21 +3377,32 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 	f["open"] = false
 	f["recovery_extra"] = 0
 	_style_count(fid, move.get("parts", {}))
-	var line := _event(
-		f,
-		"begins " + String(info.get("label", action_id)),
-		(
-			"Wind-up %d, active %d, recovery %d. Stamina is %d. Tell: %s."
-			% [
-				int(move.get("windup", 0)),
-				int(move.get("active", 0)),
-				int(move.get("recovery", 0)),
-				int(f["stamina"]),
-				String(f["tell"]),
-			]
-		)
+	var start_detail := (
+		"Wind-up %d, active %d, recovery %d. Stamina is %d. Tell: %s."
+		% [
+			int(move.get("windup", 0)),
+			int(move.get("active", 0)),
+			int(move.get("recovery", 0)),
+			int(f["stamina"]),
+			String(f["tell"]),
+		]
 	)
+	var move_line := String(move.get("line", ""))
+	if not move_line.is_empty():
+		start_detail += " " + move_line
+	var line := _event(f, "begins " + String(info.get("label", action_id)), start_detail)
 	log.append(line)
+	if String(move.get("special", "")) == "gain_ground":
+		var before_distance := distance_int()
+		_move_close(fid)
+		if distance_int() != before_distance:
+			log.append(
+				_event(
+					f,
+					"gains ground",
+					"Distance is now %d (%s)." % [distance_int(), band()]
+				)
+			)
 	var other_id := opponent_of(fid)
 	if fighters.has(other_id):
 		var other: Dictionary = fighters[other_id]
@@ -3759,6 +3792,26 @@ func _resolve_table_active(fid: String) -> void:
 		)
 	f["table_resolved"] = true
 	var label := String(move.get("label", move.get("name", "move")))
+	var effect := String(move.get("effect", "strike"))
+	var special := String(move.get("special", ""))
+	if effect == "guard":
+		if special == "guard_retreat":
+			_move_back(fid)
+		f["stance"] = "brace"
+		f["guard_defence"] = maxi(2, int(move.get("mods", {}).get("block", 8)) / 4)
+		log.append(
+			_event(
+				f,
+				label,
+				(
+					chance_text
+					+ " Gives ground. Guard is up. Distance is now %d (%s)."
+					% [distance_int(), band()]
+				)
+			)
+		)
+		_award_skill(fid, "guarding")
+		return
 	if distance_int() > int(move.get("reach", 0)):
 		_widen_recovery(f, 2)
 		log.append(
@@ -3781,16 +3834,28 @@ func _resolve_table_active(fid: String) -> void:
 			)
 		)
 		return
+	if special == "punish_guard":
+		var guard_up := (
+			String(other.get("stance", "normal")) == "brace"
+			or int(other.get("guard_defence", 0)) > 0
+		)
+		if not guard_up:
+			log.append(_event(f, label, chance_text + " No guard to punish. Miss."))
+			return
 	var roll := _rng.randi_range(1, 100)
 	if roll > hit_chance:
 		f["open"] = true
 		_widen_recovery(f, 2)
 		log.append(_event(f, label, chance_text + " Miss."))
 		return
-	if _blocked_by_guard(fid, opponent_of(fid), label, chance_text):
-		return
+	if special != "punish_guard":
+		if _blocked_by_guard(fid, opponent_of(fid), label, chance_text):
+			return
 	var damage := maxi(1, int(move.get("damage", 1)))
 	var poise_loss := maxi(0, int(move.get("poise", 1)))
+	if special == "punish_guard":
+		other["stance"] = "normal"
+		other["guard_defence"] = 0
 	other["health"] = clampi(int(other["health"]) - damage, 0, int(other["health_max"]))
 	other["poise"] = int(other["poise"]) - poise_loss
 	var staggered := false
@@ -3835,6 +3900,8 @@ func _resolve_table_active(fid: String) -> void:
 		detail += " Staggered: the next action is lost."
 	if fell:
 		detail += " Falls: balance is gone, down for %d ticks." % FALL_TICKS
+	if special == "punish_guard":
+		detail += " The guard breaks."
 	if int(other["health"]) <= 0:
 		detail += " %s wins." % String(f["name"])
 	log.append(_event(f, label, detail))
@@ -4402,7 +4469,10 @@ func _public_move(move: Dictionary) -> Dictionary:
 		"windup": int(move.get("windup", 0)),
 		"active": int(move.get("active", 0)),
 		"recovery": int(move.get("recovery", 0)),
+		"kind": String(move.get("kind", "")),
+		"line": String(move.get("line", "")),
 		"effect": String(move.get("effect", "strike")),
+		"special": String(move.get("special", "")),
 	}
 
 
