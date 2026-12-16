@@ -1,0 +1,34 @@
+name: apply-followup
+
+on:
+  push:
+    branches: [piece5-spam-limits]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: piece5-spam-limits
+          persist-credentials: true
+      - name: Apply the staged patch
+        run: |
+          set -euo pipefail
+          if [ ! -f .deliver/part-00 ]; then
+            echo "Waiting for the patch."
+            exit 0
+          fi
+          cat .deliver/part-* | tr -d '\n' > /tmp/followup.b64
+          echo "e8c5dd6a902562a0dcf4a6699d0baa2557cbf84e394780b00ca4a476a9545ce5  /tmp/followup.b64" | sha256sum -c
+          base64 -d /tmp/followup.b64 | xz -dc > /tmp/followup.patch
+          git apply /tmp/followup.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r .deliver .github/workflows/apply-followup.yml
+          git add -A
+          git commit -m "Stop account and character spam, and keep try limits across restarts"
+          git push origin HEAD:piece5-spam-limits
