@@ -25,6 +25,7 @@ const Fight := preload("res://fight/fight.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
+const WorldTalk := preload("res://server/world_talk.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -64,6 +65,10 @@ const MARKET_ACTIONS := ["open_market", "close_market", "set_market", "set_marke
 const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock"]
 const CROWD_ACTIONS := ["set_crowd", "set_crowd_size", "spawn_crowd", "crowd"]
 const NIGHT_OUT_ACTIONS := ["set_people_out", "set_night_out", "set_who_is_out", "who_is_out"]
+## Actions that try to set or clear the board directly instead of the owner rules.
+const BOARD_SET_ACTIONS := [
+	"set_board", "clear_board", "set_notices", "set_board_notices", "board_clear"
+]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
 ## Where a new character stands in the town, in seat order.
@@ -112,6 +117,12 @@ var env
 var people
 ## The market, shop stock, crowd and night street count, owned by the server.
 var life
+## Nearby talk and the town board, owned by the server.
+var talk
+## The one character name that may add or remove board notices. Empty means
+## the board is read-only for every player until the server sets an owner.
+var owner_name := ""
+var _board_cleared := false
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -154,6 +165,9 @@ func start(path: String, save_path := "") -> bool:
 	people.setup(map, env.minute)
 	life = WorldLife.new()
 	life.setup(env.total_minutes())
+	talk = WorldTalk.new()
+	talk.setup(env.total_minutes())
+	_board_cleared = false
 	return true
 
 
@@ -257,7 +271,20 @@ func town_life() -> Dictionary:
 	return out
 
 
-## Moves the world clock, town life and every townsperson by real seconds.
+## The board state for a view sent when the board changes or a player reads it.
+func board_view() -> Dictionary:
+	return talk.state() if talk != null else {}
+
+
+## True once after the board clear hour removed notices, so the server can
+## send the empty board to every player one time.
+func take_board_cleared() -> bool:
+	var was := _board_cleared
+	_board_cleared = false
+	return was
+
+
+## Moves the world clock, town life, townspeople and board by real seconds.
 func advance_world(delta: float) -> bool:
 	if env == null:
 		return false
@@ -265,6 +292,9 @@ func advance_world(delta: float) -> bool:
 	if life != null and life.advance(env.total_minutes()):
 		changed = true
 	if people != null and people.advance(delta, env.minute):
+		changed = true
+	if talk != null and talk.advance(env.total_minutes()):
+		_board_cleared = true
 		changed = true
 	return changed
 
@@ -453,12 +483,14 @@ func _hello(name: String, seq: int) -> Dictionary:
 
 
 func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
-	var answer := {"view": view(name), "changed": false, "ignored": "unknown action"}
+	var answer := {"view": view(name), "changed": false, "ignored": "unknown command"}
 	var refusal := ""
 	if action in TIME_ACTIONS:
 		refusal = SERVER_OWNS_CLOCK
 	elif action in PEOPLE_ACTIONS:
 		refusal = SERVER_MOVES_PEOPLE
+	elif action in BOARD_SET_ACTIONS:
+		refusal = WorldTalk.SERVER_OWNS_BOARD
 	else:
 		refusal = _town_life_refusal(action)
 	if not refusal.is_empty():
@@ -559,6 +591,16 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _press(name)
 		"close":
 			answer = _close(name)
+		"say":
+			answer = _say(name, payload)
+		"who", "nearby", "who_around":
+			answer = _who(name)
+		"board", "board_read", "read_board":
+			answer = _read_board(name)
+		"board_add", "board_post", "post_notice":
+			answer = _board_add(name, payload)
+		"board_remove", "board_delete", "remove_notice":
+			answer = _board_remove(name, payload)
 	return answer
 
 
@@ -1083,6 +1125,104 @@ func _fight_view(name: String) -> Dictionary:
 		return {}
 	var fight = fights[fid]
 	return fight.state_for(name)
+
+
+## Online players within TALK_DISTANCE tiles, in join order, by character name
+## only. The caller is included when online. Account names and emails never sit
+## in this list, and no position is sent.
+func _nearby_names(name: String) -> Array:
+	var out: Array = []
+	if not players.has(name):
+		return out
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	for other: String in order:
+		var q: Dictionary = players[other]
+		if not bool(q.get("online", false)):
+			continue
+		var there := Vector2i(int(q.get("x", 0)), int(q.get("y", 0)))
+		if absi(here.x - there.x) + absi(here.y - there.y) <= WorldTalk.TALK_DISTANCE:
+			out.append(other)
+	return out
+
+
+## One nearby line. The sender name comes from the session, never the payload.
+## Only nearby players get the one-shot say event, and the sender always does.
+func _say(name: String, payload: Dictionary) -> Dictionary:
+	var raw := ""
+	if typeof(payload.get("text", null)) == TYPE_STRING:
+		raw = String(payload.get("text", ""))
+	var clean: String = talk.clean_text(raw)
+	if clean.is_empty():
+		return _no_change(name, WorldTalk.SAY_BLANK_LINE)
+	if clean.length() > WorldTalk.LINE_MAX:
+		return _no_change(name, WorldTalk.SAY_LONG_LINE)
+	var event := {"type": "say", "from": name, "text": clean}
+	var deliver := {}
+	for target: String in _nearby_names(name):
+		deliver[target] = {"events": [event.duplicate(true)]}
+	return {"view": view(name), "changed": false, "ignored": "", "deliver": deliver}
+
+
+## The nearby list for one player, by character name only, sent once.
+func _who(name: String) -> Dictionary:
+	var out := view(name)
+	out["nearby"] = _nearby_names(name)
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## Reads the board. Any player may read it; it is sent only in this reply.
+func _read_board(name: String) -> Dictionary:
+	var out := view(name)
+	out["board"] = board_view()
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+func _is_board_owner(name: String) -> bool:
+	return not owner_name.is_empty() and name == owner_name
+
+
+## Adds one plain notice for the owner. Every online player gets the new board
+## once, in the same tick.
+func _board_add(name: String, payload: Dictionary) -> Dictionary:
+	if not _is_board_owner(name):
+		return _no_change(name, WorldTalk.OWNER_ONLY_LINE)
+	var raw := ""
+	if typeof(payload.get("text", null)) == TYPE_STRING:
+		raw = String(payload.get("text", ""))
+	var clean: String = talk.clean_text(raw)
+	if clean.is_empty():
+		return _no_change(name, WorldTalk.BOARD_BLANK_LINE)
+	if clean.length() > WorldTalk.BOARD_LINE_MAX:
+		return _no_change(name, WorldTalk.BOARD_LONG_LINE)
+	if talk.notices.size() >= WorldTalk.BOARD_MAX:
+		return _no_change(name, WorldTalk.BOARD_FULL_LINE)
+	talk.notices.append(clean)
+	return _board_delivery(name)
+
+
+## Removes one notice by its 1-based number in the read order.
+func _board_remove(name: String, payload: Dictionary) -> Dictionary:
+	if not _is_board_owner(name):
+		return _no_change(name, WorldTalk.OWNER_ONLY_LINE)
+	var index := int(payload.get("index", 0))
+	if index < 1 or index > talk.notices.size():
+		return _no_change(name, WorldTalk.NO_NOTICE_LINE)
+	talk.notices.remove_at(index - 1)
+	return _board_delivery(name)
+
+
+## Sends the changed board to every online player one time. The sender also
+## gets it in the returned view.
+func _board_delivery(name: String) -> Dictionary:
+	var board := board_view()
+	var deliver := {}
+	for other: String in order:
+		if bool(players[other].get("online", false)):
+			deliver[other] = {"board": board.duplicate(true)}
+	var out := view(name)
+	out["board"] = board
+	return {"view": out, "changed": false, "ignored": "", "deliver": deliver}
 
 
 func _players_at() -> Array:

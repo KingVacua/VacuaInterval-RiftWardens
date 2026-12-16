@@ -150,6 +150,7 @@ func _ready() -> void:
 	if not rules.start(chapter_path):
 		push_error("world: the chapter cannot start: " + str(rules.errors))
 		return
+	rules.owner_name = _arg("--owner=", OS.get_environment("RIFT_OWNER")).strip_edges()
 	_net.hello_received.connect(_on_hello)
 	_net.message_received.connect(_on_message)
 	_setup_mail()
@@ -252,14 +253,17 @@ func clock_now() -> float:
 	return Time.get_unix_time_from_system()
 
 
-## Moves the world clock and the townspeople by real seconds and sends the new
-## state to every player when the clock, the weather or a person changed. A
-## test calls this directly.
+## Moves the world clock, town life, townspeople and board by real seconds and
+## sends the new state to every player when something changed. A test calls
+## this directly. When the board clear hour empties the board, the board goes
+## out once with that state and not on later ticks.
 func advance_world(delta: float) -> bool:
 	if rules == null or rules.env == null:
 		return false
 	var changed: bool = rules.advance_world(delta)
-	if changed:
+	if rules.take_board_cleared():
+		_broadcast_board()
+	elif changed:
 		_broadcast()
 	return changed
 
@@ -309,10 +313,22 @@ func receive(name: String, message: Dictionary) -> Dictionary:
 		message.get("payload", {}),
 		int(message.get("seq", 0))
 	)
+	var deliver: Variant = answer.get("deliver", {})
+	if typeof(deliver) == TYPE_DICTIONARY and not (deliver as Dictionary).is_empty():
+		for target: Variant in deliver:
+			var who := String(target)
+			if rules.players.has(who):
+				_send_to(who, _view_with(who, deliver[target]))
+		return answer
 	if bool(answer.get("changed", false)):
 		_broadcast()
 	else:
-		_send_to(name, answer.get("view", {}))
+		var out: Dictionary = answer.get("view", {})
+		var refused := String(answer.get("ignored", ""))
+		if not refused.is_empty() and not out.is_empty():
+			out = out.duplicate()
+			out["refused"] = refused
+		_send_to(name, out)
 	return answer
 
 
@@ -776,6 +792,24 @@ func _reply(peer: int, result: Dictionary) -> Dictionary:
 func _broadcast() -> void:
 	for name: String in rules.players:
 		_send_to(name, rules.view(name))
+
+
+## Sends one view with extra one-shot fields merged in. Used for speech events
+## and for the board when it changes or is read.
+func _view_with(name: String, extra: Dictionary) -> Dictionary:
+	var out: Dictionary = rules.view(name)
+	for key: Variant in extra:
+		out[key] = extra[key]
+	return out
+
+
+## Sends the changed board with the world state one time to every player.
+func _broadcast_board() -> void:
+	if rules == null or rules.talk == null:
+		return
+	var board: Dictionary = rules.board_view()
+	for name: String in rules.players:
+		_send_to(name, _view_with(name, {"board": board.duplicate(true)}))
 
 
 func _send_to(name: String, view: Dictionary) -> void:

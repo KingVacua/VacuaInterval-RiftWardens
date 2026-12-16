@@ -1,3 +1,4 @@
+# gdlint: disable=max-file-lines
 extends SceneTree
 ## Headless check of the tile town: palette, map, depth order, light, walking,
 ## server positions, players, the chapter and a door.
@@ -10,6 +11,7 @@ const WorldRules := preload("res://server/world_rules.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
+const WorldTalk := preload("res://server/world_talk.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -52,6 +54,11 @@ func _run() -> void:
 	_test_night_keeps_two_out_and_sends_the_rest_to_rest()
 	_test_the_client_draws_town_life_from_the_server_state()
 	_test_the_server_refuses_client_town_life_changes()
+	_test_speech_reaches_only_nearby_players()
+	_test_bad_speech_is_refused()
+	_test_who_lists_only_nearby_character_names()
+	_test_the_board_is_owner_only_and_reads_in_order()
+	_test_the_board_clears_at_its_hour()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -853,6 +860,191 @@ func _test_the_server_refuses_client_town_life_changes() -> void:
 			_fail("the server did not refuse " + action + ": " + str(answer.get("ignored", "")))
 	if JSON.stringify(rules.town_life()) != before:
 		_fail("a client town life action changed the server state")
+
+
+func _test_speech_reaches_only_nearby_players() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("near", 2)
+	rules.join("far", 3)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["near"]["x"] = 20
+	rules.players["near"]["y"] = 14
+	rules.players["far"]["x"] = 21
+	rules.players["far"]["y"] = 14
+	var sent: Dictionary = rules.handle("ann", "say", {"text": "hello\u0001 there"}, 0)
+	if String(sent.get("ignored", "")) != "":
+		_fail("a clean nearby line was refused: " + str(sent.get("ignored", "")))
+	var deliver: Dictionary = sent.get("deliver", {})
+	if not deliver.has("ann") or not deliver.has("near"):
+		_fail("nearby speech did not reach the speaker and the near player: " + str(deliver.keys()))
+	if deliver.has("far"):
+		_fail("speech within distance reached a far player")
+	var events: Array = deliver.get("near", {}).get("events", [])
+	if events.size() != 1:
+		_fail("a near player did not get one speech event: " + str(events))
+	else:
+		var event: Dictionary = events[0]
+		if String(event.get("type", "")) != "say" or String(event.get("from", "")) != "ann":
+			_fail("the speech event is not signed by the sender: " + str(event))
+		if String(event.get("text", "")) != "hello there":
+			_fail("control characters were not stripped from speech: " + str(event))
+	var spoof: Dictionary = rules.handle(
+		"near", "say", {"text": "mine", "from": "ann", "name": "townsperson 1"}, 0
+	)
+	var spoof_events: Array = spoof.get("deliver", {}).get("ann", {}).get("events", [])
+	if spoof_events.size() != 1 or String(spoof_events[0].get("from", "")) != "near":
+		_fail("a line was shown as another name: " + str(spoof_events))
+	if rules.view("far").has("events"):
+		_fail("the far player view held a speech event")
+	if JSON.stringify(rules.view("far")).find("hello there") >= 0:
+		_fail("the far player view held a line that was not heard")
+	rules.advance_world(1.0)
+	if rules.view("near").has("events") or JSON.stringify(rules.view("near")).find("mine") >= 0:
+		_fail("speech stayed in the regular view after the event")
+
+
+func _test_bad_speech_is_refused() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var cases := [
+		["   ", "a line cannot be blank"],
+		["\u0001\n\t", "a line cannot be blank"],
+		["a".repeat(WorldTalk.LINE_MAX + 1), "a line can have at most 140 characters"],
+	]
+	for pair: Array in cases:
+		var answer: Dictionary = rules.handle("ann", "say", {"text": String(pair[0])}, 0)
+		if String(answer.get("ignored", "")) != String(pair[1]):
+			_fail(
+				"a bad line was not refused with the right line: " + str(answer.get("ignored", ""))
+			)
+		if not (answer.get("deliver", {}) as Dictionary).is_empty():
+			_fail("a refused line was still delivered to a player")
+	var wrong_type: Dictionary = rules.handle("ann", "say", {"text": 7}, 0)
+	if String(wrong_type.get("ignored", "")) != "a line cannot be blank":
+		_fail("a non-text line was not refused: " + str(wrong_type.get("ignored", "")))
+	var longest: Dictionary = rules.handle(
+		"ann", "say", {"text": "a".repeat(WorldTalk.LINE_MAX)}, 0
+	)
+	if String(longest.get("ignored", "")) != "":
+		_fail("a line at the limit was refused: " + str(longest.get("ignored", "")))
+
+
+func _test_who_lists_only_nearby_character_names() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("near", 2)
+	rules.join("far", 3)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["near"]["x"] = 20
+	rules.players["near"]["y"] = 14
+	rules.players["far"]["x"] = 21
+	rules.players["far"]["y"] = 14
+	var answer: Dictionary = rules.handle("ann", "who", {}, 0)
+	var names: Array = answer.get("view", {}).get("nearby", [])
+	if names != ["ann", "near"]:
+		_fail("who did not list only the nearby character names: " + str(names))
+	for entry: Variant in names:
+		if typeof(entry) != TYPE_STRING:
+			_fail("who sent something other than a character name: " + str(entry))
+	if rules.view("ann").has("nearby"):
+		_fail("the regular view kept the nearby list")
+	rules.players["near"]["online"] = false
+	var alone: Dictionary = rules.handle("ann", "who", {}, 0)
+	if alone.get("view", {}).get("nearby", []) != ["ann"]:
+		_fail("who listed an offline player: " + str(alone.get("view", {}).get("nearby", [])))
+	rules.players["near"]["online"] = true
+	var far_answer: Dictionary = rules.handle("far", "who", {}, 0)
+	if far_answer.get("view", {}).get("nearby", []) != ["near", "far"]:
+		_fail(
+			(
+				"who listed a player outside distance: "
+				+ str(far_answer.get("view", {}).get("nearby", []))
+			)
+		)
+
+
+func _test_the_board_is_owner_only_and_reads_in_order() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.owner_name = "ann"
+	var denied: Dictionary = rules.handle("bob", "board_add", {"text": "not allowed"}, 0)
+	if String(denied.get("ignored", "")) != WorldTalk.OWNER_ONLY_LINE:
+		_fail("a non-owner notice add was not refused: " + str(denied.get("ignored", "")))
+	if not rules.board_view().get("notices", []).is_empty():
+		_fail("a non-owner add put a notice on the board")
+	var denied_remove: Dictionary = rules.handle("bob", "board_remove", {"index": 1}, 0)
+	if String(denied_remove.get("ignored", "")) != WorldTalk.OWNER_ONLY_LINE:
+		_fail("a non-owner notice remove was not refused: " + str(denied_remove.get("ignored", "")))
+	var direct: Dictionary = rules.handle("ann", "set_board", {"notices": ["x"]}, 0)
+	if String(direct.get("ignored", "")) != WorldTalk.SERVER_OWNS_BOARD:
+		_fail("a direct board set was not refused: " + str(direct.get("ignored", "")))
+	for text: String in ["first", "second\u0001", "third"]:
+		var added: Dictionary = rules.handle("ann", "board_add", {"text": text}, 0)
+		if String(added.get("ignored", "")) != "":
+			_fail("the owner could not add a notice: " + str(added.get("ignored", "")))
+	if rules.board_view().get("notices", []) != ["first", "second", "third"]:
+		_fail("the board does not read back in add order: " + str(rules.board_view()))
+	var read: Dictionary = rules.handle("bob", "board", {}, 0)
+	var board: Dictionary = read.get("view", {}).get("board", {})
+	if board.get("notices", []) != ["first", "second", "third"]:
+		_fail("a player could not read the board in order: " + str(board))
+	if (
+		int(board.get("tile", {}).get("x", -1)) != 18
+		or int(board.get("tile", {}).get("y", -1)) != 14
+	):
+		_fail("the board tile is wrong: " + str(board.get("tile", {})))
+	if rules.view("bob").has("board"):
+		_fail("the regular view kept the board")
+	var removed: Dictionary = rules.handle("ann", "board_remove", {"index": 2}, 0)
+	if String(removed.get("ignored", "")) != "":
+		_fail("the owner could not remove a notice: " + str(removed.get("ignored", "")))
+	if rules.board_view().get("notices", []) != ["first", "third"]:
+		_fail("the board did not keep order after remove: " + str(rules.board_view()))
+	if not removed.get("deliver", {}).has("bob"):
+		_fail("a board change did not go to the other online player")
+	for missing: int in [0, 9]:
+		var bad_remove: Dictionary = rules.handle("ann", "board_remove", {"index": missing}, 0)
+		if String(bad_remove.get("ignored", "")) != WorldTalk.NO_NOTICE_LINE:
+			_fail("a missing notice was not refused: " + str(bad_remove.get("ignored", "")))
+	var blank: Dictionary = rules.handle("ann", "board_add", {"text": "\u0007"}, 0)
+	if String(blank.get("ignored", "")) != WorldTalk.BOARD_BLANK_LINE:
+		_fail("a blank notice was not refused: " + str(blank.get("ignored", "")))
+	var long: Dictionary = rules.handle(
+		"ann", "board_add", {"text": "n".repeat(WorldTalk.BOARD_LINE_MAX + 1)}, 0
+	)
+	if String(long.get("ignored", "")) != WorldTalk.BOARD_LONG_LINE:
+		_fail("a long notice was not refused: " + str(long.get("ignored", "")))
+	for i in 3:
+		rules.handle("ann", "board_add", {"text": "more " + str(i)}, 0)
+	var full: Dictionary = rules.handle("ann", "board_add", {"text": "too many"}, 0)
+	if String(full.get("ignored", "")) != WorldTalk.BOARD_FULL_LINE:
+		_fail("a notice over the cap was not refused: " + str(full.get("ignored", "")))
+	if rules.board_view().get("notices", []).size() != WorldTalk.BOARD_MAX:
+		_fail("the board did not stop at its cap: " + str(rules.board_view()))
+
+
+func _test_the_board_clears_at_its_hour() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.owner_name = "ann"
+	rules.handle("ann", "board_add", {"text": "first"}, 0)
+	rules.handle("ann", "board_add", {"text": "second"}, 0)
+	_jump_to_minute(rules, 5 * 60 + 59)
+	if rules.board_view().get("notices", []).size() != 2:
+		_fail("the board cleared before its hour: " + str(rules.board_view()))
+	rules.advance_world(1.0)
+	if not rules.board_view().get("notices", []).is_empty():
+		_fail("the board did not clear at 6:00: " + str(rules.board_view()))
+	if not rules.take_board_cleared():
+		_fail("the server did not mark the board cleared at 6:00")
+	rules.handle("ann", "board_add", {"text": "kept"}, 0)
+	_jump_to_minute(rules, 6 * 60 + 30)
+	if rules.board_view().get("notices", []) != ["kept"]:
+		_fail("the board did not keep a notice after its clear hour: " + str(rules.board_view()))
 
 
 func _test_players_are_drawn_from_the_palette() -> void:

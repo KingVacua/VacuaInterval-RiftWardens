@@ -12,13 +12,15 @@
     "inventory": "planned: server owns state (not implemented)",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
-    "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them"
+    "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
+    "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
+    "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly"
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 5,
+  "protocol_version": 6,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -95,6 +97,57 @@
       "town_life.shop_stock": "shop stock count, 0 to 6",
       "town_life.crowd_size": "crowd count at the market place, 0 when closed, up to 6",
       "town_life.people_out": "count of townspeople not resting, for example 2 at night"
+    }
+  },
+  "talk": {
+    "owner": "server",
+    "distance_tiles": 4,
+    "distance_rule": "sum of x and y gaps on the town map; only online players within 4 tiles hear",
+    "line_limit": 140,
+    "line_rule": "control characters stripped, edges trimmed, blank refused, lines over 140 refused",
+    "sender": "the server sets events[].from from the session name; a client cannot sign a line as another player or an NPC",
+    "actions": ["say", "who"],
+    "refusals": {
+      "blank": "a line cannot be blank",
+      "long": "a line can have at most 140 characters",
+      "bad_command": "unknown command"
+    },
+    "fields": {
+      "view": "events (one-shot say events), nearby (one-shot who reply), refused (one-shot reply to the sender)",
+      "events[]": "one say event in the view sent when speech happens, never on clock ticks",
+      "events[].type": "say",
+      "events[].from": "sender character name only, set by the server",
+      "events[].text": "clean plain text, at most 140 characters",
+      "nearby[]": "character names within 4 tiles in join order, includes you, no account names, emails or positions",
+      "refused": "clear refusal line in the reply to the sender only"
+    }
+  },
+  "board": {
+    "owner": "server",
+    "tile": {"x": 18, "y": 14},
+    "max_notices": 5,
+    "notice_limit": 140,
+    "clear_hour": 6,
+    "rule": "the server clears the board at 6:00 each day and keeps the notices at all other hours",
+    "writer": "only the configured owner character name (server --owner= or RIFT_OWNER) may add or remove; with no owner set the board is read-only",
+    "actions": {
+      "read": ["board", "board_read"],
+      "add": ["board_add", "board_post"],
+      "remove": ["board_remove", "board_delete"],
+      "refused_direct": ["set_board", "clear_board", "set_notices", "board_clear"]
+    },
+    "refusals": {
+      "non_owner": "only the owner can add or remove a notice",
+      "direct_set": "the server holds the board",
+      "blank": "a notice cannot be blank",
+      "long": "a notice can have at most 140 characters",
+      "full": "the board is full",
+      "missing": "no such notice"
+    },
+    "fields": {
+      "view": "board (only in a view when the board changes or a player reads it), refused (one-shot reply to the sender)",
+      "board.tile": "tile of the board on the town map",
+      "board.notices[]": "plain text notices in add order, at most 5; remove uses the 1-based number in this order"
     }
   },
   "account_limits": {

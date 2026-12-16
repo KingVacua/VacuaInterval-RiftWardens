@@ -47,6 +47,16 @@ var login_result: Dictionary = {}
 var server_world: Dictionary = {}
 ## The characters this account holds, as the server sent them.
 var characters: Array = []
+## Nearby speech lines from server events only: [{from, text}].
+var speech: Array = []
+## Character names from the last who reply, from the server only.
+var nearby_names: Array = []
+## The last board the server sent, when it changed or was read.
+var has_board := false
+var board_tile := Vector2i(-1, -1)
+var board_notices: Array = []
+## The last clear refusal line from the server or from a bad command.
+var last_refusal := ""
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -106,6 +116,9 @@ var _keep_alive_time := 0.0
 @onready var _reflection: Control = $Margin/Rows/Main/Game/Reflection
 @onready var _town = $Margin/Rows/Main/Town
 @onready var _town_line: Label = $Margin/Rows/Main/TownLine
+@onready var _command: LineEdit = $Margin/Rows/Main/Command
+@onready var _command_status: Label = $Margin/Rows/Main/CommandStatus
+@onready var _talk_line: Label = $Margin/Rows/Main/TalkLine
 @onready var _back: Button = $Margin/Rows/Main/Game/Back
 @onready var _fight = $Margin/Rows/Main/Fight
 @onready var _log_out: Button = $Margin/Rows/Main/LogOut
@@ -136,6 +149,7 @@ func _ready() -> void:
 	_log_out.pressed.connect(_on_log_out)
 	_town.clicked.connect(_on_town_clicked)
 	_town.cancelled.connect(_on_town_cancel)
+	_command.text_submitted.connect(_on_command_submitted)
 	_back.pressed.connect(send.bind("close", {}))
 	_fight.picked.connect(_on_fight_pick)
 	_fight.moved.connect(_on_fight_move)
@@ -270,9 +284,153 @@ func receive_view(data: Dictionary) -> void:
 	# A resumed character keeps its own counter, so this client carries on from
 	# the number the server holds. A repeat is still a repeat.
 	seq = maxi(seq, int(data.get("seq", 0)))
+	_apply_events(data)
 	if is_inside_tree():
 		_show_game()
 		_show_view()
+
+
+## Turns a typed plain command into a server action. The server cleans, checks
+## and answers; the client never decides a line, a name or a board change.
+func submit_command(line: String) -> void:
+	var clean := line.strip_edges()
+	if clean.is_empty():
+		_refuse_command(
+			"Type say <text>, who, board, board add <text> " + "or board remove <number>."
+		)
+		return
+	var split := clean.find(" ")
+	var word := clean if split < 0 else clean.substr(0, split)
+	var rest := "" if split < 0 else clean.substr(split + 1).strip_edges()
+	var key := word.to_lower()
+	if key == "say":
+		send("say", {"text": rest})
+		return
+	if key == "who" or key == "nearby":
+		send("who", {})
+		return
+	if key == "board":
+		_board_command(rest)
+		return
+	_refuse_command(
+		(
+			"Unknown command. Use say <text>, who, board, board add <text> "
+			+ "or board remove <number>."
+		)
+	)
+
+
+func _board_command(rest: String) -> void:
+	if rest.is_empty():
+		send("board", {})
+		return
+	var split := rest.find(" ")
+	var word := rest if split < 0 else rest.substr(0, split)
+	var arg := "" if split < 0 else rest.substr(split + 1).strip_edges()
+	var key := word.to_lower()
+	if key == "add" or key == "post":
+		send("board_add", {"text": arg})
+		return
+	if key == "remove" or key == "delete":
+		var index := -1
+		if arg.is_valid_int():
+			index = int(arg)
+		send("board_remove", {"index": index})
+		return
+	_refuse_command("Use board, board add <text> or board remove <number>.")
+
+
+func _on_command_submitted(text: String) -> void:
+	submit_command(text)
+	_command.clear()
+
+
+func _refuse_command(line: String) -> void:
+	last_refusal = line
+	if _command_status != null:
+		_command_status.text = line
+
+
+## Reads one-shot server events, nearby names, board state and refusal lines.
+## Anything missing or malformed is ignored; the client never invents state.
+func _apply_events(data: Dictionary) -> void:
+	var refused := String(data.get("refused", ""))
+	if not refused.is_empty():
+		_refuse_command(refused)
+	var events: Variant = data.get("events", null)
+	if typeof(events) == TYPE_ARRAY:
+		for entry: Variant in events:
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			var event: Dictionary = entry
+			if String(event.get("type", "")) != "say":
+				continue
+			var from := String(event.get("from", ""))
+			var text := String(event.get("text", ""))
+			if from.is_empty() or text.is_empty():
+				continue
+			speech.append({"from": from, "text": text})
+			while speech.size() > 20:
+				speech.pop_front()
+			_refresh_talk_line()
+	var nearby: Variant = data.get("nearby", null)
+	if typeof(nearby) == TYPE_ARRAY:
+		nearby_names = []
+		for entry: Variant in nearby:
+			if typeof(entry) == TYPE_STRING:
+				nearby_names.append(String(entry))
+		var names := PackedStringArray(nearby_names)
+		if _command_status != null:
+			_command_status.text = (
+				"Nearby: " + (", ".join(names) if not names.is_empty() else "no one")
+			)
+	var board: Variant = data.get("board", null)
+	if typeof(board) == TYPE_DICTIONARY and _apply_board(board):
+		if _command_status != null:
+			_command_status.text = board_text()
+
+
+func _refresh_talk_line() -> void:
+	if _talk_line == null or speech.is_empty():
+		return
+	var lines := PackedStringArray()
+	var start := maxi(0, speech.size() - 6)
+	for i in range(start, speech.size()):
+		var item: Dictionary = speech[i]
+		lines.append(String(item.get("from", "")) + ": " + String(item.get("text", "")))
+	_talk_line.text = "\n".join(lines)
+
+
+func _apply_board(data: Dictionary) -> bool:
+	if typeof(data.get("notices", null)) != TYPE_ARRAY:
+		return false
+	var clean_notices: Array = []
+	for entry: Variant in data["notices"]:
+		if typeof(entry) != TYPE_STRING:
+			return false
+		clean_notices.append(String(entry))
+	if typeof(data.get("tile", null)) != TYPE_DICTIONARY:
+		return false
+	var tile: Dictionary = data["tile"]
+	if not tile.has("x") or not tile.has("y"):
+		return false
+	var x := int(tile.get("x", -1))
+	var y := int(tile.get("y", -1))
+	if x < 0 or y < 0:
+		return false
+	has_board = true
+	board_tile = Vector2i(x, y)
+	board_notices = clean_notices
+	return true
+
+
+func board_text() -> String:
+	if board_notices.is_empty():
+		return "Board: no notices."
+	var lines := PackedStringArray(["Board:"])
+	for i in board_notices.size():
+		lines.append(str(i + 1) + ". " + String(board_notices[i]))
+	return "\n".join(lines)
 
 
 func login_visible() -> bool:
@@ -303,6 +461,7 @@ func reflection_text() -> String:
 
 
 func _show_login() -> void:
+	_show_command_ui(false)
 	_login.show()
 	_login_form.show()
 	_reset_form.hide()
@@ -316,6 +475,7 @@ func _show_login() -> void:
 
 
 func _show_characters() -> void:
+	_show_command_ui(false)
 	_login.hide()
 	_characters.show()
 	_log_out.show()
@@ -353,6 +513,7 @@ func _show_view() -> void:
 	var page := bool(view.get("page", false))
 	var fight: Dictionary = view.get("fight", {})
 	var in_fight := not fight.is_empty()
+	_show_command_ui(not in_fight)
 	_login.hide()
 	_characters.hide()
 	_log_out.show()
@@ -401,6 +562,15 @@ func _show_view() -> void:
 			button.get("payload", {}),
 			bool(button.get("disabled", false))
 		)
+
+
+func _show_command_ui(show_it: bool) -> void:
+	if _command != null:
+		_command.visible = show_it
+	if _command_status != null:
+		_command_status.visible = show_it
+	if _talk_line != null:
+		_talk_line.visible = show_it
 
 
 func _status_line() -> String:

@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 5). A client with another version gets
+`PROTOCOL_VERSION`, now 6). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -200,6 +200,47 @@ with `the server opens and closes the market`, to restock the shop with
 `the server restocks the shop`, to set the crowd with `the server sets the
 crowd`, or to change who is out with `the server sets who is out`.
 
+## Talk, nearby names and the town board
+
+The client has a plain command line in town. Type `say <text>` to speak,
+`who` to list nearby character names, `board` to read the board, and for the
+board owner `board add <text>` or `board remove <number>`.
+
+Nearby speech reaches only online players within 4 tiles on the town map. The
+distance is the sum of the x and y tile gaps. The speaker always hears their
+own line. The server strips every control character and trims the edges of a
+line. A blank line is refused with `a line cannot be blank`, and a line over
+140 characters is refused with `a line can have at most 140 characters`. The
+server sets the sender name from the session; a client cannot sign a line as
+another player or as a townsperson.
+
+The line is sent as a one-shot `events` entry only in the view when it happens,
+not on clock ticks. A far player gets no speech event. `who` sends `nearby`
+with character names only, in join order, including you; it holds no account
+names, no emails and no positions.
+
+The board sits at tile 18, 14 and holds at most 5 plain notices of up to 140
+characters each, with control characters stripped. Any player may read it. The
+server clears the board at 6:00 each day and keeps the notices at all other
+hours. Only the owner character can add or remove a notice. Set the owner when
+the server starts with `--owner=<character name>` or `RIFT_OWNER=<character
+name>`. With no owner set, the board is read-only. A non-owner add or remove is
+refused with `only the owner can add or remove a notice`. A direct action that
+tries to set or clear the board is refused with `the server holds the board`.
+The server sends `board` once when it changes or when a player reads it: it
+carries `tile` and `notices` in order, with remove numbers counted from 1.
+
+| Field | Meaning |
+| --- | --- |
+| `events[]` | one-shot speech events in the view sent when a line happens |
+| `events[].type` | `say` |
+| `events[].from` | sender character name only, set by the server |
+| `events[].text` | clean plain text, up to 140 characters |
+| `nearby[]` | character names within 4 tiles, from `who` only |
+| `board.tile` | tile of the board, 18, 14 |
+| `board.notices[]` | plain notices in add order, at most 5 |
+| `refused` | clear refusal line in the reply to the sender only |
+
 ## The town
 
 A player joins the town at a free start tile next to the marked tile. Click the
@@ -269,6 +310,11 @@ A client sends only these, each with its own sequence number:
 | `fight_tick` | one tick of the real-time clock (the server advances it) |
 | `fight_action` | old action id form, kept for compatibility |
 | `fight_close` | close a finished fight and go back to the town |
+| `say` | speak a short line to nearby players (`text`) |
+| `who` | list character names within speaking distance |
+| `board` | read the town board |
+| `board_add` | owner only: add a plain notice (`text`) |
+| `board_remove` | owner only: remove a notice by 1-based number (`index`) |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
@@ -445,9 +491,10 @@ The die, the skill level bonus, the pass and the fail, health, items,
 experience, the weight table, the trait offers, the skills, the journal, the
 reflection, the world clock, the weather, the weather seed and the weather
 steps, the townspeople and their places, daily plan, paths, tiles and night
-out plan, and the town life: market open and closed, shop stock and restock
-hours, crowd size and who is out. The
-rules live in `game/rpg` and are called, not copied. The one check
+out plan, the town life: market open and closed, shop stock and restock
+hours, crowd size and who is out, and talk and the board: distance, line
+cleaning, sender names, the nearby list, board notices and the board clear
+hour. The rules live in `game/rpg` and are called, not copied. The one check
 rule is `WorldRules.resolve_check`, and the local solo game calls the same
 function, so a solo run and a server run cannot drift apart.
 
