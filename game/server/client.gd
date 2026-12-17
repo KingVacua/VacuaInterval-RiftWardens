@@ -63,6 +63,8 @@ var trade: Dictionary = {}
 var own_inventory: Array = []
 ## The last plain trade notice from the server.
 var last_trade_line := ""
+## The server lines from the last fight action, as sent.
+var last_fight_lines: Array = []
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -405,6 +407,12 @@ func _apply_events(data: Dictionary) -> void:
 	var refused := String(data.get("refused", ""))
 	if not refused.is_empty():
 		_refuse_command(refused)
+	var fight_lines_raw: Variant = data.get("fight_lines", null)
+	if typeof(fight_lines_raw) == TYPE_ARRAY:
+		last_fight_lines = []
+		for entry: Variant in fight_lines_raw:
+			if typeof(entry) == TYPE_STRING:
+				last_fight_lines.append(String(entry))
 	var own: Variant = data.get("inventory", null)
 	if typeof(own) == TYPE_ARRAY:
 		own_inventory = []
@@ -658,7 +666,7 @@ func _show_view() -> void:
 	_town_line.visible = not page and not in_fight
 	_sheet.visible = not in_fight
 	if in_fight:
-		_fight.show_state(fight)
+		_fight.show_server_message(view)
 		return
 	_town.set_view(view)
 	if not page:

@@ -93,6 +93,7 @@ func _run() -> void:
 	await _test_fight_skills_server_save_and_login()
 	await _test_training_fight_crash_keeps_character()
 	await _test_the_client_and_the_start_keys()
+	_test_online_fight_view_from_server_message()
 	_remove(base)
 	if failures.is_empty():
 		print("FIGHT OK")
@@ -2995,6 +2996,211 @@ func _test_the_client_and_the_start_keys() -> void:
 		_fail("E on the marked tile no longer opens the chapter after a fight")
 	town.queue_free()
 	await process_frame
+
+
+func _test_online_fight_view_from_server_message() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(message)
+	var fake: Dictionary = _fight(7).state_for("you")
+	fake["mode"] = "pvp"
+	fake["you"] = "left"
+	fake["finished"] = false
+	fake["result"] = {}
+	fake["clock"] = 12
+	fake["time"] = 1.2
+	fake["fighters"]["left"]["name"] = "Rook"
+	fake["fighters"]["left"]["health"] = 7
+	fake["fighters"]["left"]["health_max"] = 10
+	fake["fighters"]["left"]["stamina"] = 6
+	fake["fighters"]["left"]["stamina_max"] = 10
+	fake["fighters"]["right"]["name"] = "Wren"
+	fake["fighters"]["right"]["health"] = 4
+	fake["fighters"]["right"]["health_max"] = 10
+	fake["fighters"]["right"]["stamina"] = 3
+	fake["fighters"]["right"]["stamina_max"] = 10
+	fake["tells"] = {"left": "HEAD", "right": "BODY"}
+	fake["percent"] = {
+		"hit": 55,
+		"block": 40,
+		"parry": 20,
+		"lines": [],
+		"percent_line": "Hit 55%, block 40%, parry 20%",
+		"link_line": "first move +0",
+	}
+	fake["moment"] = {}
+	fake["picks"] = {
+		"stage": "start",
+		"need": 10,
+		"have": 0,
+		"offers": [
+			{
+				"id": "m1",
+				"name": "PLACEHOLDER: Move One",
+				"label": "PLACEHOLDER: Move One",
+				"category": "offence_high",
+				"category_name": "Offence High",
+				"percent_line": "Hit 55%, block 40%, parry 20%",
+				"percents": {"hit": 55, "block": 40, "parry": 20},
+				"disabled": false,
+				"reason": "",
+				"windup": 4,
+				"active": 3,
+				"recovery": 4,
+				"stamina": 0,
+				"parts": {
+					"category": "offence_high",
+					"line": "high",
+					"angle": "straight",
+					"distance": "close",
+					"ground": "planted",
+					"when": "during",
+					"weight": "normal",
+					"link": "start",
+				},
+			}
+		],
+		"chosen": {"start": 0, "middle": 0, "end": 0},
+	}
+	fake["buttons"] = [
+		{
+			"id": "table:m1",
+			"label": "PLACEHOLDER: Move One",
+			"action": "fight_move",
+			"payload": {"id": "table:m1"},
+			"disabled": false,
+			"reason": "",
+			"category": "table",
+			"kind": "press",
+			"line": "A close high strike.",
+			"tell": "HEAD",
+			"parts": {},
+			"percents": {"hit": 55, "block": 40, "parry": 20},
+			"percent_line": "Hit 55%, block 40%, parry 20%",
+			"link_line": "first move +0",
+		}
+	]
+	fake["ring"] = {
+		"choices": ["press", "hold", "give_ground"],
+		"choice": "",
+		"late": false,
+		"valid": false,
+		"rule": "press beats hold, hold beats give ground, give ground beats press",
+	}
+	fake["parry"] = {"open": -1, "close": -1, "ready": false, "windup": false}
+	fake["log"] = ["t=0.0: Rook: begins. No roll. Server line."]
+	fake["last_log"] = []
+	fake["env_lines"] = []
+	client.receive_view({"fight": fake, "fight_lines": [], "refused": ""})
+	if not client.fight_visible():
+		_fail("the client does not show the fight view for a server fight message")
+	var status: String = client._fight._status.text
+	for want: String in [
+		"Rook",
+		"health 7/10",
+		"stamina 6/10",
+		"Wren",
+		"health 4/10",
+		"stamina 3/10",
+		"HEAD",
+		"BODY",
+		"hit 55%",
+		"block 40%",
+	]:
+		if not status.contains(want):
+			_fail("the server fight view does not show " + want + ": " + status)
+	var offer_texts: Array = client._fight.button_texts()
+	var has_offer := false
+	for raw_text: Variant in offer_texts:
+		var text := String(raw_text)
+		if text.contains("Move One") and text.contains("55") and text.contains("40"):
+			has_offer = true
+	if not has_offer:
+		_fail("the server fight view does not show the pick card with percents: " + str(offer_texts))
+	var move_texts: Array = client._fight.move_button_texts()
+	var has_table := false
+	for raw_text: Variant in move_texts:
+		var text := String(raw_text)
+		if text.contains("Move One") and text.contains("H55") and text.contains("B40"):
+			has_table = true
+	if not has_table:
+		_fail("the server fight view does not show the table move with percents: " + str(move_texts))
+	sent.clear()
+	var pressed_offer := false
+	for child: Node in client._fight._buttons.get_children():
+		var button := child as Button
+		if button != null and button.text.contains("Move One"):
+			button.pressed.emit()
+			pressed_offer = true
+			break
+	if not pressed_offer:
+		_fail("the server fight view has no pick button to press")
+	elif sent.is_empty() or String(sent[0].get("action", "")) != "fight_pick":
+		_fail("pressing a pick button did not send fight_pick: " + str(sent))
+	elif String(sent[0].get("payload", {}).get("id", "")) != "m1":
+		_fail("the pick command has the wrong id: " + str(sent))
+	sent.clear()
+	var pressed_move := false
+	for child: Node in client._fight._moves.get_children():
+		var button := child as Button
+		if button != null and button.text.contains("Move One"):
+			button.pressed.emit()
+			pressed_move = true
+			break
+	if not pressed_move:
+		_fail("the server fight view has no table move button to press")
+	elif sent.is_empty() or String(sent[0].get("action", "")) != "fight_move":
+		_fail("pressing a table move button did not send fight_move: " + str(sent))
+	elif String(sent[0].get("payload", {}).get("id", "")) != "table:m1":
+		_fail("the table move command has the wrong id: " + str(sent))
+	for line: String in [
+		"no window",
+		"out of reach",
+		"not enough stamina",
+		"that fight is over",
+		"the server rolls and keeps every number",
+	]:
+		client.receive_view({"fight": fake, "fight_lines": [], "refused": line})
+		if client.last_refusal != line:
+			_fail("the client did not keep the refusal line: " + line)
+		if client._fight.notice_text() != line:
+			_fail("the fight view did not show the refusal line: " + line)
+		if not client._fight._result.text.contains(line):
+			_fail("the result label did not show the refusal line: " + line)
+		if not client._fight._notice.text.contains(line):
+			_fail("the notice label did not show the refusal line: " + line)
+	var finished: Dictionary = fake.duplicate(true)
+	finished["finished"] = true
+	finished["result"] = {
+		"winner": "right",
+		"loser": "left",
+		"reason": "health",
+		"health": {"left": 0, "right": 4},
+	}
+	finished["buttons"] = []
+	finished["picks"] = {
+		"stage": "",
+		"need": 0,
+		"have": 0,
+		"offers": [],
+		"chosen": {"start": 0, "middle": 0, "end": 0},
+	}
+	var server_result := "t=2.0: Wren: wins. No roll. Server result line."
+	client.receive_view({"fight": finished, "fight_lines": [server_result], "refused": ""})
+	if not client._fight._result.text.contains(server_result):
+		_fail("the fight view did not show the server result line: " + client._fight._result.text)
+	if not client._fight.log_text().contains(server_result):
+		_fail("the fight log did not show the server result line: " + client._fight.log_text())
+	if String(client.view.get("fight", {}).get("result", {}).get("winner", "")) != "right":
+		_fail("the client changed the server result")
+	finished["last_log"] = [server_result]
+	client.receive_view({"fight": finished, "fight_lines": [], "refused": ""})
+	if not client._fight._result.text.contains(server_result):
+		_fail("the fight view did not show the server result from last_log")
+	client.link = Callable()
+	client.queue_free()
 
 
 func _table_fight(seed_in := 7) -> Fight:
