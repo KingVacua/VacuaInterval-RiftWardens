@@ -65,6 +65,8 @@ var own_inventory: Array = []
 var last_trade_line := ""
 ## The server lines from the last fight action, as sent.
 var last_fight_lines: Array = []
+## The open fight challenge from the server that names this player, or {}.
+var challenge: Dictionary = {}
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -308,7 +310,7 @@ func submit_command(line: String) -> void:
 		_refuse_command(
 			(
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
-				+ "or trade <name> <item>."
+				+ "trade <name> <item>, fight <name>, fight accept or fight decline."
 			)
 		)
 		return
@@ -328,10 +330,14 @@ func submit_command(line: String) -> void:
 	if key == "trade":
 		_trade_command(rest)
 		return
+	if key == "fight":
+		_fight_command(rest)
+		return
 	_refuse_command(
 		(
 			"Unknown command. Use say <text>, who, board, board add <text>, "
-			+ "board remove <number>, or trade <name> <item>."
+			+ "board remove <number>, trade <name> <item>, fight <name>, "
+			+ "fight accept or fight decline."
 		)
 	)
 
@@ -390,6 +396,23 @@ func _trade_command(rest: String) -> void:
 	send("trade_offer", {"target": String(parts[0]), "items": items})
 
 
+## Plain fight commands: fight <name> challenges a nearby player, fight accept
+## and fight decline answer an open challenge. The server decides every rule.
+func _fight_command(rest: String) -> void:
+	var clean := rest.strip_edges()
+	if clean.is_empty():
+		_refuse_command("Use fight <name>, fight accept or fight decline.")
+		return
+	var lower := clean.to_lower()
+	if lower == "accept":
+		send("fight_answer", {"accept": true})
+		return
+	if lower == "decline":
+		send("fight_answer", {"accept": false})
+		return
+	send("fight_challenge", {"target": clean})
+
+
 func _on_command_submitted(text: String) -> void:
 	submit_command(text)
 	_command.clear()
@@ -407,6 +430,21 @@ func _apply_events(data: Dictionary) -> void:
 	var refused := String(data.get("refused", ""))
 	if not refused.is_empty():
 		_refuse_command(refused)
+	var challenge_raw: Variant = data.get("challenge", null)
+	if typeof(challenge_raw) == TYPE_DICTIONARY:
+		var ch: Dictionary = challenge_raw
+		var cid := String(ch.get("id", ""))
+		var from_name := String(ch.get("from", ""))
+		var to_name := String(ch.get("to", ""))
+		if cid.is_empty() or from_name.is_empty() or to_name.is_empty():
+			challenge = {}
+		else:
+			challenge = {
+				"id": cid,
+				"from": from_name,
+				"to": to_name,
+				"remaining": float(ch.get("remaining", 0.0)),
+			}
 	var fight_lines_raw: Variant = data.get("fight_lines", null)
 	if typeof(fight_lines_raw) == TYPE_ARRAY:
 		last_fight_lines = []
@@ -535,6 +573,20 @@ func _name_list(raw: Variant) -> Array:
 		if typeof(entry) == TYPE_STRING:
 			out.append(String(entry))
 	return out
+
+
+## One plain line for an open fight challenge, or empty when none is open.
+func challenge_line() -> String:
+	if challenge.is_empty():
+		return ""
+	var me := String(view.get("name", ""))
+	var from_name := String(challenge.get("from", ""))
+	var to_name := String(challenge.get("to", ""))
+	if not me.is_empty() and to_name == me and not from_name.is_empty():
+		return from_name + " challenges you to a fight. Type fight accept or fight decline."
+	if not me.is_empty() and from_name == me and not to_name.is_empty():
+		return "Waiting for " + to_name + " to answer your fight challenge."
+	return ""
 
 
 func trade_text() -> String:
@@ -679,9 +731,17 @@ func _show_view() -> void:
 				if not line.is_empty()
 				else (
 					"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
-					+ "Press F next to the training partner for a fight."
+					+ "Press F next to the training partner for a fight. "
+					+ "Type fight <name> to challenge a nearby player."
 				)
 			)
+			var challenge_text := challenge_line()
+			if not challenge_text.is_empty():
+				tip = (
+					challenge_text
+					if line.is_empty()
+					else tip + " " + challenge_text
+				)
 			_town_line.text = _town.clock_line() + ". " + tip
 	_title.text = String(view.get("title", ""))
 	_text.text = String(view.get("text", ""))
