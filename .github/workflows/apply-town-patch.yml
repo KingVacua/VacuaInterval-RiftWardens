@@ -1,0 +1,34 @@
+name: Apply town patch
+
+on:
+  push:
+    branches: [town-markers]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: "!contains(github.event.head_commit.message, 'Add town bank and work spot markers')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: town-markers
+          fetch-depth: 0
+      - name: Apply patch and push
+        run: |
+          set -euo pipefail
+          cat .deliver/c* | base64 -d | xz -d > /tmp/change.patch
+          actual="$(sha256sum /tmp/change.patch | cut -d' ' -f1)"
+          echo "patch sha256: $actual"
+          test "$actual" = "2e04fb02f575b42e518c6a2b8a48259797331de0b96440fa47880b40f7e97dd1"
+          git apply --check /tmp/change.patch
+          git apply /tmp/change.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git rm -r .deliver
+          git rm .github/workflows/apply-town-patch.yml
+          git commit -m "Add town bank and work spot markers and hints"
+          git push
