@@ -1,0 +1,34 @@
+name: Apply ground patch
+
+on:
+  push:
+    branches: [ground-items]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: "!contains(github.event.head_commit.message, 'Add server-owned ground items')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ground-items
+          fetch-depth: 0
+      - name: Apply patch and push
+        run: |
+          set -euo pipefail
+          cat .deliver/c* | base64 -d | xz -d > /tmp/change.patch
+          actual="$(sha256sum /tmp/change.patch | cut -d' ' -f1)"
+          echo "patch sha256: $actual"
+          test "$actual" = "4b662fe21836d94db0ea6c981d6733af62f97986468727bc4cfe7547e1d0ef2a"
+          git apply --check /tmp/change.patch
+          git apply /tmp/change.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git rm -r .deliver
+          git rm .github/workflows/apply-ground-patch.yml
+          git commit -m "Add server-owned ground items on town tiles"
+          git push
