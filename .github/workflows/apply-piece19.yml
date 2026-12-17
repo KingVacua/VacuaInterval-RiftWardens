@@ -1,0 +1,39 @@
+# Purpose: Apply the prepared piece 19 skill gain cap patch to this branch and remove delivery files.
+# State: temporary
+name: apply-piece19
+
+on:
+  push:
+    branches: [piece19-skill-gain-caps]
+    paths: ['.deliver/READY']
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: piece19-skill-gain-caps
+          fetch-depth: 0
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c <<< "a5de06c453661f5255ee229de45ad5bac716e8cbad214473ccf3790c6426a5e1  .deliver/p0"
+          cat .deliver/p0 | base64 -d | xz -d > /tmp/piece19.patch
+          git apply --binary --whitespace=nowarn /tmp/piece19.patch
+          rm -rf .deliver .github/workflows/apply-piece19.yml
+          git add -A
+          cat > /tmp/msg <<'EOF'
+          Cap skill gains per hour and per day on the server
+
+          The server counts accepted skill-raising acts for each character across all skills, caps them per rolling hour and day in game/server/skill_caps.gd, still runs the act with no skill use and a plain line over the cap, and saves the cap times with the character. Add headless server tests and document the constants for Jermont to tune.
+
+          🤖 Generated with Codebuff
+          Co-Authored-By: Codebuff <noreply@codebuff.com>
+          EOF
+          git -c user.name=KingVacua -c user.email=powellmonty13@gmail.com commit -F /tmp/msg
+          git push origin HEAD:piece19-skill-gain-caps
