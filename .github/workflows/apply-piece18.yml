@@ -1,0 +1,42 @@
+# Purpose: Apply the prepared piece 18 patch to this branch and remove delivery files.
+# State: temporary
+name: apply-piece18
+
+on:
+  push:
+    branches: [piece18-pvp-skill-gains]
+    paths: ['.deliver/READY']
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: piece18-pvp-skill-gains
+          fetch-depth: 0
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c <<< "613db616ca9188133f16518e81320fea00e8090b6fdc4e31de5503025ccc23db  .deliver/p0"
+          sha256sum -c <<< "eb5a3f38f46ef022fed04af2ff684d1b1e55af84a5ec27482f512183d5370801  .deliver/p1"
+          cat .deliver/p0 .deliver/p1 > /tmp/piece18.b64
+          echo "2b6b403490c0261f1b109dc59ca036acd502020e4fa432a6fde76e3d7d06f9be  /tmp/piece18.b64" | sha256sum -c -
+          base64 -d /tmp/piece18.b64 | gunzip > /tmp/piece18.patch
+          git apply --binary --whitespace=nowarn /tmp/piece18.patch
+          rm -rf .deliver .github/workflows/apply-piece18.yml
+          git add -A
+          cat > /tmp/msg <<'EOF'
+          Lock online fight skill gains with tests and contract
+
+          The server records each player's fight-skill gains once when an online two-player fight finishes and saves them with their character. Add a headless test covering the winner and loser, a repeat record, ticks and closes, leaving and loading again, a declined or out-of-reach challenge, and an unfinished fight left early. Update the network contract and READMEs for the online-fight rule.
+
+          🤖 Generated with Codebuff
+          Co-Authored-By: Codebuff <noreply@codebuff.com>
+          EOF
+          git -c user.name=KingVacua -c user.email=powellmonty13@gmail.com commit -F /tmp/msg
+          git push origin HEAD:piece18-pvp-skill-gains
