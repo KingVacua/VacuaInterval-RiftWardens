@@ -217,7 +217,14 @@
   },
   "fight": {
     "owner": "server",
-    "start": "a two-player fight starts only when both players agree: one sends fight_challenge with target and the other sends fight_answer with accept true; both must be within fighting reach (6 tiles) when the challenge and the answer are sent; one player cannot start a fight alone",
+    "start": "a player walking the town challenges another player with fight_challenge and target; the server checks that both are within fighting reach (4 tiles, the same as talk and trade) and that neither is already in a fight, sends the open challenge to both players as challenge, and the other answers with fight_answer and accept true or false; a declined challenge says challenge declined and starts no fight; one player cannot start a fight alone",
+    "challenge_range_tiles": 4,
+    "challenge_fields": {
+      "challenge.id": "server challenge id",
+      "challenge.from": "challenger character name",
+      "challenge.to": "challenged character name",
+      "challenge.remaining": "seconds left before the 20 second expiry"
+    },
     "same_tick": "the tell (HEAD, BODY or LEGS), the shown percents and the result come from the same server fight state at the same tick and go to both players; the same inputs always replay to the same fight",
     "refusals": {
       "outside_window": "no window",
@@ -225,9 +232,15 @@
       "out_of_stamina": "not enough stamina",
       "not_in_fight": "that fight is over",
       "no_pick_window": "no picks are open",
-      "fake_number": "the server rolls and keeps every number"
+      "fake_number": "the server rolls and keeps every number",
+      "challenge_too_far": "too far to fight",
+      "already_fighting": "you are already in a fight",
+      "other_fighting": "the other fighter is already in a fight",
+      "challenge_open": "a challenge is already open",
+      "challenge_declined": "challenge declined",
+      "challenge_expired": "challenge expired"
     },
-    "end": "walking away (walk, stop) or leaving (fight_close, fight_leave, leave_fight, walk_away) or a disconnect ends an unfinished two-player fight for both players with a clear line: the fight ended: <name> left or the fight ended: <name> walked away; a finished fight shows the same result and log to both players",
+    "end": "walking away (walk, stop) or leaving (fight_close, fight_leave, leave_fight, walk_away) or a disconnect ends an unfinished two-player fight for both players with a clear line: the fight ended: <name> left or the fight ended: <name> walked away; a finished fight shows the same result, log and plain result_line to both players; closing a finished fight with fight_close returns both players to their town tiles together with the same server result line, clears the fight state and changes no tile, inventory or chapter place",
     "health_saved": "after a two-player fight each player's health from the result is written to the character and saved with the party like the rest of the character; the next fight starts from that saved health; no progress is lost",
     "numbers_location": "game/fight/moves.json (rules and moves entries); the move names are PLACEHOLDER entries for Jermont to rename and tune",
     "move_count": 10,
@@ -257,6 +270,8 @@
     "percents": "shown hit and block come from the move block base, the ring choice, the move match-up, the distance and any fight-skill bonus; the shown hit and block equal the values used at the end of the active moment, and a guard turns the shown block percent into an actual block roll",
     "choice_rules": "a fighter with no choice gets no bonus; a correct read gets the match-up bonus; a wrong read takes the match-up penalty; a late choice gets nothing",
     "actions": {
+      "challenge": "fight_challenge with target (player name or character id)",
+      "answer": "fight_answer with accept true or false (aliases fight_respond, fight_accept, fight_decline)",
       "ring": "fight_ring with choice press, hold or give_ground",
       "move": "fight_move with id table:<id> for a table move, or the legacy move id",
       "leave": "fight_close or fight_leave at any time; walk or stop during a training fight also ends it",
@@ -267,7 +282,7 @@
       }
     },
     "fields": {
-      "view": "ring, moment, tells, percent, progress, progress_line, trainer (empty outside a training fight)",
+      "view": "challenge (one open challenge that names this player, or {}), fight.result_line (plain server result line on a finished fight), ring, moment, tells, percent, progress, progress_line, trainer (empty outside a training fight)",
       "progress": "this player's fight skills: each skill's id, name, level_min, level_max, level, experience, to_next and raises line",
       "progress_line": "one plain HUD line with each fight skill's level and experience to next",
       "trainer": "public training rule state: id, name, difficulty, difficulty_name, reaction_ticks, read_limit, read_rule, history, ring_losses, ring, next_move",

@@ -35,7 +35,13 @@ const TOWN := "res://world/maps/town.txt"
 const TRAINER := "res://fight/trainer.json"
 const TRAINER_RANGE := 1
 const TRAINER_EMPTY_LINE := "no one here to train with"
+## A challenge needs both players within four tiles, the same reach as talk
+## and trade.
+const FIGHT_REACH := WorldTalk.TALK_DISTANCE
+const TOO_FAR_LINE := "too far to fight"
 const ALREADY_FIGHTING_LINE := "you are already in a fight"
+const OTHER_FIGHTING_LINE := "the other fighter is already in a fight"
+const CHALLENGE_OPEN_LINE := "a challenge is already open"
 const FIGHT_OVER_LINE := "that fight is over"
 const FIGHT_LEFT_LINE := "the fight ended: "
 const FIGHT_ENDED_NOTICE := "the fight ended"
@@ -770,7 +776,8 @@ func _fight_finished(name: String) -> bool:
 
 ## Ends one fight for the player. A pvp fight left before a result ends for
 ## both players, and both get one plain line. A finished fight is recorded
-## first, then the player returns to town.
+## first, then both players return to their town tiles together with the same
+## server result line. Position, inventory and chapter place do not change.
 func _end_fight_state(name: String, line := "") -> bool:
 	var fid := String(players.get(name, {}).get("fight_id", ""))
 	if fid.is_empty():
@@ -779,15 +786,16 @@ func _end_fight_state(name: String, line := "") -> bool:
 	if fight != null and String(fight.get("mode")) == "pvp":
 		if bool(fight.get("finished")):
 			_record_fight(fight)
-			players[name]["fight_id"] = ""
-			players[name]["line"] = line if not line.is_empty() else FIGHT_ENDED_NOTICE
-			var still_open := false
+			var result_line := _fight_result_line(fight)
+			if result_line.is_empty():
+				result_line = FIGHT_ENDED_NOTICE
 			for other: String in players:
-				if String(players[other].get("fight_id", "")) == fid:
-					still_open = true
-					break
-			if not still_open:
-				fights.erase(fid)
+				if String(players[other].get("fight_id", "")) != fid:
+					continue
+				players[other]["fight_id"] = ""
+				if bool(players[other].get("online", true)) or other == name:
+					players[other]["line"] = result_line
+			fights.erase(fid)
 			return true
 		var spoken := line if not line.is_empty() else _fight_left_line(name, "left")
 		var shared := false
@@ -900,15 +908,15 @@ func _challenge(name: String, payload: Dictionary) -> Dictionary:
 	if _in_fight(name):
 		return _no_change(name, FIGHT_OVER_LINE if _fight_finished(name) else ALREADY_FIGHTING_LINE)
 	if _in_fight(to):
-		return _no_change(name, "the other fighter is busy")
+		return _no_change(name, OTHER_FIGHTING_LINE)
 	for cid: String in challenges:
 		var open: Dictionary = challenges[cid]
 		if String(open.get("from", "")) == name or String(open.get("to", "")) == name:
-			return _no_change(name, "a challenge is already open")
+			return _no_change(name, CHALLENGE_OPEN_LINE)
 		if String(open.get("from", "")) == to or String(open.get("to", "")) == to:
-			return _no_change(name, "the other fighter is busy")
+			return _no_change(name, OTHER_FIGHTING_LINE)
 	if not _in_fight_band(name, to):
-		return _no_change(name, "too far to fight")
+		return _no_change(name, TOO_FAR_LINE)
 	challenge_seq += 1
 	var cid := "challenge-" + str(challenge_seq)
 	challenges[cid] = {
@@ -918,6 +926,8 @@ func _challenge(name: String, payload: Dictionary) -> Dictionary:
 		"created": now_time,
 		"expires": now_time + CHALLENGE_SECONDS,
 	}
+	players[name]["line"] = ""
+	players[to]["line"] = ""
 	return {"view": view(name), "changed": true, "ignored": "", "challenge": cid}
 
 
@@ -933,7 +943,8 @@ func _player_by_id(id: String) -> String:
 	return ""
 
 
-## Same place and within the widest fighting band.
+## Same place and within fighting reach: four tiles, the same as talk and
+## trade.
 func _in_fight_band(a: String, b: String) -> bool:
 	if not players.has(a) or not players.has(b):
 		return false
@@ -941,7 +952,7 @@ func _in_fight_band(a: String, b: String) -> bool:
 	var pb: Dictionary = players[b]
 	var dx := absi(int(pa.get("x", 0)) - int(pb.get("x", 0)))
 	var dy := absi(int(pa.get("y", 0)) - int(pb.get("y", 0)))
-	return dx + dy <= Fight.MAX_DISTANCE
+	return dx + dy <= FIGHT_REACH
 
 
 ## The challenge that names one player, as the client list needs it.
@@ -1024,8 +1035,8 @@ func _challenge_answer(name: String, payload: Dictionary, forced := "") -> Dicti
 		challenges.erase(found)
 		for who: String in [from, name]:
 			if players.has(who):
-				players[who]["line"] = "too far to fight"
-		return {"view": view(name), "changed": true, "ignored": "too far to fight"}
+				players[who]["line"] = TOO_FAR_LINE
+		return {"view": view(name), "changed": true, "ignored": TOO_FAR_LINE}
 	challenges.erase(found)
 	var problem := _start_pvp_fight(from, name)
 	if not problem.is_empty():
@@ -1066,7 +1077,7 @@ func _start_pvp_fight(a: String, b: String) -> String:
 	if _in_fight(a) or _in_fight(b):
 		return ALREADY_FIGHTING_LINE
 	if not _in_fight_band(a, b):
-		return "too far to fight"
+		return TOO_FAR_LINE
 	var role_a := String(players[a].get("role", ""))
 	var role_b := String(players[b].get("role", ""))
 	var party_a := _pvp_party(a)
@@ -1357,7 +1368,45 @@ func _fight_view(name: String) -> Dictionary:
 	if fid.is_empty() or not fights.has(fid):
 		return {}
 	var fight = fights[fid]
-	return fight.state_for(name)
+	var state: Dictionary = fight.state_for(name)
+	if bool(fight.get("finished")):
+		state["result_line"] = _fight_result_line(fight)
+	return state
+
+
+## One plain result line from the server result. It names the player
+## characters, never the fighter side, and goes to both players.
+func _fight_result_line(fight) -> String:
+	if fight == null or not bool(fight.finished):
+		return ""
+	var result: Dictionary = fight.result
+	if result.is_empty():
+		return ""
+	var winner_side := String(result.get("winner", ""))
+	if winner_side.is_empty():
+		return FIGHT_ENDED_NOTICE + ": draw"
+	var loser_side := String(result.get("loser", ""))
+	if loser_side.is_empty():
+		loser_side = "right" if winner_side == "left" else "left"
+	var winner_name := _fighter_owner_name(fight, winner_side)
+	var loser_name := _fighter_owner_name(fight, loser_side)
+	if winner_name.is_empty():
+		return FIGHT_ENDED_NOTICE
+	if loser_name.is_empty():
+		return FIGHT_ENDED_NOTICE + ": " + winner_name + " wins"
+	return FIGHT_ENDED_NOTICE + ": " + winner_name + " wins against " + loser_name
+
+
+## The player character name behind one fighter side, or empty when none.
+func _fighter_owner_name(fight, side: String) -> String:
+	var fighter: Variant = fight.fighters.get(side, {})
+	if typeof(fighter) != TYPE_DICTIONARY:
+		return ""
+	var data: Dictionary = fighter
+	var owner := String(data.get("owner", ""))
+	if not owner.is_empty():
+		return owner
+	return String(data.get("name", ""))
 
 
 ## Online players within TALK_DISTANCE tiles, in join order, by character name

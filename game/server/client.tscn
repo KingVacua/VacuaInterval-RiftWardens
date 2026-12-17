@@ -327,13 +327,13 @@ visible = false
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
-text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. Press F on the marked tile for a fight."
+text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. Press F next to the training partner for a fight. Type fight <name> to challenge a nearby player."
 
 [node name="Command" type="LineEdit" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
 custom_minimum_size = Vector2(0, 40)
-placeholder_text = "say <text>, who, board, trade <name> <item>, trade accept"
+placeholder_text = "say <text>, who, board, trade <name> <item>, fight <name>, fight accept"
 caret_blink = true
 
 [node name="CommandStatus" type="Label" parent="Margin/Rows/Main"]

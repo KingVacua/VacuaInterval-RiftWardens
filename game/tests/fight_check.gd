@@ -16,6 +16,7 @@ const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
 const WorldScene := preload("res://server/world.tscn")
+const WorldRulesScript := preload("res://server/world_rules.gd")
 const ClientScene := preload("res://server/client.tscn")
 const TownScene := preload("res://world/town.tscn")
 const CHAPTER := "res://chapters/chapter_01.json"
@@ -68,6 +69,7 @@ func _run() -> void:
 	_test_pvp_out_of_window_reach_stamina_and_fake_numbers()
 	_test_pvp_same_tell_percents_and_result_to_both()
 	_test_pvp_walk_leave_and_disconnect_lines()
+	_test_online_fight_start_and_end_in_town()
 	await _test_pvp_health_saved_and_survives_restart()
 	_test_a_prop_state_changes_a_percent()
 	_test_a_crowd_changes_a_percent()
@@ -2425,6 +2427,178 @@ func _test_pvp_walk_leave_and_disconnect_lines() -> void:
 		_fail("the disconnected player stayed online")
 	if world.store == null or world.store.load_character(String(pair["b_id"])).is_empty():
 		_fail("a disconnected player lost the character save")
+	_free_pvp(pair)
+
+
+func _test_online_fight_start_and_end_in_town() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_town", 30)
+	var world = pair["world"]
+	var a = pair["a"]
+	var b = pair["b"]
+	if WorldRulesScript.FIGHT_REACH != 4:
+		_fail("the fight reach is not four tiles: " + str(WorldRulesScript.FIGHT_REACH))
+	var a_sent: Array = []
+	var a_link: Callable = a.link
+	a.link = func(message: Dictionary) -> void:
+		a_sent.append(message)
+		a_link.call(message)
+	var b_sent: Array = []
+	var b_link: Callable = b.link
+	b.link = func(message: Dictionary) -> void:
+		b_sent.append(message)
+		b_link.call(message)
+	# Four tiles is in reach: Rook is at 16, 14.
+	world.rules.players["Wren"]["x"] = 20
+	world.rules.players["Wren"]["y"] = 14
+	a_sent.clear()
+	a.submit_command("fight Wren")
+	if a_sent.is_empty() or String(a_sent[0].get("action", "")) != "fight_challenge":
+		_fail("the fight command did not send fight_challenge: " + str(a_sent))
+	elif String(a_sent[0].get("payload", {}).get("target", "")) != "Wren":
+		_fail("the fight command named the wrong target: " + str(a_sent))
+	var a_challenge: Dictionary = world.rules.view("Rook").get("challenge", {})
+	var b_challenge: Dictionary = world.rules.view("Wren").get("challenge", {})
+	if a_challenge.is_empty() or b_challenge.is_empty():
+		_fail("a challenge at four tiles did not reach both players")
+	if not a._town_line.text.contains("Waiting for Wren"):
+		_fail("the challenger does not see the open challenge: " + a._town_line.text)
+	if not b._town_line.text.contains("Rook challenges you"):
+		_fail("the challenged player does not see the challenge: " + b._town_line.text)
+	if not b._town_line.text.contains("fight accept"):
+		_fail("the challenge line does not say how to accept: " + b._town_line.text)
+	if a.fight_visible() or b.fight_visible():
+		_fail("a challenge started the fight before an answer")
+	b_sent.clear()
+	b.submit_command("fight decline")
+	if b_sent.is_empty() or String(b_sent[0].get("action", "")) != "fight_answer":
+		_fail("fight decline did not send fight_answer: " + str(b_sent))
+	elif bool(b_sent[0].get("payload", {}).get("accept", true)):
+		_fail("fight decline did not send accept false: " + str(b_sent))
+	if not (world.rules.view("Rook").get("challenge", {}) as Dictionary).is_empty():
+		_fail("a declined challenge stayed open")
+	if a.fight_visible() or b.fight_visible():
+		_fail("a declined challenge started a fight")
+	if (
+		not a._town_line.text.contains("challenge declined")
+		or not b._town_line.text.contains("challenge declined")
+	):
+		_fail(
+			"a declined challenge did not show its line: "
+			+ a._town_line.text
+			+ " / "
+			+ b._town_line.text
+		)
+	# Five tiles is out of reach and gets one plain refusal line.
+	world.rules.players["Wren"]["x"] = 21
+	world.rules.players["Wren"]["y"] = 14
+	a.last_refusal = ""
+	a.submit_command("fight Wren")
+	if a.last_refusal != WorldRulesScript.TOO_FAR_LINE:
+		_fail("an out-of-reach challenge did not give the plain line: " + a.last_refusal)
+	if a._command_status.text != WorldRulesScript.TOO_FAR_LINE:
+		_fail(
+			"the town command line does not show the out-of-reach refusal: "
+			+ a._command_status.text
+		)
+	if not (world.rules.view("Wren").get("challenge", {}) as Dictionary).is_empty():
+		_fail("an out-of-reach challenge was opened")
+	# Back in reach: accept starts the fight and both clients switch views.
+	world.rules.players["Wren"]["x"] = 17
+	world.rules.players["Wren"]["y"] = 14
+	a.submit_command("fight Wren")
+	b_sent.clear()
+	b.submit_command("fight accept")
+	if b_sent.is_empty() or String(b_sent[0].get("action", "")) != "fight_answer":
+		_fail("fight accept did not send fight_answer: " + str(b_sent))
+	elif not bool(b_sent[0].get("payload", {}).get("accept", false)):
+		_fail("fight accept did not send accept true: " + str(b_sent))
+	if not a.fight_visible() or not b.fight_visible():
+		_fail("both clients did not switch to the fight view on accept")
+	if a.town_visible() or b.town_visible():
+		_fail("the town stayed on screen during the pvp fight")
+	var a_fight: Dictionary = world.rules.view("Rook").get("fight", {})
+	var b_fight: Dictionary = world.rules.view("Wren").get("fight", {})
+	if String(a_fight.get("mode", "")) != "pvp" or String(b_fight.get("mode", "")) != "pvp":
+		_fail("the accepted challenge did not start one pvp fight for both")
+		_free_pvp(pair)
+		return
+	# Already fighting gives a plain refusal line on both sides.
+	a.last_refusal = ""
+	a.submit_command("fight Wren")
+	if a.last_refusal != WorldRulesScript.ALREADY_FIGHTING_LINE:
+		_fail("challenging while already fighting gave the wrong line: " + a.last_refusal)
+	world.rules.join("Third", 0)
+	world.rules.players["Third"]["x"] = 16
+	world.rules.players["Third"]["y"] = 15
+	var busy: Dictionary = _ask(world, "Third", "fight_challenge", {"target": "Rook"})
+	if String(busy.get("ignored", "")) != WorldRulesScript.OTHER_FIGHTING_LINE:
+		_fail(
+			"challenging a player in a fight gave the wrong line: "
+			+ str(busy.get("ignored", ""))
+		)
+	# End the fight and return both players to their town tiles.
+	var pos_a_before: Dictionary = world.rules.view("Rook").get("you", {})
+	var pos_b_before: Dictionary = world.rules.view("Wren").get("you", {})
+	var inv_a_before := JSON.stringify(world.rules.view("Rook").get("inventory", []))
+	var inv_b_before := JSON.stringify(world.rules.view("Wren").get("inventory", []))
+	var beat_before := String(world.rules.view("Rook").get("beat", ""))
+	var fid := String(world.rules.players["Rook"].get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail("the town pvp fight is missing on the server")
+		_free_pvp(pair)
+		return
+	fight.fighters["right"]["health"] = 0
+	fight._check_health_end()
+	_ask(world, "Wren", "fight_tick", {})
+	var a_end: Dictionary = a.view.get("fight", {})
+	var b_end: Dictionary = b.view.get("fight", {})
+	if not bool(a_end.get("finished", false)) or not bool(b_end.get("finished", false)):
+		_fail("the fight result did not reach both clients")
+	var result_line := String(a_end.get("result_line", ""))
+	if result_line.is_empty() or String(b_end.get("result_line", "")) != result_line:
+		_fail("the server result line did not reach both players: " + result_line)
+	if not result_line.contains("Rook") or not result_line.contains("wins"):
+		_fail("the server result line does not name the winner: " + result_line)
+	if not a._fight._result.text.contains(result_line):
+		_fail("the fight view does not show the server result line: " + a._fight._result.text)
+	a._fight._back.pressed.emit()
+	var r_view: Dictionary = world.rules.view("Rook")
+	var w_view: Dictionary = world.rules.view("Wren")
+	if (
+		not (r_view.get("fight", {}) as Dictionary).is_empty()
+		or not (w_view.get("fight", {}) as Dictionary).is_empty()
+	):
+		_fail("closing a finished fight did not return both players to town")
+	if String(r_view.get("line", "")) != result_line or String(w_view.get("line", "")) != result_line:
+		_fail(
+			"both players did not get the result line in town: "
+			+ str(r_view.get("line", ""))
+			+ " / "
+			+ str(w_view.get("line", ""))
+		)
+	if JSON.stringify(r_view.get("you", {})) != JSON.stringify(pos_a_before):
+		_fail("Rook did not come back to the same town tile: " + str(r_view.get("you", {})))
+	if JSON.stringify(w_view.get("you", {})) != JSON.stringify(pos_b_before):
+		_fail("Wren did not come back to the same town tile: " + str(w_view.get("you", {})))
+	if (
+		JSON.stringify(r_view.get("inventory", [])) != inv_a_before
+		or JSON.stringify(w_view.get("inventory", [])) != inv_b_before
+	):
+		_fail("returning to town changed an inventory")
+	if String(r_view.get("beat", "")) != beat_before:
+		_fail("returning to town changed the chapter place")
+	if not a.town_visible() or a.fight_visible() or not b.town_visible() or b.fight_visible():
+		_fail("both clients did not return to the town view")
+	if not a._town_line.text.contains(result_line) or not b._town_line.text.contains(result_line):
+		_fail(
+			"the town line does not show the result line: "
+			+ a._town_line.text
+			+ " / "
+			+ b._town_line.text
+		)
+	if not world.rules.fights.is_empty():
+		_fail("the finished fight stayed on the server")
 	_free_pvp(pair)
 
 
