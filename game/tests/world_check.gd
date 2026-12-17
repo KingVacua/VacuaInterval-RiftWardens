@@ -3736,7 +3736,7 @@ func _test_wild_creature_spawn_respawn_and_view() -> void:
 			spawn_kind = first_id
 		var sx := int(spawn.get("x", -1))
 		var sy := int(spawn.get("y", -1))
-		var found := rules.creatures.by_id(spawn_kind + "@" + str(sx) + "," + str(sy))
+		var found: Dictionary = rules.creatures.by_id(spawn_kind + "@" + str(sx) + "," + str(sy))
 		if found.is_empty():
 			_fail("a map spawn line has no server creature of its kind: " + str(spawn))
 			continue
@@ -4089,8 +4089,12 @@ func _test_second_wild_creature_end_to_end() -> void:
 	var role := String(rules.players["ann"].get("role", ""))
 	var holder: Dictionary = rules.party.get("characters", {}).get(role, {})
 	var saved_progress := Progress.skills_of(holder, rules.progress_config)
-	saved_progress["guarding"] = {"level": 60, "experience": 0}
+	for sid: Variant in saved_progress:
+		saved_progress[sid] = {"level": 60, "experience": 0}
 	holder["progress_skills"] = saved_progress
+	var full_hp: Dictionary = rules.party.get("health", {})
+	full_hp[role] = int(rules._full_health("ann"))
+	rules.party["health"] = full_hp
 	var before_creatures := (rules.creatures.creatures as Array).size()
 	var started: Dictionary = rules.handle("ann", "fight_creature", {"target": second_id}, 0)
 	if String(started.get("ignored", "")) != "" or String(rules.players["ann"].get("fight_id", "")) == "":
