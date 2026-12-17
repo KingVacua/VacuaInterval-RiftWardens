@@ -5,6 +5,7 @@ extends RefCounted
 ##   # name: town
 ##   # time: day
 ##   # mark: 16 13
+##   # gate: 19 29
 ##   # legend: . ground
 ##   # legend: # wall
 ##   # map
@@ -22,6 +23,8 @@ const WALKABLE := ["ground", "road", "pavement", "grass", "door"]
 var name := ""
 var time := "day"
 var mark := Vector2i(-1, -1)
+## The gate tile where this map meets the other map, or (-1, -1) with none.
+var gate := Vector2i(-1, -1)
 var width := 0
 var height := 0
 ## Row by row, the tile name of each cell.
@@ -36,6 +39,7 @@ func load_file(path: String) -> bool:
 	name = ""
 	time = "day"
 	mark = Vector2i(-1, -1)
+	gate = Vector2i(-1, -1)
 	width = 0
 	height = 0
 	tiles = []
@@ -85,6 +89,10 @@ func _read_header(line: String) -> void:
 		var parts := line.trim_prefix("mark:").strip_edges().split(" ", false)
 		if parts.size() == 2:
 			mark = Vector2i(int(parts[0]), int(parts[1]))
+	elif line.begins_with("gate:"):
+		var parts := line.trim_prefix("gate:").strip_edges().split(" ", false)
+		if parts.size() == 2:
+			gate = Vector2i(int(parts[0]), int(parts[1]))
 
 
 func _tile_of(ch: String, x: int, y: int) -> String:

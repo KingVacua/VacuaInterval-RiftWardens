@@ -28,6 +28,7 @@ const TownViewScene := preload("res://world/town_view.tscn")
 const TownViewScript := preload("res://world/town_view.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN := "res://world/maps/town.txt"
+const WILD := "res://world/maps/wild.txt"
 
 var failures: Array = []
 
@@ -85,6 +86,14 @@ func _run() -> void:
 	_test_client_view_shows_ground_piles()
 	_test_service_tile_constants_match_server()
 	_test_service_markers_and_hints()
+	_test_wild_map_has_path_and_gates()
+	_test_gate_moves_out_and_back_with_lines()
+	_test_gate_refusals_change_nothing()
+	_test_fight_ends_before_gate_move()
+	_test_town_services_refused_on_wild()
+	_test_players_on_different_maps_are_isolated()
+	_test_ground_piles_stay_on_their_own_map()
+	_test_client_view_loads_named_map_and_draws_gates()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -2474,6 +2483,435 @@ func _test_a_door_names_itself() -> void:
 		_fail("a door does not say which door it is: " + line)
 	if bool(door.get("view", {}).get("page", false)):
 		_fail("a door opened the chapter page")
+
+
+func _test_wild_map_has_path_and_gates() -> void:
+	var town = MapLoader.new()
+	if not town.load_file(TOWN):
+		_fail("the town map does not load: " + str(town.errors))
+		return
+	if town.gate != Vector2i(19, 29):
+		_fail("the town gate is not the free bottom edge tile 19, 29: " + str(town.gate))
+	if town.gate.y != town.height - 1:
+		_fail("the town gate is not on the town edge: " + str(town.gate))
+	if not town.walkable(town.gate.x, town.gate.y):
+		_fail("the town gate tile is not walkable: " + str(town.gate))
+	if town.tile_at(town.gate.x, town.gate.y) != "grass":
+		_fail("the town gate tile is not free grass: " + town.tile_at(town.gate.x, town.gate.y))
+	var town_route: Array = PathFinder.find(town, Vector2i(16, 14), town.gate)
+	if town_route.is_empty():
+		_fail("the town gate cannot be reached from the town start")
+	for tile: Vector2i in town_route:
+		if not town.walkable(tile.x, tile.y):
+			_fail("a step toward the town gate is blocked: " + str(tile))
+	var wild = MapLoader.new()
+	if not wild.load_file(WILD):
+		_fail("the wild map does not load: " + str(wild.errors))
+		return
+	if wild.width != 24 or wild.height != 18:
+		_fail("the wild map is not 24 by 18: " + str(wild.width) + " by " + str(wild.height))
+	if wild.name != "wild":
+		_fail("the wild map has no wild name: " + wild.name)
+	if wild.gate != Vector2i(11, 0):
+		_fail("the wild gate is not the top edge tile 11, 0: " + str(wild.gate))
+	if not wild.walkable(wild.gate.x, wild.gate.y):
+		_fail("the wild gate tile is not walkable: " + str(wild.gate))
+	if wild.tile_at(wild.gate.x, wild.gate.y) != "ground":
+		_fail("the wild gate tile is not on the dirt path: " + wild.tile_at(wild.gate.x, wild.gate.y))
+	for y in wild.height:
+		for x in wild.width:
+			var tile: String = wild.tile_at(x, y)
+			if not ["grass", "ground", "water"].has(tile):
+				_fail("the wild map uses a tile outside the existing plain set: " + tile)
+				return
+	for tile: String in [
+		"road", "pavement", "wall", "wall_top", "door", "window", "lamp", "car", "bench", "bin", "fence", "sign", "void"
+	]:
+		if wild.count(tile) > 0:
+			_fail("the wild map has a paved town tile: " + tile)
+	if wild.count("grass") <= wild.count("ground") or wild.count("water") <= 0:
+		_fail("the wild map does not read as rough ground and water around a path")
+	var wild_route: Array = PathFinder.find(wild, wild.gate, Vector2i(13, 17))
+	if wild_route.is_empty():
+		_fail("the wild dirt path from the gate is not clear to the inner area")
+		return
+	if wild_route[wild_route.size() - 1] != Vector2i(13, 17):
+		_fail("the wild path does not reach the inner dirt tile")
+	for tile: Vector2i in wild_route:
+		if not wild.walkable(tile.x, tile.y):
+			_fail("a step of the wild path is blocked: " + str(tile))
+
+
+func _test_gate_moves_out_and_back_with_lines() -> void:
+	var rules = _rules()
+	if rules.town_gate() != Vector2i(19, 29) or rules.wild_gate() != Vector2i(11, 0):
+		_fail("the server gate tiles do not match the maps: " + str(rules.town_gate()) + " " + str(rules.wild_gate()))
+	rules.join("ann", 1)
+	if String(rules.view("ann").get("map", "")) != WorldRules.TOWN_MAP:
+		_fail("a new character does not start on the town map")
+	var walk_out: Dictionary = rules.handle("ann", "walk", {"to": {"x": 19, "y": 29}}, 1)
+	if not bool(walk_out.get("changed", false)):
+		_fail("the server refused a walk to the town gate: " + str(walk_out.get("ignored", "")))
+	var guard := 0
+	while String(rules.view("ann").get("map", "")) == WorldRules.TOWN_MAP and guard < 250:
+		rules.step()
+		guard += 1
+	var out_view: Dictionary = rules.view("ann")
+	if String(out_view.get("map", "")) != WorldRules.WILD_MAP:
+		_fail("stepping onto the town gate did not move to the wild map: " + str(out_view.get("map", "")))
+	var out_you: Dictionary = out_view.get("you", {})
+	if int(out_you.get("x", -1)) != 11 or int(out_you.get("y", -1)) != 0:
+		_fail("the town gate did not land on the wild gate entry tile 11, 0: " + str(out_you))
+	if not (out_view.get("path", []) as Array).is_empty():
+		_fail("the gate move did not clear the path: " + str(out_view.get("path", [])))
+	if String(out_view.get("line", "")) != WorldRules.GATE_OUT_LINE:
+		_fail("the town gate line is wrong: " + String(out_view.get("line", "")))
+	var step_off: Dictionary = rules.handle("ann", "walk", {"to": {"x": 11, "y": 1}}, 2)
+	if not bool(step_off.get("changed", false)):
+		_fail("the server refused a step off the wild gate: " + str(step_off.get("ignored", "")))
+	rules.step()
+	var inside: Dictionary = rules.view("ann")
+	if String(inside.get("map", "")) != WorldRules.WILD_MAP:
+		_fail("stepping off the wild gate left the wild map")
+	var inside_you: Dictionary = inside.get("you", {})
+	if int(inside_you.get("x", -1)) != 11 or int(inside_you.get("y", -1)) != 1:
+		_fail("the step off the wild gate did not land on 11, 1: " + str(inside_you))
+	var walk_back: Dictionary = rules.handle("ann", "walk", {"to": {"x": 11, "y": 0}}, 3)
+	if not bool(walk_back.get("changed", false)):
+		_fail("the server refused a walk back to the wild gate: " + str(walk_back.get("ignored", "")))
+	rules.step()
+	var in_view: Dictionary = rules.view("ann")
+	if String(in_view.get("map", "")) != WorldRules.TOWN_MAP:
+		_fail("stepping onto the wild gate did not move back to town: " + str(in_view.get("map", "")))
+	var in_you: Dictionary = in_view.get("you", {})
+	if int(in_you.get("x", -1)) != 19 or int(in_you.get("y", -1)) != 29:
+		_fail("the wild gate did not land on the town gate tile 19, 29: " + str(in_you))
+	if not (in_view.get("path", []) as Array).is_empty():
+		_fail("the return gate move did not clear the path: " + str(in_view.get("path", [])))
+	if String(in_view.get("line", "")) != WorldRules.GATE_IN_LINE:
+		_fail("the return gate line is wrong: " + String(in_view.get("line", "")))
+
+
+func _gate_state(p: Dictionary) -> String:
+	return JSON.stringify({
+		"map": String(p.get("map", "")),
+		"x": int(p.get("x", -1)),
+		"y": int(p.get("y", -1)),
+		"path": p.get("path", []),
+	})
+
+
+func _test_gate_refusals_change_nothing() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.handle("ann", "walk", {"to": {"x": 16, "y": 13}}, 1)
+	var guard := 0
+	while not (rules.players["ann"]["path"] as Array).is_empty() and guard < 100:
+		rules.step()
+		guard += 1
+	rules.handle("ann", "press", {}, 2)
+	if not bool(rules.view("ann").get("page", false)):
+		_fail("the page did not open on the marked tile for the gate refusal test")
+	var before_town := _gate_state(rules.players["ann"])
+	var open_refused: Dictionary = rules.handle("ann", "walk", {"to": {"x": 19, "y": 29}}, 3)
+	if String(open_refused.get("ignored", "")) != "the chapter is open":
+		_fail("a walk to the gate with the chapter open was not refused: " + str(open_refused.get("ignored", "")))
+	if _gate_state(rules.players["ann"]) != before_town:
+		_fail("a refused town gate walk changed the map, tile or path")
+	rules.handle("ann", "close", {}, 4)
+	before_town = _gate_state(rules.players["ann"])
+	var blocked: Dictionary = rules.handle("ann", "walk", {"to": {"x": 6, "y": 5}}, 5)
+	if String(blocked.get("ignored", "")) != "that tile is blocked":
+		_fail("a blocked walk was not refused: " + str(blocked.get("ignored", "")))
+	if _gate_state(rules.players["ann"]) != before_town:
+		_fail("a blocked walk changed the map, tile or path")
+	rules.players["ann"]["map"] = WorldRules.WILD_MAP
+	rules.players["ann"]["x"] = 11
+	rules.players["ann"]["y"] = 1
+	rules.players["ann"]["path"] = []
+	var before_wild := _gate_state(rules.players["ann"])
+	var water: Dictionary = rules.handle("ann", "walk", {"to": {"x": 4, "y": 3}}, 6)
+	if String(water.get("ignored", "")) != "that tile is blocked":
+		_fail("a walk into wild water was not refused: " + str(water.get("ignored", "")))
+	if _gate_state(rules.players["ann"]) != before_wild:
+		_fail("a blocked wild walk changed the map, tile or path")
+	var out_of_bounds: Dictionary = rules.handle("ann", "walk", {"to": {"x": 19, "y": 29}}, 7)
+	if String(out_of_bounds.get("ignored", "")) != "that tile is blocked":
+		_fail("the town gate coordinates were walkable on the wild map: " + str(out_of_bounds.get("ignored", "")))
+	if _gate_state(rules.players["ann"]) != before_wild:
+		_fail("an out of bounds gate walk on wild changed the map, tile or path")
+	var started: Dictionary = rules.handle("ann", "walk", {"to": {"x": 12, "y": 1}}, 8)
+	if not bool(started.get("changed", false)):
+		_fail("the wild walk for the stop test was refused: " + str(started.get("ignored", "")))
+	rules.handle("ann", "stop", {}, 9)
+	if not (rules.players["ann"]["path"] as Array).is_empty():
+		_fail("a stop before the gate left a path")
+	if String(rules.players["ann"]["map"]) != WorldRules.WILD_MAP:
+		_fail("a stop before the gate changed the map")
+
+
+func _test_fight_ends_before_gate_move() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.now_time = 1000.0
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["bob"]["x"] = 17
+	rules.players["bob"]["y"] = 14
+	rules.handle("ann", "fight_challenge", {"target": "bob"}, 0)
+	rules.handle("bob", "fight_answer", {"accept": true}, 0)
+	if String(rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the fight did not start for the gate fight test")
+		return
+	rules.players["ann"]["path"] = [Vector2i(19, 29)]
+	rules.step()
+	if String(rules.players["ann"].get("fight_id", "")) != "" or String(rules.players["bob"].get("fight_id", "")) != "":
+		_fail("the fight did not end before the gate move")
+	var view: Dictionary = rules.view("ann")
+	if String(view.get("map", "")) != WorldRules.WILD_MAP:
+		_fail("the gate move did not happen after the fight ended")
+	var you: Dictionary = view.get("you", {})
+	if int(you.get("x", -1)) != 11 or int(you.get("y", -1)) != 0:
+		_fail("the gate move after the fight did not land on the wild gate: " + str(you))
+	if String(view.get("line", "")) != WorldRules.GATE_OUT_LINE:
+		_fail("the gate line after the fight ended is wrong: " + String(view.get("line", "")))
+	if (rules.view("ann").get("fight", {}) as Dictionary).size() > 0:
+		_fail("the fight view stayed open after the gate move")
+	if String(rules.players["bob"].get("line", "")) != WorldRules.FIGHT_LEFT_LINE + "ann walked away":
+		_fail("the other fighter did not get the existing walked away line: " + String(rules.players["bob"].get("line", "")))
+
+
+func _test_town_services_refused_on_wild() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.owner_name = "ann"
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.players["ann"]["map"] = WorldRules.WILD_MAP
+	rules.players["ann"]["x"] = 18
+	rules.players["ann"]["y"] = 13
+	var before_bank := JSON.stringify(rules.bank.bank_of("ann"))
+	var before_items := JSON.stringify(rules.trade.inventory_of("ann"))
+	for action: String in ["bank", "bank_read", "bank_list", "bank_deposit", "bank_withdraw"]:
+		var answer: Dictionary = rules.handle("ann", action, {"item": "item-might", "count": 1}, 0)
+		if String(answer.get("ignored", "")) != WorldBank.NO_BANK_LINE:
+			_fail("wild " + action + " was not refused with no bank here: " + str(answer.get("ignored", "")))
+	if JSON.stringify(rules.bank.bank_of("ann")) != before_bank or JSON.stringify(rules.trade.inventory_of("ann")) != before_items:
+		_fail("a wild bank command changed the bank or inventory")
+	var work: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(work.get("ignored", "")) != WorldWork.NO_WORK_LINE:
+		_fail("wild work was not refused with no work here: " + str(work.get("ignored", "")))
+	for action: String in ["board", "board_read", "read_board", "board_add", "board_remove"]:
+		var payload := {"text": "notice", "index": 1} if action in ["board_add", "board_remove"] else {}
+		var answer: Dictionary = rules.handle("ann", action, payload, 0)
+		if String(answer.get("ignored", "")) != WorldTalk.NO_BOARD_LINE:
+			_fail("wild " + action + " was not refused with no board here: " + str(answer.get("ignored", "")))
+	if not rules.board_view().get("notices", []).is_empty():
+		_fail("a wild board command changed the town board")
+	var train: Dictionary = rules.handle("ann", "start_fight", {"target": "npc"}, 0)
+	if String(train.get("ignored", "")) != WorldRules.TRAINER_EMPTY_LINE:
+		_fail("wild training partner was not refused: " + str(train.get("ignored", "")))
+	if String(rules.players["ann"].get("fight_id", "")) != "":
+		_fail("a wild training partner action started a fight")
+	for action: String in ["press", "choose", "advance", "roll", "rest"]:
+		var answer: Dictionary = rules.handle("ann", action, {}, 0)
+		if String(answer.get("ignored", "")) != WorldRules.NO_CHAPTER_LINE:
+			_fail("wild chapter action " + action + " was not refused: " + str(answer.get("ignored", "")))
+	if bool(rules.view("ann").get("page", false)):
+		_fail("a wild chapter action opened the chapter page")
+	var before_life := JSON.stringify(rules.town_life())
+	for pair: Array in [
+		["market", WorldRules.SERVER_OWNS_MARKET],
+		["open_market", WorldRules.SERVER_OWNS_MARKET],
+		["shop", WorldRules.SERVER_OWNS_SHOP],
+		["restock_shop", WorldRules.SERVER_OWNS_SHOP],
+	]:
+		var answer: Dictionary = rules.handle("ann", String(pair[0]), {}, 0)
+		if String(answer.get("ignored", "")) != String(pair[1]):
+			_fail("wild " + String(pair[0]) + " was not refused: " + str(answer.get("ignored", "")))
+	if JSON.stringify(rules.town_life()) != before_life:
+		_fail("a wild market or shop action changed the town life")
+	var wild_view: Dictionary = rules.view("ann")
+	if String(wild_view.get("map", "")) != WorldRules.WILD_MAP:
+		_fail("the wild view does not name the wild map: " + str(wild_view.get("map", "")))
+	if not (wild_view.get("townspeople", []) as Array).is_empty():
+		_fail("the wild view sent townspeople")
+	if not (wild_view.get("town_life", {}) as Dictionary).is_empty():
+		_fail("the wild view sent town life")
+	if int(wild_view.get("marked", {}).get("x", 0)) >= 0:
+		_fail("the wild view sent a town chapter mark: " + str(wild_view.get("marked", {})))
+
+
+func _test_players_on_different_maps_are_isolated() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	var town_spot := Vector2i(16, 14)
+	var wild_spot := Vector2i(16, 14)
+	if not rules._map_of(WorldRules.TOWN_MAP).walkable(town_spot.x, town_spot.y):
+		_fail("the town isolation spot is blocked")
+	if not rules._map_of(WorldRules.WILD_MAP).walkable(wild_spot.x, wild_spot.y):
+		_fail("the wild isolation spot is blocked")
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = town_spot.x
+	rules.players["ann"]["y"] = town_spot.y
+	rules.players["bob"]["map"] = WorldRules.WILD_MAP
+	rules.players["bob"]["x"] = wild_spot.x
+	rules.players["bob"]["y"] = wild_spot.y
+	for who: String in ["ann", "bob"]:
+		var seen := {}
+		for entry: Dictionary in rules.view(who).get("players_at", []):
+			seen[String(entry.get("name", ""))] = true
+		if not seen.has(who) or seen.size() != 1:
+			_fail(who + " sees a player on another map in players_at: " + str(seen.keys()))
+	var ann_say: Dictionary = rules.handle("ann", "say", {"text": "hello from town"}, 0)
+	var ann_deliver: Dictionary = ann_say.get("deliver", {})
+	if not ann_deliver.has("ann") or ann_deliver.has("bob"):
+		_fail("town speech crossed to the wild map: " + str(ann_deliver.keys()))
+	var bob_say: Dictionary = rules.handle("bob", "say", {"text": "hello from wild"}, 0)
+	var bob_deliver: Dictionary = bob_say.get("deliver", {})
+	if not bob_deliver.has("bob") or bob_deliver.has("ann"):
+		_fail("wild speech crossed to the town map: " + str(bob_deliver.keys()))
+	var ann_who: Dictionary = rules.handle("ann", "who", {}, 0)
+	if ann_who.get("view", {}).get("nearby", []) != ["ann"]:
+		_fail("who on town listed a wild player: " + str(ann_who.get("view", {}).get("nearby", [])))
+	var bob_who: Dictionary = rules.handle("bob", "who", {}, 0)
+	if bob_who.get("view", {}).get("nearby", []) != ["bob"]:
+		_fail("who on wild listed a town player: " + str(bob_who.get("view", {}).get("nearby", [])))
+	rules.trade.set_inventory("ann", ["item-might"])
+	var offer: Dictionary = rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	if String(offer.get("ignored", "")) != WorldTrade.TOO_FAR_LINE:
+		_fail("a cross map trade was not refused as too far: " + str(offer.get("ignored", "")))
+	if not (offer.get("deliver", {}) as Dictionary).is_empty():
+		_fail("a refused cross map trade delivered an offer")
+	if not rules.trade.offer_id_for("ann").is_empty() or not rules.trade.offer_id_for("bob").is_empty():
+		_fail("a cross map trade opened")
+	var challenge: Dictionary = rules.handle("ann", "fight_challenge", {"target": "bob"}, 0)
+	if String(challenge.get("ignored", "")) != WorldRules.TOO_FAR_LINE:
+		_fail("a cross map fight challenge was not refused as too far: " + str(challenge.get("ignored", "")))
+	if not rules.challenges.is_empty():
+		_fail("a cross map challenge was stored")
+	if not (rules.view("bob").get("challenge", {}) as Dictionary).is_empty():
+		_fail("a wild player was shown a town challenge")
+
+
+func _test_ground_piles_stay_on_their_own_map() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	var tile := Vector2i(11, 0)
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = tile.x
+	rules.players["ann"]["y"] = tile.y
+	rules.players["bob"]["map"] = WorldRules.WILD_MAP
+	rules.players["bob"]["x"] = tile.x
+	rules.players["bob"]["y"] = tile.y
+	if not rules._map_of(WorldRules.TOWN_MAP).walkable(tile.x, tile.y):
+		_fail("the shared ground test tile is blocked in town")
+	if not rules._map_of(WorldRules.WILD_MAP).walkable(tile.x, tile.y):
+		_fail("the shared ground test tile is blocked in wild")
+	rules.trade.set_inventory("ann", ["item-might", "item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	var dropped: Dictionary = rules.handle("ann", "drop", {"item": "item-might", "count": 2}, 0)
+	if String(dropped.get("ignored", "")) != "":
+		_fail("a town drop for the map test was refused: " + str(dropped.get("ignored", "")))
+	var ann_view: Dictionary = rules.view("ann")
+	var bob_view: Dictionary = rules.view("bob")
+	if (ann_view.get("ground_piles", []) as Array).size() != 1:
+		_fail("the town player does not see the town pile: " + str(ann_view.get("ground_piles", [])))
+	if not (bob_view.get("ground_piles", []) as Array).is_empty():
+		_fail("the wild player sees a town pile: " + str(bob_view.get("ground_piles", [])))
+	var cross_take: Dictionary = rules.handle("bob", "take", {"item": "item-might", "count": 1}, 0)
+	if String(cross_take.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("a wild player took from a town pile: " + str(cross_take.get("ignored", "")))
+	var wild_drop: Dictionary = rules.handle("bob", "drop", {"item": "item-wits", "count": 1}, 0)
+	if String(wild_drop.get("ignored", "")) != "":
+		_fail("a wild drop was refused: " + str(wild_drop.get("ignored", "")))
+	if rules.ground.count_at(tile, "item-might") != 2 or rules.ground.count_at(tile, "item-wits") != 0:
+		_fail("the wild drop changed the town tile piles")
+	if rules.ground.count_at(tile, "item-wits", WorldRules.WILD_MAP) != 1:
+		_fail("the wild drop did not land on the wild tile")
+	ann_view = rules.view("ann")
+	bob_view = rules.view("bob")
+	if (ann_view.get("ground_piles", []) as Array).size() != 1 or String(ann_view.get("ground_piles", [])[0].get("item", "")) != "item-might":
+		_fail("the town view shows a wild pile: " + str(ann_view.get("ground_piles", [])))
+	if (bob_view.get("ground_piles", []) as Array).size() != 1 or String(bob_view.get("ground_piles", [])[0].get("item", "")) != "item-wits":
+		_fail("the wild view shows the wrong piles: " + str(bob_view.get("ground_piles", [])))
+	var wrong_take: Dictionary = rules.handle("ann", "take", {"item": "item-wits", "count": 1}, 0)
+	if String(wrong_take.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("a town player took a wild pile: " + str(wrong_take.get("ignored", "")))
+	var wild_take: Dictionary = rules.handle("bob", "take", {"item": "item-wits", "count": 1}, 0)
+	if String(wild_take.get("ignored", "")) != "":
+		_fail("the wild player could not take the wild pile: " + str(wild_take.get("ignored", "")))
+	if not rules.ground.view_list(WorldRules.WILD_MAP).is_empty():
+		_fail("the wild pile stayed after take: " + str(rules.ground.view_list(WorldRules.WILD_MAP)))
+	if rules.ground.view_list().size() != 1:
+		_fail("the default town ground list changed: " + str(rules.ground.view_list()))
+	var town_take: Dictionary = rules.handle("ann", "take", {"item": "item-might", "count": 1}, 0)
+	if String(town_take.get("ignored", "")) != "":
+		_fail("the town player could not take from the town pile: " + str(town_take.get("ignored", "")))
+	var town_piles: Array = rules.view("ann").get("ground_piles", [])
+	if town_piles.size() != 1 or int(town_piles[0].get("count", 0)) != 1:
+		_fail("the town pile count after take is wrong: " + str(town_piles))
+	if not (rules.view("bob").get("ground_piles", []) as Array).is_empty():
+		_fail("the wild view showed a town pile after take")
+
+
+func _test_client_view_loads_named_map_and_draws_gates() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.players["ann"]["map"] = WorldRules.WILD_MAP
+	rules.players["ann"]["x"] = 11
+	rules.players["ann"]["y"] = 0
+	var palette = Palette.new()
+	if not palette.load_file():
+		_fail("the palette does not load for the gate view test: " + str(palette.errors))
+	var shapes: Array = TownViewScript.gate_marker_shapes()
+	if shapes.size() < 3:
+		_fail("the gate marker has too few shapes: " + str(shapes))
+	for raw: Variant in shapes:
+		var shape: Dictionary = raw
+		if not shape.has("bounds") or typeof(shape["bounds"]) != TYPE_RECT2:
+			_fail("a gate shape has no tile-local bounds: " + str(shape))
+		if not palette.has(String(shape.get("color", ""))):
+			_fail("a gate shape uses a colour outside the palette: " + str(shape))
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(rules.view("ann"))
+	if view_node.map == null or String(view_node.map.name) != WorldRules.WILD_MAP:
+		_fail("the client did not load the wild map named in the view: " + str(view_node.map.name if view_node.map != null else "none"))
+	elif view_node.map.width != 24 or view_node.map.height != 18:
+		_fail("the client loaded the wrong wild map size: " + str(view_node.map.width) + " by " + str(view_node.map.height))
+	if view_node.map == null or view_node.map.gate != Vector2i(11, 0):
+		_fail("the client wild map has no gate at 11, 0")
+	if view_node.you != Vector2i(11, 0):
+		_fail("the client wild view did not take the server tile: " + str(view_node.you))
+	if view_node._is_town():
+		_fail("the wild map is marked as town in the view")
+	if not view_node.service_marker_tiles().is_empty():
+		_fail("service markers were requested on the wild map: " + str(view_node.service_marker_tiles()))
+	if not view_node.townspeople.is_empty() or not view_node.ground_piles.is_empty():
+		_fail("the client wild view kept town people or piles")
+	view_node.set_view({"map": "wild", "you": {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}, "world": {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"}})
+	if not view_node.service_hint().is_empty():
+		_fail("a service hint showed on the wild map: " + view_node.service_hint())
+	view_node.set_view({"map": "town", "you": {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}, "world": {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"}})
+	if view_node.map == null or String(view_node.map.name) != WorldRules.TOWN_MAP:
+		_fail("the client did not load the town map again")
+	elif view_node.map.gate != Vector2i(19, 29):
+		_fail("the client town map has no gate at 19, 29: " + str(view_node.map.gate))
+	var marker_tiles: Array = view_node.service_marker_tiles()
+	if marker_tiles.size() != 2 or not marker_tiles.has(TownViewScript.BANK_TILE) or not marker_tiles.has(TownViewScript.WORK_TILE):
+		_fail("the town map does not draw both service markers: " + str(marker_tiles))
+	if view_node.service_hint() != TownViewScript.BANK_HINT:
+		_fail("the bank hint did not show on the town map: " + view_node.service_hint())
+	view_node.set_view({"map": "town", "you": {"x": TownViewScript.WORK_TILE.x, "y": TownViewScript.WORK_TILE.y}})
+	if view_node.service_hint() != TownViewScript.WORK_HINT:
+		_fail("the work hint did not show on the town map: " + view_node.service_hint())
+	var source := FileAccess.get_file_as_string("res://world/town_view.gd")
+	if source.find("res://world/maps/wild.txt") < 0 or source.find("func _draw_gate") < 0:
+		_fail("the town view has no wild map load or gate draw")
+	view_node.queue_free()
 
 
 func _test_solo_play_is_unchanged() -> void:

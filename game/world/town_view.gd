@@ -14,6 +14,11 @@ const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
 
 const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
+## The map files the server can name in the existing `map` view field.
+const MAP_FILES := {
+	"town": "res://world/maps/town.txt",
+	"wild": "res://world/maps/wild.txt",
+}
 ## The fixed map tiles for the market and the shop. The server owns their
 ## state; these tiles only place the palette drawing.
 const MARKET_TILE := Vector2i(13, 13)
@@ -78,11 +83,29 @@ func load_town(map_path := "res://world/maps/town.txt") -> bool:
 	return ok
 
 
+## Loads the map file for one server map id. An unknown id falls back to town.
+func load_map(map_id := "town") -> bool:
+	var key := String(map_id)
+	if not MAP_FILES.has(key):
+		key = "town"
+	return load_town(String(MAP_FILES[key]))
+
+
+## True when the view is showing the town map. Town-only overlays use this.
+func _is_town() -> bool:
+	return map != null and String(map.name) == "town"
+
+
 ## The server's view of the map: where everyone is, where you are, the path,
 ## the server clock and the weather.
 func set_view(view: Dictionary) -> void:
+	var wanted := String(view.get("map", ""))
 	if map == null:
-		load_town()
+		load_map(wanted if not wanted.is_empty() else "town")
+	elif not wanted.is_empty() and wanted != String(map.name):
+		load_map(wanted)
+	elif wanted.is_empty() and String(map.name) != "town":
+		load_map("town")
 	apply_world(view.get("world", null))
 	you = _tile_of(view.get("you", {}))
 	path = _tile_list(view.get("path", []))
@@ -199,7 +222,7 @@ func _clock_label(day_value: int, minute_value: int) -> String:
 ## bank or the work spot, or empty. The distance is the sum of the x and y
 ## tile gaps, like other town reach checks. No server message is used.
 func service_hint() -> String:
-	if you.x < 0 or you.y < 0:
+	if not _is_town() or you.x < 0 or you.y < 0:
 		return ""
 	if absi(you.x - BANK_TILE.x) + absi(you.y - BANK_TILE.y) <= 1:
 		return BANK_HINT
@@ -268,6 +291,7 @@ func _draw() -> void:
 	var origin := _origin()
 	_draw_tiles(origin)
 	_draw_objects(origin)
+	_draw_gate(origin)
 	_draw_mark(origin)
 	_draw_light(origin)
 	_draw_town_life(origin)
@@ -418,9 +442,23 @@ func _draw_object(origin: Vector2, x: int, y: int, tile: String) -> void:
 
 
 func _draw_mark(origin: Vector2) -> void:
-	if marked.x < 0:
+	if not _is_town() or marked.x < 0:
 		return
 	draw_rect(_rect(origin, marked.x, marked.y), palette.faded("now", 0.75), false, 2.0)
+
+
+## Draws the gate tile from the map file header in palette colours only.
+func _draw_gate(origin: Vector2) -> void:
+	if map == null or map.gate.x < 0 or map.gate.y < 0:
+		return
+	var r := _rect(origin, map.gate.x, map.gate.y)
+	var t := r.size.x
+	for raw: Variant in gate_marker_shapes():
+		var shape: Dictionary = raw
+		var bounds: Rect2 = shape["bounds"]
+		var box := Rect2(r.position + bounds.position * t, bounds.size * t)
+		draw_rect(box, palette.color(String(shape["color"])))
+		draw_rect(box, palette.color("outline"), false, 1.0)
 
 
 func _draw_light(origin: Vector2) -> void:
@@ -520,8 +558,15 @@ func _draw_path(origin: Vector2) -> void:
 ## as the market and shop marks. They are client-side overlays from the tile
 ## constants only; they never change the map tiles or walking.
 func _draw_service_marks(origin: Vector2) -> void:
-	_draw_service_mark(origin, BANK_TILE)
-	_draw_service_mark(origin, WORK_TILE)
+	for tile: Vector2i in service_marker_tiles():
+		_draw_service_mark(origin, tile)
+
+
+## The service marker tiles drawn on this map. Town only.
+func service_marker_tiles() -> Array:
+	if not _is_town():
+		return []
+	return [BANK_TILE, WORK_TILE]
 
 
 func _draw_service_mark(origin: Vector2, tile: Vector2i) -> void:
@@ -555,10 +600,21 @@ static func service_marker_shapes(tile: Vector2i) -> Array:
 	return []
 
 
+## The gate tile shape in fractions of one tile: a dark opening in a wooden
+## frame. Every colour is a palette name.
+static func gate_marker_shapes() -> Array:
+	return [
+		{"bounds": Rect2(0.14, 0.2, 0.72, 0.62), "color": "road"},
+		{"bounds": Rect2(0.08, 0.12, 0.16, 0.78), "color": "fence"},
+		{"bounds": Rect2(0.76, 0.12, 0.16, 0.78), "color": "fence"},
+		{"bounds": Rect2(0.08, 0.1, 0.84, 0.14), "color": "fence"},
+	]
+
+
 ## Draws the market, the shop stock and the crowd from the server town life
 ## state. Every colour comes from the palette. No state means nothing is drawn.
 func _draw_town_life(origin: Vector2) -> void:
-	if not has_town_life:
+	if not _is_town() or not has_town_life:
 		return
 	_draw_market(origin)
 	_draw_shop(origin)
@@ -630,7 +686,7 @@ func _draw_crowd(origin: Vector2) -> void:
 ## Draws only the townspeople the server sent. A person with no tile from the
 ## server is left out; the client never picks a tile itself.
 func _draw_townspeople(origin: Vector2) -> void:
-	if townspeople.is_empty():
+	if not _is_town() or townspeople.is_empty():
 		return
 	var items: Array = []
 	for person: Dictionary in townspeople:

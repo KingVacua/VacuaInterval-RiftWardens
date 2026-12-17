@@ -10,7 +10,8 @@
     "movement": "planned: server validates client input (not implemented)",
     "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
-    "ground_items": "server owns ground piles on town tiles and every drop and take; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile can take them; banked items never drop; clients cannot set ground piles directly; the new ground_piles view field carries tile, item id and count only, so protocol is 13",
+    "ground_items": "server owns ground piles on town and wild tiles and every drop and take; each pile belongs to one map and the view carries only the player's own map piles; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile on that map can take them; banked items never drop; clients cannot set ground piles directly; the ground_piles view field carries tile, item id and count only, so protocol is 13",
+    "maps": "server owns two maps, town and wild, loaded from plain map files with one gate tile each in the # gate: x y header; stepping onto a gate uses the existing walk step, clears the path and moves the player to the other map's gate tile with one plain line; a fight ends before any gate move; town services are refused on wild; players on different maps cannot see each other in players_at, talk, trade or fight challenges; the view map field names the player's map; the character save stores map beside x and y; protocol stays 13",
     "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field was added for the bank",
     "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field was added for the work spot",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
@@ -26,6 +27,31 @@
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
   "protocol_version": 13,
+  "maps": {
+    "owner": "server",
+    "ids": ["town", "wild"],
+    "town": {"file": "game/world/maps/town.txt", "size": {"width": 40, "height": 30}, "gate": {"x": 19, "y": 29}, "gate_tile_note": "free bottom edge grass tile"},
+    "wild": {"file": "game/world/maps/wild.txt", "size": {"width": 24, "height": 18}, "gate": {"x": 11, "y": 0}, "gate_tile_note": "top edge dirt path tile", "tiles": ["grass", "ground", "water"], "new_tile_types": false, "path_rule": "clear dirt path from the gate south into rough grass and ponds"},
+    "gate_header": "# gate: x y in each map file, read by game/world/map.gd",
+    "gate_moves": {
+      "town_to_wild": {"from": {"x": 19, "y": 29}, "to": {"x": 11, "y": 0}, "line": "you leave town through the gate"},
+      "wild_to_town": {"from": {"x": 11, "y": 0}, "to": {"x": 19, "y": 29}, "line": "you come back into town"}
+    },
+    "gate_rules": "the moves use the existing walk step, are server-owned, clear the path, and never run while a chapter page is open or on a refused or blocked move; a player in a fight ends the fight by the existing rules before any gate move",
+    "wild_town_services": {
+      "bank": "no bank here",
+      "work": "no work here",
+      "board": "no board here",
+      "market": "the server opens and closes the market",
+      "shop": "the server restocks the shop",
+      "training_partner": "no one here to train with",
+      "chapter": "no chapter here"
+    },
+    "map_isolation": "players on different maps do not appear in each other's players_at or who, do not hear each other's say, cannot trade (that player is too far away) and cannot challenge each other to a fight (too far to fight); ground piles belong to one map",
+    "client_rules": "the town view loads the matching map file for the map field in the view, uses the same camera, walk and path code, draws the gate tile as a wooden frame with a dark opening in the existing palette, and draws bank and work markers and hints on the town map only",
+    "saved": "map beside x and y in the character save; reconnect and restart restore the same map and tile; old saves without map or tile load at the town start tile",
+    "fields": {"view": "map already names the player's map; no new view field was needed and protocol stays 13"}
+  },
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -108,7 +134,7 @@
   "talk": {
     "owner": "server",
     "distance_tiles": 4,
-    "distance_rule": "sum of x and y gaps on the town map; only online players within 4 tiles hear",
+    "distance_rule": "sum of x and y gaps on the same map; only online players within 4 tiles on the same map hear; players on different maps do not hear each other or see each other in who",
     "line_limit": 140,
     "line_rule": "control characters stripped, edges trimmed, blank refused, lines over 140 refused",
     "sender": "the server sets events[].from from the session name; a client cannot sign a line as another player or an NPC",
@@ -169,13 +195,13 @@
       "trade_result", "complete_trade"
     ],
     "fields": {
-      "view": "inventory (the player's own items in held order) and ground_piles[] for piles in the world",
+      "view": "inventory (the player's own items in held order) and ground_piles[] for piles on the player's own map",
       "inventory[]": "own item ids, with repeats kept as counts"
     }
   },
   "ground_items": {
     "owner": "server",
-    "rule": "ground piles are world state: they last while the server runs, are not tied to a character, are not saved with a character, and any player on that tile can take them; drop moves held items to the current tile and take moves pile items on the same tile into held inventory; held plus bank plus ground stays exact unless another player takes or leaves something",
+    "rule": "ground piles are world state and belong to one map: they last while the server runs, are not tied to a character, are not saved with a character, and any player on that tile on that map can take them; the view carries only piles on the player's own map; drop moves held items to the current tile and take moves pile items on the same tile into held inventory; held plus bank plus ground stays exact unless another player takes or leaves something",
     "tile_max_piles": 8,
     "tile_max_constant": "MAX_PILES_PER_TILE in game/server/world_ground.gd",
     "held_limit": 20,
@@ -204,14 +230,14 @@
       "take_ground_item", "clear_ground", "ground_result"
     ],
     "fields": {
-      "view": "ground_piles[] in every view: a flat list of plain entries with tile, item id and count only; this new view field is needed for the client to see piles, so protocol is 13",
-      "ground_piles[]": "one ground pile: x and y tile on the town map, item id and whole count; no owner or character name"
+      "view": "ground_piles[] in every view: a flat list of plain entries for the player's own map with tile, item id and count only; this new view field is needed for the client to see piles, so protocol is 13",
+      "ground_piles[]": "one ground pile on the player's own map: x and y tile, item id and whole count; no owner or character name"
     }
   },
   "trade": {
     "owner": "server",
     "distance_tiles": 4,
-    "distance_rule": "sum of x and y gaps on the town map; only nearby online players may trade",
+    "distance_rule": "sum of x and y gaps on the same map; only nearby online players on the same map may trade",
     "time_limit_seconds": 30,
     "offer_rule": "the offerer names one or more items they hold; the server checks counts before opening the offer",
     "accept_rule": "the other player sees the offer and may accept, decline or change their own side; a change on either side marks the offer changed and clears both accepts, so both must accept again",
@@ -258,7 +284,7 @@
     "tile": {"x": 18, "y": 13},
     "tile_constant": "BANK_TILE in game/server/world_bank.gd, for Jermont to move",
     "distance_tiles": 4,
-    "distance_rule": "sum of x and y gaps on the town map from the bank tile; the same reach as trade",
+    "distance_rule": "sum of x and y gaps on the town map from the bank tile; the same reach as trade; the bank is town-only and refused on wild with no bank here",
     "rule": "each character owns its own bank list saved with the character under bank beside inventory; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; the total of each item across inventory plus bank never changes except by server rules; trade, fight and other players cannot touch the bank",
     "commands": [
       "bank",
@@ -294,7 +320,7 @@
     "tile": {"x": 26, "y": 13},
     "tile_constant": "WORK_TILE in game/server/world_work.gd, for Jermont to move",
     "distance_tiles": 4,
-    "distance_rule": "sum of x and y gaps on the town map from the work tile; the same reach as trade",
+    "distance_rule": "sum of x and y gaps on the town map from the work tile; the same reach as trade; the work spot is town-only and refused on wild with no work here",
     "skill": {"id": "repair", "name": "PLACEHOLDER: Repair", "config": "game/rpg/skills.json", "rule": "existing skill id and name as they are; no skill is renamed or added"},
     "rule": "one work act records one skill use through the same skill use and cap rules as chapters and fights; over the hourly or daily cap the act still takes its wait, earns no use and takes nothing away",
     "cooldown": {"constant": "WORK_COOLDOWN_SECONDS", "seconds": 3.0, "clock": "server seconds, saved with the character under work as {last: server seconds}"},
