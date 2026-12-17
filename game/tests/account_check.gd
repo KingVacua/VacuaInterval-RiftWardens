@@ -990,7 +990,7 @@ func _test_mail_sends_the_reset_token() -> void:
 		_fail("a failed mail wrote the token into the log")
 	if failed.size() != 1 or String(failed[0][0]) != "a@example.com":
 		_fail("the failed mail did not go to the account email")
-	if String(failed[0][1]) != Accounts.RESET_SUBJECT:
+	if String(failed[0][1]) != "Unacceptable Online password reset":
 		_fail("the reset mail has the wrong subject: " + String(failed[0][1]))
 	var mails: Array = []
 	world.accounts.mail_sender = func(to, subject, body):
@@ -1024,7 +1024,7 @@ func _test_mail_payload_shape() -> void:
 	var sender = MailScript.new()
 	if sender.ready_to_send():
 		_fail("a mail sender with no key says it is ready")
-	sender.from = "Rift Wardens <no-reply@example.com>"
+	sender.from = "Unacceptable Online <no-reply@example.com>"
 	sender.key = "test-key"
 	if not sender.ready_to_send():
 		_fail("a mail sender with a key and a from address is not ready")
@@ -1531,6 +1531,8 @@ func _test_change_account_email() -> void:
 		_fail("the email change code did not go to the new email")
 		world.queue_free()
 		return
+	if String(mails[0]["subject"]) != "Unacceptable Online email change":
+		_fail("the email change mail has the wrong subject: " + String(mails[0]["subject"]))
 	var mail_code := _first_token(String(mails[0]["body"]))
 	var joined := "\n".join(world.accounts.log)
 	if mail_code.is_empty() or joined.contains(mail_code):

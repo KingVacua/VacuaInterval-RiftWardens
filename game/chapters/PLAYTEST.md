@@ -80,7 +80,7 @@ The save keeps the character, so delete the save file between runs to start a
 fresh one:
 
 ```sh
-rm "$HOME/.local/share/godot/app_userdata/RiftWardens/rpg_save.json"
+rm "$HOME/.local/share/godot/app_userdata/Unacceptable Online/rpg_save.json"
 ```
 
 The folder name is the project name. If the file is not there, the game has not

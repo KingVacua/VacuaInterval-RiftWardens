@@ -52,7 +52,7 @@ default: `POST https://api.resend.com/emails` with a bearer key and
 of tracked files and out of the process list:
 
 ```sh
-RIFT_MAIL_KEY=... RIFT_MAIL_FROM='Rift Wardens <no-reply@example.com>' \\
+RIFT_MAIL_KEY=... RIFT_MAIL_FROM='Unacceptable Online <no-reply@example.com>' \\
   godot --headless --path game res://server/world.tscn --port=7777
 ```
 
