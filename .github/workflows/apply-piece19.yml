@@ -22,7 +22,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum -c <<< "a5de06c453661f5255ee229de45ad5bac716e8cbad214473ccf3790c6426a5e1  .deliver/p0"
+          sha256sum -c <<< "b332c7f3b34b22ff7383a795854466450d2626e00bffd83a1656fd8eddbe76e2  .deliver/p0"
           cat .deliver/p0 | base64 -d | xz -d > /tmp/piece19.patch
           git apply --binary --whitespace=nowarn /tmp/piece19.patch
           rm -rf .deliver .github/workflows/apply-piece19.yml
