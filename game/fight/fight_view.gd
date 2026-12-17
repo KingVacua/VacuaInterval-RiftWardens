@@ -17,12 +17,16 @@ signal closed
 const FightDraw := preload("res://fight/fight_draw.gd")
 
 var state: Dictionary = {}
+## The lines the server sent with the last action, and its last refusal line.
+var server_lines: Array = []
+var refusal_line := ""
 var _timer: Timer
 
 @onready var _picture: TextureRect = $Picture
 @onready var _title: Label = $Panel/Margin/Rows/Title
 @onready var _status: Label = $Panel/Margin/Rows/Status
 @onready var _result: Label = $Panel/Margin/Rows/Result
+@onready var _notice: Label = $Panel/Margin/Rows/Notice
 @onready var _log: Label = $Panel/Margin/Rows/Scroll/Log
 @onready var _moves: GridContainer = $Panel/Margin/Rows/Moves
 @onready var _buttons: GridContainer = $Panel/Margin/Rows/Buttons
@@ -46,8 +50,15 @@ func _on_tick() -> void:
 
 
 ## Shows one state from Fight.state_for. The server sends this state.
-func show_state(new_state: Dictionary) -> void:
+## `lines` are the server lines from the last action and `refused` is the
+## server's last refusal line. Both are shown as sent; the view decides nothing.
+func show_state(new_state: Dictionary, lines: Array = [], refused: String = "") -> void:
 	state = new_state
+	server_lines = []
+	for raw: Variant in lines:
+		if typeof(raw) == TYPE_STRING:
+			server_lines.append(String(raw))
+	refusal_line = refused
 	if not is_node_ready():
 		return
 	var draw := FightDraw.new()
@@ -57,7 +68,9 @@ func show_state(new_state: Dictionary) -> void:
 	var right: Dictionary = state.get("fighters", {}).get("right", {})
 	_status.text = _status_text(state, left, right)
 	_result.text = _result_text(state)
-	_log.text = "\n".join(PackedStringArray(state.get("log", [])))
+	if _notice != null:
+		_notice.text = refusal_line
+	_log.text = _log_text(state)
 	_back.visible = true
 	_back.text = "Leave fight"
 	_clear_buttons()
@@ -70,6 +83,45 @@ func show_state(new_state: Dictionary) -> void:
 			_timer.stop()
 		else:
 			_timer.start()
+
+
+## Shows one server view message for an online fight. The message holds the
+## server fight state, the lines from the last server action and any refusal
+## line. The view only draws what the server sent.
+func show_server_message(message: Dictionary) -> void:
+	var fight: Dictionary = {}
+	var raw_fight: Variant = message.get("fight", null)
+	if typeof(raw_fight) == TYPE_DICTIONARY:
+		fight = raw_fight
+	elif message.has("fighters"):
+		fight = message
+	var lines: Array = []
+	var raw_lines: Variant = message.get("fight_lines", null)
+	if typeof(raw_lines) == TYPE_ARRAY:
+		for entry: Variant in raw_lines:
+			if typeof(entry) == TYPE_STRING:
+				lines.append(String(entry))
+	var result_line := String(message.get("result_line", ""))
+	if not result_line.is_empty():
+		lines.append(result_line)
+	var refused := String(message.get("refused", ""))
+	show_state(fight, lines, refused)
+
+
+func _log_text(state_now: Dictionary) -> String:
+	var lines: Array = []
+	for raw: Variant in state_now.get("log", []):
+		if typeof(raw) == TYPE_STRING:
+			lines.append(String(raw))
+	for raw: Variant in server_lines:
+		var line := String(raw)
+		if not line.is_empty() and not lines.has(line):
+			lines.append(line)
+	return "\n".join(PackedStringArray(lines))
+
+
+func notice_text() -> String:
+	return refusal_line
 
 
 func _add_button(text: String, disabled: bool, callback: Callable) -> void:
@@ -105,12 +157,24 @@ func _add_offer_buttons() -> void:
 		return
 	for card: Dictionary in picks.get("offers", []):
 		var disabled := bool(card.get("disabled", false))
+		var percent_line := String(card.get("percent_line", ""))
+		if percent_line.is_empty():
+			var pct: Dictionary = card.get("percents", {})
+			if not pct.is_empty():
+				percent_line = (
+					"Hit %d%%, block %d%%, parry %d%%"
+					% [
+						int(pct.get("hit", 0)),
+						int(pct.get("block", 0)),
+						int(pct.get("parry", 0)),
+					]
+				)
 		var text := (
 			"%s [%s]\n%s"
 			% [
 				String(card.get("category_name", card.get("category", ""))),
 				String(card.get("label", "")).trim_prefix("PLACEHOLDER: "),
-				String(card.get("percent_line", "")),
+				percent_line,
 			]
 		)
 		if disabled:
@@ -152,6 +216,8 @@ func _add_action_buttons() -> void:
 		var parts: Dictionary = button.get("parts", {})
 		if action_id.begins_with("table:"):
 			var pct: Dictionary = button.get("percents", {})
+			if pct.is_empty():
+				pct = state.get("percent", {})
 			var short_label := label.trim_prefix("PLACEHOLDER: ")
 			var text := (
 				"%s H%d B%d"
@@ -245,6 +311,27 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 				int(picks.get("have", 0)),
 			]
 		)
+	var you_id := String(state.get("you", "left"))
+	var foe_id := "right" if you_id == "left" else "left"
+	var tells: Dictionary = (
+		state.get("tells", {}) if typeof(state.get("tells", {})) == TYPE_DICTIONARY else {}
+	)
+	var tell_you := String(tells.get(you_id, ""))
+	var tell_foe := String(tells.get(foe_id, ""))
+	var tell_line := (
+		"Tells: you %s, foe %s.\n"
+		% [
+			tell_you if not tell_you.is_empty() else "none",
+			tell_foe if not tell_foe.is_empty() else "none",
+		]
+	)
+	var pct_now: Dictionary = (
+		state.get("percent", {}) if typeof(state.get("percent", {})) == TYPE_DICTIONARY else {}
+	)
+	var percent_line := (
+		"Percent: hit %d%%, block %d%%.\n"
+		% [int(pct_now.get("hit", 0)), int(pct_now.get("block", 0))]
+	).replace("%", "%%")
 	var lines: Array = state.get("env_lines", [])
 	var env_text := "\n".join(PackedStringArray(lines))
 	var ring: Dictionary = state.get("ring", {})
@@ -270,6 +357,8 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 		(
 			"PLACEHOLDER: Clock %.1fs, round %d of %d. Distance %d (%s).\n"
 			+ pick_line
+			+ tell_line
+			+ percent_line
 			+ ring_line
 			+ "%s: health %d/%d, poise %d/%d, stamina %d/%d, balance %d/%d [%s].\n"
 			+ "%s: health %d/%d, poise %d/%d, stamina %d/%d, balance %d/%d [%s].\n"
@@ -311,7 +400,12 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 
 
 func _result_text(state: Dictionary) -> String:
+	var server_line := _server_result_line(state)
+	if not server_line.is_empty():
+		return server_line
 	if not bool(state.get("finished", false)):
+		if not refusal_line.is_empty():
+			return refusal_line
 		return ""
 	var result: Dictionary = state.get("result", {})
 	var winner := String(result.get("winner", ""))
@@ -326,6 +420,32 @@ func _result_text(state: Dictionary) -> String:
 	else:
 		line += " PLACEHOLDER: The fight ends at 0 health."
 	return line
+
+
+func _server_result_line(state: Dictionary) -> String:
+	var direct := String(state.get("result_line", ""))
+	if not direct.is_empty():
+		return direct
+	var result: Dictionary = state.get("result", {})
+	var from_result := String(result.get("line", ""))
+	if not from_result.is_empty():
+		return from_result
+	if not bool(state.get("finished", false)):
+		return ""
+	for i in range(server_lines.size() - 1, -1, -1):
+		var line := String(server_lines[i])
+		if not line.is_empty():
+			return line
+	for key: String in ["last_log", "log"]:
+		var raw: Variant = state.get(key, [])
+		if typeof(raw) != TYPE_ARRAY:
+			continue
+		var entries: Array = raw
+		for i in range(entries.size() - 1, -1, -1):
+			var line := String(entries[i])
+			if not line.is_empty():
+				return line
+	return ""
 
 
 func _clear_buttons() -> void:
