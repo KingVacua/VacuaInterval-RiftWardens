@@ -29,6 +29,7 @@ const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
+const WorldBank := preload("res://server/world_bank.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -110,6 +111,14 @@ const TRADE_SET_ACTIONS := [
 	"force_trade",
 	"trade_result",
 	"complete_trade",
+	"set_bank",
+	"set_banks",
+	"set_bank_items",
+	"give_bank_item",
+	"take_bank_item",
+	"clear_bank",
+	"bank_result",
+	"bank_set",
 ]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
@@ -165,6 +174,8 @@ var life
 var talk
 ## Per-character inventories and the open trades, owned by the server.
 var trade
+## Per-character bank lists, owned by the server and saved with the character.
+var bank
 ## The one character name that may add or remove board notices. Empty means
 ## the board is read-only for every player until the server sets an owner.
 var owner_name := ""
@@ -217,6 +228,8 @@ func start(path: String, save_path := "") -> bool:
 	talk.setup(env.total_minutes())
 	trade = WorldTrade.new()
 	trade.setup()
+	bank = WorldBank.new()
+	bank.setup()
 	trainer_conf = {}
 	var trainer_text := FileAccess.get_file_as_string(TRAINER)
 	if not trainer_text.is_empty():
@@ -239,6 +252,8 @@ func join(name: String, peer := 0) -> Dictionary:
 		players[clean]["peer"] = peer
 		players[clean]["online"] = true
 		trade.inventory_of(clean)
+		if bank != null:
+			bank.bank_of(clean)
 		return view(clean)
 	if players.size() >= MAX_PLAYERS:
 		return {}
@@ -262,6 +277,8 @@ func join(name: String, peer := 0) -> Dictionary:
 		"last_fight": {},
 	}
 	trade.set_inventory(clean, [])
+	if bank != null:
+		bank.set_bank(clean, [])
 	order.append(clean)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -415,6 +432,8 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		players[name]["peer"] = peer
 		players[name]["online"] = true
 		trade.inventory_of(name)
+		if bank != null:
+			bank.bank_of(name)
 		return view(name)
 	if players.size() >= MAX_PLAYERS:
 		return {}
@@ -447,6 +466,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	_load_inventory(name, doc)
+	_load_bank(name, doc)
 	order.append(name)
 	_skip_turn_to_a_seat()
 	return view(name)
@@ -478,6 +498,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	_load_inventory(name, doc)
+	_load_bank(name, doc)
 	order.append(name)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -519,6 +540,7 @@ func _save_one(name: String) -> void:
 		"seq": int(p.get("seq", 0)),
 		"party": party,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
+		"bank": bank.bank_of(name).duplicate() if bank != null else [],
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
 		"session_id": String(owned.get("session_id", "")),
@@ -620,6 +642,11 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"trade_decline",
 				"trade_change",
 				"drop_item",
+				"bank",
+				"bank_read",
+				"bank_list",
+				"bank_deposit",
+				"bank_withdraw",
 			]
 		)
 	):
@@ -701,6 +728,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _trade_change(name, payload)
 		"drop_item", "drop":
 			answer = _drop_item(name, payload)
+		"bank", "bank_read", "bank_list":
+			answer = _bank_read(name)
+		"bank_deposit":
+			answer = _bank_deposit(name, payload)
+		"bank_withdraw":
+			answer = _bank_withdraw(name, payload)
 	return answer
 
 
@@ -1530,6 +1563,13 @@ func _load_inventory(name: String, doc: Dictionary) -> void:
 	trade.set_inventory(name, doc.get("inventory", []))
 
 
+## Restores one character's bank list from a saved character document.
+func _load_bank(name: String, doc: Dictionary) -> void:
+	if bank == null:
+		return
+	bank.set_bank(name, doc.get("bank", []))
+
+
 ## Expires offers past the time limit and returns the plain notices for both
 ## sides. Also records the names so an accept after the limit says expired.
 func expire_trades() -> Dictionary:
@@ -1816,6 +1856,119 @@ func _trade_change(name: String, payload: Dictionary) -> Dictionary:
 	out["trade_line"] = WorldTrade.CHANGED_LINE
 	out["refused"] = WorldTrade.CHANGED_LINE
 	return {"view": out, "changed": false, "ignored": "", "deliver": deliver}
+
+
+## True when a character stands within bank reach: 4 tiles from BANK_TILE,
+## the same x plus y gap rule as trade.
+func _at_bank(name: String) -> bool:
+	if not players.has(name):
+		return false
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var dx := absi(here.x - WorldBank.BANK_TILE.x)
+	var dy := absi(here.y - WorldBank.BANK_TILE.y)
+	return dx + dy <= WorldBank.BANK_DISTANCE
+
+
+## The bank tile, in one place for tests and server data.
+func bank_tile() -> Vector2i:
+	return WorldBank.BANK_TILE
+
+
+## A positive whole count from the payload. Missing means 1; anything else
+## that is not a positive whole number gives 0, which the caller refuses.
+func _bank_count(payload: Dictionary) -> int:
+	if not payload.has("count") or payload.get("count", null) == null:
+		return 1
+	var raw: Variant = payload.get("count")
+	if typeof(raw) == TYPE_INT:
+		var value := int(raw)
+		return value if value > 0 else 0
+	if typeof(raw) == TYPE_FLOAT:
+		var number := float(raw)
+		if is_finite(number) and number == floor(number) and number > 0.0:
+			return int(number)
+		return 0
+	if typeof(raw) == TYPE_STRING:
+		var text := String(raw).strip_edges()
+		if not text.is_valid_int():
+			return 0
+		var value := int(text)
+		return value if value > 0 else 0
+	return 0
+
+
+func _bank_item(payload: Dictionary) -> String:
+	if typeof(payload.get("item", null)) == TYPE_STRING:
+		return String(payload.get("item", "")).strip_edges()
+	return ""
+
+
+## Lists the caller's own bank when at the bank. The plain list line uses the
+## existing view line field, so protocol 12 needs no new field.
+func _bank_read(name: String) -> Dictionary:
+	if not _at_bank(name):
+		return _no_change(name, WorldBank.NO_BANK_LINE)
+	var line: String = bank.list_line(name)
+	players[name]["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## Moves items from the caller's own inventory into the caller's bank.
+func _bank_deposit(name: String, payload: Dictionary) -> Dictionary:
+	if not _at_bank(name):
+		return _no_change(name, WorldBank.NO_BANK_LINE)
+	var count := _bank_count(payload)
+	if count <= 0:
+		return _no_change(name, WorldBank.NOT_NUMBER_LINE)
+	var item_id := _bank_item(payload)
+	if item_id.is_empty() or trade.count_item(name, item_id) < count:
+		return _no_change(name, WorldBank.NO_ITEM_LINE)
+	var moving: Array = []
+	for i in count:
+		moving.append(item_id)
+	trade.remove_items(name, moving)
+	bank.add_items(name, item_id, count)
+	# A banked item is no longer held, so it is not carried into a fight either.
+	if trade.count_item(name, item_id) <= 0 and (party.get("items", []) as Array).has(item_id):
+		(party["items"] as Array).erase(item_id)
+	players[name]["line"] = bank.deposit_line(item_id, count)
+	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
+	var out := view(name)
+	out["line"] = String(players[name]["line"])
+	if deliver.has(name):
+		out["trade"] = {}
+		out["trade_line"] = WorldTrade.INVENTORY_LINE
+	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
+
+
+## Moves items from the caller's own bank back into the caller's own inventory.
+func _bank_withdraw(name: String, payload: Dictionary) -> Dictionary:
+	if not _at_bank(name):
+		return _no_change(name, WorldBank.NO_BANK_LINE)
+	var count := _bank_count(payload)
+	if count <= 0:
+		return _no_change(name, WorldBank.NOT_NUMBER_LINE)
+	var item_id := _bank_item(payload)
+	if item_id.is_empty() or bank.count_item(name, item_id) < count:
+		return _no_change(name, WorldBank.BANK_NO_ITEM_LINE)
+	bank.remove_items(name, item_id, count)
+	var moving: Array = []
+	for i in count:
+		moving.append(item_id)
+	trade.add_items(name, moving)
+	if not (party.get("items", []) as Array).has(item_id):
+		(party["items"] as Array).append(item_id)
+	players[name]["line"] = bank.withdraw_line(item_id, count)
+	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
+	var out := view(name)
+	out["line"] = String(players[name]["line"])
+	if deliver.has(name):
+		out["trade"] = {}
+		out["trade_line"] = WorldTrade.INVENTORY_LINE
+	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
 
 
 func _drop_item(name: String, payload: Dictionary) -> Dictionary:

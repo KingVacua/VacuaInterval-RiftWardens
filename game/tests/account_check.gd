@@ -18,6 +18,7 @@ const StoreScript := preload("res://server/store.gd")
 const NetScript := preload("res://server/net.gd")
 const WorldTalkScript := preload("res://server/world_talk.gd")
 const WorldTradeScript := preload("res://server/world_trade.gd")
+const WorldBankScript := preload("res://server/world_bank.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -82,6 +83,7 @@ func _run() -> void:
 	_test_two_clients_get_the_same_town_life()
 	_test_talk_and_board_between_two_clients()
 	_test_trade_between_two_clients()
+	await _test_bank_survives_reconnect_and_restart()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
@@ -2539,6 +2541,145 @@ func _test_trade_between_two_clients() -> void:
 	if world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
 		_fail("a direct inventory set changed the own inventory")
 	world.queue_free()
+
+
+func _bank_totals(rules, names: Array) -> Dictionary:
+	var out := {}
+	for who: String in names:
+		for entry: Variant in rules.trade.inventory_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+		for entry: Variant in rules.bank.bank_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+	return out
+
+
+func _test_bank_survives_reconnect_and_restart() -> void:
+	var world = _world(base + "/bank")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "a@example.com", "correct horse", "Rook")
+	world.links["Rook"] = a.receive_view
+	world.rules.trade.set_inventory("Rook", ["item-might", "item-might", "item-rest"])
+	var id := String(world.rules.players["Rook"]["character"])
+	# Away from the bank tile the command line says no bank here.
+	world.rules.players["Rook"]["x"] = 2
+	world.rules.players["Rook"]["y"] = 25
+	a.last_refusal = ""
+	a.submit_command("bank")
+	if a.last_refusal != WorldBankScript.NO_BANK_LINE:
+		_fail("a client bank list away from the bank was not refused: " + a.last_refusal)
+	# Exactly 4 tiles from the bank works from the town command line.
+	world.rules.players["Rook"]["x"] = WorldBankScript.BANK_TILE.x
+	world.rules.players["Rook"]["y"] = WorldBankScript.BANK_TILE.y + WorldBankScript.BANK_DISTANCE
+	var totals_before := _bank_totals(world.rules, ["Rook"])
+	a.last_refusal = ""
+	a.submit_command("bank")
+	if a.last_refusal != "":
+		_fail("a client bank list at the bank was refused: " + a.last_refusal)
+	if String(a.view.get("line", "")) != WorldBankScript.EMPTY_LINE:
+		_fail("the client bank list did not show an empty bank: " + String(a.view.get("line", "")))
+	a.last_refusal = ""
+	a.submit_command("bank deposit item-might 2")
+	if a.last_refusal != "":
+		_fail("a client bank deposit was refused: " + a.last_refusal)
+	if world.rules.trade.inventory_of("Rook") != ["item-rest"]:
+		_fail("a client deposit left the wrong inventory: " + str(world.rules.trade.inventory_of("Rook")))
+	if world.rules.bank.count_item("Rook", "item-might") != 2:
+		_fail("a client deposit did not bank two items: " + str(world.rules.bank.bank_of("Rook")))
+	if a.own_inventory != ["item-rest"]:
+		_fail("the client view did not show the inventory after a deposit: " + str(a.own_inventory))
+	if _bank_totals(world.rules, ["Rook"]) != totals_before:
+		_fail("a client deposit changed inventory plus bank totals")
+	a.submit_command("bank deposit item-rest")
+	if world.rules.trade.inventory_of("Rook") != []:
+		_fail("a client default deposit did not move one item")
+	if world.rules.bank.count_item("Rook", "item-rest") != 1:
+		_fail("a client default deposit did not bank one item")
+	a.last_refusal = ""
+	a.submit_command("bank")
+	var list_line := String(a.view.get("line", ""))
+	if list_line.find("item-might x2") < 0 or list_line.find("item-rest x1") < 0:
+		_fail("the client bank list did not show counts: " + list_line)
+	a.last_refusal = ""
+	a.submit_command("bank deposit item-wits many")
+	if a.last_refusal != WorldBankScript.NOT_NUMBER_LINE:
+		_fail("a bad client count was not refused with not a number: " + a.last_refusal)
+	a.last_refusal = ""
+	a.submit_command("bank deposit item-rest 0")
+	if a.last_refusal != WorldBankScript.NOT_NUMBER_LINE:
+		_fail("a zero client count was not refused with not a number: " + a.last_refusal)
+	a.last_refusal = ""
+	a.submit_command("bank deposit item-wits")
+	if a.last_refusal != WorldBankScript.NO_ITEM_LINE:
+		_fail("a client deposit of an unheld item was not refused: " + a.last_refusal)
+	a.last_refusal = ""
+	a.submit_command("bank withdraw item-might 3")
+	if a.last_refusal != WorldBankScript.BANK_NO_ITEM_LINE:
+		_fail("withdrawing more than banked was not refused: " + a.last_refusal)
+	if _bank_totals(world.rules, ["Rook"]) != totals_before:
+		_fail("refused client bank actions changed totals")
+	a.last_refusal = ""
+	a.submit_command("bank withdraw item-might")
+	if a.last_refusal != "":
+		_fail("a client withdraw was refused: " + a.last_refusal)
+	if world.rules.trade.inventory_of("Rook") != ["item-might"]:
+		_fail("a client default withdraw left the wrong inventory: " + str(world.rules.trade.inventory_of("Rook")))
+	if world.rules.bank.count_item("Rook", "item-might") != 1:
+		_fail("a client default withdraw took the wrong count from the bank")
+	a.submit_command("bank withdraw item-rest 1")
+	if world.rules.trade.inventory_of("Rook") != ["item-might", "item-rest"]:
+		_fail("a client counted withdraw left the wrong inventory: " + str(world.rules.trade.inventory_of("Rook")))
+	if world.rules.bank.count_item("Rook", "item-rest") != 0:
+		_fail("a client counted withdraw left the bank wrong")
+	if _bank_totals(world.rules, ["Rook"]) != totals_before:
+		_fail("client withdraws changed inventory plus bank totals")
+	var saved: Dictionary = world.store.load_character(id)
+	if saved.get("bank", []) != ["item-might"]:
+		_fail("the bank was not saved with the character: " + str(saved.get("bank", [])))
+	# Logout and log in again: the same character keeps its bank.
+	a.send("logout", {})
+	a.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after logout failed")
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not re-enter after logout: " + String(a.login_result.get("line", "")))
+	a.last_refusal = ""
+	a.submit_command("bank")
+	if String(a.view.get("line", "")).find("item-might x1") < 0:
+		_fail("the bank did not survive a reconnect: " + String(a.view.get("line", "")))
+	# Restart the whole world: the bank and inventory come back from the save.
+	world.queue_free()
+	await process_frame
+	var again = _world(base + "/bank")
+	var b = _client(again, 3)
+	again.links["Rook"] = b.receive_view
+	b.send("login", {"email": "a@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after the bank restart failed")
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the bank restart: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if again.rules.trade.inventory_of("Rook") != ["item-might", "item-rest"]:
+		_fail("the inventory changed across the bank restart")
+	if again.rules.bank.bank_of("Rook") != ["item-might"]:
+		_fail("the bank did not load after restart: " + str(again.rules.bank.bank_of("Rook")))
+	b.last_refusal = ""
+	b.submit_command("bank")
+	if String(b.view.get("line", "")).find("item-might x1") < 0:
+		_fail("the bank list after restart did not show the item: " + String(b.view.get("line", "")))
+	b.submit_command("bank withdraw item-might")
+	if _bank_totals(again.rules, ["Rook"]) != totals_before:
+		_fail("the bank restart and withdraw duplicated or lost items")
+	if again.rules.trade.count_item("Rook", "item-might") != 2 or not again.rules.bank.bank_of("Rook").is_empty():
+		_fail("the withdrew item did not return to inventory after restart")
+	var final_saved: Dictionary = again.store.load_character(id)
+	if not final_saved.get("bank", []).is_empty():
+		_fail("the emptied bank was not saved with the character: " + str(final_saved.get("bank", [])))
+	again.queue_free()
 
 
 func _test_the_client_waits_without_a_clock() -> void:

@@ -310,7 +310,8 @@ func submit_command(line: String) -> void:
 		_refuse_command(
 			(
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
-				+ "trade <name> <item>, fight <name>, fight accept or fight decline."
+				+ "trade <name> <item>, bank, bank deposit <item> [count], "
+				+ "bank withdraw <item> [count], fight <name>, fight accept or fight decline."
 			)
 		)
 		return
@@ -330,14 +331,18 @@ func submit_command(line: String) -> void:
 	if key == "trade":
 		_trade_command(rest)
 		return
+	if key == "bank":
+		_bank_command(rest)
+		return
 	if key == "fight":
 		_fight_command(rest)
 		return
 	_refuse_command(
 		(
 			"Unknown command. Use say <text>, who, board, board add <text>, "
-			+ "board remove <number>, trade <name> <item>, fight <name>, "
-			+ "fight accept or fight decline."
+			+ "board remove <number>, trade <name> <item>, bank, "
+			+ "bank deposit <item> [count], bank withdraw <item> [count], "
+			+ "fight <name>, fight accept or fight decline."
 		)
 	)
 
@@ -394,6 +399,27 @@ func _trade_command(rest: String) -> void:
 		)
 		return
 	send("trade_offer", {"target": String(parts[0]), "items": items})
+
+
+## Plain bank commands: bank, bank deposit <item> [count] or bank withdraw
+## <item> [count]. The server checks the bank tile, counts and every refusal.
+func _bank_command(rest: String) -> void:
+	var clean := rest.strip_edges()
+	if clean.is_empty():
+		send("bank", {})
+		return
+	var parts := clean.split(" ", false)
+	if parts.size() < 2 or parts.size() > 3:
+		_refuse_command("Use bank, bank deposit <item> [count] or bank withdraw <item> [count].")
+		return
+	var op := String(parts[0]).to_lower()
+	if op != "deposit" and op != "withdraw":
+		_refuse_command("Use bank, bank deposit <item> [count] or bank withdraw <item> [count].")
+		return
+	var payload := {"item": String(parts[1])}
+	if parts.size() == 3:
+		payload["count"] = String(parts[2])
+	send("bank_" + op, payload)
 
 
 ## Plain fight commands: fight <name> challenges a nearby player, fight accept

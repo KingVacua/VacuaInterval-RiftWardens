@@ -13,6 +13,7 @@ const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
+const WorldBank := preload("res://server/world_bank.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -66,6 +67,9 @@ func _run() -> void:
 	_test_trade_blocks_on_drop_and_use()
 	_test_trade_blocks_on_leave_walk_and_timeout()
 	_test_trade_totals_never_change()
+	_test_bank_tile_is_free_near_centre_and_reachable()
+	_test_bank_deposit_list_withdraw_and_refusals()
+	_test_bank_separate_from_trade_fight_and_other_players()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -1442,6 +1446,279 @@ func _test_trade_totals_never_change() -> void:
 		_fail("repeated items did not leave one-for-one: " + str(rules.trade.inventory_of("bob")))
 	if totals.size() != 3 or int(totals.get("item-wits", 0)) != 2:
 		_fail("the total snapshot does not count repeats: " + str(totals))
+
+
+func _bank_rules():
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["x"] = WorldBank.BANK_TILE.x
+	rules.players["ann"]["y"] = WorldBank.BANK_TILE.y
+	rules.players["bob"]["x"] = WorldBank.BANK_TILE.x + 1
+	rules.players["bob"]["y"] = WorldBank.BANK_TILE.y
+	rules.now_time = 1000.0
+	return rules
+
+
+func _bank_totals(rules, names: Array) -> Dictionary:
+	var out := {}
+	for who: String in names:
+		for entry: Variant in rules.trade.inventory_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+		for entry: Variant in rules.bank.bank_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+	return out
+
+
+func _test_bank_tile_is_free_near_centre_and_reachable() -> void:
+	var map = MapLoader.new()
+	if not map.load_file(TOWN):
+		_fail("the town map does not load for the bank check: " + str(map.errors))
+		return
+	var tile: Vector2i = WorldBank.BANK_TILE
+	var rules = _rules()
+	if rules.bank_tile() != tile:
+		_fail("the server bank tile does not match the bank module")
+	if not map.walkable(tile.x, tile.y):
+		_fail("the bank tile is not free and walkable: " + str(tile))
+	if tile == map.mark:
+		_fail("the bank tile sits on the marked chapter tile: " + str(tile))
+	if absi(tile.x - map.mark.x) + absi(tile.y - map.mark.y) > 4:
+		_fail("the bank tile is not near the town centre: " + str(tile))
+	if tile == WorldLife.MARKET_TILE or tile == WorldLife.SHOP_TILE:
+		_fail("the bank tile sits on the market or shop: " + str(tile))
+	if tile == Vector2i(18, 14):
+		_fail("the bank tile sits on the board: " + str(tile))
+	for def: Dictionary in WorldPeople.DEFINITIONS:
+		for key: String in ["home", "work", "resting"]:
+			if (def[key] as Vector2i) == tile:
+				_fail("the bank tile is used by a townsperson: " + str(tile))
+	if PathFinder.find(map, Vector2i(16, 14), tile).is_empty():
+		_fail("there is no path to the bank tile: " + str(tile))
+
+
+func _test_bank_deposit_list_withdraw_and_refusals() -> void:
+	var rules = _bank_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-might", "item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.party["items"] = ["item-might", "item-rest"]
+	var totals := _bank_totals(rules, ["ann", "bob"])
+	var listed: Dictionary = rules.handle("ann", "bank", {}, 0)
+	if String(listed.get("ignored", "")) != "":
+		_fail("a bank list at the bank was refused: " + str(listed.get("ignored", "")))
+	if String(listed.get("view", {}).get("line", "")) != WorldBank.EMPTY_LINE:
+		_fail("an empty bank did not list empty: " + str(listed.get("view", {}).get("line", "")))
+	# Away from the bank, every bank action says the exact line and changes nothing.
+	rules.players["ann"]["x"] = 2
+	rules.players["ann"]["y"] = 25
+	for action: String in ["bank", "bank_read", "bank_list"]:
+		var away: Dictionary = rules.handle("ann", action, {}, 0)
+		if String(away.get("ignored", "")) != WorldBank.NO_BANK_LINE:
+			_fail("a bank list away from the bank was not refused: " + action)
+	var away_deposit: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-might", "count": 1}, 0
+	)
+	if String(away_deposit.get("ignored", "")) != WorldBank.NO_BANK_LINE:
+		_fail("a deposit away from the bank was not refused")
+	var away_withdraw: Dictionary = rules.handle(
+		"ann", "bank_withdraw", {"item": "item-might", "count": 1}, 0
+	)
+	if String(away_withdraw.get("ignored", "")) != WorldBank.NO_BANK_LINE:
+		_fail("a withdraw away from the bank was not refused")
+	if (
+		rules.bank.bank_of("ann") != []
+		or rules.trade.inventory_of("ann") != ["item-might", "item-might", "item-might", "item-rest"]
+	):
+		_fail("an away bank action changed inventory or bank")
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("an away bank action changed item totals")
+	# Exactly 4 tiles from the bank still works (same reach as trade).
+	rules.players["ann"]["x"] = WorldBank.BANK_TILE.x
+	rules.players["ann"]["y"] = WorldBank.BANK_TILE.y + WorldBank.BANK_DISTANCE
+	var deposited: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-might", "count": 2}, 0
+	)
+	if String(deposited.get("ignored", "")) != "" or not bool(deposited.get("changed", false)):
+		_fail("a valid deposit was refused: " + str(deposited.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-might", "item-rest"]:
+		_fail("the deposit did not remove exactly two items: " + str(rules.trade.inventory_of("ann")))
+	if rules.bank.count_item("ann", "item-might") != 2:
+		_fail("the bank did not get two items: " + str(rules.bank.bank_of("ann")))
+	if not (rules.party["items"] as Array).has("item-might"):
+		_fail("an item still held was removed from the carried items")
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a deposit changed combined inventory and bank totals")
+	# A missing count means one item.
+	var default_deposit: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-rest"}, 0
+	)
+	if String(default_deposit.get("ignored", "")) != "":
+		_fail("a deposit with no count was refused: " + str(default_deposit.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-might"]:
+		_fail("a default deposit did not move one item: " + str(rules.trade.inventory_of("ann")))
+	if rules.bank.count_item("ann", "item-rest") != 1:
+		_fail("a default deposit did not bank one item")
+	if (rules.party["items"] as Array).has("item-rest"):
+		_fail("a banked item stayed in the carried fight items")
+	# The list shows what the bank holds with counts.
+	listed = rules.handle("ann", "bank", {}, 0)
+	var listed_line := String(listed.get("view", {}).get("line", ""))
+	if listed_line != "bank: item-might x2, item-rest x1":
+		_fail("the bank list did not show the banked items: " + listed_line)
+	# Refusals leave inventory, bank and totals untouched.
+	var too_many: Dictionary = rules.handle(
+		"ann", "bank_withdraw", {"item": "item-might", "count": 3}, 0
+	)
+	if String(too_many.get("ignored", "")) != WorldBank.BANK_NO_ITEM_LINE:
+		_fail("withdrawing more than banked was not refused: " + str(too_many.get("ignored", "")))
+	var missing_bank: Dictionary = rules.handle(
+		"ann", "bank_withdraw", {"item": "item-wits", "count": 1}, 0
+	)
+	if String(missing_bank.get("ignored", "")) != WorldBank.BANK_NO_ITEM_LINE:
+		_fail("withdrawing an item the bank lacks was not refused")
+	var missing_inv: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-wits", "count": 1}, 0
+	)
+	if String(missing_inv.get("ignored", "")) != WorldBank.NO_ITEM_LINE:
+		_fail("depositing an item not held was not refused: " + str(missing_inv.get("ignored", "")))
+	var banked_again: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-rest", "count": 1}, 0
+	)
+	if String(banked_again.get("ignored", "")) != WorldBank.NO_ITEM_LINE:
+		_fail("depositing an already banked item was accepted")
+	var too_many_deposit: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-might", "count": 2}, 0
+	)
+	if String(too_many_deposit.get("ignored", "")) != WorldBank.NO_ITEM_LINE:
+		_fail("depositing more copies than held was accepted")
+	for bad_count: Variant in [0, -1, "abc", "1.5", 2.5, "0", true]:
+		var bad: Dictionary = rules.handle(
+			"ann", "bank_deposit", {"item": "item-might", "count": bad_count}, 0
+		)
+		if String(bad.get("ignored", "")) != WorldBank.NOT_NUMBER_LINE:
+			_fail("a bad deposit count was not refused: " + str(bad_count))
+		var bad_out: Dictionary = rules.handle(
+			"ann", "bank_withdraw", {"item": "item-might", "count": bad_count}, 0
+		)
+		if String(bad_out.get("ignored", "")) != WorldBank.NOT_NUMBER_LINE:
+			_fail("a bad withdraw count was not refused: " + str(bad_count))
+	if rules.trade.inventory_of("ann") != ["item-might"]:
+		_fail("a refused bank action changed inventory")
+	if rules.bank.bank_of("ann") != ["item-might", "item-might", "item-rest"]:
+		_fail("a refused bank action changed the bank: " + str(rules.bank.bank_of("ann")))
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a refused bank action changed item totals")
+	# Withdraw with no count moves one; withdraw with a count moves exactly that many.
+	var default_withdraw: Dictionary = rules.handle(
+		"ann", "bank_withdraw", {"item": "item-might"}, 0
+	)
+	if String(default_withdraw.get("ignored", "")) != "":
+		_fail("a withdraw with no count was refused: " + str(default_withdraw.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-might", "item-might"]:
+		_fail("a default withdraw did not move one item: " + str(rules.trade.inventory_of("ann")))
+	if rules.bank.count_item("ann", "item-might") != 1:
+		_fail("a default withdraw did not remove one item from the bank")
+	var counted_withdraw: Dictionary = rules.handle(
+		"ann", "bank_withdraw", {"item": "item-might", "count": "1"}, 0
+	)
+	if String(counted_withdraw.get("ignored", "")) != "":
+		_fail("a counted withdraw was refused: " + str(counted_withdraw.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-might", "item-might", "item-might"]:
+		_fail("a counted withdraw did not move the exact count: " + str(rules.trade.inventory_of("ann")))
+	var last_withdraw: Dictionary = rules.handle("ann", "bank_withdraw", {"item": "item-rest"}, 0)
+	if String(last_withdraw.get("ignored", "")) != "":
+		_fail("the last bank withdraw was refused: " + str(last_withdraw.get("ignored", "")))
+	if not rules.bank.bank_of("ann").is_empty():
+		_fail("the bank is not empty after withdrawing everything: " + str(rules.bank.bank_of("ann")))
+	if rules.trade.count_item("ann", "item-rest") != 1 or rules.trade.count_item("ann", "item-might") != 3:
+		_fail("withdrawing everything did not return the items to inventory")
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a round of bank moves duplicated or lost items")
+
+
+func _test_bank_separate_from_trade_fight_and_other_players() -> void:
+	var rules = _bank_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-wits"])
+	rules.trade.set_inventory("bob", ["item-rest"])
+	rules.party["items"] = ["item-might", "item-wits"]
+	var totals := _bank_totals(rules, ["ann", "bob"])
+	var deposited: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-might", "count": 1}, 0
+	)
+	if String(deposited.get("ignored", "")) != "":
+		_fail("the bank safety deposit was refused: " + str(deposited.get("ignored", "")))
+	if (rules.party["items"] as Array).has("item-might"):
+		_fail("the banked item stayed in the carried fight items")
+	# Banked items count as not held: no trade, use or drop.
+	var trade_try: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	if String(trade_try.get("ignored", "")) != WorldTrade.NO_ITEM_LINE:
+		_fail("a banked item could be offered in a trade: " + str(trade_try.get("ignored", "")))
+	if not rules.trade.offer_id_for("ann").is_empty():
+		_fail("a refused banked-item offer opened a trade")
+	var use_try: Dictionary = rules.handle("ann", "use_item", {"item": "item-might"}, 0)
+	if String(use_try.get("ignored", "")) != WorldTrade.NO_ITEM_LINE:
+		_fail("a banked item could be used: " + str(use_try.get("ignored", "")))
+	var drop_try: Dictionary = rules.handle("ann", "drop_item", {"item": "item-might"}, 0)
+	if String(drop_try.get("ignored", "")) != WorldTrade.NO_ITEM_LINE:
+		_fail("a banked item could be dropped: " + str(drop_try.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-wits"]:
+		_fail("a refused banked-item action changed inventory")
+	if rules.bank.bank_of("ann") != ["item-might"]:
+		_fail("a refused banked-item action changed the bank")
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a refused banked-item action changed totals")
+	# A trade of held items still works and cannot move banked items.
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-wits"]}, 0)
+	rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	var done: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(done.get("ignored", "")) != "":
+		_fail("a normal trade next to the bank was refused: " + str(done.get("ignored", "")))
+	if rules.bank.bank_of("ann") != ["item-might"]:
+		_fail("a trade touched the bank: " + str(rules.bank.bank_of("ann")))
+	if rules.trade.inventory_of("ann") != [] or rules.trade.count_item("bob", "item-wits") != 1:
+		_fail("a normal trade did not move the held items exactly")
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a trade next to the bank changed banked or held totals")
+	# Another player at the bank cannot read or take from ann's bank.
+	rules.players["bob"]["x"] = WorldBank.BANK_TILE.x
+	rules.players["bob"]["y"] = WorldBank.BANK_TILE.y
+	var bob_list: Dictionary = rules.handle("bob", "bank", {}, 0)
+	if String(bob_list.get("view", {}).get("line", "")) != WorldBank.EMPTY_LINE:
+		_fail("another player saw someone else's bank: " + str(bob_list.get("view", {}).get("line", "")))
+	var steal: Dictionary = rules.handle(
+		"bob",
+		"bank_withdraw",
+		{"item": "item-might", "count": 1, "target": "ann", "name": "ann"},
+		0
+	)
+	if String(steal.get("ignored", "")) != WorldBank.BANK_NO_ITEM_LINE:
+		_fail("another player could withdraw from a bank: " + str(steal.get("ignored", "")))
+	if rules.bank.bank_of("ann") != ["item-might"] or not rules.bank.bank_of("bob").is_empty():
+		_fail("another player changed the bank")
+	# Direct set actions cannot touch the bank.
+	for action: String in [
+		"set_bank",
+		"set_banks",
+		"set_bank_items",
+		"give_bank_item",
+		"take_bank_item",
+		"clear_bank",
+		"bank_result",
+		"bank_set",
+	]:
+		var direct: Dictionary = rules.handle(
+			"ann", action, {"items": ["item-rest"], "item": "item-rest"}, 0
+		)
+		if String(direct.get("ignored", "")) != WorldTrade.SERVER_OWNS_ITEMS:
+			_fail("a direct bank action was accepted: " + action)
+	if rules.bank.bank_of("ann") != ["item-might"] or rules.bank.count_item("bob", "item-rest") != 0:
+		_fail("a direct bank action changed the bank")
+	if _bank_totals(rules, ["ann", "bob"]) != totals:
+		_fail("the bank safety checks changed item totals")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
