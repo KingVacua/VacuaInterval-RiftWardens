@@ -15,6 +15,7 @@ const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
+const WorldRest := preload("res://server/world_rest.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
@@ -90,6 +91,11 @@ func _run() -> void:
 	_test_client_view_shows_ground_piles()
 	_test_service_tile_constants_match_server()
 	_test_service_markers_and_hints()
+	_test_rest_tile_is_free_near_market_and_home()
+	_test_rest_full_recovery_by_ticks_and_no_skill_gain()
+	_test_rest_interrupts_block_tick_gain()
+	_test_rest_refusals_change_nothing_and_wild_fails()
+	_test_resting_player_can_be_challenged()
 	_test_wild_map_has_path_and_gates()
 	_test_gate_moves_out_and_back_with_lines()
 	_test_gate_refusals_change_nothing()
@@ -2306,6 +2312,24 @@ func _test_service_tile_constants_match_server() -> void:
 			+ " vs "
 			+ str(WorldWork.WORK_TILE)
 		)
+	if TownViewScript.REST_TILE != WorldRest.REST_TILE:
+		_fail(
+			"the client rest tile drifted from the server: "
+			+ str(TownViewScript.REST_TILE)
+			+ " vs "
+			+ str(WorldRest.REST_TILE)
+		)
+	var rules = _rules()
+	if rules.rest_tile() != WorldRest.REST_TILE:
+		_fail("the server rest tile does not match the rest module: " + str(rules.rest_tile()))
+	var map = MapLoader.new()
+	if not map.load_file(TOWN):
+		_fail("the town map does not load for the rest drift check: " + str(map.errors))
+	elif map.rest != WorldRest.REST_TILE:
+		_fail("the town map rest header drifted from the server: " + str(map.rest))
+	var header := "# rest: " + str(WorldRest.REST_TILE.x) + " " + str(WorldRest.REST_TILE.y)
+	if FileAccess.get_file_as_string(TOWN).find(header) < 0:
+		_fail("the town map file has no plain rest header line: " + header)
 
 
 func _test_service_markers_and_hints() -> void:
@@ -2315,7 +2339,9 @@ func _test_service_markers_and_hints() -> void:
 		return
 	var palette = Palette.new()
 	palette.load_file()
-	for tile: Vector2i in [TownViewScript.BANK_TILE, TownViewScript.WORK_TILE]:
+	for tile: Vector2i in [
+		TownViewScript.BANK_TILE, TownViewScript.WORK_TILE, TownViewScript.REST_TILE
+	]:
 		if not map.walkable(tile.x, tile.y):
 			_fail("a service spot tile is blocked: " + str(tile))
 		if TownViewScript.OBJECTS.has(map.tile_at(tile.x, tile.y)):
@@ -2345,6 +2371,13 @@ func _test_service_markers_and_hints() -> void:
 		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.WORK_TILE))
 	):
 		_fail("the bank and work spot markers are not different")
+	if (
+		JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.REST_TILE))
+		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.BANK_TILE))
+		or JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.REST_TILE))
+		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.WORK_TILE))
+	):
+		_fail("the rest spot marker is not different from the bank and work spot markers")
 	var view_text := FileAccess.get_file_as_string("res://world/town_view.gd")
 	var draw_start := view_text.find("func _draw() -> void:")
 	if draw_start < 0:
@@ -2401,10 +2434,370 @@ func _test_service_markers_and_hints() -> void:
 	)
 	if view_node.service_hint() != TownViewScript.WORK_HINT:
 		_fail("the work hint did not show within one tile: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.REST_TILE.x, "y": TownViewScript.REST_TILE.y},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.REST_HINT:
+		_fail("the rest hint did not show on the rest spot: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.REST_TILE.x + 1, "y": TownViewScript.REST_TILE.y},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.REST_HINT:
+		_fail("the rest hint did not show within one tile: " + view_node.service_hint())
 	view_node.set_view({"world": clock, "you": {"x": 16, "y": 14}})
 	if not view_node.service_hint().is_empty():
-		_fail("a service hint showed away from both spots: " + view_node.service_hint())
+		_fail("a service hint showed away from every spot: " + view_node.service_hint())
 	view_node.queue_free()
+
+
+func _rest_spot_rules(health := 4):
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.now_time = 1000.0
+	var role := String(rules.players["ann"]["role"])
+	rules.party["health"][role] = health
+	for who: String in ["ann", "bob"]:
+		rules.players[who]["map"] = WorldRules.TOWN_MAP
+		rules.players[who]["path"] = []
+		rules.players[who]["page"] = false
+		rules.players[who]["work"] = {}
+		rules.players[who]["resting"] = false
+		rules.players[who]["rest_elapsed"] = 0.0
+	rules.players["ann"]["x"] = WorldRest.REST_TILE.x
+	rules.players["ann"]["y"] = WorldRest.REST_TILE.y
+	rules.players["bob"]["x"] = WorldRest.REST_TILE.x + 1
+	rules.players["bob"]["y"] = WorldRest.REST_TILE.y
+	return rules
+
+
+func _test_rest_tile_is_free_near_market_and_home() -> void:
+	var map = MapLoader.new()
+	if not map.load_file(TOWN):
+		_fail("the town map does not load for the rest tile check: " + str(map.errors))
+		return
+	var tile: Vector2i = WorldRest.REST_TILE
+	var rules = _rules()
+	if rules.rest_tile() != tile:
+		_fail("the server rest tile does not match the rest module")
+	if not map.walkable(tile.x, tile.y):
+		_fail("the rest tile is not free and walkable: " + str(tile))
+	if tile == map.mark or tile == map.gate:
+		_fail("the rest tile sits on the marked chapter tile or the gate: " + str(tile))
+	if tile == WorldLife.MARKET_TILE or tile == WorldLife.SHOP_TILE:
+		_fail("the rest tile sits on the market or shop: " + str(tile))
+	if tile == WorldBank.BANK_TILE or tile == WorldWork.WORK_TILE:
+		_fail("the rest tile sits on the bank or work spot: " + str(tile))
+	if tile == Vector2i(18, 14):
+		_fail("the rest tile sits on the board: " + str(tile))
+	for start: Vector2i in WorldRules.START_TILES:
+		if tile == start:
+			_fail("the rest tile sits on a start tile: " + str(tile))
+	for def: Dictionary in WorldPeople.DEFINITIONS:
+		for key: String in ["home", "work", "resting"]:
+			if (def[key] as Vector2i) == tile:
+				_fail("the rest tile is used by a townsperson: " + str(tile))
+	if absi(tile.x - WorldLife.MARKET_TILE.x) + absi(tile.y - WorldLife.MARKET_TILE.y) > 4:
+		_fail("the rest tile is not near the market: " + str(tile))
+	if absi(tile.x - 16) + absi(tile.y - 14) > 4:
+		_fail("the rest tile is not near the home start area: " + str(tile))
+	if PathFinder.find(map, Vector2i(16, 14), tile).is_empty():
+		_fail("there is no path to the rest tile: " + str(tile))
+
+
+func _test_rest_full_recovery_by_ticks_and_no_skill_gain() -> void:
+	var rules = _rest_spot_rules(4)
+	var role := String(rules.players["ann"]["role"])
+	var before_character := JSON.stringify(rules.party.get("characters", {}))
+	var before_state := {
+		"map": String(rules.players["ann"]["map"]),
+		"x": int(rules.players["ann"]["x"]),
+		"y": int(rules.players["ann"]["y"]),
+	}
+	var conf: Dictionary = WorldRest.load_config()
+	if conf.is_empty() or not WorldRest.is_plain_timer(conf):
+		_fail("rest.json is missing or not a plain server timer")
+		return
+	var step := WorldRest.seconds_per_tick(conf)
+	var gain := WorldRest.health_per_tick(conf)
+	var full: int = rules._full_health("ann")
+	if int(rules.view("ann").get("health_max", -1)) != full:
+		_fail("the view health_max does not match full health")
+	if int(rules.view("ann").get("health", -1)) != 4:
+		_fail("the view health does not show the saved health")
+	var started: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(started.get("ignored", "")) != "" or not bool(started.get("changed", false)):
+		_fail("rest on the rest tile was refused: " + str(started.get("ignored", "")))
+		return
+	var rest_view: Dictionary = rules.view("ann")
+	if not bool(rest_view.get("resting", false)) or String(rest_view.get("line", "")) != WorldRest.START_LINE:
+		_fail("rest did not start with the plain line: " + str(rest_view.get("line", "")))
+	if int(rest_view.get("health", 0)) != 4 or int(rest_view.get("health_max", 0)) != full:
+		_fail("rest changed health on start")
+	if not (rest_view.get("path", []) as Array).is_empty():
+		_fail("rest left a walk path on start")
+	rules.advance_rest(step * 0.5)
+	if rules._health_of("ann") != 4:
+		_fail("rest healed before a full tick")
+	rules.advance_rest(step * 0.5 + 0.001)
+	var after_one: int = rules._health_of("ann")
+	var expected_one := mini(full, 4 + gain)
+	if after_one != expected_one:
+		_fail("one rest tick healed the wrong amount: " + str(after_one))
+	var one_view: Dictionary = rules.view("ann")
+	if after_one >= full:
+		if bool(one_view.get("resting", false)) or String(one_view.get("line", "")) != WorldRest.finish_line(full, full):
+			_fail("reaching full health did not end rest with the finish line: " + str(one_view.get("line", "")))
+	elif not bool(one_view.get("resting", false)) or String(one_view.get("line", "")) != WorldRest.tick_line(after_one - 4, after_one, full):
+		_fail("rest tick line is wrong: " + str(one_view.get("line", "")))
+	var guard := 0
+	while bool(rules.players["ann"].get("resting", false)) and guard < 100:
+		guard += 1
+		var before: int = rules._health_of("ann")
+		rules.advance_rest(step + 0.0001)
+		var now: int = rules._health_of("ann")
+		var tick_view: Dictionary = rules.view("ann")
+		if now <= before:
+			_fail("a rest tick did not raise health")
+			break
+		if now > full:
+			_fail("rest raised health above full health: " + str(now) + " of " + str(full))
+		if now >= full:
+			if bool(tick_view.get("resting", false)) or String(tick_view.get("line", "")) != WorldRest.finish_line(full, full):
+				_fail("reaching full health did not end rest on its own: " + str(tick_view.get("line", "")))
+		elif String(tick_view.get("line", "")) != WorldRest.tick_line(now - before, now, full):
+			_fail("a rest tick line is wrong: " + str(tick_view.get("line", "")))
+	if rules._health_of("ann") != full or bool(rules.view("ann").get("resting", false)):
+		_fail("rest did not reach full health and stop: " + str(rules._health_of("ann")))
+	rules.advance_rest(step * 2.0)
+	if rules._health_of("ann") != full:
+		_fail("rest kept healing after full health")
+	var after_view: Dictionary = rules.view("ann")
+	if int(after_view.get("health", 0)) != full or bool(after_view.get("resting", false)):
+		_fail("the view after full rest is wrong")
+	var after_you: Dictionary = after_view.get("you", {})
+	if (
+		String(after_view.get("map", "")) != String(before_state["map"])
+		or int(after_you.get("x", -1)) != int(before_state["x"])
+		or int(after_you.get("y", -1)) != int(before_state["y"])
+	):
+		_fail("rest moved the player")
+	if not (after_view.get("path", []) as Array).is_empty():
+		_fail("rest left a walk path")
+	if JSON.stringify(rules.party.get("characters", {})) != before_character:
+		_fail("rest changed skills, experience or character progress")
+	if rules._health_of("ann") != int(rules.party["health"][role]):
+		_fail("rest did not use the saved character health field")
+
+
+func _test_rest_interrupt_case(kind: String) -> void:
+	var conf: Dictionary = WorldRest.load_config()
+	if conf.is_empty():
+		_fail("rest.json is missing for the interrupt test")
+		return
+	var step := WorldRest.seconds_per_tick(conf)
+	var rules = _rest_spot_rules(4)
+	if kind == "trade" or kind == "ground":
+		rules.trade.set_inventory("ann", ["item-might"])
+	if kind == "incoming_trade":
+		rules.trade.set_inventory("bob", ["item-might"])
+	var started: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(started.get("ignored", "")) != "":
+		_fail("rest did not start for interrupt " + kind + ": " + str(started.get("ignored", "")))
+		return
+	var before: int = rules._health_of("ann")
+	rules.advance_rest(step * 0.5)
+	if rules._health_of("ann") != before:
+		_fail("rest healed before the interrupted tick for " + kind)
+		return
+	match kind:
+		"command":
+			rules.handle("ann", "who", {}, 0)
+		"move_command":
+			rules.handle("ann", "walk", {"to": {"x": 13, "y": 14}}, 0)
+		"move_step":
+			rules.players["ann"]["path"] = [Vector2i(13, 14)]
+			rules.step()
+		"trade":
+			rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+		"incoming_trade":
+			rules.handle("bob", "trade_offer", {"target": "ann", "items": ["item-might"]}, 0)
+		"bank":
+			rules.handle("ann", "bank", {}, 0)
+		"work":
+			rules.handle("ann", "work", {}, 0)
+		"ground":
+			rules.handle("ann", "drop", {"item": "item-might"}, 0)
+		"gate_move":
+			rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+			rules.players["ann"]["x"] = 19
+			rules.players["ann"]["y"] = 28
+			rules.players["ann"]["path"] = [Vector2i(19, 29)]
+			rules.step()
+		"fight_start":
+			rules.handle("ann", "start_fight", {"target": "npc"}, 0)
+		"challenge_received":
+			rules.handle("bob", "fight_challenge", {"target": "ann"}, 0)
+		"disconnect":
+			rules.leave("ann")
+		"stop":
+			rules.handle("ann", "stop", {}, 0)
+		_:
+			_fail("unknown rest interrupt case " + kind)
+			return
+	var p: Dictionary = rules.players["ann"]
+	if bool(p.get("resting", false)):
+		_fail("rest did not end on interrupt " + kind)
+	if rules._health_of("ann") != before:
+		_fail("interrupt " + kind + " gave health for the interrupted tick")
+	rules.advance_rest(step * 2.0)
+	if rules._health_of("ann") != before:
+		_fail("interrupt " + kind + " kept healing after rest ended")
+	if kind == "gate_move" and String(rules.players["ann"].get("map", "")) != WorldRules.WILD_MAP:
+		_fail("the gate move interrupt did not move to wild")
+	if kind == "challenge_received" and String(rules.view("bob").get("challenge", {}).get("to", "")) != "ann":
+		_fail("the challenge interrupt did not store the challenge")
+
+
+func _test_rest_interrupts_block_tick_gain() -> void:
+	for kind: String in [
+		"command",
+		"move_command",
+		"move_step",
+		"trade",
+		"incoming_trade",
+		"bank",
+		"work",
+		"ground",
+		"gate_move",
+		"fight_start",
+		"challenge_received",
+		"disconnect",
+		"stop",
+	]:
+		_test_rest_interrupt_case(kind)
+
+
+func _test_rest_refusals_change_nothing_and_wild_fails() -> void:
+	# Away from the rest tile.
+	var rules = _rest_spot_rules(4)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	var before: int = rules._health_of("ann")
+	var away: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(away.get("ignored", "")) != WorldRest.NO_REST_LINE:
+		_fail("rest away from the rest tile was not refused: " + str(away.get("ignored", "")))
+	if rules._health_of("ann") != before or bool(rules.view("ann").get("resting", false)):
+		_fail("a refused rest away from the tile changed health or state")
+	# On the wild map, even on the same coordinates.
+	rules = _rest_spot_rules(4)
+	rules.players["ann"]["map"] = WorldRules.WILD_MAP
+	rules.players["ann"]["x"] = WorldRest.REST_TILE.x
+	rules.players["ann"]["y"] = WorldRest.REST_TILE.y
+	before = rules._health_of("ann")
+	var wild: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(wild.get("ignored", "")) != WorldRest.NO_REST_LINE:
+		_fail("rest on the wild map was not refused: " + str(wild.get("ignored", "")))
+	if rules._health_of("ann") != before or bool(rules.players["ann"].get("resting", false)):
+		_fail("wild rest changed health or state")
+	# Already at full health.
+	rules = _rest_spot_rules(4)
+	var full: int = rules._full_health("ann")
+	rules.party["health"][String(rules.players["ann"]["role"])] = full
+	before = rules._health_of("ann")
+	var full_ans: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(full_ans.get("ignored", "")) != WorldRest.FULL_HEALTH_LINE:
+		_fail("rest at full health was not refused: " + str(full_ans.get("ignored", "")))
+	if rules._health_of("ann") != before or bool(rules.view("ann").get("resting", false)):
+		_fail("rest at full health changed health or state")
+	# In a fight.
+	rules = _rest_spot_rules(8)
+	var trainer: Vector2i = rules._trainer_tile()
+	rules.players["ann"]["x"] = trainer.x
+	rules.players["ann"]["y"] = trainer.y
+	var started_fight: Dictionary = rules.handle("ann", "start_fight", {"target": "npc"}, 0)
+	if String(rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the fight refusal test could not start a fight: " + str(started_fight.get("ignored", "")))
+	else:
+		before = rules._health_of("ann")
+		var fighting: Dictionary = rules.handle("ann", "rest", {}, 0)
+		if String(fighting.get("ignored", "")) != "the fight is open":
+			_fail("rest in a fight was not refused: " + str(fighting.get("ignored", "")))
+		if rules._health_of("ann") != before or bool(rules.players["ann"].get("resting", false)):
+			_fail("rest in a fight changed health or state")
+	# An open trade.
+	rules = _rest_spot_rules(4)
+	rules.trade.set_inventory("ann", ["item-might"])
+	var offered: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	if String(offered.get("ignored", "")) != "":
+		_fail("the trade refusal test could not open a trade: " + str(offered.get("ignored", "")))
+	before = rules._health_of("ann")
+	var trading: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(trading.get("ignored", "")) != WorldRules.CREATURE_TRADING_LINE:
+		_fail("rest with a trade open was not refused: " + str(trading.get("ignored", "")))
+	if rules._health_of("ann") != before or bool(rules.view("ann").get("resting", false)):
+		_fail("rest with a trade open changed health or state")
+	# Working by flag or by the work wait, banking, and the busy chapter page.
+	for state: String in ["working_flag", "work_time", "banking", "page"]:
+		rules = _rest_spot_rules(4)
+		var expected := ""
+		if state == "working_flag":
+			rules.players["ann"]["working"] = true
+			expected = WorldRules.CREATURE_WORKING_LINE
+		elif state == "work_time":
+			rules.players["ann"]["work"] = {"last": rules.now_time}
+			expected = WorldRules.CREATURE_WORKING_LINE
+		elif state == "banking":
+			rules.players["ann"]["banking"] = true
+			expected = WorldRules.CREATURE_BANKING_LINE
+		else:
+			rules.players["ann"]["page"] = true
+			expected = "the chapter is open"
+		before = rules._health_of("ann")
+		var refused: Dictionary = rules.handle("ann", "rest", {}, 0)
+		if String(refused.get("ignored", "")) != expected:
+			_fail("rest in the " + state + " state was not refused clearly: " + str(refused.get("ignored", "")))
+		if rules._health_of("ann") != before or bool(rules.view("ann").get("resting", false)):
+			_fail("rest in the " + state + " state changed health or state")
+
+
+func _test_resting_player_can_be_challenged() -> void:
+	var rules = _rest_spot_rules(4)
+	var conf: Dictionary = WorldRest.load_config()
+	var step := WorldRest.seconds_per_tick(conf)
+	var started: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(started.get("ignored", "")) != "":
+		_fail("rest could not start for the challenge test")
+		return
+	var before: int = rules._health_of("ann")
+	rules.advance_rest(step * 0.5)
+	var challenged: Dictionary = rules.handle("bob", "fight_challenge", {"target": "ann"}, 0)
+	if String(challenged.get("ignored", "")) != "" or String(challenged.get("challenge", "")) == "":
+		_fail("a resting player could not be challenged: " + str(challenged.get("ignored", "")))
+	if bool(rules.players["ann"].get("resting", false)):
+		_fail("a received challenge did not end rest at once")
+	if rules._health_of("ann") != before:
+		_fail("a received challenge gave health for the interrupted tick")
+	var target_view: Dictionary = rules.view("ann")
+	var open: Dictionary = target_view.get("challenge", {})
+	if String(open.get("from", "")) != "bob":
+		_fail("the resting player did not see the incoming challenge: " + str(open))
+	var accepted: Dictionary = rules.handle("ann", "fight_answer", {"accept": true}, 0)
+	if String(accepted.get("ignored", "")) != "":
+		_fail("the resting player could not accept the challenge: " + str(accepted.get("ignored", "")))
+	if (
+		String(rules.players["ann"].get("fight_id", "")) == ""
+		or String(rules.players["bob"].get("fight_id", "")) == ""
+	):
+		_fail("accepting the challenge after resting did not start the fight")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
@@ -2721,12 +3114,18 @@ func _test_town_services_refused_on_wild() -> void:
 		_fail("wild training partner was not refused: " + str(train.get("ignored", "")))
 	if String(rules.players["ann"].get("fight_id", "")) != "":
 		_fail("a wild training partner action started a fight")
-	for action: String in ["press", "choose", "advance", "roll", "rest"]:
+	for action: String in ["press", "choose", "advance", "roll"]:
 		var answer: Dictionary = rules.handle("ann", action, {}, 0)
 		if String(answer.get("ignored", "")) != WorldRules.NO_CHAPTER_LINE:
 			_fail("wild chapter action " + action + " was not refused: " + str(answer.get("ignored", "")))
 	if bool(rules.view("ann").get("page", false)):
 		_fail("a wild chapter action opened the chapter page")
+	var before_wild_rest: int = rules._health_of("ann")
+	var wild_rest: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(wild_rest.get("ignored", "")) != WorldRest.NO_REST_LINE:
+		_fail("wild rest was not refused with no rest here: " + str(wild_rest.get("ignored", "")))
+	if bool(rules.players["ann"].get("resting", false)) or rules._health_of("ann") != before_wild_rest:
+		_fail("a wild rest started resting or changed health")
 	var before_life := JSON.stringify(rules.town_life())
 	for pair: Array in [
 		["market", WorldRules.SERVER_OWNS_MARKET],
@@ -2909,13 +3308,21 @@ func _test_client_view_loads_named_map_and_draws_gates() -> void:
 	elif view_node.map.gate != Vector2i(19, 29):
 		_fail("the client town map has no gate at 19, 29: " + str(view_node.map.gate))
 	var marker_tiles: Array = view_node.service_marker_tiles()
-	if marker_tiles.size() != 2 or not marker_tiles.has(TownViewScript.BANK_TILE) or not marker_tiles.has(TownViewScript.WORK_TILE):
-		_fail("the town map does not draw both service markers: " + str(marker_tiles))
+	if (
+		marker_tiles.size() != 3
+		or not marker_tiles.has(TownViewScript.BANK_TILE)
+		or not marker_tiles.has(TownViewScript.WORK_TILE)
+		or not marker_tiles.has(TownViewScript.REST_TILE)
+	):
+		_fail("the town map does not draw every service marker: " + str(marker_tiles))
 	if view_node.service_hint() != TownViewScript.BANK_HINT:
 		_fail("the bank hint did not show on the town map: " + view_node.service_hint())
 	view_node.set_view({"map": "town", "you": {"x": TownViewScript.WORK_TILE.x, "y": TownViewScript.WORK_TILE.y}})
 	if view_node.service_hint() != TownViewScript.WORK_HINT:
 		_fail("the work hint did not show on the town map: " + view_node.service_hint())
+	view_node.set_view({"map": "town", "you": {"x": TownViewScript.REST_TILE.x, "y": TownViewScript.REST_TILE.y}})
+	if view_node.service_hint() != TownViewScript.REST_HINT:
+		_fail("the rest hint did not show on the town map: " + view_node.service_hint())
 	var source := FileAccess.get_file_as_string("res://world/town_view.gd")
 	if source.find("res://world/maps/wild.txt") < 0 or source.find("func _draw_gate") < 0:
 		_fail("the town view has no wild map load or gate draw")

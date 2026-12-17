@@ -6,6 +6,7 @@ extends RefCounted
 ##   # time: day
 ##   # mark: 16 13
 ##   # gate: 19 29
+##   # rest: 14 14
 ##   # creature: 12 2
 ##   # legend: . ground
 ##   # legend: # wall
@@ -26,6 +27,8 @@ var time := "day"
 var mark := Vector2i(-1, -1)
 ## The gate tile where this map meets the other map, or (-1, -1) with none.
 var gate := Vector2i(-1, -1)
+## The town rest tile from # rest: x y, or (-1, -1) with none.
+var rest := Vector2i(-1, -1)
 ## Fixed spawn tiles from # creature: x y lines, one per creature spawn.
 var creature_spawns: Array = []
 var width := 0
@@ -43,6 +46,7 @@ func load_file(path: String) -> bool:
 	time = "day"
 	mark = Vector2i(-1, -1)
 	gate = Vector2i(-1, -1)
+	rest = Vector2i(-1, -1)
 	creature_spawns = []
 	width = 0
 	height = 0
@@ -82,6 +86,11 @@ func load_file(path: String) -> bool:
 			errors.append("creature spawn out of bounds at " + str(spawn.x) + "," + str(spawn.y))
 		elif not walkable(spawn.x, spawn.y):
 			errors.append("creature spawn on a blocked tile at " + str(spawn.x) + "," + str(spawn.y))
+	if rest.x >= 0 or rest.y >= 0:
+		if rest.x < 0 or rest.y < 0 or rest.x >= width or rest.y >= height:
+			errors.append("rest tile out of bounds at " + str(rest.x) + "," + str(rest.y))
+		elif not walkable(rest.x, rest.y):
+			errors.append("rest tile on a blocked tile at " + str(rest.x) + "," + str(rest.y))
 	return errors.is_empty()
 
 
@@ -102,6 +111,12 @@ func _read_header(line: String) -> void:
 		var parts := line.trim_prefix("gate:").strip_edges().split(" ", false)
 		if parts.size() == 2:
 			gate = Vector2i(int(parts[0]), int(parts[1]))
+	elif line.begins_with("rest:"):
+		var parts := line.trim_prefix("rest:").strip_edges().split(" ", false)
+		if parts.size() == 2:
+			rest = Vector2i(int(parts[0]), int(parts[1]))
+		else:
+			errors.append("bad rest line: " + line)
 	elif line.begins_with("creature:"):
 		var parts := line.trim_prefix("creature:").strip_edges().split(" ", false)
 		if parts.size() == 2:

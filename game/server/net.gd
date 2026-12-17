@@ -27,7 +27,8 @@ extends Node
 ## fight. Version 13 adds server-owned ground piles on town tiles: the
 ## `ground_piles` view field (tile, item id and count only) and the `drop` and
 ## `take` commands. Ground piles are world state and are not saved with a
-## character.
+## character. Version 16 adds the server-owned town rest spot: the top-level
+## `resting`, `health` and `health_max` view fields and the `rest` command.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -39,7 +40,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 15
+const PROTOCOL_VERSION := 16
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

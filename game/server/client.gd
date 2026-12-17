@@ -310,9 +310,9 @@ func submit_command(line: String) -> void:
 		_refuse_command(
 			(
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
-				+ 				"trade <name> <item>, bank, bank deposit <item> [count], "
+				+ "trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
-				+ "work, fight <name>, fight accept, fight decline or fight creature."
+				+ "work, rest, fight <name>, fight accept, fight decline or fight creature."
 			)
 		)
 		return
@@ -344,15 +344,21 @@ func submit_command(line: String) -> void:
 			return
 		send("work", {})
 		return
+	if key == "rest":
+		if not rest.is_empty():
+			_refuse_command("Use rest.")
+			return
+		send("rest", {})
+		return
 	if key == "fight":
 		_fight_command(rest)
 		return
 	_refuse_command(
 		(
 			"Unknown command. Use say <text>, who, board, board add <text>, "
-			+ 			"board remove <number>, trade <name> <item>, bank, "
+			+ "board remove <number>, trade <name> <item>, bank, "
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
-			+ 			"drop <item> [count], take <item> [count], work, "
+			+ "drop <item> [count], take <item> [count], work, rest, "
 			+ "fight <name>, fight accept, fight decline or fight creature."
 		)
 	)
@@ -785,7 +791,15 @@ func _show_view() -> void:
 		else:
 			var line := String(view.get("line", ""))
 			var tip := line
-			if tip.is_empty():
+			if tip.is_empty() and bool(view.get("resting", false)):
+				tip = (
+					"Resting: health "
+					+ str(int(view.get("health", 0)))
+					+ " of "
+					+ str(int(view.get("health_max", 0)))
+					+ "."
+				)
+			elif tip.is_empty():
 				var hint: String = _town.service_hint()
 				if not hint.is_empty():
 					tip = hint
@@ -853,6 +867,12 @@ func _status_line() -> String:
 	var here := String(view.get("players", ""))
 	if not here.is_empty():
 		parts.append("Here: " + here + ".")
+	if view.has("health") and view.has("health_max"):
+		parts.append(
+			"Health: " + str(int(view.get("health", 0))) + " of " + str(int(view.get("health_max", 0))) + "."
+		)
+	if bool(view.get("resting", false)):
+		parts.append("Resting.")
 	if bool(view.get("finished", false)):
 		parts.append("End of chapter.")
 	return " ".join(parts)
