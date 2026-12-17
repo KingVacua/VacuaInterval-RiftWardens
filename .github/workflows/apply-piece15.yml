@@ -1,0 +1,24 @@
+name: apply piece15
+on:
+  push:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/piece15-online-fight'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: piece15-online-fight
+      - name: apply patch
+        run: |
+          set -euo pipefail
+          cat .deliver/p* | base64 -d | gzip -d > /tmp/piece15.patch
+          git apply /tmp/piece15.patch
+          rm -rf .deliver .github/workflows/apply-piece15.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Put the real-time fight online under the server"
+          git push origin HEAD:piece15-online-fight
