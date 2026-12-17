@@ -7,6 +7,7 @@ extends RefCounted
 ##   # mark: 16 13
 ##   # gate: 19 29
 ##   # rest: 14 14
+##   # creature: [kind id] x y
 ##   # creature: 12 2
 ##   # legend: . ground
 ##   # legend: # wall
@@ -29,7 +30,8 @@ var mark := Vector2i(-1, -1)
 var gate := Vector2i(-1, -1)
 ## The town rest tile from # rest: x y, or (-1, -1) with none.
 var rest := Vector2i(-1, -1)
-## Fixed spawn tiles from # creature: x y lines, one per creature spawn.
+## Fixed spawns from # creature: lines, each {x, y, kind}. A line with no
+## kind id uses the first kind in creatures.json.
 var creature_spawns: Array = []
 var width := 0
 var height := 0
@@ -81,11 +83,16 @@ func load_file(path: String) -> bool:
 		for x in width:
 			line.append(_tile_of(row[x] if x < row.length() else " ", x, y))
 		tiles.append(line)
-	for spawn: Vector2i in creature_spawns:
-		if spawn.x < 0 or spawn.y < 0 or spawn.x >= width or spawn.y >= height:
-			errors.append("creature spawn out of bounds at " + str(spawn.x) + "," + str(spawn.y))
-		elif not walkable(spawn.x, spawn.y):
-			errors.append("creature spawn on a blocked tile at " + str(spawn.x) + "," + str(spawn.y))
+	for raw_spawn: Variant in creature_spawns:
+		var spawn: Dictionary = raw_spawn
+		var sx := int(spawn.get("x", -1))
+		var sy := int(spawn.get("y", -1))
+		if sx < 0 or sy < 0 or sx >= width or sy >= height:
+			errors.append("creature spawn out of bounds at " + str(sx) + "," + str(sy))
+		elif not walkable(sx, sy):
+			errors.append("creature spawn on a blocked tile at " + str(sx) + "," + str(sy))
+	if not creature_spawns.is_empty() and name != "wild":
+		errors.append("creature spawn line on non-wild map " + name)
 	if rest.x >= 0 or rest.y >= 0:
 		if rest.x < 0 or rest.y < 0 or rest.x >= width or rest.y >= height:
 			errors.append("rest tile out of bounds at " + str(rest.x) + "," + str(rest.y))
@@ -119,8 +126,17 @@ func _read_header(line: String) -> void:
 			errors.append("bad rest line: " + line)
 	elif line.begins_with("creature:"):
 		var parts := line.trim_prefix("creature:").strip_edges().split(" ", false)
-		if parts.size() == 2:
-			creature_spawns.append(Vector2i(int(parts[0]), int(parts[1])))
+		if parts.size() >= 2 and parts[parts.size() - 2].is_valid_int() and parts[parts.size() - 1].is_valid_int():
+			var kind_parts := PackedStringArray()
+			for i in range(parts.size() - 2):
+				kind_parts.append(parts[i])
+			creature_spawns.append(
+				{
+					"x": int(parts[parts.size() - 2]),
+					"y": int(parts[parts.size() - 1]),
+					"kind": " ".join(kind_parts),
+				}
+			)
 		else:
 			errors.append("bad creature spawn line: " + line)
 

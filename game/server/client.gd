@@ -475,7 +475,7 @@ func _fight_command(rest: String) -> void:
 	if lower == "decline":
 		send("fight_answer", {"accept": false})
 		return
-	if lower == "creature" or lower == "wild creature" or lower == "wild creature 1":
+	if lower == "creature" or lower == "wild creature" or lower == "wild":
 		send("fight_creature", {})
 		return
 	send("fight_challenge", {"target": clean})

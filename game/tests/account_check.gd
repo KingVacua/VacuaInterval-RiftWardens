@@ -3371,8 +3371,8 @@ func _test_wild_creatures_restart_and_saved_character() -> void:
 	var a = _sign_in(world, 1, "hunter@example.com", "correct horse", "Hunter")
 	world.links["Hunter"] = a.receive_view
 	var id := String(world.rules.players.get("Hunter", {}).get("character", ""))
-	if id.is_empty() or world.rules.creatures == null or (world.rules.creatures.creatures as Array).size() != 3:
-		_fail("the wild creature restart test did not get a character and three creatures")
+	if id.is_empty() or world.rules.creatures == null or (world.rules.creatures.creatures as Array).size() != 6:
+		_fail("the wild creature restart test did not get a character and six creatures")
 		a.queue_free()
 		world.queue_free()
 		return
@@ -3426,7 +3426,7 @@ func _test_wild_creatures_restart_and_saved_character() -> void:
 		):
 			_fail("the restart test creature fight did not end in a win: " + str(done.get("result", {})))
 		else:
-			if (world.rules.view("Hunter").get("creatures", []) as Array).size() != 2:
+			if (world.rules.view("Hunter").get("creatures", []) as Array).size() != 5:
 				_fail("the restart test did not defeat one creature")
 			if world.rules.ground.count_at(spawn, "item-might", WorldRulesScript.WILD_MAP) != 1:
 				_fail("the restart test win did not leave a drop")
@@ -3467,16 +3467,16 @@ func _test_wild_creatures_restart_and_saved_character() -> void:
 			_fail("the restart did not keep the saved creature skill gain: " + str(loaded_skills))
 		if b._town.map == null or String(b._town.map.name) != WorldRulesScript.WILD_MAP:
 			_fail("the client after the creature restart did not show wild")
-		if b._town.creatures.size() != 3:
-			_fail("the client after the creature restart did not show three restored creatures: " + str(b._town.creatures.size()))
+		if b._town.creatures.size() != 6:
+			_fail("the client after the creature restart did not show six restored creatures: " + str(b._town.creatures.size()))
 		var restored: Array = b.view.get("creatures", [])
-		if restored.size() != 3:
-			_fail("the view after the creature restart did not list three creatures: " + str(restored.size()))
+		if restored.size() != 6:
+			_fail("the view after the creature restart did not list six creatures: " + str(restored.size()))
 		var seen := {}
 		for raw: Variant in restored:
 			var entry: Dictionary = raw
 			seen[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = int(entry.get("health", 0)) == int(entry.get("health_max", 0)) and int(entry.get("health", 0)) > 0
-		if seen.size() != 3 or not bool(seen.get(spawn, false)):
+		if seen.size() != 6 or not bool(seen.get(spawn, false)):
 			_fail("the restarted creatures are not restored at their spawn tiles with full health: " + str(seen))
 		again.rules.fixed_fight_seed = 7
 		var again_start: Dictionary = again.rules.handle("Hunter", "fight_creature", {}, 0)

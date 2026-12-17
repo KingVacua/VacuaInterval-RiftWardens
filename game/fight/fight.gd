@@ -396,7 +396,7 @@ func start_creature(
 	_begin_common()
 	creature_mode = true
 	creature_def = cfg.duplicate(true)
-	creature_kind_id = String(cfg.get("id", "wild creature 1"))
+	creature_kind_id = String(cfg.get("id", ""))
 	_build_creature_defs()
 	if creature_defs.is_empty() or creature_intents.is_empty():
 		creature_mode = false
@@ -489,7 +489,7 @@ func _build_creature_defs() -> void:
 	var recovery := maxi(1, int((timing as Dictionary).get("recovery", 4)))
 	var damage_min := maxi(1, int((damage as Dictionary).get("min", 1)))
 	var damage_max := maxi(damage_min, int((damage as Dictionary).get("max", damage_min)))
-	var base_name := String(creature_def.get("name", "PLACEHOLDER: Wild Creature 1")).trim_prefix(
+	var base_name := String(creature_def.get("name", "PLACEHOLDER: Creature")).trim_prefix(
 		"PLACEHOLDER: "
 	)
 	for raw_intent: Variant in intents:
@@ -499,14 +499,17 @@ func _build_creature_defs() -> void:
 		var kind := String(intent.get("kind", intent.get("id", "press")))
 		if not RING_CHOICES.has(kind):
 			continue
-		var tid := "c_" + kind
+		var intent_id := String(intent.get("id", kind)).strip_edges().replace(" ", "_")
+		if intent_id.is_empty():
+			intent_id = kind
+		var tid := "c_" + intent_id
 		if creature_defs.has(tid):
 			continue
 		var label := String(intent.get("label", kind.replace("_", " ")))
 		var tell := String(intent.get("tell", "it " + label))
-		var vague_tell := String(intent.get("vague_tell", "it moves to strike"))
+		var vague_tell := String(intent.get("vague_tell", "it shifts"))
 		if vague_tell.is_empty():
-			vague_tell = "it moves to strike"
+			vague_tell = "it shifts"
 		creature_defs[tid] = {
 			"id": tid,
 			"name": "PLACEHOLDER: " + base_name + " " + label,
@@ -546,7 +549,7 @@ func _creature_fighter(cfg: Dictionary) -> Dictionary:
 		"right",
 		"",
 		true,
-		String(cfg.get("name", "PLACEHOLDER: Wild Creature 1")),
+		String(cfg.get("name", "PLACEHOLDER: Creature")),
 		String(cfg.get("colour", "cipher")),
 		stats,
 		creature_skills,
@@ -647,7 +650,7 @@ func _creature_next_round() -> void:
 	creature_pending_tell = (
 		creature_pending_clear_tell
 		if creature_pending_tell_clear
-		else String(def.get("vague_tell", "it moves to strike"))
+		else String(def.get("vague_tell", "it shifts"))
 	)
 	fighters["left"]["creature_read_bonus"] = creature_read_bonus
 	fighters["right"]["move"] = _table_move_from_def(def)
@@ -5119,6 +5122,9 @@ func state_for(owner: String) -> Dictionary:
 		var damage_dict: Dictionary = damage if typeof(damage) == TYPE_DICTIONARY else {}
 		var shown_hit := int(pct_current.get("hit", 0))
 		var shown_block := int(pct_current.get("block", 0))
+		var pending_kind := ""
+		if not creature_pending_intent.is_empty():
+			pending_kind = String(table_move_def(creature_pending_intent).get("kind", ""))
 		creature_public = {
 			"id": creature_kind_id,
 			"name": String(right.get("name", "")),
@@ -5135,7 +5141,7 @@ func state_for(owner: String) -> Dictionary:
 			"tell_state": show_state,
 			"tell_clear": show_clear,
 			"intent": (
-				creature_pending_intent.trim_prefix("c_")
+				pending_kind
 				if not finished and show_clear
 				else ("unknown" if not finished else "")
 			),

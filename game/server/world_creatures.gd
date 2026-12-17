@@ -1,26 +1,33 @@
 extends RefCounted
-## Server-owned wild creatures. Every creature comes from one # creature: x y
-## line in the map file and one kind in game/world/creatures.json. The server
-## keeps them only in memory: a defeat hides the creature until its respawn
-## delay passes, and a server restart puts every creature back. No creature
-## ever stands on the town map.
+## Server-owned wild creatures. Every creature comes from one # creature: line
+## in the wild map file and one kind in game/world/creatures.json. The server
+## keeps them only in memory: a defeat hides the creature until its own
+## respawn delay passes, and a server restart puts every creature back. No
+## creature ever stands on the town map.
 
 const CONFIG_PATH := "res://world/creatures.json"
 const WILD_MAP := "wild"
 const DEFAULT_RESPAWN_SECONDS := 45.0
+const RING_KINDS := ["press", "hold", "give_ground"]
 
 var config: Dictionary = {}
 var creatures: Array = []
+## Default respawn delay from the top-level JSON field.
 var respawn_seconds := DEFAULT_RESPAWN_SECONDS
+## Every configured kind by id, with its own respawn delay.
+var kinds: Dictionary = {}
+var kind_order: Array = []
 var elapsed := 0.0
 var map_id := WILD_MAP
 var errors: Array = []
 
 
-## Reads the one creature kind and places one creature on each map spawn tile.
+## Reads every creature kind and places one creature on each map spawn tile.
 func setup(source_map) -> bool:
 	config = {}
 	creatures = []
+	kinds = {}
+	kind_order = []
 	errors = []
 	elapsed = 0.0
 	respawn_seconds = DEFAULT_RESPAWN_SECONDS
@@ -35,33 +42,72 @@ func setup(source_map) -> bool:
 		return false
 	config = parsed
 	respawn_seconds = maxf(0.0, float(config.get("respawn_seconds", DEFAULT_RESPAWN_SECONDS)))
-	var kinds: Array = []
+	var entries: Array = []
 	var raw: Variant = config.get("creatures", null)
 	if typeof(raw) == TYPE_ARRAY:
-		kinds = raw
+		entries = raw
 	elif config.has("id"):
-		kinds = [config]
-	if kinds.is_empty() or typeof(kinds[0]) != TYPE_DICTIONARY:
+		entries = [config]
+	if entries.is_empty():
 		errors.append("creature data has no creature entry")
 		return false
-	var kind: Dictionary = kinds[0]
-	var kind_id := String(kind.get("id", "")).strip_edges()
-	if kind_id.is_empty():
-		errors.append("the creature entry has no id")
-		return false
-	var display := String(kind.get("name", ""))
-	if not display.begins_with("PLACEHOLDER:"):
-		errors.append("the creature display name is not a placeholder: " + display)
-	if String(kind.get("colour", "")).is_empty():
-		errors.append("the creature entry has no palette colour")
-	var timing: Variant = kind.get("timing", {})
-	var damage: Variant = kind.get("damage", {})
-	if typeof(timing) != TYPE_DICTIONARY or typeof(damage) != TYPE_DICTIONARY:
-		errors.append("the creature entry has no timing or damage numbers")
-		return false
-	var intents: Variant = kind.get("intents", [])
-	if typeof(intents) != TYPE_ARRAY or (intents as Array).is_empty():
-		errors.append("the creature entry has no intents")
+	for raw_kind: Variant in entries:
+		if typeof(raw_kind) != TYPE_DICTIONARY:
+			errors.append("a creature entry is not an object")
+			continue
+		var kind: Dictionary = raw_kind
+		var kind_id := String(kind.get("id", "")).strip_edges()
+		if kind_id.is_empty():
+			errors.append("a creature entry has no id")
+			continue
+		if kinds.has(kind_id):
+			errors.append("the creature id is repeated: " + kind_id)
+			continue
+		var display := String(kind.get("name", ""))
+		if not display.begins_with("PLACEHOLDER:"):
+			errors.append("the creature display name is not a placeholder: " + display)
+		var description := String(kind.get("description", ""))
+		if not description.begins_with("PLACEHOLDER:"):
+			errors.append("the creature description is not a placeholder: " + kind_id)
+		if String(kind.get("colour", "")).is_empty():
+			errors.append("the creature entry has no palette colour: " + kind_id)
+		if int(kind.get("health", 0)) <= 0:
+			errors.append("the creature entry has no health: " + kind_id)
+		var timing: Variant = kind.get("timing", {})
+		var damage: Variant = kind.get("damage", {})
+		if typeof(timing) != TYPE_DICTIONARY or typeof(damage) != TYPE_DICTIONARY:
+			errors.append("the creature entry has no timing or damage numbers: " + kind_id)
+			continue
+		for key: String in ["windup", "active", "recovery"]:
+			if int((timing as Dictionary).get(key, 0)) <= 0:
+				errors.append("the creature entry has no " + key + " timing: " + kind_id)
+		var damage_min := int((damage as Dictionary).get("min", 0))
+		var damage_max := int((damage as Dictionary).get("max", 0))
+		if damage_min <= 0 or damage_max < damage_min:
+			errors.append("the creature entry has a bad damage range: " + kind_id)
+		var intents: Variant = kind.get("intents", [])
+		if typeof(intents) != TYPE_ARRAY or (intents as Array).is_empty():
+			errors.append("the creature entry has no intents: " + kind_id)
+			continue
+		for raw_intent: Variant in intents:
+			if typeof(raw_intent) != TYPE_DICTIONARY:
+				errors.append("the creature entry has an intent that is not an object: " + kind_id)
+				continue
+			var intent: Dictionary = raw_intent
+			var ring_kind := String(intent.get("kind", ""))
+			if not RING_KINDS.has(ring_kind):
+				errors.append("the creature intent has no ring kind: " + kind_id + " " + ring_kind)
+			if String(intent.get("tell", "")).is_empty():
+				errors.append("the creature intent has no clear tell: " + kind_id)
+			if String(intent.get("vague_tell", "")).is_empty():
+				errors.append("the creature intent has no vague tell: " + kind_id)
+		var delay := maxf(0.0, float(kind.get("respawn_seconds", respawn_seconds)))
+		if delay <= 0.0:
+			errors.append("the creature entry has no respawn delay: " + kind_id)
+		kinds[kind_id] = {"def": kind.duplicate(true), "respawn_seconds": delay}
+		kind_order.append(kind_id)
+	if kind_order.is_empty():
+		errors.append("creature data has no valid creature entry")
 		return false
 	if source_map == null:
 		errors.append("no wild map for creature spawns")
@@ -69,27 +115,53 @@ func setup(source_map) -> bool:
 	map_id = String(source_map.name)
 	if map_id.is_empty():
 		map_id = WILD_MAP
+	if map_id != WILD_MAP:
+		errors.append("wild creatures cannot spawn on map " + map_id)
+		return false
 	var spawns: Array = source_map.creature_spawns if source_map.get("creature_spawns") != null else []
+	var seen_tiles := {}
 	for raw_spawn: Variant in spawns:
-		var tile: Vector2i = raw_spawn
+		var spawn: Dictionary = {}
+		if typeof(raw_spawn) == TYPE_DICTIONARY:
+			spawn = raw_spawn
+		elif typeof(raw_spawn) == TYPE_VECTOR2I:
+			var old_tile: Vector2i = raw_spawn
+			spawn = {"x": old_tile.x, "y": old_tile.y, "kind": ""}
+		else:
+			errors.append("a creature spawn entry is not a plain tile: " + str(raw_spawn))
+			continue
+		var tile := Vector2i(int(spawn.get("x", 0)), int(spawn.get("y", 0)))
+		var kind_id := String(spawn.get("kind", "")).strip_edges()
+		if kind_id.is_empty():
+			kind_id = String(kind_order[0])
+		if not kinds.has(kind_id):
+			errors.append("unknown creature kind at " + str(tile.x) + "," + str(tile.y) + ": " + kind_id)
+			continue
+		if seen_tiles.has(tile):
+			errors.append("two creature spawns share tile " + str(tile.x) + "," + str(tile.y))
+			continue
+		seen_tiles[tile] = true
 		if not source_map.walkable(tile.x, tile.y):
 			errors.append("creature spawn at " + str(tile.x) + "," + str(tile.y) + " is blocked")
 			continue
 		if source_map.gate.x >= 0 and tile == source_map.gate:
 			errors.append("creature spawn at " + str(tile.x) + "," + str(tile.y) + " is on the gate")
 			continue
+		var entry: Dictionary = kinds[kind_id]
+		var kind: Dictionary = entry.get("def", {})
 		creatures.append(
 			{
 				"id": kind_id + "@" + str(tile.x) + "," + str(tile.y),
 				"kind": kind_id,
-				"name": display,
-				"colour": String(kind.get("colour", "cipher")),
+				"name": String(kind.get("name", "")),
+				"colour": String(kind.get("colour", "")),
 				"x": tile.x,
 				"y": tile.y,
 				"spawn_x": tile.x,
 				"spawn_y": tile.y,
-				"health": maxi(1, int(kind.get("health", 6))),
-				"health_max": maxi(1, int(kind.get("health", 6))),
+				"health": maxi(1, int(kind.get("health", 1))),
+				"health_max": maxi(1, int(kind.get("health", 1))),
+				"respawn_seconds": float(entry.get("respawn_seconds", respawn_seconds)),
 				"alive": true,
 				"engaged": false,
 				"engaged_by": "",
@@ -98,6 +170,28 @@ func setup(source_map) -> bool:
 			}
 		)
 	return errors.is_empty()
+
+
+## True when a plain command target names a generic creature or one loaded kind.
+func matches_target(target: String) -> bool:
+	var lower := target.to_lower()
+	for kind_id: String in kind_order:
+		if lower == kind_id.to_lower():
+			return true
+		var kind: Dictionary = kinds.get(kind_id, {}).get("def", {})
+		if lower == String(kind.get("name", "")).to_lower():
+			return true
+	return false
+
+
+func kind_ids() -> Array:
+	return kind_order.duplicate()
+
+
+func respawn_for_kind(kind_id: String) -> float:
+	if not kinds.has(kind_id):
+		return respawn_seconds
+	return float(kinds[kind_id].get("respawn_seconds", respawn_seconds))
 
 
 ## Moves the respawn clock. Returns true when a defeated creature came back.
@@ -190,7 +284,7 @@ func release(id: String) -> void:
 	creature["engaged_by"] = ""
 
 
-## Removes a defeated creature from the map and starts its respawn delay.
+## Removes a defeated creature from the map and starts its own respawn delay.
 func mark_defeated(id: String) -> Dictionary:
 	var creature := by_id(id)
 	if creature.is_empty():
@@ -199,5 +293,6 @@ func mark_defeated(id: String) -> Dictionary:
 	creature["health"] = 0
 	creature["engaged"] = false
 	creature["engaged_by"] = ""
-	creature["respawn_at"] = elapsed + respawn_seconds
+	var delay := maxf(0.0, float(creature.get("respawn_seconds", respawn_seconds)))
+	creature["respawn_at"] = elapsed + delay
 	return creature

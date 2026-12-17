@@ -112,6 +112,7 @@ func _run() -> void:
 	_test_wild_creature_spawn_respawn_and_view()
 	_test_wild_creature_win_drop_and_skills()
 	_test_wild_creature_loss_and_refusals()
+	_test_second_wild_creature_end_to_end()
 	_test_wild_creature_gate_isolation_and_client()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
@@ -3654,41 +3655,98 @@ func _skill_score(rules) -> int:
 	return total
 
 
+func _creature_kinds_config() -> Array:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/creatures.json"))
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("creatures.json did not parse in the world check")
+		return []
+	var kinds: Variant = (data as Dictionary).get("creatures", [])
+	if typeof(kinds) != TYPE_ARRAY:
+		_fail("creatures.json has no creature list")
+		return []
+	return kinds
+
+
 func _test_wild_creature_spawn_respawn_and_view() -> void:
 	var rules = _wild_creature_rules()
 	var wild = rules._map_of(WorldRules.WILD_MAP)
+	var config := _creature_kinds_config()
+	if config.size() != 2:
+		_fail("the world check did not load two creature kinds: " + str(config.size()))
+		return
+	var cfg_by_id := {}
+	for raw_cfg: Variant in config:
+		var cfg: Dictionary = raw_cfg
+		cfg_by_id[String(cfg.get("id", ""))] = cfg
+	var first_id := String((config[0] as Dictionary).get("id", ""))
+	var second_id := String((config[1] as Dictionary).get("id", ""))
+	if rules.creatures == null or (rules.creatures.creatures as Array).size() != 6:
+		_fail("the server did not spawn six wild creatures from data: " + str(rules.creatures.creatures.size() if rules.creatures != null else -1))
+		return
 	var view: Dictionary = rules.view("ann")
 	var list: Array = view.get("creatures", [])
-	if list.size() != wild.creature_spawns.size() or list.size() != 3:
-		_fail("the wild view does not list all three creatures: " + str(list.size()))
+	if list.size() != wild.creature_spawns.size() or list.size() != 6:
+		_fail("the wild view does not list all six creatures: " + str(list.size()))
 	var allowed := {
 		"id": true, "kind": true, "name": true, "colour": true, "x": true, "y": true,
 		"health": true, "health_max": true, "windup": true, "active": true,
 		"recovery": true, "damage_min": true, "damage_max": true,
 	}
 	var seen_spawns := {}
+	var counts := {}
 	for raw: Variant in list:
 		var entry: Dictionary = raw
 		for key: Variant in entry:
 			if not allowed.has(String(key)):
 				_fail("a creature view entry has an extra field: " + String(key))
-		for key: String in allowed:
-			if not entry.has(key):
-				_fail("a creature view entry is missing plain field " + key)
-		if String(entry.get("kind", "")) != "wild creature 1" or not String(entry.get("name", "")).begins_with("PLACEHOLDER:"):
+		for key2: String in allowed:
+			if not entry.has(key2):
+				_fail("a creature view entry is missing plain field " + key2)
+		var kind := String(entry.get("kind", ""))
+		if not cfg_by_id.has(kind):
+			_fail("a creature view entry has an unknown kind: " + str(entry))
+			continue
+		var cfg2: Dictionary = cfg_by_id[kind]
+		if String(entry.get("name", "")) != String(cfg2.get("name", "")) or not String(entry.get("name", "")).begins_with("PLACEHOLDER:"):
 			_fail("a creature view entry has the wrong placeholder name: " + str(entry))
-		if int(entry.get("health", 0)) != 6 or int(entry.get("health_max", 0)) != 6:
-			_fail("a creature view entry does not show health 6: " + str(entry))
-		if int(entry.get("windup", 0)) != 4 or int(entry.get("active", 0)) != 3 or int(entry.get("recovery", 0)) != 4:
-			_fail("a creature view entry does not show its 4/3/4 timing: " + str(entry))
-		if int(entry.get("damage_min", 0)) != 1 or int(entry.get("damage_max", 0)) != 2:
-			_fail("a creature view entry does not show its 1-2 damage: " + str(entry))
+		if String(entry.get("colour", "")) != String(cfg2.get("colour", "")):
+			_fail("a creature view entry does not use its kind colour: " + str(entry))
+		if int(entry.get("health", 0)) != int(cfg2.get("health", 0)) or int(entry.get("health_max", 0)) != int(cfg2.get("health", 0)):
+			_fail("a creature view entry does not show its kind health: " + str(entry))
+		var timing: Dictionary = cfg2.get("timing", {})
+		if int(entry.get("windup", 0)) != int(timing.get("windup", 0)) or int(entry.get("active", 0)) != int(timing.get("active", 0)) or int(entry.get("recovery", 0)) != int(timing.get("recovery", 0)):
+			_fail("a creature view entry does not show its kind timing: " + str(entry))
+		var damage: Dictionary = cfg2.get("damage", {})
+		if int(entry.get("damage_min", 0)) != int(damage.get("min", 0)) or int(entry.get("damage_max", 0)) != int(damage.get("max", 0)):
+			_fail("a creature view entry does not show its kind damage: " + str(entry))
 		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
 		if not wild.walkable(tile.x, tile.y) or tile == wild.gate:
 			_fail("a creature stands on a blocked tile or the gate: " + str(tile))
+		if seen_spawns.has(tile):
+			_fail("two wild creatures share a spawn tile: " + str(tile))
 		seen_spawns[tile] = true
-	if seen_spawns.size() != 3:
-		_fail("two wild creatures share a spawn tile: " + str(seen_spawns.keys()))
+		counts[kind] = int(counts.get(kind, 0)) + 1
+	if int(counts.get(first_id, 0)) != 3 or int(counts.get(second_id, 0)) != 3:
+		_fail("the wild view does not have three spawns of each kind: " + str(counts))
+	# Every map spawn line turned into a server creature with its own data values.
+	for raw_spawn: Variant in wild.creature_spawns:
+		var spawn: Dictionary = raw_spawn
+		var spawn_kind := String(spawn.get("kind", ""))
+		if spawn_kind.is_empty():
+			spawn_kind = first_id
+		var sx := int(spawn.get("x", -1))
+		var sy := int(spawn.get("y", -1))
+		var found := rules.creatures.by_id(spawn_kind + "@" + str(sx) + "," + str(sy))
+		if found.is_empty():
+			_fail("a map spawn line has no server creature of its kind: " + str(spawn))
+			continue
+		var found_cfg: Dictionary = cfg_by_id.get(spawn_kind, {})
+		if int(found.get("health_max", 0)) != int(found_cfg.get("health", 0)):
+			_fail("a server creature does not use its kind health: " + str(found))
+		if float(found.get("respawn_seconds", 0.0)) != float(found_cfg.get("respawn_seconds", 0.0)):
+			_fail("a server creature does not use its own respawn delay: " + str(found))
+		if JSON.stringify(found.get("kind_def", {})) != JSON.stringify(found_cfg):
+			_fail("a server creature does not use its own kind data: " + str(found))
 	var cara: Dictionary = rules.join("cara", 3)
 	if not (cara.get("creatures", [1]) as Array).is_empty():
 		_fail("a town player sees wild creatures: " + str(cara.get("creatures", [])))
@@ -3699,29 +3757,29 @@ func _test_wild_creature_spawn_respawn_and_view() -> void:
 	var town_try: Dictionary = rules.handle("cara", "fight_creature", {}, 0)
 	if String(town_try.get("ignored", "")) != WorldRules.NO_CREATURE_LINE:
 		_fail("a town player was allowed to fight a creature: " + str(town_try.get("ignored", "")))
-	# A defeated creature is hidden for the clear delay and comes back at full health.
+	# A defeated first creature is hidden for its own delay and comes back at full health.
 	var first: Dictionary = rules.creatures.creatures[0]
 	var cid := String(first.get("id", ""))
-	var spawn := Vector2i(int(first.get("x", -1)), int(first.get("y", -1)))
+	var spawn_tile := Vector2i(int(first.get("x", -1)), int(first.get("y", -1)))
 	rules.creatures.mark_defeated(cid)
-	if (rules.view("ann").get("creatures", []) as Array).size() != 2:
+	if (rules.view("ann").get("creatures", []) as Array).size() != 5:
 		_fail("a defeated creature stayed in the wild view")
-	var delay := float(rules.creatures.respawn_seconds)
-	if delay <= 0.0 or delay > 120.0:
-		_fail("the respawn delay is not clear and short: " + str(delay))
+	var delay := float(first.get("respawn_seconds", 0.0))
+	if delay != 45.0:
+		_fail("the first creature respawn delay is not the kept 45 seconds: " + str(delay))
 	rules.advance_world(delay - 0.5)
-	if (rules.view("ann").get("creatures", []) as Array).size() != 2:
+	if (rules.view("ann").get("creatures", []) as Array).size() != 5:
 		_fail("a creature respawned before its clear delay")
 	rules.advance_world(1.0)
 	var back: Array = rules.view("ann").get("creatures", [])
-	if back.size() != 3:
+	if back.size() != 6:
 		_fail("the creature did not respawn after its delay: " + str(back.size()))
-	var found := false
-	for raw: Variant in back:
-		var entry: Dictionary = raw
-		if String(entry.get("id", "")) == cid:
-			found = int(entry.get("x", -1)) == spawn.x and int(entry.get("y", -1)) == spawn.y and int(entry.get("health", 0)) == 6
-	if not found:
+	var found2 := false
+	for raw2: Variant in back:
+		var entry2: Dictionary = raw2
+		if String(entry2.get("id", "")) == cid:
+			found2 = int(entry2.get("x", -1)) == spawn_tile.x and int(entry2.get("y", -1)) == spawn_tile.y and int(entry2.get("health", 0)) == 6
+	if not found2:
 		_fail("the respawned creature is not at its spawn tile with full health")
 
 
@@ -3808,7 +3866,7 @@ func _test_wild_creature_win_drop_and_skills() -> void:
 	var won_view: Dictionary = rules.view("ann")
 	if String(won_view.get("line", "")) != WorldRules.CREATURE_WIN_LINE:
 		_fail("the win line is missing from the view: " + String(won_view.get("line", "")))
-	if (won_view.get("creatures", []) as Array).size() != 2:
+	if (won_view.get("creatures", []) as Array).size() != 5:
 		_fail("the defeated creature is still listed as alive")
 	if rules.ground.count_at(spawn, "item-might", WorldRules.WILD_MAP) != 1:
 		_fail("the creature did not leave its item drop on its tile: " + str(rules.ground.piles_at(spawn, WorldRules.WILD_MAP)))
@@ -3829,8 +3887,8 @@ func _test_wild_creature_win_drop_and_skills() -> void:
 	rules.handle("ann", "fight_close", {}, 0)
 	if not (rules.view("ann").get("fight", {}) as Dictionary).is_empty():
 		_fail("closing the won creature fight left it open")
-	rules.advance_world(float(rules.creatures.respawn_seconds) + 0.5)
-	if (rules.view("ann").get("creatures", []) as Array).size() != 3:
+	rules.advance_world(float(first.get("respawn_seconds", 0.0)) + 0.5)
+	if (rules.view("ann").get("creatures", []) as Array).size() != 6:
 		_fail("the won creature did not respawn after its clear delay")
 
 
@@ -3886,7 +3944,7 @@ func _test_wild_creature_loss_and_refusals() -> void:
 		_fail("a lost creature fight changed fight skills: " + str(before_skill) + " to " + str(_skill_score(rules)))
 	if (lost_view.get("creatures", [1]) as Array).size() != 0:
 		_fail("the wild creature list was not hidden after the loss return to town")
-	if (rules.creatures.creatures as Array).size() != 3 or not bool(rules.creatures.creatures[0].get("alive", false)):
+	if (rules.creatures.creatures as Array).size() != 6 or not bool(rules.creatures.creatures[0].get("alive", false)):
 		_fail("a lost creature fight killed the creature")
 	rules.handle("ann", "fight_close", {}, 0)
 	var closed: Dictionary = rules.view("ann")
@@ -3980,6 +4038,157 @@ func _test_wild_creature_loss_and_refusals() -> void:
 	rules.handle("bob", "fight_leave", {}, 0)
 
 
+func _test_second_wild_creature_end_to_end() -> void:
+	var rules = _wild_creature_rules()
+	var config := _creature_kinds_config()
+	if config.size() < 2:
+		_fail("the second creature test has no second kind config")
+		return
+	var first_cfg: Dictionary = config[0]
+	var second_cfg: Dictionary = config[1]
+	var second_id := String(second_cfg.get("id", ""))
+	var second_name := String(second_cfg.get("name", ""))
+	var wild = rules._map_of(WorldRules.WILD_MAP)
+	var second_spawns: Array = []
+	for raw_spawn: Variant in wild.creature_spawns:
+		var spawn_entry: Dictionary = raw_spawn
+		if String(spawn_entry.get("kind", "")) == second_id:
+			second_spawns.append(Vector2i(int(spawn_entry.get("x", -1)), int(spawn_entry.get("y", -1))))
+	if second_spawns.size() != 3:
+		_fail("the second creature does not have three spawn lines: " + str(second_spawns))
+		return
+	for tile: Vector2i in second_spawns:
+		if not wild.walkable(tile.x, tile.y) or tile == wild.gate:
+			_fail("a second creature spawn is blocked or on the gate: " + str(tile))
+		if absi(tile.x - wild.gate.x) + absi(tile.y - wild.gate.y) < 3:
+			_fail("a second creature spawn is on or next to the gate: " + str(tile))
+	var second_spawn: Vector2i = second_spawns[0]
+	var second_creature: Dictionary = rules.creatures.by_id(second_id + "@" + str(second_spawn.x) + "," + str(second_spawn.y))
+	if second_creature.is_empty() or String(second_creature.get("kind", "")) != second_id:
+		_fail("the second creature did not spawn from its data on its listed tile: " + str(second_spawn))
+		return
+	# Another player on wild sees the second creature and its health bar.
+	var bob_view: Dictionary = rules.view("bob")
+	var bob_second := {}
+	for raw_c: Variant in bob_view.get("creatures", []):
+		var c: Dictionary = raw_c
+		if String(c.get("kind", "")) == second_id and int(c.get("x", -1)) == second_spawn.x and int(c.get("y", -1)) == second_spawn.y:
+			bob_second = c
+	if bob_second.is_empty() or int(bob_second.get("health", 0)) != 8 or int(bob_second.get("health_max", 0)) != 8 or String(bob_second.get("name", "")) != second_name:
+		_fail("a nearby player does not see the second creature and its health bar: " + str(bob_second))
+	# Stand on a free tile next to the second spawn and read every clear tell.
+	var spot := _open_adjacent_to_spawn(rules, second_spawn)
+	if spot.x < 0:
+		_fail("no open tile is next to the second creature spawn " + str(second_spawn))
+		return
+	for who: String in ["ann", "bob"]:
+		rules.players[who]["map"] = WorldRules.WILD_MAP
+		rules.players[who]["x"] = spot.x
+		rules.players[who]["y"] = spot.y
+		rules.players[who]["path"] = []
+	var role := String(rules.players["ann"].get("role", ""))
+	var holder: Dictionary = rules.party.get("characters", {}).get(role, {})
+	var saved_progress := Progress.skills_of(holder, rules.progress_config)
+	saved_progress["guarding"] = {"level": 60, "experience": 0}
+	holder["progress_skills"] = saved_progress
+	var before_creatures := (rules.creatures.creatures as Array).size()
+	var started: Dictionary = rules.handle("ann", "fight_creature", {"target": second_id}, 0)
+	if String(started.get("ignored", "")) != "" or String(rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the second creature fight did not start by its data id: " + str(started.get("ignored", "")))
+		return
+	var fv: Dictionary = rules.view("ann").get("fight", {})
+	var shown: Dictionary = fv.get("creature", {})
+	if String(shown.get("id", "")) != second_id or String(shown.get("name", "")) != second_name:
+		_fail("the second creature fight does not show its own kind and placeholder: " + str(shown))
+	if int(shown.get("health", 0)) != 8 or int(shown.get("health_max", 0)) != 8:
+		_fail("the second creature fight does not show its own health: " + str(shown))
+	var timing2: Dictionary = second_cfg.get("timing", {})
+	var damage2: Dictionary = second_cfg.get("damage", {})
+	if int(shown.get("windup", 0)) != int(timing2.get("windup", 0)) or int(shown.get("active", 0)) != int(timing2.get("active", 0)) or int(shown.get("recovery", 0)) != int(timing2.get("recovery", 0)):
+		_fail("the second creature fight does not show its own timing: " + str(shown))
+	if int(shown.get("damage_min", 0)) != int(damage2.get("min", 0)) or int(shown.get("damage_max", 0)) != int(damage2.get("max", 0)):
+		_fail("the second creature fight does not show its own damage range: " + str(shown))
+	if String(shown.get("colour", "")) != String(second_cfg.get("colour", "")):
+		_fail("the second creature fight does not show its own colour: " + str(shown))
+	var clear_by_tell := {}
+	var kind_by_tell := {}
+	for raw_intent: Variant in second_cfg.get("intents", []):
+		var intent: Dictionary = raw_intent
+		clear_by_tell[String(intent.get("tell", ""))] = true
+		kind_by_tell[String(intent.get("tell", ""))] = String(intent.get("kind", ""))
+	var saw_clear := false
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var now: Dictionary = rules.view("ann").get("fight", {})
+		if now.is_empty() or bool(now.get("finished", false)):
+			break
+		var fight_now = rules.fights.get(String(rules.players["ann"].get("fight_id", "")), null)
+		if fight_now == null:
+			_fail("the second creature fight lost its server fight state")
+			break
+		var tell := String(now.get("tells", {}).get("right", ""))
+		if tell.is_empty() or not clear_by_tell.has(tell):
+			_fail("the second creature did not show one of its own clear tells with high Guarding: " + tell)
+			break
+		saw_clear = true
+		var tell_kind := String(kind_by_tell.get(tell, ""))
+		var answer_ring := ""
+		for ring: String in Fight.RING_CHOICES:
+			if String(Fight.RING_BEATS.get(ring, "")) == tell_kind:
+				answer_ring = ring
+				break
+		var pick := ""
+		for raw_move: Variant in fight_now.table_moves():
+			var move: Dictionary = raw_move
+			if String(move.get("kind", "")) == answer_ring:
+				pick = "table:" + String(move.get("id", ""))
+				break
+		if pick.is_empty():
+			_fail("no table move answers the second creature tell kind " + tell_kind)
+			break
+		var played: Dictionary = rules.handle("ann", "fight_move", {"id": pick}, 0)
+		if String(played.get("ignored", "")) != "":
+			_fail("a second creature round was refused: " + str(played.get("ignored", "")))
+			break
+	if not saw_clear:
+		_fail("the second creature test never read a clear tell")
+	var done: Dictionary = rules.view("ann").get("fight", {})
+	if not bool(done.get("finished", false)) or String(done.get("result", {}).get("winner", "")) != "left":
+		_fail("the second creature fight did not end in a win: " + str(done.get("result", {})))
+		return
+	var won_view: Dictionary = rules.view("ann")
+	if String(won_view.get("line", "")) != WorldRules.CREATURE_WIN_LINE:
+		_fail("the second creature win line is missing: " + String(won_view.get("line", "")))
+	if (won_view.get("creatures", []) as Array).size() != before_creatures - 1:
+		_fail("the defeated second creature is still listed as alive")
+	if rules.ground.count_at(second_spawn, String(second_cfg.get("drop", "")), WorldRules.WILD_MAP) != int(second_cfg.get("drop_count", 0)):
+		_fail("the second creature did not leave its own item drop and count: " + str(rules.ground.piles_at(second_spawn, WorldRules.WILD_MAP)))
+	var drops := _ground_view_at(rules, "ann", second_spawn)
+	if drops.size() != 1 or String(drops[0].get("item", "")) != String(second_cfg.get("drop", "")) or int(drops[0].get("count", 0)) != int(second_cfg.get("drop_count", 0)):
+		_fail("the second creature drop is not in the wild ground view: " + str(drops))
+	rules.handle("ann", "fight_close", {}, 0)
+	# The second creature waits for its own respawn delay, not the first creature's.
+	var own_delay := float(second_cfg.get("respawn_seconds", 0.0))
+	var first_delay := float(first_cfg.get("respawn_seconds", 0.0))
+	if own_delay <= first_delay:
+		_fail("the second creature has no own longer respawn delay: " + str(own_delay))
+	rules.advance_world(first_delay + 0.5)
+	if (rules.view("ann").get("creatures", []) as Array).size() != before_creatures - 1:
+		_fail("the second creature respawned at the first creature delay")
+	rules.advance_world(own_delay - first_delay)
+	var back: Array = rules.view("ann").get("creatures", [])
+	if back.size() != before_creatures:
+		_fail("the second creature did not respawn after its own delay: " + str(back.size()))
+	var came_back := false
+	for raw_back: Variant in back:
+		var entry: Dictionary = raw_back
+		if String(entry.get("id", "")) == second_id + "@" + str(second_spawn.x) + "," + str(second_spawn.y):
+			came_back = int(entry.get("x", -1)) == second_spawn.x and int(entry.get("y", -1)) == second_spawn.y and int(entry.get("health", 0)) == 8 and String(entry.get("kind", "")) == second_id
+	if not came_back:
+		_fail("the respawned second creature is not at its spawn tile with its own full health")
+
+
 func _test_wild_creature_gate_isolation_and_client() -> void:
 	var rules = _wild_creature_rules()
 	var cara: Dictionary = rules.join("cara", 3)
@@ -4004,9 +4213,9 @@ func _test_wild_creature_gate_isolation_and_client() -> void:
 		guard += 1
 	if String(rules.view("cara").get("map", "")) != WorldRules.WILD_MAP:
 		_fail("the gate walk did not reach wild for the creature test")
-	if (rules.view("cara").get("creatures", []) as Array).size() != 3:
+	if (rules.view("cara").get("creatures", []) as Array).size() != 6:
 		_fail("reaching wild through the gate did not show the creatures")
-	if (rules.creatures.creatures as Array).size() != 3:
+	if (rules.creatures.creatures as Array).size() != 6:
 		_fail("walking through the gate changed the creature list")
 	for creature: Dictionary in rules.creatures.creatures:
 		if not bool(creature.get("alive", false)) or int(creature.get("health", 0)) <= 0:
@@ -4015,16 +4224,24 @@ func _test_wild_creature_gate_isolation_and_client() -> void:
 	var view_node = TownViewScene.instantiate()
 	root.add_child(view_node)
 	view_node.set_view(rules.view("cara"))
-	if view_node.creatures.size() != 3:
-		_fail("the client wild view did not keep the three creatures: " + str(view_node.creatures.size()))
-	else:
-		var shown: Dictionary = view_node.creatures[0]
-		if int(shown.get("health_max", 0)) != 6 or int(shown.get("health", 0)) != 6 or String(shown.get("colour", "")) != "cipher":
-			_fail("the client wild creature entry is wrong: " + str(shown))
-		if String(shown.get("name", "")) != "PLACEHOLDER: Wild Creature 1":
-			_fail("the client wild creature name is wrong: " + str(shown))
+	if view_node.creatures.size() != 6:
+		_fail("the client wild view did not keep the six creatures: " + str(view_node.creatures.size()))
+	var shown: Dictionary = view_node.creatures[0] if not view_node.creatures.is_empty() else {}
+	if int(shown.get("health_max", 0)) != 6 or int(shown.get("health", 0)) != 6 or String(shown.get("colour", "")) != "cipher":
+		_fail("the client wild creature entry is wrong: " + str(shown))
+	if String(shown.get("name", "")) != "PLACEHOLDER: Wild Creature 1":
+		_fail("the client wild creature name is wrong: " + str(shown))
+	var shown_second := {}
+	for raw_shown: Variant in view_node.creatures:
+		if String((raw_shown as Dictionary).get("kind", "")) == "wild creature 2":
+			shown_second = raw_shown
+	if shown_second.is_empty() or int(shown_second.get("health_max", 0)) != 8 or int(shown_second.get("health", 0)) != 8 or String(shown_second.get("colour", "")) != "weaver" or String(shown_second.get("name", "")) != "PLACEHOLDER: Wild Creature 2":
+		_fail("the client wild view does not keep the second creature and its health bar: " + str(shown_second))
 	var palette = Palette.new()
 	palette.load_file()
+	var shown_second_colour := String(shown_second.get("colour", ""))
+	if not palette.has(shown_second_colour) or TownViewScript.creature_marker_shapes(shown_second_colour).is_empty():
+		_fail("the client has no palette mark for the second creature colour")
 	var shapes: Array = TownViewScript.creature_marker_shapes("cipher")
 	if shapes.is_empty():
 		_fail("the client has no palette creature mark shapes")
@@ -4038,8 +4255,8 @@ func _test_wild_creature_gate_isolation_and_client() -> void:
 				_fail("a creature mark shape falls outside its tile: " + str(bounds))
 		if not palette.has(String(shape.get("color", ""))):
 			_fail("a creature mark shape uses a colour outside the palette: " + str(shape))
-	if not palette.has("cipher"):
-		_fail("the creature colour cipher is not in the palette")
+	if not palette.has("cipher") or not palette.has("weaver"):
+		_fail("a creature colour is not in the palette")
 	var source := FileAccess.get_file_as_string("res://world/town_view.gd")
 	if source.find("func _draw_creatures") < 0 or source.find("creature_marker_shapes") < 0:
 		_fail("the town view has no creature mark draw")
