@@ -1,0 +1,25 @@
+# name: wild
+# time: day
+# gate: 11 0
+# legend: g grass
+# legend: . ground
+# legend: ~ water
+# map
+ggggggggggg.gggggggggggg
+ggggggggggg.gggggggggggg
+ggggggggggg.gggggggggggg
+gggg~~ggggg.gggggggggggg
+gggg~~~gggg.gggggggggggg
+ggggggggggg.gggggggggggg
+gggggggggg..gggggggggggg
+gggggggggg..gggggggggggg
+ggggggggg..ggggggggggggg
+ggggggggg..ggggggggggggg
+ggggggggg..gggggg~gggggg
+gggggggggg.gggggg~~ggggg
+gggggggggg..ggggg~~~gggg
+gggggggggg..gggggggggggg
+ggggggggggg..ggggggggggg
+ggggggggggg..ggggggggggg
+gggggggggggg..gggggggggg
+ggggggggggggg.gggggggggg

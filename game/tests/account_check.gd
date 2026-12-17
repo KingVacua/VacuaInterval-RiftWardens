@@ -21,6 +21,7 @@ const WorldTradeScript := preload("res://server/world_trade.gd")
 const WorldBankScript := preload("res://server/world_bank.gd")
 const WorldWorkScript := preload("res://server/world_work.gd")
 const WorldGroundScript := preload("res://server/world_ground.gd")
+const WorldRulesScript := preload("res://server/world_rules.gd")
 const TownViewScript := preload("res://world/town_view.gd")
 const SkillCapsScript := preload("res://server/skill_caps.gd")
 const RpgSkillsScript := preload("res://rpg/skills.gd")
@@ -91,6 +92,7 @@ func _run() -> void:
 	await _test_bank_survives_reconnect_and_restart()
 	await _test_work_survives_reconnect_and_restart()
 	await _test_ground_survives_disconnect_and_second_player()
+	await _test_map_and_tile_survive_reconnect_and_restart()
 	_test_the_client_waits_without_a_clock()
 	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
@@ -2951,6 +2953,109 @@ func _test_ground_survives_disconnect_and_second_player() -> void:
 	a.link = Callable()
 	a.queue_free()
 	world.queue_free()
+
+
+func _test_map_and_tile_survive_reconnect_and_restart() -> void:
+	var world = _world(base + "/map_save")
+	world.now_override = 4000.0
+	var a = _sign_in(world, 1, "gate@example.com", "correct horse", "Walker")
+	world.links["Walker"] = a.receive_view
+	var id := String(world.rules.players.get("Walker", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the gate travel character did not enter")
+		a.queue_free()
+		world.queue_free()
+		return
+	if String(a.view.get("map", "")) != WorldRulesScript.TOWN_MAP:
+		_fail("the new character does not start in the town")
+	var walk_out: Dictionary = world.receive(
+		"Walker", {"action": "walk", "payload": {"to": {"x": 19, "y": 29}}, "seq": 0}
+	)
+	if not bool(walk_out.get("changed", false)):
+		_fail("the server refused the walk to the town gate: " + str(walk_out.get("ignored", "")))
+	var guard := 0
+	while guard < 250 and String(world.rules.view("Walker").get("map", "")) == WorldRulesScript.TOWN_MAP:
+		world.rules.step()
+		guard += 1
+	var crossed: Dictionary = world.rules.view("Walker")
+	if String(crossed.get("map", "")) != WorldRulesScript.WILD_MAP:
+		_fail("the town gate did not move the character to the wild map")
+	var crossed_you: Dictionary = crossed.get("you", {})
+	if int(crossed_you.get("x", -1)) != 11 or int(crossed_you.get("y", -1)) != 0:
+		_fail("the gate arrival tile is wrong: " + str(crossed_you))
+	if String(crossed.get("line", "")) != WorldRulesScript.GATE_OUT_LINE:
+		_fail("the gate out line is wrong: " + String(crossed.get("line", "")))
+	world._broadcast()
+	if a._town.map == null or String(a._town.map.name) != WorldRulesScript.WILD_MAP:
+		_fail("the client view did not load the wild map from the server view")
+	if not a._town_line.text.contains(WorldRulesScript.GATE_OUT_LINE):
+		_fail("the client town line did not show the gate line: " + a._town_line.text)
+	if not a._town.service_marker_tiles().is_empty():
+		_fail("the client drew town service markers on the wild map")
+	var inner := Vector2i(13, 17)
+	var walk_in: Dictionary = world.receive(
+		"Walker", {"action": "walk", "payload": {"to": {"x": inner.x, "y": inner.y}}, "seq": 0}
+	)
+	if not bool(walk_in.get("changed", false)):
+		_fail("the server refused the walk into the wild area: " + str(walk_in.get("ignored", "")))
+	guard = 0
+	while not (world.rules.players["Walker"].get("path", []) as Array).is_empty() and guard < 250:
+		world.rules.step()
+		guard += 1
+	var inside: Dictionary = world.rules.view("Walker")
+	var inside_you: Dictionary = inside.get("you", {})
+	if String(inside.get("map", "")) != WorldRulesScript.WILD_MAP or int(inside_you.get("x", -1)) != inner.x or int(inside_you.get("y", -1)) != inner.y:
+		_fail("the character did not stop on the inner wild tile: " + str(inside.get("map", "")) + " " + str(inside_you))
+	world._broadcast()
+	if a._town.you != inner:
+		_fail("the client wild view did not take the inner tile: " + str(a._town.you))
+	# Logout saves the map beside the tile. The saved field name is map.
+	a.send("logout", {})
+	var saved: Dictionary = world.store.load_character(id)
+	if String(saved.get("map", "")) != WorldRulesScript.WILD_MAP:
+		_fail("the saved character did not keep map wild: " + str(saved.get("map", "")))
+	if int(saved.get("x", -1)) != inner.x or int(saved.get("y", -1)) != inner.y:
+		_fail("the saved character did not keep the wild tile: " + str(saved.get("x", -1)) + "," + str(saved.get("y", -1)))
+	# A reconnect in the same world comes back to the same map and tile.
+	a.send("login", {"email": "gate@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after leaving the wild failed: " + String(a.login_result.get("line", "")))
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not reconnect on the wild map: " + String(a.login_result.get("line", "")))
+	if String(a.view.get("map", "")) != WorldRulesScript.WILD_MAP:
+		_fail("the reconnect did not restore map wild: " + String(a.view.get("map", "")))
+	var re_you: Dictionary = a.view.get("you", {})
+	if int(re_you.get("x", -1)) != inner.x or int(re_you.get("y", -1)) != inner.y:
+		_fail("the reconnect did not restore the wild tile: " + str(re_you))
+	if a._town.map == null or String(a._town.map.name) != WorldRulesScript.WILD_MAP:
+		_fail("the client after reconnect did not show the wild map")
+	# A full server restart restores the same map and tile from the save.
+	world.queue_free()
+	await process_frame
+	var again = _world(base + "/map_save")
+	var b = _client(again, 3)
+	again.links["Walker"] = b.receive_view
+	b.send("login", {"email": "gate@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after the map save restart failed: " + String(b.login_result.get("line", "")))
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the map save restart: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if String(b.view.get("map", "")) != WorldRulesScript.WILD_MAP:
+		_fail("the restart did not restore map wild: " + String(b.view.get("map", "")))
+	var restart_you: Dictionary = b.view.get("you", {})
+	if int(restart_you.get("x", -1)) != inner.x or int(restart_you.get("y", -1)) != inner.y:
+		_fail("the restart did not restore the wild tile: " + str(restart_you))
+	if b._town.map == null or String(b._town.map.name) != WorldRulesScript.WILD_MAP:
+		_fail("the client after restart did not show the wild map")
+	if not b._town.service_marker_tiles().is_empty() or not b._town.service_hint().is_empty():
+		_fail("the restarted wild view showed town service markers or hints")
+	if again.rules.ground.count_at(inner, "item-might") != 0:
+		_fail("a wild tile held a town ground pile after restart")
+	again.queue_free()
 
 
 func _test_the_client_waits_without_a_clock() -> void:

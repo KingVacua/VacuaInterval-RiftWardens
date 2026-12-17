@@ -1094,6 +1094,8 @@ func _broadcast_board() -> void:
 		return
 	var board: Dictionary = rules.board_view()
 	for name: String in rules.players:
+		if rules._map_of_player(name) != rules.TOWN_MAP:
+			continue
 		_send_to(name, _view_with(name, {"board": board.duplicate(true)}))
 
 

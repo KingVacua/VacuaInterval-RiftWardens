@@ -1,7 +1,7 @@
 extends RefCounted
 ## Server-owned talk and the town board.
 ##
-## Speech reaches only online players within TALK_DISTANCE tiles on the town
+## Speech reaches only online players within TALK_DISTANCE tiles on the same
 ## map, measured as the sum of the x and y gaps. A line is plain text with
 ## control characters stripped; it is refused when blank or longer than
 ## LINE_MAX. The server signs the sender name and never reads one from a client.
@@ -18,6 +18,7 @@ const BOARD_MAX := 5
 const BOARD_LINE_MAX := 140
 const BOARD_CLEAR_HOUR := 6
 const OWNER_ONLY_LINE := "only the owner can add or remove a notice"
+const NO_BOARD_LINE := "no board here"
 const SAY_BLANK_LINE := "a line cannot be blank"
 const SAY_LONG_LINE := "a line can have at most 140 characters"
 const BOARD_BLANK_LINE := "a notice cannot be blank"

@@ -36,6 +36,26 @@ const WorldGround := preload("res://server/world_ground.gd")
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
 const TOWN := "res://world/maps/town.txt"
+const WILD := "res://world/maps/wild.txt"
+const TOWN_MAP := "town"
+const WILD_MAP := "wild"
+## Plain lines on the two gate moves.
+const GATE_OUT_LINE := "you leave town through the gate"
+const GATE_IN_LINE := "you come back into town"
+## Plain refusal for chapter actions outside the town map.
+const NO_CHAPTER_LINE := "no chapter here"
+const CHAPTER_ACTIONS := [
+	"choose",
+	"roll",
+	"advance",
+	"use_item",
+	"rest",
+	"act",
+	"take_offer",
+	"pass_offer",
+	"raise",
+	"press",
+]
 const TRAINER := "res://fight/trainer.json"
 const TRAINER_RANGE := 1
 const TRAINER_EMPTY_LINE := "no one here to train with"
@@ -96,7 +116,7 @@ const SERVER_OWNS_SHOP := "the server restocks the shop"
 const SERVER_OWNS_CROWD := "the server sets the crowd"
 const SERVER_OWNS_NIGHT_OUT := "the server sets who is out"
 const MARKET_ACTIONS := ["open_market", "close_market", "set_market", "set_market_open", "market"]
-const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock"]
+const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock", "shop"]
 const CROWD_ACTIONS := ["set_crowd", "set_crowd_size", "spawn_crowd", "crowd"]
 const NIGHT_OUT_ACTIONS := ["set_people_out", "set_night_out", "set_who_is_out", "who_is_out"]
 ## Actions that try to set or clear the board directly instead of the owner rules.
@@ -173,6 +193,8 @@ var trainer_conf: Dictionary = {}
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
+## All loaded maps by id: "town" and "wild". Each has its own tiles and gate.
+var maps: Dictionary = {}
 ## The server world clock and weather, shared by every player in the world.
 var env
 ## The townspeople and their daily plan, owned by the server.
@@ -213,12 +235,19 @@ func start(path: String, save_path := "") -> bool:
 	rituals = Method.load_rituals()
 	hints = Method.load_hints()
 	skills = Skills.load_skills()
+	maps = {}
 	map = MapLoader.new()
-	map_name = "town"
+	map_name = TOWN_MAP
 	if not map.load_file(TOWN):
 		errors.append_array(map.errors)
 	else:
 		map_name = String(map.name)
+	maps[TOWN_MAP] = map
+	var wild_map := MapLoader.new()
+	if not wild_map.load_file(WILD):
+		errors.append_array(wild_map.errors)
+	else:
+		maps[WILD_MAP] = wild_map
 	party = Rules.new_party([], roles, {})
 	party["save_path"] = save_path
 	beat_id = ""
@@ -281,6 +310,7 @@ func join(name: String, peer := 0) -> Dictionary:
 		"seq": 0,
 		"acted": "",
 		"online": true,
+		"map": TOWN_MAP,
 		"x": start.x,
 		"y": start.y,
 		"path": [],
@@ -322,20 +352,22 @@ func view(name: String) -> Dictionary:
 	var role := String(p["role"])
 	var beat := current_beat()
 	var character := Method.character(party, role)
+	var player_map := _map_of_player(name)
+	var here_map = _map_of(player_map)
 	return {
 		"name": name,
 		"role": role,
-		"map": map_name,
+		"map": player_map if here_map != null else map_name,
 		"world": env.state() if env != null else {},
-		"townspeople": people.state() if people != null else [],
-		"town_life": town_life(),
+		"townspeople": people.state() if people != null and player_map == TOWN_MAP else [],
+		"town_life": town_life() if player_map == TOWN_MAP else {},
 		"page": bool(p.get("page", false)),
 		"line": String(p.get("line", "")),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
 		"path": _tiles_json(p.get("path", [])),
-		"marked": {"x": map.mark.x, "y": map.mark.y} if map != null else {},
-		"players_at": _players_at(),
-		"ground_piles": ground.view_list() if ground != null else [],
+		"marked": {"x": here_map.mark.x, "y": here_map.mark.y} if here_map != null else {},
+		"players_at": _players_at(name),
+		"ground_piles": ground.view_list(player_map) if ground != null else [],
 		"title": String(chapter.get("title", "")),
 		"notice": String(chapter.get("text_status", "")) == "placeholder",
 		"text": String(beat.get("text", "")),
@@ -465,6 +497,8 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	advanced_beat = String(doc.get("advanced_beat", ""))
 	check = doc.get("check", {}).duplicate(true)
 	var start := _start_tile()
+	var place := _saved_place(doc, start)
+	var saved_tile: Vector2i = place["tile"]
 	players[name] = {
 		"role": String(doc.get("role", "")),
 		"peer": peer,
@@ -472,8 +506,9 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"acted": "",
 		"online": true,
 		"character": String(doc.get("id", "")),
-		"x": start.x,
-		"y": start.y,
+		"map": String(place["map"]),
+		"x": saved_tile.x,
+		"y": saved_tile.y,
 		"path": [],
 		"page": false,
 		"line": "",
@@ -498,6 +533,8 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	if role.is_empty():
 		return {}
 	var start := _start_tile()
+	var place := _saved_place(doc, start)
+	var saved_tile: Vector2i = place["tile"]
 	players[name] = {
 		"role": role,
 		"peer": peer,
@@ -505,8 +542,9 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"acted": "",
 		"online": true,
 		"character": String(doc.get("id", "")),
-		"x": start.x,
-		"y": start.y,
+		"map": String(place["map"]),
+		"x": saved_tile.x,
+		"y": saved_tile.y,
 		"path": [],
 		"page": false,
 		"line": "",
@@ -556,6 +594,9 @@ func _save_one(name: String) -> void:
 		"advanced_beat": advanced_beat,
 		"check": check,
 		"seq": int(p.get("seq", 0)),
+		"map": _map_of_player(name),
+		"x": int(p.get("x", 0)),
+		"y": int(p.get("y", 0)),
 		"party": party,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
@@ -678,6 +719,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		)
 	):
 		return _no_change(name, "the fight is open")
+	if _map_of_player(name) != TOWN_MAP and CHAPTER_ACTIONS.has(action):
+		return _no_change(name, NO_CHAPTER_LINE)
 	match action:
 		"start_fight":
 			answer = _start_fight(name, payload)
@@ -779,6 +822,21 @@ func step() -> bool:
 			continue
 		var next: Vector2i = route.pop_front()
 		p["path"] = route
+		var map_id := _map_of_player(name)
+		var current = _map_of(map_id)
+		if current != null and current.gate.x >= 0 and next == current.gate:
+			var dest_map := WILD_MAP if map_id == TOWN_MAP else TOWN_MAP
+			var dest = _map_of(dest_map)
+			if dest != null and dest.gate.x >= 0:
+				if _in_fight(name):
+					_end_fight_state(name, _fight_left_line(name, "walked away"))
+				p["map"] = dest_map
+				p["x"] = dest.gate.x
+				p["y"] = dest.gate.y
+				p["path"] = []
+				p["line"] = GATE_OUT_LINE if dest_map == WILD_MAP else GATE_IN_LINE
+				moved = true
+				continue
 		p["x"] = next.x
 		p["y"] = next.y
 		moved = true
@@ -800,10 +858,13 @@ func _walk(name: String, payload: Dictionary) -> Dictionary:
 	var to := _tile_of(payload.get("to", {}))
 	if to.x < 0:
 		return {"view": view(name), "changed": left_fight, "ignored": "no tile"}
-	if not map.walkable(to.x, to.y):
+	var player_map = _map_of(_map_of_player(name))
+	if player_map == null:
+		return {"view": view(name), "changed": left_fight, "ignored": "no map"}
+	if not player_map.walkable(to.x, to.y):
 		return {"view": view(name), "changed": left_fight, "ignored": "that tile is blocked"}
 	var from := Vector2i(int(p["x"]), int(p["y"]))
-	var route: Array = PathFinder.find(map, from, to)
+	var route: Array = PathFinder.find(player_map, from, to)
 	if route.is_empty():
 		return {"view": view(name), "changed": left_fight, "ignored": "no way there"}
 	p["path"] = route
@@ -944,6 +1005,8 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, ALREADY_FIGHTING_LINE)
 	if bool(p.get("page", false)):
 		return _no_change(name, "the chapter is open")
+	if _map_of_player(name) != TOWN_MAP:
+		return _no_change(name, TRAINER_EMPTY_LINE)
 	var here := Vector2i(int(p["x"]), int(p["y"]))
 	var trainer_at := _trainer_tile()
 	if (
@@ -1026,6 +1089,8 @@ func _player_by_id(id: String) -> String:
 func _in_fight_band(a: String, b: String) -> bool:
 	if not players.has(a) or not players.has(b):
 		return false
+	if _map_of_player(a) != _map_of_player(b):
+		return false
 	var pa: Dictionary = players[a]
 	var pb: Dictionary = players[b]
 	var dx := absi(int(pa.get("x", 0)) - int(pb.get("x", 0)))
@@ -1038,6 +1103,8 @@ func _challenge_for(name: String) -> Dictionary:
 	for cid: String in challenges:
 		var ch: Dictionary = challenges[cid]
 		if String(ch.get("from", "")) == name or String(ch.get("to", "")) == name:
+			if _map_of_player(String(ch.get("from", ""))) != _map_of_player(String(ch.get("to", ""))):
+				return {}
 			var remaining := CHALLENGE_SECONDS - (now_time - float(ch.get("created", 0.0)))
 			if remaining <= 0.0:
 				return {}
@@ -1498,9 +1565,12 @@ func _nearby_names(name: String) -> Array:
 		return out
 	var p: Dictionary = players[name]
 	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var map_id := _map_of_player(name)
 	for other: String in order:
 		var q: Dictionary = players[other]
 		if not bool(q.get("online", false)):
+			continue
+		if _map_of_player(other) != map_id:
 			continue
 		var there := Vector2i(int(q.get("x", 0)), int(q.get("y", 0)))
 		if absi(here.x - there.x) + absi(here.y - there.y) <= WorldTalk.TALK_DISTANCE:
@@ -1535,6 +1605,8 @@ func _who(name: String) -> Dictionary:
 
 ## Reads the board. Any player may read it; it is sent only in this reply.
 func _read_board(name: String) -> Dictionary:
+	if _map_of_player(name) != TOWN_MAP:
+		return _no_change(name, WorldTalk.NO_BOARD_LINE)
 	var out := view(name)
 	out["board"] = board_view()
 	return {"view": out, "changed": false, "ignored": ""}
@@ -1547,6 +1619,8 @@ func _is_board_owner(name: String) -> bool:
 ## Adds one plain notice for the owner. Every online player gets the new board
 ## once, in the same tick.
 func _board_add(name: String, payload: Dictionary) -> Dictionary:
+	if _map_of_player(name) != TOWN_MAP:
+		return _no_change(name, WorldTalk.NO_BOARD_LINE)
 	if not _is_board_owner(name):
 		return _no_change(name, WorldTalk.OWNER_ONLY_LINE)
 	var raw := ""
@@ -1565,6 +1639,8 @@ func _board_add(name: String, payload: Dictionary) -> Dictionary:
 
 ## Removes one notice by its 1-based number in the read order.
 func _board_remove(name: String, payload: Dictionary) -> Dictionary:
+	if _map_of_player(name) != TOWN_MAP:
+		return _no_change(name, WorldTalk.NO_BOARD_LINE)
 	if not _is_board_owner(name):
 		return _no_change(name, WorldTalk.OWNER_ONLY_LINE)
 	var index := int(payload.get("index", 0))
@@ -1580,7 +1656,7 @@ func _board_delivery(name: String) -> Dictionary:
 	var board := board_view()
 	var deliver := {}
 	for other: String in order:
-		if bool(players[other].get("online", false)):
+		if bool(players[other].get("online", false)) and _map_of_player(other) == TOWN_MAP:
 			deliver[other] = {"board": board.duplicate(true)}
 	var out := view(name)
 	out["board"] = board
@@ -1707,6 +1783,8 @@ func _cancel_trade_for_player(name: String, line: String, use_pending := false) 
 
 func _within_trade_distance(a: String, b: String) -> bool:
 	if not players.has(a) or not players.has(b):
+		return false
+	if _map_of_player(a) != _map_of_player(b):
 		return false
 	var pa: Dictionary = players[a]
 	var pb: Dictionary = players[b]
@@ -1894,6 +1972,8 @@ func _trade_change(name: String, payload: Dictionary) -> Dictionary:
 func _at_bank(name: String) -> bool:
 	if not players.has(name):
 		return false
+	if _map_of_player(name) != TOWN_MAP:
+		return false
 	var p: Dictionary = players[name]
 	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
 	var dx := absi(here.x - WorldBank.BANK_TILE.x)
@@ -2007,6 +2087,8 @@ func _bank_withdraw(name: String, payload: Dictionary) -> Dictionary:
 func _at_work(name: String) -> bool:
 	if not players.has(name):
 		return false
+	if _map_of_player(name) != TOWN_MAP:
+		return false
 	var p: Dictionary = players[name]
 	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
 	var dx := absi(here.x - WorldWork.WORK_TILE.x)
@@ -2072,7 +2154,8 @@ func _drop_item(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, WorldGround.NO_ITEM_LINE)
 	var p: Dictionary = players[name]
 	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
-	if not ground.can_add(here, item_id):
+	var map_id := _map_of_player(name)
+	if not ground.can_add(here, item_id, map_id):
 		return _no_change(name, WorldGround.TILE_FULL_LINE)
 	var moving: Array = []
 	for i in count:
@@ -2080,7 +2163,7 @@ func _drop_item(name: String, payload: Dictionary) -> Dictionary:
 	trade.remove_items(name, moving)
 	if trade.count_item(name, item_id) <= 0 and (party.get("items", []) as Array).has(item_id):
 		(party["items"] as Array).erase(item_id)
-	ground.add_items(here, item_id, count)
+	ground.add_items(here, item_id, count, map_id)
 	Rules.add_log(party, name + " dropped " + item_id + " x" + str(count) + ".")
 	p["line"] = WorldGround.drop_line(item_id, count)
 	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
@@ -2103,13 +2186,14 @@ func _take_ground(name: String, payload: Dictionary) -> Dictionary:
 	var item_id := _bank_item(payload)
 	var p: Dictionary = players[name]
 	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
-	var have: int = int(ground.count_at(here, item_id)) if not item_id.is_empty() else 0
+	var map_id := _map_of_player(name)
+	var have: int = int(ground.count_at(here, item_id, map_id)) if not item_id.is_empty() else 0
 	if have <= 0:
 		return _no_change(name, WorldGround.NOTHING_LINE)
 	var amount := mini(count, have)
 	if trade.inventory_of(name).size() + amount > WorldGround.MAX_HELD_ITEMS:
 		return _no_change(name, WorldGround.NO_ROOM_LINE)
-	ground.remove_items(here, item_id, amount)
+	ground.remove_items(here, item_id, amount, map_id)
 	var moving: Array = []
 	for i in amount:
 		moving.append(item_id)
@@ -2127,13 +2211,17 @@ func _take_ground(name: String, payload: Dictionary) -> Dictionary:
 	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
 
 
-func _players_at() -> Array:
+func _players_at(viewer := "") -> Array:
 	var out: Array = []
+	var viewer_map := _map_of_player(viewer) if not viewer.is_empty() else ""
 	for name: String in order:
 		var p: Dictionary = players[name]
 		if not bool(p.get("online", false)):
 			continue
+		if not viewer_map.is_empty() and _map_of_player(name) != viewer_map:
+			continue
 		var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+		var here_map = _map_of(_map_of_player(name))
 		(
 			out
 			. append(
@@ -2142,11 +2230,53 @@ func _players_at() -> Array:
 					"role": String(p.get("role", "")),
 					"x": here.x,
 					"y": here.y,
-					"now": map != null and here == map.mark,
+					"now": here_map != null and here == here_map.mark,
 				}
 			)
 		)
 	return out
+
+
+## The gate tile of one map, or (-1, -1) when it has none.
+func gate_of(map_id: String) -> Vector2i:
+	var m = _map_of(map_id)
+	return m.gate if m != null else Vector2i(-1, -1)
+
+
+func town_gate() -> Vector2i:
+	return gate_of(TOWN_MAP)
+
+
+func wild_gate() -> Vector2i:
+	return gate_of(WILD_MAP)
+
+
+## The map id a player is on. Old state or unknown ids read as town.
+func _map_of_player(name: String) -> String:
+	var map_id := String(players.get(name, {}).get("map", TOWN_MAP))
+	if maps.has(map_id):
+		return map_id
+	return TOWN_MAP
+
+
+func _map_of(map_id: String):
+	if maps.has(map_id):
+		return maps[map_id]
+	return null
+
+
+## The saved map and tile when both are valid, otherwise the town fallback.
+func _saved_place(doc: Dictionary, fallback: Vector2i) -> Dictionary:
+	var map_id := String(doc.get("map", TOWN_MAP))
+	if map_id.is_empty():
+		map_id = TOWN_MAP
+	var saved_tile := _tile_of(doc.get("tile", {}))
+	if saved_tile.x < 0 and doc.has("x") and doc.has("y"):
+		saved_tile = Vector2i(int(doc.get("x", -1)), int(doc.get("y", -1)))
+	var m = _map_of(map_id)
+	if m != null and saved_tile.x >= 0 and m.walkable(saved_tile.x, saved_tile.y):
+		return {"map": map_id, "tile": saved_tile}
+	return {"map": TOWN_MAP, "tile": fallback}
 
 
 func _start_tile() -> Vector2i:

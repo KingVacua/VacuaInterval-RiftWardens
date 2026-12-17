@@ -1,6 +1,7 @@
 # name: town
 # time: day
 # mark: 16 13
+# gate: 19 29
 # legend: . ground
 # legend: , road
 # legend: = pavement

@@ -29,9 +29,10 @@ At connect the client sends a hello with the protocol version (`net.gd`,
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
-and every later view carries the same `world` fields. Every view also carries
-the server `townspeople`, the small `town_life` state and the ground piles on
-town tiles under `ground_piles`.
+and every later view carries the same `world` fields. Every view also names the
+player's map in `map`, carries the server `townspeople` and the small
+`town_life` state on the town map only, and carries the ground piles on the
+player's own map under `ground_piles`.
 
 The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
 plain `ws://` connections, which is fine on a trusted local network. To encrypt
@@ -99,7 +100,7 @@ twice. Password fields are cleared after a successful login or reset. A player w
 character: the same skills, weights, traits, items, health and journal come
 back, on the same beat.
 
-The town map is `game/world/maps/town.txt`, and both ends load it: run the server with `godot --headless --path game res://server/world.tscn --port=7777` and the client with `godot --path game -- --connect=127.0.0.1:7777`, and the player starts in the town.
+The town map is `game/world/maps/town.txt` and the wild map is `game/world/maps/wild.txt`; both ends load the map the server names in the view `map` field: run the server with `godot --headless --path game res://server/world.tscn --port=7777` and the client with `godot --path game -- --connect=127.0.0.1:7777`, and the player starts in the town. See The wild map and the gate below.
 
 ## The world clock and the weather
 
@@ -214,8 +215,9 @@ The client has a plain command line in town. Type `say <text>` to speak,
 `who` to list nearby character names, `board` to read the board, and for the
 board owner `board add <text>` or `board remove <number>`.
 
-Nearby speech reaches only online players within 4 tiles on the town map. The
-distance is the sum of the x and y tile gaps. The speaker always hears their
+Nearby speech reaches only online players within 4 tiles on the same map. The
+distance is the sum of the x and y tile gaps. Players on different maps do not
+hear each other and do not appear in each other's `who` list. The speaker always hears their
 own line. The server strips every control character and trims the edges of a
 line. A blank line is refused with `a line cannot be blank`, and a line over
 140 characters is refused with `a line can have at most 140 characters`. The
@@ -223,9 +225,9 @@ server sets the sender name from the session; a client cannot sign a line as
 another player or as a townsperson.
 
 The line is sent as a one-shot `events` entry only in the view when it happens,
-not on clock ticks. A far player gets no speech event. `who` sends `nearby`
-with character names only, in join order, including you; it holds no account
-names, no emails and no positions.
+not on clock ticks. A far player or a player on another map gets no speech event. `who` sends
+`nearby` with character names only on your own map, in join order, including
+you; it holds no account names, no emails and no positions.
 
 The board sits at tile 18, 14 and holds at most 5 plain notices of up to 140
 characters each, with control characters stripped. Any player may read it. The
@@ -235,6 +237,9 @@ the server starts with `--owner=<character name>` or `RIFT_OWNER=<character
 name>`. With no owner set, the board is read-only. A non-owner add or remove is
 refused with `only the owner can add or remove a notice`. A direct action that
 tries to set or clear the board is refused with `the server holds the board`.
+The board is town-only: on the wild map reading, adding or removing a notice is
+refused with `no board here`, and board changes are not sent to players on the
+wild map.
 The server sends `board` once when it changes or when a player reads it: it
 carries `tile` and `notices` in order, with remove numbers counted from 1.
 
@@ -244,7 +249,7 @@ carries `tile` and `notices` in order, with remove numbers counted from 1.
 | `events[].type` | `say` |
 | `events[].from` | sender character name only, set by the server |
 | `events[].text` | clean plain text, up to 140 characters |
-| `nearby[]` | character names within 4 tiles, from `who` only |
+| `nearby[]` | character names within 4 tiles on the same map, from `who` only |
 | `board.tile` | tile of the board, 18, 14 |
 | `board.notices[]` | plain notices in add order, at most 5 |
 | `refused` | clear refusal line in the reply to the sender only |
@@ -262,11 +267,11 @@ drop held items on the current tile, and `take` with `item` and optional
 `count` to pick up ground piles there; the existing `use_item` uses an item from
 your own inventory.
 
-A trade is between two online players within 4 tiles on the town map (sum of
+A trade is between two online players within 4 tiles on the same map (sum of
 the x and y tile gaps). The offerer must hold every item they name. The server
 checks counts and refuses with `you do not have that item` when they do not. A
-missing or offline target gives `no such player`, and a target beyond 4 tiles
-gives `that player is too far away`.
+missing or offline target gives `no such player`, and a target beyond 4 tiles or
+on another map gives `that player is too far away`.
 
 The other player sees the open offer with `from`, `to`, `give` and `want`.
 Either side may change their own side; a change clears both accepts and marks
@@ -343,8 +348,9 @@ changed` line as a drop or use.
 
 ## Ground items
 
-Ground piles are server-owned world state on the town map. Each pile holds one
-existing item id and a whole count. A tile holds at most `MAX_PILES_PER_TILE`
+Ground piles are server-owned world state on the town and wild maps, and each
+pile belongs to one map. Each pile holds one existing item id and a whole
+count. A tile holds at most `MAX_PILES_PER_TILE`
 (8) piles; this named constant is in `game/server/world_ground.gd`. Two piles
 of the same item on the same tile merge into one pile; different items on one
 tile stay separate piles. Ground piles last while the server runs, are not tied
@@ -374,14 +380,16 @@ changes. Every transfer moves items one-for-one, so held plus bank plus ground
 stays exact unless another player takes or leaves something.
 
 The server view carries the piles in a new field `ground_piles[]`, one entry
-per pile with `x`, `y`, `item` and `count` only (no owner or character name).
-Because this view field is truly needed for the client to see piles, the
-protocol version is now 13. The town client draws a small marker for each pile
-it receives and never invents one.
+per pile on the player's own map with `x`, `y`, `item` and `count` only (no
+owner or character name). Because this view field is truly needed for the
+client to see piles, the protocol version is now 13. The client draws a small
+marker for each pile it receives and never invents one. A pile on the town map
+and a pile on the wild map are separate even when they use the same tile
+coordinates; drop and take only touch the player's own map tile.
 
 | Field | Meaning |
 | --- | --- |
-| `ground_piles[]` | every ground pile: `x` and `y` tile on the town map, item id and count only |
+| `ground_piles[]` | every ground pile on the player's own map: `x` and `y` tile, item id and count only |
 | `line` | plain drop/take line in the view, for example `you drop item-might x2` or `you take item-might x2` |
 | `refused` | one of the plain ground refusal lines, to the sender only |
 
@@ -438,6 +446,41 @@ work`) in the existing town line. The hint and markers are client-side only;
 they never replace chapter text, fight lines, challenge lines or server lines,
 add no new server message or view field, and protocol stays 13. The tiles stay
 walkable.
+
+## The wild map and the gate
+
+The server loads two maps: `town` from `game/world/maps/town.txt` and `wild`
+from `game/world/maps/wild.txt`. Both use the same plain tile format and the
+same existing tile set; the wild map is 24 by 18 tiles and uses only grass,
+ground and water, so no new tile types were added. Its `# gate: 11 0` header
+names the top edge dirt gate tile, and the town map's `# gate: 19 29` header
+names the free bottom edge grass gate tile. `game/world/map.gd` reads both
+headers, and the client draws the gate tile in the palette as a wooden frame
+with a dark opening.
+
+Stepping onto the town gate tile (`19, 29`) uses the existing walk step and
+moves the player to the wild map on its gate entry tile (`11, 0`), clears the
+path and puts `you leave town through the gate` in the view `line`. Stepping
+onto the wild gate tile (`11, 0`) moves the player back to the town gate tile
+(`19, 29`), clears the path and shows `you come back into town`. A player in a
+fight ends the fight by the existing rules before any gate move. A refused or
+blocked walk, an open chapter page or a stop before the gate changes no map,
+tile or path.
+
+The safe town rules stay in the town only. On the wild map the bank and work
+commands are refused with `no bank here` and `no work here`, the town board
+with `no board here`, the market and shop with their existing server-owned
+refusals, the training partner with `no one here to train with`, and chapter
+actions with `no chapter here`. The wild view sends empty `townspeople` and
+`town_life`, and a negative town mark; the client draws bank and work markers
+and their hints on the town map only. Players on different maps do not appear
+in each other's `players_at` or `who`, do not hear each other's `say`, cannot
+trade (the existing `that player is too far away`) and cannot challenge each
+other to a fight (`too far to fight`). Ground piles belong to one map and the
+view carries only the player's own map piles. The saved character keeps its
+map under the field `map` beside `x` and `y`, so a reconnect or restart puts
+the character back on the same map and tile. Protocol stays 13; no new view
+field was needed because the existing `map` field names the player's map.
 
 Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). The online two-player fight is owned by the server from start to finish. The server owns the clock, wind-up, active and recovery windows, health, stamina, the ten starting moves in `game/fight/moves.json`, and the percent to land and the percent to block. The client only sends its own pick, move, ring choice, press or tick and draws what the server sends. A move outside its window, out of reach, out of stamina or from a player not in the fight changes nothing and gets a plain refusal line: `no window`, `out of reach`, `not enough stamina` or `that fight is over`. A client-sent percent, result or health is refused with `the server rolls and keeps every number`. The tell (`HEAD`, `BODY` or `LEGS`), the shown percents and the result come from the same server state and go to both players at the same tick; the same inputs replay to the same fight. A two-player fight starts only when both players agree: one sends `fight_challenge`, the other accepts with `fight_answer`, and both must be within fighting reach (four tiles, the same as talk and trade). In town the client command line takes `fight <name>` to challenge a nearby player, and `fight accept` or `fight decline` to answer an open challenge. The client shows the open challenge in the town line. A challenge outside reach is refused with `too far to fight`; a player already in a fight gets `you are already in a fight`; a challenge to a player already in a fight gets `the other fighter is already in a fight`. On accept the server starts the fight and both clients switch to the fight view. On a finished fight the server sends the same plain `result_line` to both players; when either player closes the finished fight (`fight_close` or the Leave fight button), both return to their town tiles together with that result line, the fight state is cleared, and no tile, inventory or chapter place changes. Walking away (`walk` or `stop`), leaving (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`) or any connection loss ends an unfinished two-player fight for both players. A connection loss is a disconnect, a logout, an idle session end or a connection closed by the flood limit. The server clears the fight state for both players, gives the remaining player one clear line (`the fight ended: <name> left the fight.` or `the fight ended: <name> walked away`), and gives no skill gain, cap use or health change from the unfinished fight to either side. Both characters return to the town able to move, talk, trade and start a new fight, and a later challenge to or from either player works. The client closes the fight view on that server line and returns to the town view. When a two-player fight finishes normally, each player's health from the result is written to the character party under `health` and saved with the rest of the character, and the fight-skill gains are saved as before, so the next fight starts from that saved health and no progress is lost. A disconnect, logout, flood close, server stop or crash mid-fight saves the character as it was before the fight: no fight state, partial skill gain, cap use or health change is saved, and after a restart both characters load clean and can play normally. No new protocol message or field is needed for this cleanup. A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (four tiles, the same as talk and trade), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
 
@@ -698,8 +741,10 @@ raises, party items, the character's own inventory and bank list (`bank`), the w
 characteristics, marks, bonds, the journal, the reflection history and the
 chapter position, with the party turn and the sequence number, the session lock
 fields (session id, login time, last-seen), the fight log and the last fight
-result. In a pvp fight only the winner keeps the new fight log; the loser gets
-`last_fight` with the result and health never below 0. After a finished pvp
+result, and the player's map under `map` beside the tile `x` and `y`. A saved
+character without the map or tile fields loads at the town start tile. In a pvp
+fight only the winner keeps the new fight log; the loser gets `last_fight` with
+the result and health never below 0. After a finished pvp
 fight each player's health from the result is written to the character party
 health and saved with the character, and the next fight starts from that saved
 health. An old save without the fight or lock fields loads with an empty log,
