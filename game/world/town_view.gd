@@ -45,6 +45,8 @@ var players: Array = []
 var townspeople: Array = []
 ## [{x, y, item, count}] from the server view. Empty when the server sent none.
 var ground_piles: Array = []
+## Wild creatures from the server view: plain fields only. Empty on town.
+var creatures: Array = []
 var you := Vector2i(-1, -1)
 var path: Array = []
 var marked := Vector2i(-1, -1)
@@ -127,6 +129,7 @@ func set_view(view: Dictionary) -> void:
 		)
 	townspeople = _people_list(view.get("townspeople", null))
 	ground_piles = _ground_piles_list(view.get("ground_piles", null))
+	creatures = [] if _is_town() else _creatures_list(view.get("creatures", null))
 	apply_town_life(view.get("town_life", null))
 	queue_redraw()
 
@@ -297,6 +300,7 @@ func _draw() -> void:
 	_draw_town_life(origin)
 	_draw_service_marks(origin)
 	_draw_ground_piles(origin)
+	_draw_creatures(origin)
 	_draw_path(origin)
 	_draw_townspeople(origin)
 	_draw_players(origin)
@@ -545,6 +549,51 @@ func _draw_ground_piles(origin: Vector2) -> void:
 		)
 		draw_rect(box, palette.color("wall_top"))
 		draw_rect(box, palette.color("outline"), false, 1.0)
+
+
+## Draws each living wild creature as a simple palette-coloured mark, like the
+## town markers. Town never draws creatures.
+func _draw_creatures(origin: Vector2) -> void:
+	if _is_town() or creatures.is_empty():
+		return
+	for raw: Variant in creatures:
+		var creature: Dictionary = raw
+		var x := int(creature.get("x", -1))
+		var y := int(creature.get("y", -1))
+		if x < 0 or y < 0:
+			continue
+		var r := _rect(origin, x, y)
+		var t := r.size.x
+		var colour := String(creature.get("colour", "cipher"))
+		if not palette.has(colour):
+			colour = "cipher"
+		for raw_shape: Variant in creature_marker_shapes(colour):
+			var shape: Dictionary = raw_shape
+			var bounds: Rect2 = shape["bounds"]
+			var box := Rect2(r.position + bounds.position * t, bounds.size * t)
+			draw_rect(box, palette.color(String(shape["color"])))
+			draw_rect(box, palette.color("outline"), false, 1.0)
+		var maximum := int(creature.get("health_max", 0))
+		if maximum > 0:
+			var ratio := clampf(float(int(creature.get("health", 0))) / float(maximum), 0.0, 1.0)
+			var back := Rect2(r.position.x + t * 0.14, r.position.y + t * 0.88, t * 0.72, t * 0.08)
+			draw_rect(back, palette.faded("void", 0.75))
+			var front := Rect2(back.position, Vector2(t * 0.72 * ratio, back.size.y))
+			draw_rect(front, palette.color(colour))
+
+
+## Tile-local creature mark shapes in fractions of one tile. Every colour is
+## a palette name; the body uses the creature's configured palette colour.
+static func creature_marker_shapes(colour := "cipher") -> Array:
+	var body := colour if not colour.is_empty() else "cipher"
+	return [
+		{"bounds": Rect2(0.24, 0.4, 0.5, 0.32), "color": body},
+		{"bounds": Rect2(0.12, 0.24, 0.3, 0.28), "color": body},
+		{"bounds": Rect2(0.18, 0.72, 0.12, 0.14), "color": "outline"},
+		{"bounds": Rect2(0.62, 0.72, 0.12, 0.14), "color": "outline"},
+		{"bounds": Rect2(0.68, 0.22, 0.2, 0.1), "color": body},
+		{"bounds": Rect2(0.2, 0.32, 0.07, 0.07), "color": "now"},
+	]
 
 
 func _draw_path(origin: Vector2) -> void:
@@ -799,6 +848,40 @@ func _ground_piles_list(list) -> Array:
 		if map != null and (x >= map.width or y >= map.height):
 			continue
 		out.append({"x": x, "y": y, "item": item, "count": count})
+	return out
+
+
+func _creatures_list(list) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for entry in list:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var creature: Dictionary = entry
+		if not creature.has("x") or not creature.has("y"):
+			continue
+		var x := int(creature.get("x", -1))
+		var y := int(creature.get("y", -1))
+		if x < 0 or y < 0:
+			continue
+		if map != null and (x >= map.width or y >= map.height):
+			continue
+		var id := String(creature.get("id", ""))
+		if id.is_empty():
+			continue
+		out.append(
+			{
+				"id": id,
+				"kind": String(creature.get("kind", "")),
+				"name": String(creature.get("name", "")),
+				"colour": String(creature.get("colour", "")),
+				"x": x,
+				"y": y,
+				"health": int(creature.get("health", 0)),
+				"health_max": int(creature.get("health_max", 0)),
+			}
+		)
 	return out
 
 

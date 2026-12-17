@@ -36,6 +36,7 @@ const CATEGORIES_PATH := "res://fight/categories.json"
 const ENV_PATH := "res://fight/environment.json"
 const MOVES_PATH := "res://fight/moves.json"
 const TRAINER_PATH := "res://fight/trainer.json"
+const CREATURES_PATH := "res://world/creatures.json"
 const PROGRESS_PATH := "res://progress/skills.json"
 
 const MODES := ["npc", "pvp"]
@@ -195,6 +196,7 @@ var props_data: Dictionary = {}
 var places_data: Dictionary = {}
 var npc_data: Dictionary = {}
 var trainer_data: Dictionary = {}
+var creatures_data: Dictionary = {}
 var progress_data: Dictionary = {}
 var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
@@ -210,6 +212,18 @@ var trainer_history: Array = []
 var trainer_ring_losses := 0
 var trainer_desired_ring := ""
 var trainer_ready_at := 0
+
+var creature_mode := false
+var creature_kind_id := ""
+var creature_def: Dictionary = {}
+var creature_defs: Dictionary = {}
+var creature_intents: Array = []
+var creature_rng := RandomNumberGenerator.new()
+var creature_round := 0
+var creature_pending_intent := ""
+var creature_pending_tell := ""
+var creature_id := ""
+var awaiting_creature_pick := false
 ## The record of external inputs, for an identical replay.
 var journal: Array = []
 var stop_flash := 0
@@ -349,6 +363,301 @@ func start_pvp(
 	return true
 
 
+## Starts a fight against one wild creature kind from game/world/creatures.json.
+## The creature uses the same ten player moves, ring rule and shared percent and
+## resolution path. Each round the creature picks one fixed intent from its own
+## seeded stream before the player chooses, and shows the plain tell.
+func start_creature(
+	seed_in: int,
+	owner: String,
+	role: String,
+	party: Dictionary,
+	roles: Array,
+	rpg_skills: Dictionary,
+	style_in := {},
+	kind_id := ""
+) -> bool:
+	_load_data()
+	if not errors.is_empty():
+		return false
+	var cfg := _find_creature(kind_id)
+	if cfg.is_empty():
+		return false
+	seed_value = seed_in
+	mode = "creature"
+	_begin_common()
+	creature_mode = true
+	creature_def = cfg.duplicate(true)
+	creature_kind_id = String(cfg.get("id", "wild creature 1"))
+	_build_creature_defs()
+	if creature_defs.is_empty() or creature_intents.is_empty():
+		creature_mode = false
+		return false
+	fighters = {}
+	fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills, style_in)
+	fighters["right"] = _creature_fighter(cfg)
+	_start_args = {
+		"kind": "creature",
+		"seed": seed_in,
+		"owner": owner,
+		"role": role,
+		"party": party.duplicate(true),
+		"roles": roles,
+		"skills": rpg_skills,
+		"style": style_in.duplicate(true),
+		"creature": creature_kind_id,
+	}
+	_after_start()
+	auto_npc = false
+	setup = {
+		"time": "day",
+		"props": [],
+		"place": {"x": 0, "y": 0, "ground": "grass"},
+		"env":
+		{
+			"ground": {"base": "grass", "condition": "dry"},
+			"light": "day",
+			"cover": [],
+			"weather": "clear",
+			"space": "open_road",
+			"crowd": "quiet",
+		},
+		"spots": [],
+	}
+	env = (setup["env"] as Dictionary).duplicate(true)
+	env["spot"] = "first spot"
+	spots = []
+	spot_index = 0
+	spot_moved = false
+	prop_states = {}
+	crowd_state = {"state": "quiet", "count": 0}
+	time_of_day = "day"
+	weather_step = 0
+	time_step = 0
+	fighters["left"]["pos"] = 0.0
+	fighters["right"]["pos"] = 0.0
+	creature_rng = RandomNumberGenerator.new()
+	creature_rng.seed = seed_in * 7919 + 17
+	creature_round = 0
+	_creature_next_round()
+	return true
+
+
+func _find_creature(kind_id: String) -> Dictionary:
+	var kinds: Array = []
+	var raw: Variant = creatures_data.get("creatures", null)
+	if typeof(raw) == TYPE_ARRAY:
+		kinds = raw
+	elif creatures_data.has("id"):
+		kinds = [creatures_data]
+	for entry: Variant in kinds:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var cfg: Dictionary = entry
+		if kind_id.is_empty() or String(cfg.get("id", "")) == kind_id:
+			return cfg
+	return {}
+
+
+func _build_creature_defs() -> void:
+	creature_defs = {}
+	creature_intents = []
+	var timing: Variant = creature_def.get("timing", {})
+	var damage: Variant = creature_def.get("damage", {})
+	if typeof(timing) != TYPE_DICTIONARY or typeof(damage) != TYPE_DICTIONARY:
+		return
+	var intents: Variant = creature_def.get("intents", [])
+	if typeof(intents) != TYPE_ARRAY:
+		return
+	var windup := maxi(1, int((timing as Dictionary).get("windup", 4)))
+	var active := maxi(1, int((timing as Dictionary).get("active", 3)))
+	var recovery := maxi(1, int((timing as Dictionary).get("recovery", 4)))
+	var damage_min := maxi(1, int((damage as Dictionary).get("min", 1)))
+	var damage_max := maxi(damage_min, int((damage as Dictionary).get("max", damage_min)))
+	var base_name := String(creature_def.get("name", "PLACEHOLDER: Wild Creature 1")).trim_prefix(
+		"PLACEHOLDER: "
+	)
+	for raw_intent: Variant in intents:
+		if typeof(raw_intent) != TYPE_DICTIONARY:
+			continue
+		var intent: Dictionary = raw_intent
+		var kind := String(intent.get("kind", intent.get("id", "press")))
+		if not RING_CHOICES.has(kind):
+			continue
+		var tid := "c_" + kind
+		if creature_defs.has(tid):
+			continue
+		var label := String(intent.get("label", kind.replace("_", " ")))
+		var tell := String(intent.get("tell", "it " + label))
+		creature_defs[tid] = {
+			"id": tid,
+			"name": "PLACEHOLDER: " + base_name + " " + label,
+			"kind": kind,
+			"aim": String(intent.get("aim", "body")),
+			"tell": tell,
+			"plain_tell": true,
+			"creature": true,
+			"windup": windup,
+			"active": active,
+			"recovery": recovery,
+			"reach": MAX_DISTANCE,
+			"poise": 1,
+			"poise_damage": 1,
+			"accuracy": 0,
+			"block": 30,
+			"damage": damage_max,
+			"damage_min": damage_min,
+			"damage_max": damage_max,
+			"effect": "strike",
+			"beats": "",
+			"beaten_by": "",
+			"line": String(intent.get("line", "")),
+		}
+		creature_intents.append(tid)
+
+
+func _creature_fighter(cfg: Dictionary) -> Dictionary:
+	var stats := {"might": 2, "wits": 1, "nerve": 1}
+	var raw_stats: Variant = cfg.get("stats", {})
+	if typeof(raw_stats) == TYPE_DICTIONARY:
+		for stat: String in STATS:
+			stats[stat] = int((raw_stats as Dictionary).get(stat, stats[stat]))
+	var creature_skills := {STRIKE_SKILL: 1}
+	var f := _fighter_base(
+		"right",
+		"",
+		true,
+		String(cfg.get("name", "PLACEHOLDER: Wild Creature 1")),
+		String(cfg.get("colour", "cipher")),
+		stats,
+		creature_skills,
+		[],
+		"",
+		[],
+		{}
+	)
+	var hp := maxi(1, int(cfg.get("health", 6)))
+	f["health"] = hp
+	f["health_max"] = hp
+	f["poise"] = POISE_MAX
+	f["poise_max"] = POISE_MAX
+	f["stamina"] = STAMINA_MAX
+	f["stamina_max"] = STAMINA_MAX
+	f["balance"] = BALANCE_START
+	f["balance_max"] = BALANCE_MAX
+	return f
+
+
+func _creature_prepare_round(fid: String) -> void:
+	if not fighters.has(fid):
+		return
+	var f: Dictionary = fighters[fid]
+	f["phase"] = "idle"
+	f["phase_start"] = clock
+	f["phase_end"] = clock
+	f["move"] = {}
+	f["action_id"] = ""
+	f["tell"] = ""
+	f["staggered"] = false
+	f["down"] = false
+	f["parry_ready"] = false
+	f["open"] = false
+	f["guard_defence"] = 0
+	f["stance"] = "normal"
+	f["read_edge"] = 0
+	f["read_against"] = ""
+	f["ring_choice"] = ""
+	f["ring_chosen_clock"] = -1
+	f["ring_late"] = false
+	f["move_started"] = -1
+	f["table_plan"] = {}
+	f["table_resolved"] = false
+	f["recovery_extra"] = 0
+	f["poise"] = int(f["poise_max"])
+	f["stamina"] = int(f["stamina_max"])
+	f["balance"] = int(f["balance_max"])
+
+
+func _creature_next_round() -> void:
+	if creature_intents.is_empty() or finished:
+		return
+	creature_round += 1
+	_creature_prepare_round("left")
+	_creature_prepare_round("right")
+	var pick := creature_rng.randi_range(0, creature_intents.size() - 1)
+	var tid := String(creature_intents[pick])
+	var def := table_move_def(tid)
+	creature_pending_intent = tid
+	creature_pending_tell = String(def.get("tell", ""))
+	fighters["right"]["move"] = _table_move_from_def(def)
+	fighters["right"]["tell"] = creature_pending_tell
+	awaiting_creature_pick = true
+
+
+## One complete creature round. The player picks one of the ten table moves;
+## the creature's pending intent was already picked before this call. Both
+## moves start at the same clock and settle through the shared table path.
+func creature_play(fid: String, move_id: String) -> Dictionary:
+	var before := log.size()
+	if not creature_mode or finished:
+		return {"ok": false, "line": "the fight is over"}
+	if fid != "left":
+		return {"ok": false, "line": "you move only your own fighter"}
+	if not awaiting_creature_pick:
+		return {"ok": false, "line": "no pick is open"}
+	var action_id := String(move_id)
+	if not action_id.begins_with("table:"):
+		if action_id.begins_with("move:"):
+			return {"ok": false, "line": "that move is not offered"}
+		action_id = "table:" + action_id
+	var tid := action_id.trim_prefix("table:")
+	var def := table_move_def(tid)
+	if def.is_empty() or tid.begins_with("c_"):
+		return {"ok": false, "line": "that move is not offered"}
+	var check := action_check(fid, action_id)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "line": String(check.get("reason", "the move cannot work"))}
+	if not _replaying:
+		journal.append({"kind": "creature_play", "fid": fid, "id": action_id})
+	awaiting_creature_pick = false
+	var pending := creature_pending_intent
+	var left_ans: Dictionary = begin_move("left", action_id, false)
+	if not bool(left_ans.get("ok", false)):
+		awaiting_creature_pick = true
+		return {"ok": false, "line": String(left_ans.get("line", "the move cannot start"))}
+	if not pending.is_empty():
+		begin_move("right", "table:" + pending, false)
+	var guard := 0
+	while (
+		not finished
+		and guard < 600
+		and (
+			String(fighters["left"]["phase"]) != "idle"
+			or String(fighters["right"]["phase"]) != "idle"
+			or bool(fighters["left"]["staggered"])
+			or bool(fighters["left"]["down"])
+			or bool(fighters["right"]["staggered"])
+			or bool(fighters["right"]["down"])
+		)
+	):
+		_advance_one()
+		guard += 1
+	if not finished and creature_round >= MAX_ROUNDS:
+		_finish_by_rounds()
+	if finished:
+		creature_pending_intent = ""
+		creature_pending_tell = ""
+	else:
+		_creature_next_round()
+	last_lines = log.slice(before)
+	return {
+		"ok": true,
+		"line": String(last_lines[-1]) if not last_lines.is_empty() else "",
+		"lines": last_lines.duplicate(),
+		"round": creature_round,
+	}
+
+
 func _begin_common() -> void:
 	_rng = RandomNumberGenerator.new()
 	_rng.seed = seed_value
@@ -359,6 +668,16 @@ func _begin_common() -> void:
 	finished = false
 	recorded = false
 	_auto_picking = false
+	creature_mode = false
+	creature_kind_id = ""
+	creature_def = {}
+	creature_defs = {}
+	creature_intents = []
+	creature_round = 0
+	creature_pending_intent = ""
+	creature_pending_tell = ""
+	creature_id = ""
+	awaiting_creature_pick = false
 	trainer_mode = false
 	trainer_step = 2
 	trainer_history = []
@@ -401,6 +720,7 @@ func _load_data() -> void:
 	places_data = _read(PLACES_PATH)
 	npc_data = _read(NPC_PATH)
 	trainer_data = _read(TRAINER_PATH)
+	creatures_data = _read(CREATURES_PATH)
 	progress_data = Progress.load_config(PROGRESS_PATH)
 	categories_data = _read(CATEGORIES_PATH)
 	env_data = _read(ENV_PATH)
@@ -413,6 +733,7 @@ func _load_data() -> void:
 		PLACES_PATH,
 		NPC_PATH,
 		TRAINER_PATH,
+		CREATURES_PATH,
 		PROGRESS_PATH,
 		CATEGORIES_PATH,
 		ENV_PATH,
@@ -1578,6 +1899,8 @@ func _change_time(who: Dictionary) -> void:
 
 
 func _tick_world() -> void:
+	if creature_mode:
+		return
 	var who := _world_who("left")
 	if clock >= CROWD_GATHER_AT and _crowd_key() == "quiet":
 		_crowd_transition("gathered", who)
@@ -1661,6 +1984,8 @@ func table_moves() -> Array:
 
 
 func table_move_def(mid: String) -> Dictionary:
+	if creature_defs.has(mid):
+		return creature_defs[mid]
 	for raw: Variant in table_moves():
 		if typeof(raw) != TYPE_DICTIONARY:
 			continue
@@ -1684,6 +2009,8 @@ func _distance_hit_mod() -> int:
 
 
 func _signal_for(move: Dictionary) -> String:
+	if creature_mode and (bool(move.get("plain_tell", false)) or bool(move.get("creature", false))):
+		return String(move.get("tell", ""))
 	var tell := String(move.get("tell", ""))
 	if not tell.is_empty():
 		return tell.to_upper()
@@ -1702,7 +2029,15 @@ func _signal_ticks() -> int:
 
 func _public_tell(fid: String) -> String:
 	var f: Dictionary = fighters.get(fid, {})
-	if f.is_empty() or String(f.get("phase", "idle")) != "windup":
+	if f.is_empty():
+		return ""
+	if creature_mode:
+		if finished:
+			return ""
+		if fid == "right" and awaiting_creature_pick:
+			return creature_pending_tell
+		return ""
+	if String(f.get("phase", "idle")) != "windup":
 		return ""
 	if clock - int(f.get("phase_start", 0)) >= _signal_ticks():
 		return ""
@@ -1733,6 +2068,9 @@ func _table_move_from_def(def: Dictionary) -> Dictionary:
 	var mods := {"hit": accuracy, "block": 0, "parry": 0}
 	if effect == "guard":
 		mods = {"hit": 0, "block": 10, "parry": 8}
+	var dmg_default := maxi(0, int(def.get("damage", _rule_int("damage", 1))))
+	var dmg_min := maxi(1, int(def.get("damage_min", dmg_default if dmg_default > 0 else 1)))
+	var dmg_max := maxi(dmg_min, int(def.get("damage_max", dmg_default if dmg_default > 0 else 1)))
 	return {
 		"id": "table:" + mid,
 		"table_id": mid,
@@ -1755,7 +2093,11 @@ func _table_move_from_def(def: Dictionary) -> Dictionary:
 		"active": maxi(1, int(def.get("active", _rule_int("active", 3)))),
 		"recovery": maxi(1, int(def.get("recovery", 1))),
 		"stamina": maxi(0, _rule_int("stamina", 0)),
-		"damage": maxi(0, int(def.get("damage", _rule_int("damage", 1)))),
+		"damage": dmg_max,
+		"damage_min": dmg_min,
+		"damage_max": dmg_max,
+		"plain_tell": bool(def.get("plain_tell", false)),
+		"creature": bool(def.get("creature", false)),
 		"poise": maxi(0, int(def.get("poise_damage", _rule_int("poise_damage", 1)))),
 		"poise_cost": maxi(0, int(def.get("poise", 0))),
 		"aim": aim,
@@ -2544,6 +2886,8 @@ func _lateness_for(fid: String) -> int:
 func _timing_mod(move: Dictionary, other_phase: String) -> int:
 	if move.is_empty():
 		return 0
+	if creature_mode:
+		return 0
 	var when := String(move.get("parts", {}).get("when", "during"))
 	if when == "before":
 		return 5 if other_phase == "windup" else -20
@@ -2553,6 +2897,8 @@ func _timing_mod(move: Dictionary, other_phase: String) -> int:
 
 
 func _timing_ok(move: Dictionary, other_phase: String) -> bool:
+	if creature_mode:
+		return true
 	var when := String(move.get("parts", {}).get("when", "during"))
 	if when == "before":
 		return other_phase == "windup"
@@ -2885,6 +3231,9 @@ func _table_self_mods(fid: String, info: Dictionary) -> Dictionary:
 	var moment_start := _table_moment_start(fid)
 	var own_ring := _valid_ring_at(fid, moment_start)
 	var other_ring := _valid_ring_at(opponent_of(fid), moment_start)
+	if creature_mode:
+		own_ring = _move_kind_from_info(info)
+		other_ring = _current_move_kind(opponent_of(fid))
 	var hit_mod := 0
 	var block_mod := 0
 	var lines: Array = []
@@ -2950,6 +3299,28 @@ func _table_self_mods(fid: String, info: Dictionary) -> Dictionary:
 	out["block_mod"] = block_mod
 	out["lines"] = lines
 	return out
+
+
+func _move_kind_from_info(info: Dictionary) -> String:
+	var move: Dictionary = info.get("move", {})
+	var tid := String(move.get("table_id", ""))
+	if not tid.is_empty():
+		var def := table_move_def(tid)
+		if not def.is_empty():
+			return String(def.get("kind", ""))
+	return String(move.get("kind", ""))
+
+
+func _current_move_kind(fid: String) -> String:
+	var f: Dictionary = fighters.get(fid, {})
+	var move: Dictionary = f.get("move", {})
+	var tid := String(move.get("table_id", ""))
+	if tid.is_empty():
+		return ""
+	var def := table_move_def(tid)
+	if not def.is_empty():
+		return String(def.get("kind", ""))
+	return String(move.get("kind", ""))
 
 
 # --- picking 10, then 5, then 5 --------------------------------------------
@@ -3114,6 +3485,8 @@ func _auto_fill_for_clock() -> void:
 
 
 func _npc_autopick() -> void:
+	if creature_mode:
+		return
 	if not fighters.has("right") or not bool(fighters["right"].get("npc", false)):
 		return
 	var fid := "right"
@@ -3293,6 +3666,16 @@ func button_defs(fid: String) -> Array:
 	if not fighters.has(fid):
 		return out
 	var f: Dictionary = fighters[fid]
+	if creature_mode:
+		for raw: Variant in table_moves():
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw
+			var tid := String(entry.get("id", ""))
+			if tid.is_empty():
+				continue
+			out.append(_button_def(fid, "table:" + tid, String(entry.get("name", tid))))
+		return out
 	out.append(_button_def(fid, "close", "Close"))
 	out.append(_button_def(fid, "back_off", "Back off"))
 	out.append(_button_def(fid, "strike", "Strike"))
@@ -3874,7 +4257,11 @@ func _resolve_table_active(fid: String) -> void:
 	if special != "punish_guard":
 		if _blocked_by_guard(fid, opponent_of(fid), label, chance_text):
 			return
-	var damage := maxi(1, int(move.get("damage", 1)))
+	var dmg_min := maxi(1, int(move.get("damage_min", move.get("damage", 1))))
+	var dmg_max := maxi(dmg_min, int(move.get("damage_max", move.get("damage", 1))))
+	var damage := dmg_min
+	if dmg_max > dmg_min:
+		damage = _rng.randi_range(dmg_min, dmg_max)
 	var poise_loss := maxi(0, int(move.get("poise", 1)))
 	if special == "punish_guard":
 		other["stance"] = "normal"
@@ -4370,7 +4757,18 @@ func replay() -> Dictionary:
 		return {"ok": false, "line": "no start to replay"}
 	var again = get_script().new()
 	var args: Dictionary = _start_args
-	if String(args.get("kind", "npc")) == "trainer":
+	if String(args.get("kind", "npc")) == "creature":
+		again.start_creature(
+			int(args["seed"]),
+			String(args["owner"]),
+			String(args["role"]),
+			(args["party"] as Dictionary).duplicate(true),
+			args["roles"],
+			args["skills"],
+			(args.get("style", {}) as Dictionary).duplicate(true),
+			String(args.get("creature", ""))
+		)
+	elif String(args.get("kind", "npc")) == "trainer":
 		again.start_training(
 			int(args["seed"]),
 			String(args["owner"]),
@@ -4419,6 +4817,8 @@ func replay() -> Dictionary:
 			again.advance(int(entry["ticks"]))
 		elif kind == "act":
 			again.act(String(entry["fid"]), String(entry["id"]))
+		elif kind == "creature_play":
+			again.creature_play(String(entry["fid"]), String(entry["id"]))
 	var same_log: bool = again.log == log
 	var core_now: Dictionary = result.duplicate(true)
 	core_now.erase("replay")
@@ -4503,7 +4903,9 @@ func _public_fighter(f: Dictionary, mine: String) -> Dictionary:
 	var phase := String(f["phase"])
 	var fid := String(f["id"])
 	var shown_move: Dictionary = f.get("move", {})
-	if (
+	if creature_mode and fid != mine:
+		shown_move = {}
+	elif (
 		fid != mine
 		and (phase == "windup" or phase == "active")
 		and not String(shown_move.get("table_id", "")).is_empty()
@@ -4585,21 +4987,24 @@ func state_for(owner: String) -> Dictionary:
 			if finished:
 				button["disabled"] = true
 				button["reason"] = "the fight is over"
-		stage = pick_stage_for(me)
-		if not stage.is_empty():
-			need = _need_for(stage)
-			have = (fighters[me]["chosen"][stage] as Array).size()
-			offers = offers_for(me, stage)
+		if not creature_mode:
+			stage = pick_stage_for(me)
+			if not stage.is_empty():
+				need = _need_for(stage)
+				have = (fighters[me]["chosen"][stage] as Array).size()
+				offers = offers_for(me, stage)
 		var f: Dictionary = fighters[me]
 		var action_id := String(f.get("action_id", ""))
 		if action_id.is_empty():
-			action_id = "strike"
+			action_id = "table:m1" if creature_mode else "strike"
 		pct_current = percent_for_action(me, action_id)
 		pct_current["lines"] = _percent_core(me, _action_info(me, action_id)).get("lines", [])
 		pct_current["percent_line"] = percent_line(pct_current)
 		pct_current["link_line"] = link_delta(me, _action_info(me, action_id).get("move", {})).get(
 			"text", "first move +0"
 		)
+		if creature_mode:
+			ring["choices"] = []
 		var my_ring := String(f.get("ring_choice", ""))
 		var ring_late := bool(f.get("ring_late", false))
 		ring["choice"] = my_ring
@@ -4620,6 +5025,29 @@ func state_for(owner: String) -> Dictionary:
 	var tells := {}
 	for fid: String in fighters:
 		tells[fid] = _public_tell(fid)
+	var creature_public := {}
+	if creature_mode:
+		var right: Dictionary = fighters.get("right", {})
+		var timing: Variant = creature_def.get("timing", {})
+		var damage: Variant = creature_def.get("damage", {})
+		var timing_dict: Dictionary = timing if typeof(timing) == TYPE_DICTIONARY else {}
+		var damage_dict: Dictionary = damage if typeof(damage) == TYPE_DICTIONARY else {}
+		creature_public = {
+			"id": creature_kind_id,
+			"name": String(right.get("name", "")),
+			"colour": String(right.get("colour", "")),
+			"health": int(right.get("health", 0)),
+			"health_max": int(right.get("health_max", 0)),
+			"windup": int(timing_dict.get("windup", 0)),
+			"active": int(timing_dict.get("active", 0)),
+			"recovery": int(timing_dict.get("recovery", 0)),
+			"damage_min": int(damage_dict.get("min", 1)),
+			"damage_max": int(damage_dict.get("max", 1)),
+			"round": creature_round,
+			"tell": creature_pending_tell if not finished else "",
+			"intent": creature_pending_intent.trim_prefix("c_") if not finished else "",
+			"awaiting_pick": awaiting_creature_pick,
+		}
 	var moment := _current_moment()
 	if not moment.is_empty():
 		pct_current["hit"] = int(moment.get("hit", 0))
@@ -4627,6 +5055,7 @@ func state_for(owner: String) -> Dictionary:
 		pct_current["moment"] = moment.duplicate(true)
 	return {
 		"mode": mode,
+		"creature": creature_public,
 		"seed": seed_value,
 		"setup": setup.duplicate(true),
 		"env": env.duplicate(true),
@@ -4649,7 +5078,7 @@ func state_for(owner: String) -> Dictionary:
 		"world": world_state(),
 		"clock": clock,
 		"time": float(clock) / 10.0,
-		"round": round_of(),
+		"round": creature_round if creature_mode else round_of(),
 		"max_rounds": MAX_ROUNDS,
 		"max_clock": MAX_CLOCK,
 		"distance": distance_int(),
