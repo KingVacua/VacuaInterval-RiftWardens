@@ -28,6 +28,8 @@ var light := Light.new()
 var players: Array = []
 ## [{id, x, y, activity}] from the server view. Empty when the server sent none.
 var townspeople: Array = []
+## [{x, y, item, count}] from the server view. Empty when the server sent none.
+var ground_piles: Array = []
 var you := Vector2i(-1, -1)
 var path: Array = []
 var marked := Vector2i(-1, -1)
@@ -91,6 +93,7 @@ func set_view(view: Dictionary) -> void:
 			)
 		)
 	townspeople = _people_list(view.get("townspeople", null))
+	ground_piles = _ground_piles_list(view.get("ground_piles", null))
 	apply_town_life(view.get("town_life", null))
 	queue_redraw()
 
@@ -245,6 +248,7 @@ func _draw() -> void:
 	_draw_mark(origin)
 	_draw_light(origin)
 	_draw_town_life(origin)
+	_draw_ground_piles(origin)
 	_draw_path(origin)
 	_draw_townspeople(origin)
 	_draw_players(origin)
@@ -454,6 +458,33 @@ func _draw_wait_line(area: Rect2) -> void:
 	)
 
 
+## Draws one small marker for each ground pile the server sent. Every colour
+## comes from the palette. No state means nothing is drawn.
+func _draw_ground_piles(origin: Vector2) -> void:
+	if ground_piles.is_empty():
+		return
+	var t := tile_size()
+	var seen := {}
+	for pile: Dictionary in ground_piles:
+		var x := int(pile.get("x", -1))
+		var y := int(pile.get("y", -1))
+		var key := str(x) + "," + str(y)
+		var index := int(seen.get(key, 0))
+		seen[key] = index + 1
+		var r := _rect(origin, x, y)
+		var col := index % 4
+		var row := index / 4
+		var box_size := t * 0.14
+		var box := Rect2(
+			r.position.x + t * 0.14 + col * t * 0.19,
+			r.position.y + t * 0.66 + row * t * 0.16,
+			box_size,
+			box_size
+		)
+		draw_rect(box, palette.color("wall_top"))
+		draw_rect(box, palette.color("outline"), false, 1.0)
+
+
 func _draw_path(origin: Vector2) -> void:
 	var t := tile_size()
 	for tile: Vector2i in path:
@@ -627,6 +658,28 @@ func _tile_list(list) -> Array:
 		return out
 	for entry in list:
 		out.append(_tile_of(entry))
+	return out
+
+
+func _ground_piles_list(list) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for entry in list:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var pile: Dictionary = entry
+		if not pile.has("x") or not pile.has("y") or not pile.has("item") or not pile.has("count"):
+			continue
+		var x := int(pile.get("x", -1))
+		var y := int(pile.get("y", -1))
+		var item := String(pile.get("item", ""))
+		var count := int(pile.get("count", 0))
+		if x < 0 or y < 0 or item.is_empty() or count <= 0:
+			continue
+		if map != null and (x >= map.width or y >= map.height):
+			continue
+		out.append({"x": x, "y": y, "item": item, "count": count})
 	return out
 
 

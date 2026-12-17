@@ -310,8 +310,9 @@ func submit_command(line: String) -> void:
 		_refuse_command(
 			(
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
-				+ "trade <name> <item>, bank, bank deposit <item> [count], "
-				+ "bank withdraw <item> [count], work, fight <name>, fight accept or fight decline."
+				+ 				"trade <name> <item>, bank, bank deposit <item> [count], "
+				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
+				+ "work, fight <name>, fight accept or fight decline."
 			)
 		)
 		return
@@ -334,6 +335,9 @@ func submit_command(line: String) -> void:
 	if key == "bank":
 		_bank_command(rest)
 		return
+	if key == "drop" or key == "take":
+		_ground_command(key, rest)
+		return
 	if key == "work":
 		if not rest.is_empty():
 			_refuse_command("Use work.")
@@ -346,8 +350,9 @@ func submit_command(line: String) -> void:
 	_refuse_command(
 		(
 			"Unknown command. Use say <text>, who, board, board add <text>, "
-			+ "board remove <number>, trade <name> <item>, bank, "
-			+ "bank deposit <item> [count], bank withdraw <item> [count], work, "
+			+ 			"board remove <number>, trade <name> <item>, bank, "
+			+ "bank deposit <item> [count], bank withdraw <item> [count], "
+			+ "drop <item> [count], take <item> [count], work, "
 			+ "fight <name>, fight accept or fight decline."
 		)
 	)
@@ -426,6 +431,20 @@ func _bank_command(rest: String) -> void:
 	if parts.size() == 3:
 		payload["count"] = String(parts[2])
 	send("bank_" + op, payload)
+
+
+## Plain ground commands: drop <item> [count] and take <item> [count]. The
+## server checks counts, the tile, the held limit and every refusal.
+func _ground_command(op: String, rest: String) -> void:
+	var clean := rest.strip_edges()
+	var parts := clean.split(" ", false) if not clean.is_empty() else PackedStringArray()
+	if parts.size() < 1 or parts.size() > 2:
+		_refuse_command("Use drop <item> [count] or take <item> [count].")
+		return
+	var payload := {"item": String(parts[0])}
+	if parts.size() == 2:
+		payload["count"] = String(parts[1])
+	send(op, payload)
 
 
 ## Plain fight commands: fight <name> challenges a nearby player, fight accept

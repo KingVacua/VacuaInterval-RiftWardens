@@ -20,6 +20,7 @@ const WorldTalkScript := preload("res://server/world_talk.gd")
 const WorldTradeScript := preload("res://server/world_trade.gd")
 const WorldBankScript := preload("res://server/world_bank.gd")
 const WorldWorkScript := preload("res://server/world_work.gd")
+const WorldGroundScript := preload("res://server/world_ground.gd")
 const SkillCapsScript := preload("res://server/skill_caps.gd")
 const RpgSkillsScript := preload("res://rpg/skills.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
@@ -88,6 +89,7 @@ func _run() -> void:
 	_test_trade_between_two_clients()
 	await _test_bank_survives_reconnect_and_restart()
 	await _test_work_survives_reconnect_and_restart()
+	await _test_ground_survives_disconnect_and_second_player()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
@@ -2839,6 +2841,114 @@ func _test_work_survives_reconnect_and_restart() -> void:
 	if absf(_work_saved_last(again.store, id) - 3006.0) > 0.001:
 		_fail("the post-restart work time was not saved: " + str(_work_saved_last(again.store, id)))
 	again.queue_free()
+
+
+func _ground_totals(rules, names: Array) -> Dictionary:
+	var out := {}
+	for who: String in names:
+		for entry: Variant in rules.trade.inventory_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+		for entry: Variant in rules.bank.bank_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+	for pile: Dictionary in rules.ground.view_list():
+		var id := String(pile.get("item", ""))
+		out[id] = int(out.get(id, 0)) + int(pile.get("count", 0))
+	return out
+
+
+func _test_ground_survives_disconnect_and_second_player() -> void:
+	var world = _world(base + "/ground")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "ground@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "ground2@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	var rid := String(world.rules.players.get("Rook", {}).get("character", ""))
+	if rid.is_empty() or not world.rules.players.has("Wren"):
+		_fail("the ground test characters did not enter")
+		a.queue_free()
+		b.queue_free()
+		world.queue_free()
+		return
+	var tile := Vector2i(16, 14)
+	for who: String in ["Rook", "Wren"]:
+		world.rules.players[who]["x"] = tile.x
+		world.rules.players[who]["y"] = tile.y
+	world.rules.trade.set_inventory("Rook", ["item-might", "item-might", "item-rest"])
+	world.rules.bank.set_bank("Rook", ["item-wits"])
+	world.rules.trade.set_inventory("Wren", [])
+	world.rules.bank.set_bank("Wren", ["item-rest"])
+	world.rules.party["items"] = ["item-might", "item-rest"]
+	var totals := _ground_totals(world.rules, ["Rook", "Wren"])
+	# Rook drops two items from the town command line; both clients see the pile.
+	a.last_refusal = ""
+	a.submit_command("drop item-might 2")
+	if a.last_refusal != "":
+		_fail("a client drop was refused: " + a.last_refusal)
+	if world.rules.trade.inventory_of("Rook") != ["item-rest"]:
+		_fail("a client drop left the wrong inventory: " + str(world.rules.trade.inventory_of("Rook")))
+	if world.rules.ground.count_at(tile, "item-might") != 2:
+		_fail("a client drop did not place two items on the tile")
+	if a.view.get("ground_piles", []).is_empty() or b.view.get("ground_piles", []).is_empty():
+		_fail("the server view did not show the pile to both clients")
+	if a._town.ground_piles.size() != 1 or b._town.ground_piles.size() != 1:
+		_fail("the client town view did not show the ground pile")
+	if _ground_totals(world.rules, ["Rook", "Wren"]) != totals:
+		_fail("a client drop changed held plus bank plus ground totals")
+	# A disconnect keeps the pile once and leaves Rook's held items saved.
+	world._drop_peer(1)
+	if world.rules.ground.count_at(tile, "item-might") != 2:
+		_fail("a disconnect duplicated or lost a ground pile")
+	if _ground_totals(world.rules, ["Rook", "Wren"]) != totals:
+		_fail("a disconnect changed item totals")
+	var saved: Dictionary = world.store.load_character(rid)
+	if saved.get("inventory", []) != ["item-rest"]:
+		_fail("a disconnect saved the wrong held inventory: " + str(saved.get("inventory", [])))
+	if world.rules.bank.bank_of("Rook") != ["item-wits"]:
+		_fail("a drop or disconnect touched Rook's bank")
+	# Rook reconnects: the world pile is still there once, not tied to Rook.
+	var c = _client(world, 3)
+	world.links["Rook"] = c.receive_view
+	c.send("login", {"email": "ground@example.com", "password": "correct horse"})
+	if not bool(c.login_result.get("ok", false)):
+		_fail("the login after a ground disconnect failed")
+	c.send("enter", {"character": rid})
+	if not bool(c.login_result.get("ok", false)):
+		_fail("the character did not come back after a ground disconnect: " + String(c.login_result.get("line", "")))
+		c.queue_free()
+		b.queue_free()
+		world.queue_free()
+		return
+	if world.rules.ground.count_at(tile, "item-might") != 2:
+		_fail("a reconnect changed the ground pile count")
+	if world.rules.trade.inventory_of("Rook") != ["item-rest"]:
+		_fail("a reconnect changed Rook's held inventory")
+	if c.view.get("ground_piles", []).is_empty():
+		_fail("the reconnected client view did not show the pile")
+	# Wren stands on the same tile and takes the pile Rook left.
+	b.last_refusal = ""
+	b.submit_command("take item-might 2")
+	if b.last_refusal != "":
+		_fail("a second player could not take the pile from the town line: " + b.last_refusal)
+	if world.rules.trade.count_item("Wren", "item-might") != 2:
+		_fail("a second player's take left the wrong Wren inventory: " + str(world.rules.trade.inventory_of("Wren")))
+	if world.rules.ground.count_at(tile, "item-might") != 0:
+		_fail("a second player's take removed the wrong pile count")
+	if b._town.ground_piles.size() != 0:
+		_fail("the second player's client view kept the taken pile")
+	if _ground_totals(world.rules, ["Rook", "Wren"]) != totals:
+		_fail("a second player's take changed held plus bank plus ground totals")
+	if world.rules.bank.bank_of("Rook") != ["item-wits"] or world.rules.bank.bank_of("Wren") != ["item-rest"]:
+		_fail("ground drop or take touched a bank")
+	c.link = Callable()
+	c.queue_free()
+	b.link = Callable()
+	b.queue_free()
+	a.link = Callable()
+	a.queue_free()
+	world.queue_free()
 
 
 func _test_the_client_waits_without_a_clock() -> void:

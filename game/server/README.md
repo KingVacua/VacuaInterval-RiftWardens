@@ -25,12 +25,13 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 12). A client with another version gets
+`PROTOCOL_VERSION`, now 13). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
 and every later view carries the same `world` fields. Every view also carries
-the server `townspeople` and the small `town_life` state.
+the server `townspeople`, the small `town_life` state and the ground piles on
+town tiles under `ground_piles`.
 
 The server speaks WebSocket. Without TLS it prints `WORLD READY 7777` and takes
 plain `ws://` connections, which is fine on a trusted local network. To encrypt
@@ -256,8 +257,10 @@ order. The client has a plain command line for trade: `trade <name> <item>
 [item]` offers one or more items from your own inventory to a nearby player,
 `trade accept` and `trade decline` answer an open offer, and `trade change
 <item> [item]` replaces your own side with items from your own inventory. The
-server also takes `drop_item` with `item`, and the existing `use_item` uses an
-item from your own inventory.
+server also takes `drop` (or `drop_item`) with `item` and optional `count` to
+drop held items on the current tile, and `take` with `item` and optional
+`count` to pick up ground piles there; the existing `use_item` uses an item from
+your own inventory.
 
 A trade is between two online players within 4 tiles on the town map (sum of
 the x and y tile gaps). The offerer must hold every item they name. The server
@@ -314,8 +317,8 @@ The town command line takes `bank` to list the bank, `bank deposit <item>` and
 bank, and `bank withdraw <item>` and `bank withdraw <item> <count>` to move them
 back. A missing count means 1. The list uses the existing view `line` field:
 `bank: empty`, or for example `bank: item-might x2, item-rest x1`. A deposit or
-withdraw also puts a short plain line in `line`. No new view field is needed;
-protocol stays 12.
+withdraw also puts a short plain line in `line`. No new view field was needed
+for the bank.
 
 Refusals are plain and go only to the sender: `no bank here` when the character
 is more than 4 tiles from the bank, `you do not have that item` when the
@@ -337,6 +340,50 @@ changed` line as a drop or use.
 | `bank[]` (saved) | the character's bank item ids in saved order, with repeats as counts; not a new view field |
 | `line` | plain bank list or short deposit/withdraw line in the view |
 | `refused` | one of the four plain bank refusal lines, to the sender only |
+
+## Ground items
+
+Ground piles are server-owned world state on the town map. Each pile holds one
+existing item id and a whole count. A tile holds at most `MAX_PILES_PER_TILE`
+(8) piles; this named constant is in `game/server/world_ground.gd`. Two piles
+of the same item on the same tile merge into one pile; different items on one
+tile stay separate piles. Ground piles last while the server runs, are not tied
+to a character and are not saved with any character or across a restart. Any
+player on that tile can take them.
+
+The town command line takes `drop <item> [count]` and `take <item> [count]`. A
+missing count means 1. `drop` removes the count from the player's held inventory
+(never from the bank; banked items stay untouchable) and puts the items on the
+player's current tile. `take` picks up from a pile on the player's own tile
+(same tile only, not reach) into held inventory, up to the count asked or the
+pile count. A held character can carry at most `MAX_HELD_ITEMS` (20) item
+copies; the game had no earlier held count limit, so this named limit in
+`game/server/world_ground.gd` is the `no room` rule. Banked items are not held
+and do not count.
+
+Refusals are plain and go only to the sender: `you do not have that item` when
+dropping an item the player does not hold (including a banked item), `not a
+number` for a count that is not a positive whole number, `nothing here to take`
+when no such item is on the player's tile, `the tile is full` when the tile
+already has 8 piles of other items, `no room` when the held count limit leaves
+no space for the take, and the existing `you are already in a fight` during an
+open fight. A refused drop or take, a disconnect, a logout or a fight changes
+no pile, held item or bank. A successful drop or take closes any open trade
+with the same `the trade stopped: inventory changed` line as other inventory
+changes. Every transfer moves items one-for-one, so held plus bank plus ground
+stays exact unless another player takes or leaves something.
+
+The server view carries the piles in a new field `ground_piles[]`, one entry
+per pile with `x`, `y`, `item` and `count` only (no owner or character name).
+Because this view field is truly needed for the client to see piles, the
+protocol version is now 13. The town client draws a small marker for each pile
+it receives and never invents one.
+
+| Field | Meaning |
+| --- | --- |
+| `ground_piles[]` | every ground pile: `x` and `y` tile on the town map, item id and count only |
+| `line` | plain drop/take line in the view, for example `you drop item-might x2` or `you take item-might x2` |
+| `refused` | one of the plain ground refusal lines, to the sender only |
 
 ## Work spot
 
@@ -363,8 +410,8 @@ refused with `no work here`. Both refusals add nothing. The work state is saved
 with the character under `work` as `{"last": server seconds}`, and the skill use
 and cap times are saved as usual, so all of it survives reconnect, relog and
 restart. Direct actions that try to set or clear the work state are refused with
-`the server rolls and keeps every number`. No new view field is needed; protocol
-stays 12. Item ids and item definitions are unchanged.
+`the server rolls and keeps every number`. No new view field was needed for the
+work spot. Item ids and item definitions are unchanged.
 
 | Field | Meaning |
 | --- | --- |
@@ -381,7 +428,7 @@ client in the map gets every position. Press E on the marked tile and the
 chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
-Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). The online two-player fight is owned by the server from start to finish. The server owns the clock, wind-up, active and recovery windows, health, stamina, the ten starting moves in `game/fight/moves.json`, and the percent to land and the percent to block. The client only sends its own pick, move, ring choice, press or tick and draws what the server sends. A move outside its window, out of reach, out of stamina or from a player not in the fight changes nothing and gets a plain refusal line: `no window`, `out of reach`, `not enough stamina` or `that fight is over`. A client-sent percent, result or health is refused with `the server rolls and keeps every number`. The tell (`HEAD`, `BODY` or `LEGS`), the shown percents and the result come from the same server state and go to both players at the same tick; the same inputs replay to the same fight. A two-player fight starts only when both players agree: one sends `fight_challenge`, the other accepts with `fight_answer`, and both must be within fighting reach (four tiles, the same as talk and trade). In town the client command line takes `fight <name>` to challenge a nearby player, and `fight accept` or `fight decline` to answer an open challenge. The client shows the open challenge in the town line. A challenge outside reach is refused with `too far to fight`; a player already in a fight gets `you are already in a fight`; a challenge to a player already in a fight gets `the other fighter is already in a fight`. On accept the server starts the fight and both clients switch to the fight view. On a finished fight the server sends the same plain `result_line` to both players; when either player closes the finished fight (`fight_close` or the Leave fight button), both return to their town tiles together with that result line, the fight state is cleared, and no tile, inventory or chapter place changes. Walking away (`walk` or `stop`), leaving (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`) or any connection loss ends an unfinished two-player fight for both players. A connection loss is a disconnect, a logout, an idle session end or a connection closed by the flood limit. The server clears the fight state for both players, gives the remaining player one clear line (`the fight ended: <name> left the fight.` or `the fight ended: <name> walked away`), and gives no skill gain, cap use or health change from the unfinished fight to either side. Both characters return to the town able to move, talk, trade and start a new fight, and a later challenge to or from either player works. The client closes the fight view on that server line and returns to the town view. When a two-player fight finishes normally, each player's health from the result is written to the character party under `health` and saved with the rest of the character, and the fight-skill gains are saved as before, so the next fight starts from that saved health and no progress is lost. A disconnect, logout, flood close, server stop or crash mid-fight saves the character as it was before the fight: no fight state, partial skill gain, cap use or health change is saved, and after a restart both characters load clean and can play normally. No new protocol message or field is needed for this cleanup; protocol stays 12. A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (four tiles, the same as talk and trade), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
+Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). The online two-player fight is owned by the server from start to finish. The server owns the clock, wind-up, active and recovery windows, health, stamina, the ten starting moves in `game/fight/moves.json`, and the percent to land and the percent to block. The client only sends its own pick, move, ring choice, press or tick and draws what the server sends. A move outside its window, out of reach, out of stamina or from a player not in the fight changes nothing and gets a plain refusal line: `no window`, `out of reach`, `not enough stamina` or `that fight is over`. A client-sent percent, result or health is refused with `the server rolls and keeps every number`. The tell (`HEAD`, `BODY` or `LEGS`), the shown percents and the result come from the same server state and go to both players at the same tick; the same inputs replay to the same fight. A two-player fight starts only when both players agree: one sends `fight_challenge`, the other accepts with `fight_answer`, and both must be within fighting reach (four tiles, the same as talk and trade). In town the client command line takes `fight <name>` to challenge a nearby player, and `fight accept` or `fight decline` to answer an open challenge. The client shows the open challenge in the town line. A challenge outside reach is refused with `too far to fight`; a player already in a fight gets `you are already in a fight`; a challenge to a player already in a fight gets `the other fighter is already in a fight`. On accept the server starts the fight and both clients switch to the fight view. On a finished fight the server sends the same plain `result_line` to both players; when either player closes the finished fight (`fight_close` or the Leave fight button), both return to their town tiles together with that result line, the fight state is cleared, and no tile, inventory or chapter place changes. Walking away (`walk` or `stop`), leaving (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`) or any connection loss ends an unfinished two-player fight for both players. A connection loss is a disconnect, a logout, an idle session end or a connection closed by the flood limit. The server clears the fight state for both players, gives the remaining player one clear line (`the fight ended: <name> left the fight.` or `the fight ended: <name> walked away`), and gives no skill gain, cap use or health change from the unfinished fight to either side. Both characters return to the town able to move, talk, trade and start a new fight, and a later challenge to or from either player works. The client closes the fight view on that server line and returns to the town view. When a two-player fight finishes normally, each player's health from the result is written to the character party under `health` and saved with the rest of the character, and the fight-skill gains are saved as before, so the next fight starts from that saved health and no progress is lost. A disconnect, logout, flood close, server stop or crash mid-fight saves the character as it was before the fight: no fight state, partial skill gain, cap use or health change is saved, and after a restart both characters load clean and can play normally. No new protocol message or field is needed for this cleanup. A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (four tiles, the same as talk and trade), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
 
 Fight skills: three skills live in `game/progress/skills.json` with the placeholder names `PLACEHOLDER: Striking`, `PLACEHOLDER: Guarding` and `PLACEHOLDER: Enduring` for Jermont to rename. Each runs from level 1 to 60; the `experience_to_next` list in that one file holds every level's required experience in plain sight, and each step asks for more. A landed strike raises Striking, a blocked hit or a successful guard raises Guarding, and taking a hit that leaves the player standing raises Enduring. Waiting, menu picks, missed strikes, blocked or parried hits that deal no damage, and lethal hits raise nothing. A level up prints one short line in the fight log. The skills are saved with the character under `progress_skills` and load on login. Fight gains stay in the fight copy and are written to the character only when a finished fight is recorded; a player who leaves mid-fight keeps only the skills earned before that fight started. An online two-player fight started from town uses the same rule: each player earns the skills for the actions they take in that fight, both players' gains are saved once with their own character when the result is recorded, and a refused challenge or an unfinished fight grants nothing. Shown percents include the skill bonus: Striking adds to the shown hit percent, Guarding adds to the shown block percent, and Enduring adds to maximum health; each change is listed in the percent breakdown and the HUD skills line.
 
@@ -464,7 +511,8 @@ A client sends only these, each with its own sequence number:
 | `trade_accept` | accept or decline the open trade (`accept`: true or false; alias `trade_answer`) |
 | `trade_decline` | decline the open trade |
 | `trade_change` | replace your own side of the open trade (`items`) |
-| `drop_item` | drop an item from your own inventory (`item`) |
+| `drop` | drop `count` copies of `item` (default 1) from your own inventory as a pile on your tile (alias `drop_item`) |
+| `take` | take up to `count` copies of `item` (default 1) from a pile on your own tile into your held inventory |
 | `bank` | read your own bank list when at the bank tile (aliases `bank_read`, `bank_list`) |
 | `bank_deposit` | move `count` copies of `item` (default 1) from your inventory into your bank |
 | `bank_withdraw` | move `count` copies of `item` (default 1) from your bank into your inventory |

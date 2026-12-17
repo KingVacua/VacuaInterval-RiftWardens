@@ -15,6 +15,7 @@ const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
+const WorldGround := preload("res://server/world_ground.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
 const RpgMethod := preload("res://rpg/method.gd")
@@ -77,6 +78,10 @@ func _run() -> void:
 	_test_work_tile_is_free_near_shop_and_reachable()
 	_test_work_raises_skill_and_refuses()
 	_test_work_cap_and_claims()
+	_test_ground_drop_take_merge_and_view()
+	_test_ground_refusals_limits_and_bank()
+	_test_ground_fight_totals_and_second_player()
+	_test_client_view_shows_ground_piles()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -1933,6 +1938,337 @@ func _test_work_cap_and_claims() -> void:
 		or JSON.stringify(rules.players["ann"].get("work", {})) != work_after_cap
 	):
 		_fail("a direct work action changed the character")
+
+
+func _ground_rules():
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["bob"]["x"] = 16
+	rules.players["bob"]["y"] = 14
+	rules.now_time = 1000.0
+	return rules
+
+
+func _ground_totals(rules, names: Array) -> Dictionary:
+	var out := {}
+	for who: String in names:
+		for entry: Variant in rules.trade.inventory_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+		for entry: Variant in rules.bank.bank_of(who):
+			var id := String(entry)
+			out[id] = int(out.get(id, 0)) + 1
+	for pile: Dictionary in rules.ground.view_list():
+		var id := String(pile.get("item", ""))
+		out[id] = int(out.get(id, 0)) + int(pile.get("count", 0))
+	return out
+
+
+func _ground_view_at(rules, who: String, tile: Vector2i) -> Array:
+	var out: Array = []
+	for entry: Dictionary in rules.view(who).get("ground_piles", []):
+		if int(entry.get("x", -1)) == tile.x and int(entry.get("y", -1)) == tile.y:
+			out.append(entry)
+	return out
+
+
+func _test_ground_drop_take_merge_and_view() -> void:
+	var rules = _ground_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-might", "item-might", "item-rest"])
+	rules.trade.set_inventory("bob", [])
+	var tile := Vector2i(16, 14)
+	var totals := _ground_totals(rules, ["ann", "bob"])
+	# Drop moves two copies from held inventory to one pile on the current tile.
+	var dropped: Dictionary = rules.handle(
+		"ann", "drop", {"item": "item-might", "count": 2}, 0
+	)
+	if String(dropped.get("ignored", "")) != "" or not bool(dropped.get("changed", false)):
+		_fail("a valid drop was refused: " + str(dropped.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != ["item-might", "item-rest"]:
+		_fail("a drop left the wrong held inventory: " + str(rules.trade.inventory_of("ann")))
+	if rules.ground.count_at(tile, "item-might") != 2:
+		_fail("a drop did not put two items on the tile")
+	if String(dropped.get("view", {}).get("line", "")) != WorldGround.drop_line("item-might", 2):
+		_fail("a drop gave the wrong plain line: " + String(dropped.get("view", {}).get("line", "")))
+	var shown := _ground_view_at(rules, "bob", tile)
+	if shown.size() != 1:
+		_fail("the view does not show the dropped pile: " + str(shown))
+	else:
+		var entry: Dictionary = shown[0]
+		if (
+			int(entry.get("x", -1)) != tile.x
+			or int(entry.get("y", -1)) != tile.y
+			or String(entry.get("item", "")) != "item-might"
+			or int(entry.get("count", 0)) != 2
+		):
+			_fail("the ground view entry is wrong: " + str(entry))
+		if entry.size() != 4:
+			_fail("the ground view holds more than tile, item id and count: " + str(entry))
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a drop changed held plus bank plus ground totals")
+	# A second drop of the same item on the same tile merges into one pile.
+	var merged: Dictionary = rules.handle("ann", "drop", {"item": "item-might"}, 0)
+	if String(merged.get("ignored", "")) != "":
+		_fail("a drop with no count was refused: " + str(merged.get("ignored", "")))
+	if rules.ground.pile_count(tile) != 1 or rules.ground.count_at(tile, "item-might") != 3:
+		_fail("same-tile drops did not merge into one pile: " + str(rules.ground.piles_at(tile)))
+	# A different item on the same tile stays a separate pile.
+	var other: Dictionary = rules.handle("ann", "drop", {"item": "item-rest", "count": 1}, 0)
+	if String(other.get("ignored", "")) != "":
+		_fail("a second item drop was refused: " + str(other.get("ignored", "")))
+	if rules.ground.pile_count(tile) != 2:
+		_fail("different items on one tile did not stay separate piles")
+	if rules.ground.count_at(tile, "item-might") != 3 or rules.ground.count_at(tile, "item-rest") != 1:
+		_fail("separate piles on one tile hold the wrong counts")
+	var both := _ground_view_at(rules, "bob", tile)
+	if both.size() != 2:
+		_fail("the view does not show both piles on the tile: " + str(both))
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("merged or separate drops changed totals")
+	# Take moves copies back from the tile into held inventory.
+	var taken: Dictionary = rules.handle(
+		"ann", "take", {"item": "item-might", "count": 2}, 0
+	)
+	if String(taken.get("ignored", "")) != "" or not bool(taken.get("changed", false)):
+		_fail("a valid take was refused: " + str(taken.get("ignored", "")))
+	if rules.trade.count_item("ann", "item-might") != 2:
+		_fail("a take did not move two items into held inventory")
+	if rules.ground.count_at(tile, "item-might") != 1:
+		_fail("a take removed the wrong count from the pile")
+	if String(taken.get("view", {}).get("line", "")) != WorldGround.take_line("item-might", 2):
+		_fail("a take gave the wrong plain line")
+	# A count over the pile takes only what is there.
+	var over: Dictionary = rules.handle(
+		"ann", "take", {"item": "item-might", "count": 5}, 0
+	)
+	if String(over.get("ignored", "")) != "":
+		_fail("taking more than the pile holds was refused: " + str(over.get("ignored", "")))
+	if rules.trade.count_item("ann", "item-might") != 3 or rules.ground.count_at(tile, "item-might") != 0:
+		_fail("taking over the pile count did not move exactly the pile")
+	var last: Dictionary = rules.handle("ann", "take", {"item": "item-rest"}, 0)
+	if String(last.get("ignored", "")) != "":
+		_fail("a default take was refused: " + str(last.get("ignored", "")))
+	if not rules.ground.view_list().is_empty():
+		_fail("the tile still holds piles after taking everything: " + str(rules.ground.view_list()))
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("drop and take round trip changed totals")
+	# Default count on drop and take moves exactly one copy each way.
+	rules.handle("ann", "drop", {"item": "item-might"}, 0)
+	if rules.ground.count_at(tile, "item-might") != 1 or rules.trade.count_item("ann", "item-might") != 2:
+		_fail("a default drop did not move one copy")
+	rules.handle("ann", "take", {"item": "item-might"}, 0)
+	if not rules.ground.view_list().is_empty() or rules.trade.count_item("ann", "item-might") != 3:
+		_fail("a default take did not move one copy")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("default drop and take changed totals")
+
+
+func _test_ground_refusals_limits_and_bank() -> void:
+	var rules = _ground_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-might", "item-rest"])
+	rules.bank.set_bank("ann", ["item-wits"])
+	rules.party["items"] = ["item-might", "item-rest"]
+	var tile := Vector2i(16, 14)
+	var totals := _ground_totals(rules, ["ann", "bob"])
+	for bad_count: Variant in [0, -1, "abc", "1.5", 2.5, "0", true]:
+		for action: String in ["drop", "take"]:
+			var bad: Dictionary = rules.handle(
+				"ann", action, {"item": "item-might", "count": bad_count}, 0
+			)
+			if String(bad.get("ignored", "")) != WorldGround.NOT_NUMBER_LINE:
+				_fail("a bad " + action + " count was not refused: " + str(bad_count))
+			if bool(bad.get("changed", true)):
+				_fail("a bad " + action + " count changed the state")
+	if rules.ground.view_list() != []:
+		_fail("a bad count left a ground pile")
+	# Banked items are not held and never drop.
+	var banked: Dictionary = rules.handle("ann", "drop", {"item": "item-wits", "count": 1}, 0)
+	if String(banked.get("ignored", "")) != WorldGround.NO_ITEM_LINE:
+		_fail("a banked item was not refused on drop: " + str(banked.get("ignored", "")))
+	if rules.bank.bank_of("ann") != ["item-wits"] or rules.ground.count_at(tile, "item-wits") != 0:
+		_fail("a refused banked drop touched the bank or ground")
+	var too_many: Dictionary = rules.handle("ann", "drop", {"item": "item-might", "count": 3}, 0)
+	if String(too_many.get("ignored", "")) != WorldGround.NO_ITEM_LINE:
+		_fail("dropping more copies than held was accepted")
+	var nothing: Dictionary = rules.handle("ann", "take", {"item": "item-might", "count": 1}, 0)
+	if String(nothing.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("taking from an empty tile was not refused: " + str(nothing.get("ignored", "")))
+	if bool(nothing.get("changed", true)):
+		_fail("a refused take marked a change")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("missing-item refusals changed totals")
+	# Take works on the player's own tile only, not within reach.
+	rules.handle("ann", "drop", {"item": "item-rest", "count": 1}, 0)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 15
+	var away: Dictionary = rules.handle("ann", "take", {"item": "item-rest", "count": 1}, 0)
+	if String(away.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("taking from another tile was not refused: " + str(away.get("ignored", "")))
+	if rules.ground.count_at(tile, "item-rest") != 1:
+		_fail("a take on another tile took the pile")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("an out-of-tile take changed totals")
+	# A full tile refuses a new item pile and leaves the held item alone.
+	var full_tile := Vector2i(16, 15)
+	for i in WorldGround.MAX_PILES_PER_TILE:
+		rules.ground.add_items(full_tile, "pile-" + str(i), 1)
+	if rules.ground.pile_count(full_tile) != WorldGround.MAX_PILES_PER_TILE:
+		_fail("the test tile did not fill to the named pile limit")
+	rules.trade.set_inventory("ann", ["item-rest"])
+	var fill_totals := _ground_totals(rules, ["ann", "bob"])
+	var full_drop: Dictionary = rules.handle("ann", "drop", {"item": "item-rest", "count": 1}, 0)
+	if String(full_drop.get("ignored", "")) != WorldGround.TILE_FULL_LINE:
+		_fail("a drop on a full tile was not refused: " + str(full_drop.get("ignored", "")))
+	if bool(full_drop.get("changed", true)):
+		_fail("a full-tile drop marked a change")
+	if rules.trade.inventory_of("ann") != ["item-rest"] or rules.ground.pile_count(full_tile) != WorldGround.MAX_PILES_PER_TILE:
+		_fail("a refused full-tile drop changed inventory or piles")
+	if _ground_totals(rules, ["ann", "bob"]) != fill_totals:
+		_fail("a full-tile refusal changed totals")
+	# A same-item merge still works on a full tile.
+	rules.trade.set_inventory("ann", ["pile-0"])
+	var merge_full: Dictionary = rules.handle("ann", "drop", {"item": "pile-0", "count": 1}, 0)
+	if String(merge_full.get("ignored", "")) != "":
+		_fail("merging into an existing pile on a full tile was refused: " + str(merge_full.get("ignored", "")))
+	if rules.ground.pile_count(full_tile) != WorldGround.MAX_PILES_PER_TILE or rules.ground.count_at(full_tile, "pile-0") != 2:
+		_fail("a merge on a full tile changed the pile count or item count")
+	# The held count limit refuses a take with no room and moves nothing.
+	var room_tile := Vector2i(16, 16)
+	rules.ground.add_items(room_tile, "item-rest", 2)
+	rules.players["ann"]["x"] = room_tile.x
+	rules.players["ann"]["y"] = room_tile.y
+	var packed: Array = []
+	for i in WorldGround.MAX_HELD_ITEMS:
+		packed.append("item-might")
+	rules.trade.set_inventory("ann", packed)
+	var room_totals := _ground_totals(rules, ["ann", "bob"])
+	var no_room: Dictionary = rules.handle("ann", "take", {"item": "item-rest", "count": 1}, 0)
+	if String(no_room.get("ignored", "")) != WorldGround.NO_ROOM_LINE:
+		_fail("a take with full hands was not refused with no room: " + str(no_room.get("ignored", "")))
+	if bool(no_room.get("changed", true)):
+		_fail("a no-room take marked a change")
+	if rules.trade.inventory_of("ann").size() != WorldGround.MAX_HELD_ITEMS:
+		_fail("a no-room take changed held inventory")
+	if rules.ground.count_at(room_tile, "item-rest") != 2:
+		_fail("a no-room take removed items from the pile")
+	if _ground_totals(rules, ["ann", "bob"]) != room_totals:
+		_fail("a no-room take changed totals")
+	# One free slot lets exactly one copy in.
+	rules.trade.set_inventory("ann", packed.slice(0, WorldGround.MAX_HELD_ITEMS - 1))
+	room_totals = _ground_totals(rules, ["ann", "bob"])
+	var one_room: Dictionary = rules.handle("ann", "take", {"item": "item-rest", "count": 1}, 0)
+	if String(one_room.get("ignored", "")) != "":
+		_fail("a take into the last free slot was refused: " + str(one_room.get("ignored", "")))
+	if rules.trade.inventory_of("ann").size() != WorldGround.MAX_HELD_ITEMS or rules.ground.count_at(room_tile, "item-rest") != 1:
+		_fail("a take into the last free slot moved the wrong count")
+	if _ground_totals(rules, ["ann", "bob"]) != room_totals:
+		_fail("a take into the last free slot changed totals")
+	# Direct ground set actions are refused and touch nothing.
+	for action: String in ["set_ground", "set_ground_items", "clear_ground", "give_ground_item"]:
+		var direct: Dictionary = rules.handle("ann", action, {"item": "item-might", "count": 1}, 0)
+		if String(direct.get("ignored", "")) != WorldTrade.SERVER_OWNS_ITEMS:
+			_fail("a direct ground action was accepted: " + action)
+	if rules.ground.count_at(room_tile, "item-rest") != 1:
+		_fail("a direct ground action changed the piles")
+
+
+func _test_ground_fight_totals_and_second_player() -> void:
+	var rules = _ground_rules()
+	var tile := Vector2i(16, 14)
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.bank.set_bank("ann", ["item-wits"])
+	rules.bank.set_bank("bob", ["item-rest"])
+	rules.party["items"] = ["item-might", "item-rest"]
+	var totals := _ground_totals(rules, ["ann", "bob"])
+	# Bob leaves a pile and Ann takes it; then Ann leaves a pile and Bob takes it.
+	var bob_drop: Dictionary = rules.handle("bob", "drop", {"item": "item-wits", "count": 1}, 0)
+	if String(bob_drop.get("ignored", "")) != "":
+		_fail("the second player's drop was refused: " + str(bob_drop.get("ignored", "")))
+	var ann_take: Dictionary = rules.handle("ann", "take", {"item": "item-wits", "count": 1}, 0)
+	if String(ann_take.get("ignored", "")) != "":
+		_fail("another player could not take a pile left on the tile: " + str(ann_take.get("ignored", "")))
+	if rules.trade.count_item("ann", "item-wits") != 1 or rules.ground.view_list() != []:
+		_fail("a second-player take moved the wrong items")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a second-player take changed totals")
+	var ann_drop: Dictionary = rules.handle("ann", "drop", {"item": "item-rest", "count": 1}, 0)
+	if String(ann_drop.get("ignored", "")) != "":
+		_fail("Ann could not leave a pile for Bob: " + str(ann_drop.get("ignored", "")))
+	var bob_take: Dictionary = rules.handle("bob", "take", {"item": "item-rest", "count": 1}, 0)
+	if String(bob_take.get("ignored", "")) != "":
+		_fail("Bob could not take Ann's pile on the same tile: " + str(bob_take.get("ignored", "")))
+	if rules.trade.count_item("bob", "item-rest") != 1 or rules.ground.view_list() != []:
+		_fail("Bob's take moved the wrong items")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("drop and take between two players changed totals")
+	# During an open fight, drop and take are refused with the existing line and
+	# change neither held items nor piles.
+	rules.handle("ann", "drop", {"item": "item-might", "count": 1}, 0)
+	rules.players["ann"]["x"] = 17
+	rules.players["ann"]["y"] = 13
+	rules.fixed_fight_seed = 1
+	var started: Dictionary = rules.handle("ann", "start_fight", {"target": "npc"}, 0)
+	if String(started.get("ignored", "")) != "" or (started.get("view", {}).get("fight", {}) as Dictionary).is_empty():
+		_fail("the ground fight-refusal check could not start a fight: " + str(started.get("ignored", "")))
+		return
+	var before_inv: Array = rules.trade.inventory_of("ann").duplicate()
+	var before_piles: Array = rules.ground.view_list().duplicate(true)
+	for action: String in ["drop", "drop_item", "take"]:
+		var blocked: Dictionary = rules.handle(
+			"ann", action, {"item": "item-might", "count": 1}, 0
+		)
+		if String(blocked.get("ignored", "")) != "already in a fight" and String(blocked.get("ignored", "")) != WorldRules.ALREADY_FIGHTING_LINE:
+			_fail("a " + action + " during an open fight gave the wrong line: " + str(blocked.get("ignored", "")))
+		if bool(blocked.get("changed", true)):
+			_fail("a " + action + " during an open fight marked a change")
+	if rules.trade.inventory_of("ann") != before_inv or rules.ground.view_list() != before_piles:
+		_fail("a refused drop or take during a fight changed items or piles")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a refused drop or take during a fight changed totals")
+	rules.handle("ann", "fight_leave", {}, 0)
+
+
+func _test_client_view_shows_ground_piles() -> void:
+	var rules = _ground_rules()
+	rules.trade.set_inventory("ann", ["item-wits", "item-wits"])
+	var cut: Dictionary = rules.handle("ann", "drop", {"item": "item-wits", "count": 2}, 0)
+	if String(cut.get("ignored", "")) != "":
+		_fail("the client-view drop was refused: " + str(cut.get("ignored", "")))
+	var view: Dictionary = rules.view("bob")
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(view)
+	if view_node.ground_piles.size() != 1:
+		_fail("the client town view did not show the ground pile: " + str(view_node.ground_piles))
+	else:
+		var pile: Dictionary = view_node.ground_piles[0]
+		if (
+			int(pile.get("x", -1)) != 16
+			or int(pile.get("y", -1)) != 14
+			or String(pile.get("item", "")) != "item-wits"
+			or int(pile.get("count", 0)) != 2
+		):
+			_fail("the client town view pile is wrong: " + str(pile))
+		if pile.size() != 4:
+			_fail("the client keeps more than tile, item id and count: " + str(pile))
+	view_node.set_view(
+		{
+			"world": view.get("world", {}),
+			"ground_piles": [
+				{"x": 16, "y": 14, "item": "item-wits", "count": 2, "owner": "ann"}
+			],
+		}
+	)
+	if view_node.ground_piles.size() != 1 or view_node.ground_piles[0].size() != 4:
+		_fail("the client kept an owner or extra field from a ground pile")
+	view_node.set_view({"world": view.get("world", {}), "ground_piles": []})
+	if not view_node.ground_piles.is_empty():
+		_fail("the client kept ground piles after the server sent none")
+	view_node.queue_free()
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
