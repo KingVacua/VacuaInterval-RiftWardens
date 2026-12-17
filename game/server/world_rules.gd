@@ -32,6 +32,7 @@ const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
 const WorldGround := preload("res://server/world_ground.gd")
+const WorldCreatures := preload("res://server/world_creatures.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -83,6 +84,22 @@ const TRAINER_TARGETS := [
 	"training partner",
 	"PLACEHOLDER: Training Partner",
 	"PLACEHOLDER: Foe",
+]
+## Wild creature lines and target names. The display name lives in
+## game/world/creatures.json; these names only route a plain command.
+const NO_CREATURE_LINE := "no creature here"
+const CREATURE_BUSY_LINE := "the creature is already in a fight"
+const CREATURE_WIN_LINE := "you win the fight"
+const CREATURE_LOSS_LINE := "you lose the fight and return to your last safe tile"
+const CREATURE_TRADING_LINE := "you are trading"
+const CREATURE_BANKING_LINE := "you are banking"
+const CREATURE_WORKING_LINE := "you are working"
+const CREATURE_TARGETS := [
+	"creature",
+	"wild creature",
+	"wild creature 1",
+	"wild",
+	"PLACEHOLDER: Wild Creature 1",
 ]
 ## The line a client gets when it tries to set the time or the weather.
 const SERVER_OWNS_CLOCK := "the server owns the time"
@@ -210,6 +227,9 @@ var bank
 ## Piles of items on town tiles, owned by the server as world state. Not saved
 ## with any character; they last while the server runs.
 var ground
+## Wild creatures, owned by the server. Spawns come from the wild map file and
+## nothing about them is saved, so a restart puts every creature back.
+var creatures
 ## The one character name that may add or remove board notices. Empty means
 ## the board is read-only for every player until the server sets an owner.
 var owner_name := ""
@@ -273,6 +293,9 @@ func start(path: String, save_path := "") -> bool:
 	bank.setup()
 	ground = WorldGround.new()
 	ground.setup()
+	creatures = WorldCreatures.new()
+	if not creatures.setup(maps.get(WILD_MAP, null)):
+		errors.append_array(creatures.errors)
 	trainer_conf = {}
 	var trainer_text := FileAccess.get_file_as_string(TRAINER)
 	if not trainer_text.is_empty():
@@ -313,6 +336,7 @@ func join(name: String, peer := 0) -> Dictionary:
 		"map": TOWN_MAP,
 		"x": start.x,
 		"y": start.y,
+		"safe": {"map": TOWN_MAP, "x": start.x, "y": start.y},
 		"path": [],
 		"page": false,
 		"line": "",
@@ -368,6 +392,8 @@ func view(name: String) -> Dictionary:
 		"marked": {"x": here_map.mark.x, "y": here_map.mark.y} if here_map != null else {},
 		"players_at": _players_at(name),
 		"ground_piles": ground.view_list(player_map) if ground != null else [],
+		"creatures":
+		creatures.view_list(player_map) if creatures != null and player_map == WILD_MAP else [],
 		"title": String(chapter.get("title", "")),
 		"notice": String(chapter.get("text_status", "")) == "placeholder",
 		"text": String(beat.get("text", "")),
@@ -424,6 +450,8 @@ func advance_world(delta: float) -> bool:
 		changed = true
 	if talk != null and talk.advance(env.total_minutes()):
 		_board_cleared = true
+		changed = true
+	if creatures != null and creatures.advance(delta):
 		changed = true
 	return changed
 
@@ -509,6 +537,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"map": String(place["map"]),
 		"x": saved_tile.x,
 		"y": saved_tile.y,
+		"safe": _safe_after_place(String(place["map"]), saved_tile),
 		"path": [],
 		"page": false,
 		"line": "",
@@ -545,6 +574,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"map": String(place["map"]),
 		"x": saved_tile.x,
 		"y": saved_tile.y,
+		"safe": _safe_after_place(String(place["map"]), saved_tile),
 		"path": [],
 		"page": false,
 		"line": "",
@@ -724,6 +754,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	match action:
 		"start_fight":
 			answer = _start_fight(name, payload)
+		"fight_creature", "creature_fight":
+			answer = _start_creature_fight(name, payload)
 		"fight_challenge":
 			answer = _challenge(name, payload)
 		"challenge":
@@ -835,10 +867,14 @@ func step() -> bool:
 				p["y"] = dest.gate.y
 				p["path"] = []
 				p["line"] = GATE_OUT_LINE if dest_map == WILD_MAP else GATE_IN_LINE
+				if dest_map == TOWN_MAP:
+					_remember_safe_town(name, Vector2i(dest.gate.x, dest.gate.y))
 				moved = true
 				continue
 		p["x"] = next.x
 		p["y"] = next.y
+		if map_id == TOWN_MAP:
+			_remember_safe_town(name, next)
 		moved = true
 	_check_trades_after_step()
 	return moved
@@ -955,6 +991,8 @@ func _end_fight_state(name: String, line := "") -> bool:
 			break
 	if not kept:
 		fights.erase(fid)
+		if fight != null and String(fight.mode) == "creature":
+			_release_creature_fight(fight)
 	return true
 
 
@@ -980,6 +1018,80 @@ func _close(name: String) -> Dictionary:
 	return {"view": view(name), "changed": true}
 
 
+func _is_creature_target(target: String) -> bool:
+	if CREATURE_TARGETS.has(target):
+		return true
+	return target.to_lower() in ["creature", "wild creature", "wild creature 1", "wild"]
+
+
+## Plain refusal when the player is in the middle of another wild action.
+func _creature_busy_line(name: String) -> String:
+	var p: Dictionary = players.get(name, {})
+	if bool(p.get("page", false)):
+		return "the chapter is open"
+	if trade != null and not trade.offer_id_for(name).is_empty():
+		return CREATURE_TRADING_LINE
+	if _at_bank(name) or bool(p.get("banking", false)):
+		return CREATURE_BANKING_LINE
+	var last := WorldWork.last_of(p.get("work", {}))
+	if last >= 0.0 and now_time - last < WorldWork.WORK_COOLDOWN_SECONDS:
+		return CREATURE_WORKING_LINE
+	return ""
+
+
+func _release_creature_fight(fight) -> void:
+	if creatures == null or fight == null:
+		return
+	var cid := String(fight.creature_id)
+	if not cid.is_empty():
+		creatures.release(cid)
+
+
+## Starts a fight with the living wild creature on the player's own tile or an
+## adjacent tile. The server owns the creature, its seed and its intent stream.
+func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
+	for key: Variant in payload:
+		if not ["target"].has(String(key)):
+			return _no_change(name, Fight.SERVER_OWNS)
+	var target := String(payload.get("target", ""))
+	if not target.is_empty() and not _is_creature_target(target):
+		return _no_change(name, NO_CREATURE_LINE)
+	var p: Dictionary = players[name]
+	if _in_fight(name):
+		if _fight_finished(name):
+			return _no_change(name, FIGHT_OVER_LINE)
+		return _no_change(name, ALREADY_FIGHTING_LINE)
+	if _map_of_player(name) != WILD_MAP:
+		return _no_change(name, NO_CREATURE_LINE)
+	var busy := _creature_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var creature: Dictionary = {}
+	if creatures != null:
+		creature = creatures.at_or_adjacent(WILD_MAP, int(p["x"]), int(p["y"]))
+	if creature.is_empty() or not bool(creature.get("alive", false)):
+		return _no_change(name, NO_CREATURE_LINE)
+	if bool(creature.get("engaged", false)):
+		return _no_change(name, CREATURE_BUSY_LINE)
+	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
+	var fight = Fight.new()
+	fight.server_now = now_time
+	var style_in: Dictionary = p.get("last_fight", {}).get("style", {}).get("left", {})
+	if not fight.start_creature(
+		pick, name, String(p["role"]), party, roles, skills, style_in, String(creature.get("kind", ""))
+	):
+		return _no_change(name, "the fight cannot start")
+	fight.creature_id = String(creature.get("id", ""))
+	creatures.engage(fight.creature_id, name)
+	fight_seq += 1
+	var fight_id := "fight-" + str(fight_seq)
+	fights[fight_id] = fight
+	p["fight_id"] = fight_id
+	p["path"] = []
+	p["line"] = ""
+	return {"view": view(name), "changed": true}
+
+
 ## F near the training partner starts a fight against the figure in
 ## trainer.json. A target player instead receives a challenge, which that
 ## player accepts or declines. The server picks the seed and keeps every number.
@@ -994,6 +1106,8 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 		if target.is_empty() or target == "pvp":
 			return _no_change(name, "name a player to challenge")
 		return _challenge(name, {"target": target})
+	if _is_creature_target(target) and not target.is_empty():
+		return _start_creature_fight(name, payload)
 	if not _is_trainer_target(target):
 		if target == name:
 			return _no_change(name, "you cannot challenge yourself")
@@ -1289,7 +1403,13 @@ func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 				known = true
 		if not known:
 			return _no_change(name, "no such target")
-	var answer: Dictionary = fight.act(fight.fighter_of(name), action_id, target)
+	var answer: Dictionary
+	if String(fight.mode) == "creature":
+		if not action_id.begins_with("table:"):
+			return _no_change(name, "pick a table move")
+		answer = fight.creature_play(fight.fighter_of(name), action_id)
+	else:
+		answer = fight.act(fight.fighter_of(name), action_id, target)
 	if not bool(answer.get("ok", false)):
 		return _no_change(name, String(answer.get("line", "the action cannot work")))
 	return _fight_result(name, fight, answer.get("lines", []).duplicate())
@@ -1313,7 +1433,11 @@ func _fight_pick(name: String, payload: Dictionary) -> Dictionary:
 	var move_id := String(payload.get("id", ""))
 	if move_id.is_empty():
 		return _no_change(name, "no pick")
-	var answer: Dictionary = fight.pick_move(fight.fighter_of(name), move_id)
+	var answer: Dictionary
+	if String(fight.mode) == "creature":
+		answer = fight.creature_play(fight.fighter_of(name), move_id)
+	else:
+		answer = fight.pick_move(fight.fighter_of(name), move_id)
 	if not bool(answer.get("ok", false)):
 		return _no_change(name, String(answer.get("line", "that move cannot be picked")))
 	return _fight_result(name, fight, answer.get("lines", []).duplicate())
@@ -1337,6 +1461,11 @@ func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 	var action_id := String(payload.get("id", ""))
 	if action_id.is_empty():
 		return _no_change(name, "no move")
+	if String(fight.mode) == "creature":
+		var creature_answer: Dictionary = fight.creature_play(fight.fighter_of(name), action_id)
+		if not bool(creature_answer.get("ok", false)):
+			return _no_change(name, String(creature_answer.get("line", "the move cannot start")))
+		return _fight_result(name, fight, creature_answer.get("lines", []).duplicate())
 	if action_id.begins_with("move:") and payload.has("parts"):
 		var parts: Variant = payload.get("parts")
 		if typeof(parts) != TYPE_DICTIONARY or not fight.valid_parts(parts):
@@ -1409,6 +1538,8 @@ func _fight_tick(name: String, payload: Dictionary) -> Dictionary:
 		if not bool(fight.get("recorded")):
 			return _fight_result(name, fight, [])
 		return _no_change(name, FIGHT_OVER_LINE)
+	if String(fight.mode) == "creature":
+		return {"view": view(name), "changed": false, "ignored": ""}
 	var lines: Array = fight.advance(1)
 	return _fight_result(name, fight, lines)
 
@@ -1453,6 +1584,8 @@ func _record_fight(fight) -> void:
 		for side: String in ["left", "right"]:
 			health[side] = maxi(0, int(health.get(side, 0)))
 		result_copy["health"] = health
+		if String(fight.mode) == "creature":
+			_apply_creature_outcome(fight, owner, result_copy)
 		players[owner]["last_fight"] = result_copy
 		if pvp:
 			# The fight health becomes the character's saved health, side by side.
@@ -1471,6 +1604,59 @@ func _record_fight(fight) -> void:
 				players[owner]["fight_log"] = joined
 		else:
 			players[owner]["fight_log"] = fight.log.duplicate()
+
+
+## Records one finished creature fight: a win leaves the drop on the creature's
+## tile and marks it defeated for the respawn delay; a loss never deletes items
+## or skills, restores full health and puts the player on the last safe tile.
+func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> void:
+	if not players.has(owner):
+		return
+	var p: Dictionary = players[owner]
+	var fid := String(fight.fighter_of(owner))
+	if fid.is_empty():
+		fid = "left"
+	var role := String(p.get("role", ""))
+	var limit := maxi(
+		Rules.HEALTH_MAX, int(fight.fighters.get(fid, {}).get("health_max", Rules.HEALTH_MAX))
+	)
+	var winner_side := String(fight.result.get("winner", ""))
+	var line := CREATURE_LOSS_LINE
+	if winner_side == "left":
+		line = CREATURE_WIN_LINE
+		if creatures != null:
+			var cid := String(fight.creature_id)
+			var creature: Dictionary = creatures.mark_defeated(cid)
+			if not creature.is_empty() and ground != null:
+				var kind: Dictionary = creature.get("kind_def", {})
+				var item := String(kind.get("drop", ""))
+				var count := maxi(1, int(kind.get("drop_count", 1)))
+				if not item.is_empty():
+					var tile := Vector2i(int(creature.get("x", 0)), int(creature.get("y", 0)))
+					if ground.can_add(tile, item, WILD_MAP):
+						ground.add_items(tile, item, count, WILD_MAP)
+		if not role.is_empty():
+			var saved: Dictionary = party.get("health", {})
+			var left_health := int((result_copy.get("health", {}) as Dictionary).get(fid, 1))
+			saved[role] = clampi(left_health, 1, limit)
+			party["health"] = saved
+	else:
+		var safe := _safe_place(owner)
+		p["map"] = String(safe.get("map", TOWN_MAP))
+		p["x"] = int(safe.get("x", 0))
+		p["y"] = int(safe.get("y", 0))
+		p["path"] = []
+		if not role.is_empty():
+			var saved: Dictionary = party.get("health", {})
+			saved[role] = limit
+			party["health"] = saved
+		if creatures != null:
+			var cid := String(fight.creature_id)
+			if not cid.is_empty():
+				creatures.release(cid)
+	p["line"] = line
+	result_copy["line"] = line
+	fight.result["line"] = line
 
 
 ## Writes fight-skill gains into the player's saved character once the fight is
@@ -1529,6 +1715,11 @@ func _fight_result_line(fight) -> String:
 	var result: Dictionary = fight.result
 	if result.is_empty():
 		return ""
+	if String(fight.mode) == "creature":
+		var creature_line := String(result.get("line", ""))
+		if not creature_line.is_empty():
+			return creature_line
+		return CREATURE_WIN_LINE if String(result.get("winner", "")) == "left" else CREATURE_LOSS_LINE
 	var winner_side := String(result.get("winner", ""))
 	if winner_side.is_empty():
 		return FIGHT_ENDED_NOTICE + ": draw"
@@ -2263,6 +2454,43 @@ func _map_of(map_id: String):
 	if maps.has(map_id):
 		return maps[map_id]
 	return null
+
+
+## The last safe town tile for a new or returning character.
+func _safe_after_place(map_id: String, tile: Vector2i) -> Dictionary:
+	if map_id == TOWN_MAP:
+		return {"map": TOWN_MAP, "x": tile.x, "y": tile.y}
+	return _default_safe_tile()
+
+
+func _default_safe_tile() -> Dictionary:
+	var town_map = _map_of(TOWN_MAP)
+	if town_map != null and town_map.gate.x >= 0 and town_map.walkable(town_map.gate.x, town_map.gate.y):
+		return {"map": TOWN_MAP, "x": town_map.gate.x, "y": town_map.gate.y}
+	var start := _start_tile()
+	return {"map": TOWN_MAP, "x": start.x, "y": start.y}
+
+
+func _remember_safe_town(name: String, tile: Vector2i) -> void:
+	if not players.has(name) or _map_of_player(name) != TOWN_MAP:
+		return
+	var town_map = _map_of(TOWN_MAP)
+	if town_map == null or not town_map.walkable(tile.x, tile.y):
+		return
+	players[name]["safe"] = {"map": TOWN_MAP, "x": tile.x, "y": tile.y}
+
+
+func _safe_place(name: String) -> Dictionary:
+	var p: Dictionary = players.get(name, {})
+	var safe: Variant = p.get("safe", {})
+	if typeof(safe) == TYPE_DICTIONARY:
+		var data: Dictionary = safe
+		var map_id := String(data.get("map", TOWN_MAP))
+		var m = _map_of(map_id)
+		var tile := Vector2i(int(data.get("x", -1)), int(data.get("y", -1)))
+		if m != null and tile.x >= 0 and tile.y >= 0 and m.walkable(tile.x, tile.y):
+			return {"map": map_id, "x": tile.x, "y": tile.y}
+	return _default_safe_tile()
 
 
 ## The saved map and tile when both are valid, otherwise the town fallback.

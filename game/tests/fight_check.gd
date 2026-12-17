@@ -98,6 +98,8 @@ func _run() -> void:
 	_test_training_partner_percent_shown_equals_used()
 	_test_training_fight_ends_cleanly()
 	_test_training_server_leave_win_lose_and_refusals()
+	_test_wild_creature_engine_and_config()
+	_test_wild_creature_tells_and_shared_path()
 	_test_fight_skill_config_and_curve()
 	_test_fight_skill_actions()
 	_test_fight_skill_percents_shown_and_used()
@@ -6546,6 +6548,219 @@ func _test_fight_skills_server_save_and_login() -> void:
 	back.queue_free()
 	again.queue_free()
 	await process_frame
+
+
+func _test_wild_creature_engine_and_config() -> void:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/creatures.json"))
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("creatures.json did not parse")
+		return
+	var doc: Dictionary = data
+	if not String(doc.get("note", "")).contains("Jermont"):
+		_fail("creatures.json does not mark the names and numbers for Jermont")
+	if float(doc.get("respawn_seconds", 0.0)) <= 0.0:
+		_fail("creatures.json has no clear respawn delay")
+	var kinds: Array = doc.get("creatures", [])
+	if kinds.size() != 1 or typeof(kinds[0]) != TYPE_DICTIONARY:
+		_fail("creatures.json does not hold exactly one creature kind: " + str(kinds.size()))
+		return
+	var cfg: Dictionary = kinds[0]
+	if String(cfg.get("id", "")) != "wild creature 1":
+		_fail("the wild creature id changed: " + String(cfg.get("id", "")))
+	if not String(cfg.get("name", "")).begins_with("PLACEHOLDER:"):
+		_fail("the wild creature name is not a placeholder: " + String(cfg.get("name", "")))
+	var palette = Palette.new()
+	palette.load_file()
+	if not palette.has(String(cfg.get("colour", ""))):
+		_fail("the wild creature colour is not in the palette: " + String(cfg.get("colour", "")))
+	if int(cfg.get("health", 0)) <= 0:
+		_fail("the wild creature has no health")
+	var timing: Dictionary = cfg.get("timing", {})
+	for key: String in ["windup", "active", "recovery"]:
+		if int(timing.get(key, 0)) <= 0:
+			_fail("the wild creature has no " + key + " timing")
+	var damage: Dictionary = cfg.get("damage", {})
+	if int(damage.get("min", 0)) <= 0 or int(damage.get("max", 0)) < int(damage.get("min", 1)):
+		_fail("the wild creature damage range is not plain numbers: " + str(damage))
+	if not Rules.load_items().has(String(cfg.get("drop", ""))):
+		_fail("the wild creature drop is not one of the game's items: " + String(cfg.get("drop", "")))
+	var intents: Array = cfg.get("intents", [])
+	var kinds_seen := {}
+	for raw: Variant in intents:
+		if typeof(raw) != TYPE_DICTIONARY:
+			_fail("a wild creature intent is not an object")
+			continue
+		var intent: Dictionary = raw
+		var kind := String(intent.get("kind", ""))
+		if not Fight.RING_CHOICES.has(kind):
+			_fail("a wild creature intent has no ring kind: " + str(intent))
+		kinds_seen[kind] = true
+		var tell := String(intent.get("tell", ""))
+		if tell.is_empty() or tell != tell.to_lower():
+			_fail("a wild creature tell is not plain words: " + tell)
+	if kinds_seen.size() != 3:
+		_fail("the wild creature intent set is not press, hold and give ground: " + str(kinds_seen))
+	for path: String in ["res://README.md", "res://server/README.md"]:
+		var text := FileAccess.get_file_as_string(path)
+		if not text.contains("PLACEHOLDER: Wild Creature 1") or not text.contains("Jermont"):
+			_fail("a README does not mark the wild creature placeholder for Jermont: " + path)
+	var wild = MapLoader.new()
+	if not wild.load_file("res://world/maps/wild.txt"):
+		_fail("the wild map did not load for the creature test: " + str(wild.errors))
+	if wild.creature_spawns.size() < 1:
+		_fail("the wild map has no # creature: spawn lines")
+	for raw: Variant in wild.creature_spawns:
+		var tile: Vector2i = raw
+		if not wild.walkable(tile.x, tile.y) or tile == wild.gate:
+			_fail("a wild creature spawn is blocked or on the gate: " + str(tile))
+	var town = MapLoader.new()
+	town.load_file("res://world/maps/town.txt")
+	if not town.creature_spawns.is_empty():
+		_fail("the town map has creature spawn lines: " + str(town.creature_spawns))
+	var f := Fight.new()
+	if not f.start_creature(7, "you", "vanguard", _party(), roles, rpg_skills, {}, "wild creature 1"):
+		_fail("the wild creature fight did not start")
+		return
+	if f.mode != "creature" or not f.creature_mode:
+		_fail("the wild creature fight is not in creature mode: " + f.mode)
+	var state: Dictionary = f.state_for("you")
+	if String(state.get("mode", "")) != "creature":
+		_fail("the creature fight state does not name its mode")
+	var creature: Dictionary = state.get("creature", {})
+	for key: String in [
+		"id", "name", "colour", "health", "health_max", "windup", "active", "recovery",
+		"damage_min", "damage_max", "round", "tell", "intent", "awaiting_pick"
+	]:
+		if not creature.has(key):
+			_fail("the creature fight state has no plain field " + key)
+	if int(creature.get("health", 0)) <= 0 or int(creature.get("health_max", 0)) <= 0:
+		_fail("the creature state has no health: " + str(creature))
+	if int(creature.get("windup", 0)) != int(timing.get("windup", 0)):
+		_fail("the creature state timing differs from creatures.json")
+	if int(creature.get("damage_min", 0)) != int(damage.get("min", 0)) or int(creature.get("damage_max", 0)) != int(damage.get("max", 0)):
+		_fail("the creature state damage range differs from creatures.json")
+	var tells: Dictionary = state.get("tells", {})
+	if String(tells.get("left", "x")) != "":
+		_fail("the player side invented a hidden tell: " + str(tells))
+	if String(tells.get("right", "")).is_empty() or String(tells.get("right", "")) != String(creature.get("tell", "")):
+		_fail("the creature tell is not shown before the pick: " + str(tells))
+	if not bool(creature.get("awaiting_pick", false)):
+		_fail("the creature state does not show that a pick is open")
+	if not ["press", "hold", "give_ground"].has(String(creature.get("intent", ""))):
+		_fail("the creature intent is outside its fixed set: " + String(creature.get("intent", "")))
+	var buttons: Array = state.get("buttons", [])
+	if buttons.size() != 10:
+		_fail("a creature fight must offer the ten existing moves only: " + str(buttons.size()))
+	for raw: Variant in buttons:
+		var button: Dictionary = raw
+		var bid := String(button.get("id", ""))
+		if not bid.begins_with("table:") or not Fight.RING_CHOICES.has(String(button.get("kind", ""))):
+			_fail("a creature fight offered a move outside the ten table moves: " + bid)
+		var pct: Dictionary = button.get("percents", {})
+		if not pct.has("hit") or not pct.has("block"):
+			_fail("a creature move button has no land and block percent: " + bid)
+		var line := String(button.get("percent_line", ""))
+		if not line.contains("Hit ") or not line.contains("block "):
+			_fail("a creature move button has no plain percent line: " + bid + " " + line)
+	var pct_now: Dictionary = state.get("percent", {})
+	var shared = f._percent_core("left", f._action_info("left", "table:m1"))
+	if int(pct_now.get("hit", -1)) != int(shared.get("hit", -2)) or int(pct_now.get("block", -1)) != int(shared.get("block", -2)):
+		_fail("the creature fight shown percent is not the shared percent path: " + str(pct_now) + " vs " + str(shared))
+	if buttons.size() > 0:
+		var first: Dictionary = buttons[0]
+		if int(first.get("percents", {}).get("hit", -1)) != int(shared.get("hit", -2)) or int(first.get("percents", {}).get("block", -1)) != int(shared.get("block", -2)):
+			_fail("the first creature move button percent differs from the shared path")
+	var ring_lines := false
+	for raw: Variant in shared.get("lines", []):
+		if String(raw).find("ring ") >= 0:
+			ring_lines = true
+	if not ring_lines:
+		_fail("the creature fight percent does not use the shared ring triangle: " + str(shared.get("lines", [])))
+	if String(state.get("ring", {}).get("rule", "")) != Fight.RING_RULE:
+		_fail("the creature fight does not show the shared ring rule")
+
+
+func _test_wild_creature_tells_and_shared_path() -> void:
+	var f1 := Fight.new()
+	var f2 := Fight.new()
+	if not f1.start_creature(7, "you", "vanguard", _party(), roles, rpg_skills, {}, "wild creature 1"):
+		_fail("the first creature fight for the tells test did not start")
+		return
+	if not f2.start_creature(7, "you", "vanguard", _party(), roles, rpg_skills, {}, "wild creature 1"):
+		_fail("the second creature fight for the tells test did not start")
+		return
+	var s1: Dictionary = f1.state_for("you")
+	var s2: Dictionary = f2.state_for("you")
+	var tell1 := String(s1.get("tells", {}).get("right", ""))
+	var tell2 := String(s2.get("tells", {}).get("right", ""))
+	var intent1 := String(s1.get("creature", {}).get("intent", ""))
+	var intent2 := String(s2.get("creature", {}).get("intent", ""))
+	if tell1.is_empty() or tell1 != tell2 or intent1 != intent2:
+		_fail("the creature intent was not fixed before the player pick: " + tell1 + " vs " + tell2)
+	var pending_before := String(f1.creature_pending_intent)
+	var pending_tell_before := String(f1.creature_pending_tell)
+	f1.percent_for_action("left", "table:m1")
+	f1.state_for("you")
+	if String(f1.creature_pending_intent) != pending_before or String(f1.creature_pending_tell) != pending_tell_before:
+		_fail("reading the state or percent changed the pending creature intent")
+	var before_log := f1.log.size()
+	var first: Dictionary = f1.creature_play("left", "table:m1")
+	var other: Dictionary = f2.creature_play("left", "table:m3")
+	if not bool(first.get("ok", false)) or not bool(other.get("ok", false)):
+		_fail("a creature round did not resolve: " + str(first) + " " + str(other))
+		return
+	var found_chance := false
+	for i in range(before_log, f1.log.size()):
+		var line := String(f1.log[i])
+		if line.contains(": vanguard: PLACEHOLDER: Move One. No roll. Chance: hit "):
+			found_chance = true
+			var used := _chance_from_line(line)
+			if int(used.get("hit", -1)) != int(s1.get("percent", {}).get("hit", -2)):
+				_fail("the creature fight shown hit percent differs from the shared active roll percent: " + line)
+			if int(used.get("block", -1)) < 0:
+				_fail("the creature fight active line has no block percent: " + line)
+	if not found_chance:
+		_fail("the creature round did not use the shared active percent line")
+	var creature_chance := false
+	for i in range(before_log, f1.log.size()):
+		if String(f1.log[i]).contains(": PLACEHOLDER: Wild Creature 1 ") and String(f1.log[i]).contains("Chance: hit "):
+			creature_chance = true
+	if not creature_chance:
+		_fail("the creature's own action did not use the shared active percent line")
+	if not f1.finished and not f2.finished:
+		var next1 := String(f1.state_for("you").get("tells", {}).get("right", ""))
+		var next2 := String(f2.state_for("you").get("tells", {}).get("right", ""))
+		if next1.is_empty() or next1 != next2 or String(f1.creature_pending_intent) != String(f2.creature_pending_intent):
+			_fail("different player picks changed the creature's next intent: " + next1 + " vs " + next2)
+	var guard := 0
+	while not f1.finished and guard < 40:
+		guard += 1
+		var pick := "table:m1"
+		var pending_tell := String(f1.state_for("you").get("tells", {}).get("right", ""))
+		if pending_tell.is_empty():
+			_fail("the creature tell was missing before a pick in round " + str(f1.creature_round + 1))
+			break
+		if pending_tell.contains("holds"):
+			pick = "table:m1"
+		elif pending_tell.contains("gives ground"):
+			pick = "table:m2"
+		elif pending_tell.contains("presses"):
+			pick = "table:m3"
+		var played: Dictionary = f1.creature_play("left", pick)
+		if not bool(played.get("ok", false)):
+			_fail("a creature round with a shown tell failed: " + str(played))
+			break
+	if not f1.finished:
+		_fail("the creature fight did not finish inside 40 full rounds")
+		return
+	if String(f1.result.get("winner", "")) != "left":
+		_fail("the wild creature fight did not end with a player win: " + str(f1.result))
+	var rep: Dictionary = f1.replay()
+	if not bool(rep.get("ok", false)):
+		_fail("a finished creature fight did not replay identically: " + str(rep))
+	var done: Dictionary = f1.state_for("you")
+	if not bool(done.get("finished", false)) or String(done.get("tells", {}).get("right", "x")) != "":
+		_fail("a finished creature fight still shows a hidden tell: " + str(done.get("tells", {})))
 
 
 # gdlint: disable=max-returns

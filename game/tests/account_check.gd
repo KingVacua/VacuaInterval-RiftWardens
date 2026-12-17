@@ -25,6 +25,7 @@ const WorldRulesScript := preload("res://server/world_rules.gd")
 const TownViewScript := preload("res://world/town_view.gd")
 const SkillCapsScript := preload("res://server/skill_caps.gd")
 const RpgSkillsScript := preload("res://rpg/skills.gd")
+const ProgressScript := preload("res://progress/skills.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -93,6 +94,7 @@ func _run() -> void:
 	await _test_work_survives_reconnect_and_restart()
 	await _test_ground_survives_disconnect_and_second_player()
 	await _test_map_and_tile_survive_reconnect_and_restart()
+	await _test_wild_creatures_restart_and_saved_character()
 	_test_the_client_waits_without_a_clock()
 	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
@@ -3055,6 +3057,128 @@ func _test_map_and_tile_survive_reconnect_and_restart() -> void:
 		_fail("the restarted wild view showed town service markers or hints")
 	if again.rules.ground.count_at(inner, "item-might") != 0:
 		_fail("a wild tile held a town ground pile after restart")
+	again.queue_free()
+
+
+func _test_wild_creatures_restart_and_saved_character() -> void:
+	var path := base + "/creature_save"
+	var world = _world(path)
+	world.now_override = 5000.0
+	var a = _sign_in(world, 1, "hunter@example.com", "correct horse", "Hunter")
+	world.links["Hunter"] = a.receive_view
+	var id := String(world.rules.players.get("Hunter", {}).get("character", ""))
+	if id.is_empty() or world.rules.creatures == null or (world.rules.creatures.creatures as Array).size() != 3:
+		_fail("the wild creature restart test did not get a character and three creatures")
+		a.queue_free()
+		world.queue_free()
+		return
+	var role := String(world.rules.players["Hunter"].get("role", ""))
+	var first: Dictionary = world.rules.creatures.creatures[0]
+	var spawn := Vector2i(int(first.get("x", 0)), int(first.get("y", 0)))
+	var wild_map = world.rules._map_of(WorldRulesScript.WILD_MAP)
+	var spot := Vector2i(-1, -1)
+	for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var tile := spawn + step
+		if wild_map != null and wild_map.walkable(tile.x, tile.y) and tile != wild_map.gate:
+			spot = tile
+			break
+	if spot.x < 0:
+		_fail("the wild creature restart test found no tile next to the spawn")
+		a.queue_free()
+		world.queue_free()
+		return
+	world.rules.players["Hunter"]["map"] = WorldRulesScript.WILD_MAP
+	world.rules.players["Hunter"]["x"] = spot.x
+	world.rules.players["Hunter"]["y"] = spot.y
+	world.rules.players["Hunter"]["path"] = []
+	world.rules.fixed_fight_seed = 7
+	var started: Dictionary = world.rules.handle("Hunter", "fight_creature", {}, 0)
+	if String(started.get("ignored", "")) != "" or String(world.rules.players["Hunter"].get("fight_id", "")) == "":
+		_fail("the restart test could not start a wild creature fight: " + str(started.get("ignored", "")))
+	else:
+		var guard := 0
+		while guard < 40:
+			guard += 1
+			var now: Dictionary = world.rules.view("Hunter").get("fight", {})
+			if now.is_empty() or bool(now.get("finished", false)):
+				break
+			var tell := String(now.get("tells", {}).get("right", ""))
+			if tell.is_empty():
+				_fail("the restart test saw no creature tell before its pick")
+				break
+			var pick := "table:m1"
+			if tell.contains("gives ground"):
+				pick = "table:m2"
+			elif tell.contains("presses"):
+				pick = "table:m3"
+			var played: Dictionary = world.rules.handle("Hunter", "fight_move", {"id": pick}, 0)
+			if String(played.get("ignored", "")) != "":
+				_fail("the restart test creature round was refused: " + str(played.get("ignored", "")))
+				break
+		var done: Dictionary = world.rules.view("Hunter").get("fight", {})
+		if (
+			not bool(done.get("finished", false))
+			or String(done.get("result", {}).get("winner", "")) != "left"
+		):
+			_fail("the restart test creature fight did not end in a win: " + str(done.get("result", {})))
+		else:
+			if (world.rules.view("Hunter").get("creatures", []) as Array).size() != 2:
+				_fail("the restart test did not defeat one creature")
+			if world.rules.ground.count_at(spawn, "item-might", WorldRulesScript.WILD_MAP) != 1:
+				_fail("the restart test win did not leave a drop")
+		world.rules.handle("Hunter", "fight_close", {}, 0)
+	a.send("logout", {})
+	var saved: Dictionary = world.store.load_character(id)
+	if String(saved.get("map", "")) != WorldRulesScript.WILD_MAP:
+		_fail("the creature test character did not save on wild: " + str(saved.get("map", "")))
+	if int(saved.get("x", -1)) != spot.x or int(saved.get("y", -1)) != spot.y:
+		_fail("the creature test character did not save its wild tile: " + str(saved.get("x", -1)) + "," + str(saved.get("y", -1)))
+	var saved_holder: Dictionary = saved.get("party", {}).get("characters", {}).get(role, {})
+	var saved_skills := ProgressScript.skills_of(saved_holder, ProgressScript.load_config())
+	var earned := 0
+	for sid: Variant in saved_skills:
+		earned += int(saved_skills[sid].get("level", 0)) * 1000 + int(saved_skills[sid].get("experience", 0))
+	if earned <= 0:
+		_fail("the creature win skill gain was not saved with the character: " + str(saved_skills))
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	var b = _client(again, 2)
+	again.links["Hunter"] = b.receive_view
+	b.send("login", {"email": "hunter@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after the creature restart failed: " + String(b.login_result.get("line", "")))
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the creature restart: " + String(b.login_result.get("line", "")))
+	else:
+		if String(b.view.get("map", "")) != WorldRulesScript.WILD_MAP:
+			_fail("the restart did not keep the character on wild: " + String(b.view.get("map", "")))
+		var you: Dictionary = b.view.get("you", {})
+		if int(you.get("x", -1)) != spot.x or int(you.get("y", -1)) != spot.y:
+			_fail("the restart did not keep the character tile: " + str(you))
+		var loaded_holder: Dictionary = b.view.get("party", {}).get("characters", {}).get(role, {})
+		var loaded_skills := ProgressScript.skills_of(loaded_holder, ProgressScript.load_config())
+		if JSON.stringify(loaded_skills) != JSON.stringify(saved_skills):
+			_fail("the restart did not keep the saved creature skill gain: " + str(loaded_skills))
+		if b._town.map == null or String(b._town.map.name) != WorldRulesScript.WILD_MAP:
+			_fail("the client after the creature restart did not show wild")
+		if b._town.creatures.size() != 3:
+			_fail("the client after the creature restart did not show three restored creatures: " + str(b._town.creatures.size()))
+		var restored: Array = b.view.get("creatures", [])
+		if restored.size() != 3:
+			_fail("the view after the creature restart did not list three creatures: " + str(restored.size()))
+		var seen := {}
+		for raw: Variant in restored:
+			var entry: Dictionary = raw
+			seen[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = int(entry.get("health", 0)) == int(entry.get("health_max", 0)) and int(entry.get("health", 0)) > 0
+		if seen.size() != 3 or not bool(seen.get(spawn, false)):
+			_fail("the restarted creatures are not restored at their spawn tiles with full health: " + str(seen))
+		again.rules.fixed_fight_seed = 7
+		var again_start: Dictionary = again.rules.handle("Hunter", "fight_creature", {}, 0)
+		if String(again_start.get("ignored", "")) != "":
+			_fail("the restored creature could not be fought after restart: " + str(again_start.get("ignored", "")))
+		again.rules.handle("Hunter", "fight_leave", {}, 0)
 	again.queue_free()
 
 

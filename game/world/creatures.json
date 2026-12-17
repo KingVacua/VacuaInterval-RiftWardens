@@ -1,0 +1,42 @@
+{
+  "note": "PLACEHOLDER: One wild creature for Jermont to rename and tune. The server owns every spawn from the wild map # creature: lines; this file holds the display name, health, wind-up, active, recovery, damage range, palette colour, drop and the small fixed intent set with plain tells. Every number a player sees lives here. Rename the id, name, tells and drop freely.",
+  "respawn_seconds": 45.0,
+  "creatures": [
+    {
+      "id": "wild creature 1",
+      "name": "PLACEHOLDER: Wild Creature 1",
+      "colour": "cipher",
+      "health": 6,
+      "timing": {"windup": 4, "active": 3, "recovery": 4},
+      "damage": {"min": 1, "max": 2},
+      "drop": "item-might",
+      "drop_count": 1,
+      "intents": [
+        {
+          "id": "press",
+          "label": "press forward",
+          "kind": "press",
+          "aim": "head",
+          "tell": "it presses forward",
+          "line": "A forward press. Beaten by give ground."
+        },
+        {
+          "id": "hold",
+          "label": "hold ground",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it holds its ground",
+          "line": "A steady hold. Beaten by press."
+        },
+        {
+          "id": "give_ground",
+          "label": "give ground",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it gives ground",
+          "line": "A backward step. Beaten by hold."
+        }
+      ]
+    }
+  ]
+}

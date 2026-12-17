@@ -312,7 +312,7 @@ func submit_command(line: String) -> void:
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
 				+ 				"trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
-				+ "work, fight <name>, fight accept or fight decline."
+				+ "work, fight <name>, fight accept, fight decline or fight creature."
 			)
 		)
 		return
@@ -352,8 +352,8 @@ func submit_command(line: String) -> void:
 			"Unknown command. Use say <text>, who, board, board add <text>, "
 			+ 			"board remove <number>, trade <name> <item>, bank, "
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
-			+ "drop <item> [count], take <item> [count], work, "
-			+ "fight <name>, fight accept or fight decline."
+			+ 			"drop <item> [count], take <item> [count], work, "
+			+ "fight <name>, fight accept, fight decline or fight creature."
 		)
 	)
 
@@ -448,11 +448,13 @@ func _ground_command(op: String, rest: String) -> void:
 
 
 ## Plain fight commands: fight <name> challenges a nearby player, fight accept
-## and fight decline answer an open challenge. The server decides every rule.
+## and fight decline answer an open challenge, and fight creature starts a
+## fight with a wild creature on your own or an adjacent tile. The server
+## decides every rule.
 func _fight_command(rest: String) -> void:
 	var clean := rest.strip_edges()
 	if clean.is_empty():
-		_refuse_command("Use fight <name>, fight accept or fight decline.")
+		_refuse_command("Use fight <name>, fight accept, fight decline or fight creature.")
 		return
 	var lower := clean.to_lower()
 	if lower == "accept":
@@ -460,6 +462,9 @@ func _fight_command(rest: String) -> void:
 		return
 	if lower == "decline":
 		send("fight_answer", {"accept": false})
+		return
+	if lower == "creature" or lower == "wild creature" or lower == "wild creature 1":
+		send("fight_creature", {})
 		return
 	send("fight_challenge", {"target": clean})
 
@@ -782,15 +787,20 @@ func _show_view() -> void:
 			var tip := line
 			if tip.is_empty():
 				var hint: String = _town.service_hint()
-				tip = (
-					hint
-					if not hint.is_empty()
-					else (
+				if not hint.is_empty():
+					tip = hint
+				elif String(view.get("map", "")) == "wild":
+					tip = (
+						"PLACEHOLDER: Click the ground to walk. "
+						+ "Type fight creature next to a wild creature. "
+						+ "Type fight <name> to challenge a nearby player."
+					)
+				else:
+					tip = (
 						"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
 						+ "Press F next to the training partner for a fight. "
 						+ "Type fight <name> to challenge a nearby player."
 					)
-				)
 			var challenge_text := challenge_line()
 			if not challenge_text.is_empty():
 				tip = (

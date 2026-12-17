@@ -353,6 +353,25 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 		"PLACEHOLDER: Ring %s. Press beats hold, hold beats give ground, give ground beats press.\n"
 		% ring_choice
 	)
+	var creature: Dictionary = (
+		state.get("creature", {}) if typeof(state.get("creature", {})) == TYPE_DICTIONARY else {}
+	)
+	var creature_line := ""
+	if not creature.is_empty():
+		creature_line = (
+			"Creature: %s. Health %d/%d. Wind-up %d, active %d, recovery %d. Damage %d-%d. Round %d.\n"
+			% [
+				String(creature.get("name", "")),
+				int(creature.get("health", 0)),
+				int(creature.get("health_max", 0)),
+				int(creature.get("windup", 0)),
+				int(creature.get("active", 0)),
+				int(creature.get("recovery", 0)),
+				int(creature.get("damage_min", 0)),
+				int(creature.get("damage_max", 0)),
+				int(creature.get("round", 0)),
+			]
+		)
 	var moment: Dictionary = state.get("moment", {})
 	if not moment.is_empty():
 		ring_line += (
@@ -367,6 +386,7 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 	var text := (
 		(
 			"PLACEHOLDER: Clock %.1fs, round %d of %d. Distance %d (%s).\n"
+			+ creature_line
 			+ pick_line
 			+ tell_line
 			+ percent_line

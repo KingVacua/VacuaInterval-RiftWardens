@@ -1,6 +1,9 @@
 # name: wild
 # time: day
 # gate: 11 0
+# creature: 12 2
+# creature: 8 8
+# creature: 13 12
 # legend: g grass
 # legend: . ground
 # legend: ~ water

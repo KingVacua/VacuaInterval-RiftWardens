@@ -6,6 +6,7 @@ extends RefCounted
 ##   # time: day
 ##   # mark: 16 13
 ##   # gate: 19 29
+##   # creature: 12 2
 ##   # legend: . ground
 ##   # legend: # wall
 ##   # map
@@ -25,6 +26,8 @@ var time := "day"
 var mark := Vector2i(-1, -1)
 ## The gate tile where this map meets the other map, or (-1, -1) with none.
 var gate := Vector2i(-1, -1)
+## Fixed spawn tiles from # creature: x y lines, one per creature spawn.
+var creature_spawns: Array = []
 var width := 0
 var height := 0
 ## Row by row, the tile name of each cell.
@@ -40,6 +43,7 @@ func load_file(path: String) -> bool:
 	time = "day"
 	mark = Vector2i(-1, -1)
 	gate = Vector2i(-1, -1)
+	creature_spawns = []
 	width = 0
 	height = 0
 	tiles = []
@@ -73,6 +77,11 @@ func load_file(path: String) -> bool:
 		for x in width:
 			line.append(_tile_of(row[x] if x < row.length() else " ", x, y))
 		tiles.append(line)
+	for spawn: Vector2i in creature_spawns:
+		if spawn.x < 0 or spawn.y < 0 or spawn.x >= width or spawn.y >= height:
+			errors.append("creature spawn out of bounds at " + str(spawn.x) + "," + str(spawn.y))
+		elif not walkable(spawn.x, spawn.y):
+			errors.append("creature spawn on a blocked tile at " + str(spawn.x) + "," + str(spawn.y))
 	return errors.is_empty()
 
 
@@ -93,6 +102,12 @@ func _read_header(line: String) -> void:
 		var parts := line.trim_prefix("gate:").strip_edges().split(" ", false)
 		if parts.size() == 2:
 			gate = Vector2i(int(parts[0]), int(parts[1]))
+	elif line.begins_with("creature:"):
+		var parts := line.trim_prefix("creature:").strip_edges().split(" ", false)
+		if parts.size() == 2:
+			creature_spawns.append(Vector2i(int(parts[0]), int(parts[1])))
+		else:
+			errors.append("bad creature spawn line: " + line)
 
 
 func _tile_of(ch: String, x: int, y: int) -> String:
