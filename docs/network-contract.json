@@ -323,7 +323,8 @@
     "level_up_log": "one short line in the fight log",
     "shown_percents": "Striking adds level minus one to shown hit; Guarding adds level minus one to shown block; Enduring adds level minus one to maximum health; every bonus is in the shown number and breakdown line and the active moment uses the same locked values",
     "saved": "with the character in the party under progress_skills as {skill_id: {level, experience}}, loaded on login",
-    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight keeps only the skills earned before the fight started"
+    "online_fight": "in a two-player fight started from town each player earns the same skill points for the actions they take in that fight; when the server records the finished result it saves each player's gains once with that player's character, and the gains still load after the player leaves",
+    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight keeps only the skills earned before the fight started; a refused challenge or an unfinished fight grants nothing"
   },
   "training_partner": {
     "owner": "server",

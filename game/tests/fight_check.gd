@@ -70,6 +70,7 @@ func _run() -> void:
 	_test_pvp_same_tell_percents_and_result_to_both()
 	_test_pvp_walk_leave_and_disconnect_lines()
 	_test_online_fight_start_and_end_in_town()
+	await _test_online_fight_skills_gain_once_and_save()
 	await _test_pvp_health_saved_and_survives_restart()
 	_test_a_prop_state_changes_a_percent()
 	_test_a_crowd_changes_a_percent()
@@ -2600,6 +2601,232 @@ func _test_online_fight_start_and_end_in_town() -> void:
 	if not world.rules.fights.is_empty():
 		_fail("the finished fight stayed on the server")
 	_free_pvp(pair)
+
+
+func _saved_pvp_progress(world, character_id: String, role: String) -> Dictionary:
+	var doc: Dictionary = world.store.load_character(character_id)
+	var saved_party: Variant = doc.get("party", {})
+	var character: Dictionary = {}
+	if typeof(saved_party) == TYPE_DICTIONARY:
+		var all: Variant = (saved_party as Dictionary).get("characters", {})
+		if typeof(all) == TYPE_DICTIONARY and (all as Dictionary).has(role):
+			var row: Variant = (all as Dictionary)[role]
+			if typeof(row) == TYPE_DICTIONARY:
+				character = row
+	return Progress.skills_of(character, Progress.load_config())
+
+
+func _expect_saved_pvp_progress(
+	world, character_id: String, role: String, want: Dictionary, where: String
+) -> void:
+	var state := _saved_pvp_progress(world, character_id, role)
+	for sid: String in ["striking", "guarding", "enduring"]:
+		var row: Dictionary = state.get(sid, {})
+		var points := int(want.get(sid, 0))
+		if int(row.get("level", 0)) != 1 or int(row.get("experience", -1)) != points:
+			_fail(
+				(
+					where
+					+ " saved "
+					+ sid
+					+ " as "
+					+ str(row)
+					+ ", expected level 1 and experience "
+					+ str(points)
+				)
+			)
+
+
+## An online fight started from town gives each player the same fight-skill
+## points for what they used, once, saved with the character. A refused or
+## unfinished fight gives nothing.
+func _test_online_fight_skills_gain_once_and_save() -> void:
+	var path := base + "/pvp_skills"
+	var pair: Dictionary = _pvp_pair(path, 30)
+	var world = pair["world"]
+	var a_id := String(pair["a_id"])
+	var b_id := String(pair["b_id"])
+	var a_role := String(world.rules.players["Rook"].get("role", ""))
+	var b_role := String(world.rules.players["Wren"].get("role", ""))
+	var empty := {"striking": 0, "guarding": 0, "enduring": 0}
+	var started: Dictionary = _start_pvp_pair(world)
+	if String(started.get("ignored", "")) != "":
+		_fail("the online skill test fight did not start: " + str(started.get("ignored", "")))
+		_free_pvp(pair)
+		return
+	var fid := String(world.rules.players["Rook"].get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail("the online skill test has no server fight")
+		_free_pvp(pair)
+		return
+	fight.auto_npc = false
+	_clean_env(fight)
+	fight.setup["props"] = []
+	fight.prop_states = {}
+	_reset(fight, 0)
+	# Rook lands one strike and takes one strike; Wren lands one strike and takes one.
+	var left_landed := false
+	var tries := 0
+	while tries < 80 and not left_landed and not fight.finished:
+		tries += 1
+		var right_before := int(fight.fighters["right"]["health"])
+		var acted: Dictionary = fight.act("left", "strike")
+		if not bool(acted.get("ok", false)):
+			_fail("the online skill left strike did not work: " + str(acted))
+			break
+		if int(fight.fighters["right"]["health"]) < right_before:
+			left_landed = true
+	if not left_landed:
+		_fail("no left strike landed in 80 tries for the online skill test")
+	var right_landed := false
+	tries = 0
+	while tries < 80 and not right_landed and not fight.finished:
+		tries += 1
+		var left_before := int(fight.fighters["left"]["health"])
+		var acted: Dictionary = fight.act("right", "strike")
+		if not bool(acted.get("ok", false)):
+			_fail("the online skill right strike did not work: " + str(acted))
+			break
+		if int(fight.fighters["left"]["health"]) < left_before:
+			right_landed = true
+	if not right_landed:
+		_fail("no right strike landed in 80 tries for the online skill test")
+	# Rook guards once too: only Rook earns Guarding.
+	var braced: Dictionary = fight.act("left", "brace")
+	if not bool(braced.get("ok", false)):
+		_fail("the online skill guard did not work: " + str(braced))
+	# End the fight with Rook the winner. Both used strikes; both took one hit.
+	fight.fighters["right"]["health"] = 0
+	fight._check_health_end()
+	var tick: Dictionary = _ask(world, "Rook", "fight_tick", {})
+	if String(tick.get("ignored", "")) != "":
+		_fail("the finished online skill fight was refused: " + str(tick.get("ignored", "")))
+	if not bool(world.rules.view("Rook").get("fight", {}).get("finished", false)):
+		_fail("the online skill fight did not finish on the server")
+	var want_rook := {"striking": 1, "guarding": 1, "enduring": 1}
+	var want_wren := {"striking": 1, "guarding": 0, "enduring": 1}
+	_expect_saved_pvp_progress(world, a_id, a_role, want_rook, "the winner")
+	_expect_saved_pvp_progress(world, b_id, b_role, want_wren, "the loser")
+	# Nothing is granted twice by later ticks, closes or another record call.
+	var again: Dictionary = _ask(world, "Wren", "fight_tick", {})
+	if String(again.get("ignored", "")) != WorldRulesScript.FIGHT_OVER_LINE:
+		_fail("a tick after the online result gave the wrong line: " + str(again.get("ignored", "")))
+	world.rules._record_fight(fight)
+	_expect_saved_pvp_progress(world, a_id, a_role, want_rook, "the winner after a repeat record")
+	_expect_saved_pvp_progress(world, b_id, b_role, want_wren, "the loser after a repeat record")
+	_ask(world, "Rook", "fight_close", {})
+	_ask(world, "Wren", "fight_close", {})
+	_expect_saved_pvp_progress(
+		world, a_id, a_role, want_rook, "the winner after closing the result"
+	)
+	_expect_saved_pvp_progress(
+		world, b_id, b_role, want_wren, "the loser after closing the result"
+	)
+	# The gains last after the player leaves and enters a new world.
+	world.rules.leave("Rook")
+	_free_pvp(pair)
+	await process_frame
+	var back_world = _world(path)
+	var back = _account_client(back_world, 2)
+	back.send("login", {"email": "a@example.com", "password": "correct horse"})
+	back.send("enter", {"character": a_id})
+	back_world.links["Rook"] = back.receive_view
+	if not bool(back.login_result.get("ok", false)):
+		_fail("the online skill test login failed: " + str(back.login_result.get("line", "")))
+	else:
+		var view: Dictionary = back_world.rules.view("Rook")
+		var role := String(back_world.rules.players.get("Rook", {}).get("role", ""))
+		var character: Dictionary = (
+			view.get("party", {}).get("characters", {}).get(role, {})
+		)
+		var loaded := Progress.skills_of(character, Progress.load_config())
+		for sid: String in ["striking", "guarding", "enduring"]:
+			var row: Dictionary = loaded.get(sid, {})
+			if (
+				int(row.get("level", 0)) != 1
+				or int(row.get("experience", -1)) != int(want_rook.get(sid, 0))
+			):
+				_fail(
+					(
+						"the saved online skill "
+						+ sid
+						+ " did not load after leaving: "
+						+ str(loaded)
+					)
+				)
+	back.link = Callable()
+	back.queue_free()
+	back_world.queue_free()
+	await process_frame
+	# A refused challenge gives nothing; an unfinished fight left early gives nothing.
+	var refused_path := base + "/pvp_skills_refused"
+	var refused: Dictionary = _pvp_pair(refused_path, 30)
+	var rworld = refused["world"]
+	var ra_id := String(refused["a_id"])
+	var rb_id := String(refused["b_id"])
+	var ra_role := String(rworld.rules.players["Rook"].get("role", ""))
+	var rb_role := String(rworld.rules.players["Wren"].get("role", ""))
+	rworld.rules.players["Wren"]["x"] = 0
+	rworld.rules.players["Wren"]["y"] = 0
+	var far: Dictionary = _ask(rworld, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(far.get("ignored", "")) != WorldRulesScript.TOO_FAR_LINE:
+		_fail("the refused out-of-reach skill challenge gave the wrong line: " + str(far))
+	rworld.rules.players["Wren"]["x"] = 17
+	rworld.rules.players["Wren"]["y"] = 14
+	var asked: Dictionary = _ask(rworld, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(asked.get("ignored", "")) != "":
+		_fail("the skill decline test challenge was refused: " + str(asked.get("ignored", "")))
+	var declined: Dictionary = _ask(rworld, "Wren", "fight_answer", {"accept": false})
+	if String(declined.get("ignored", "")) != "challenge declined":
+		_fail("the skill decline test did not decline: " + str(declined.get("ignored", "")))
+	_expect_saved_pvp_progress(rworld, ra_id, ra_role, empty, "a refused challenger")
+	_expect_saved_pvp_progress(rworld, rb_id, rb_role, empty, "a refusing target")
+	var started_two: Dictionary = _start_pvp_pair(rworld)
+	if String(started_two.get("ignored", "")) != "":
+		_fail("the unfinished skill test fight did not start: " + str(started_two.get("ignored", "")))
+	else:
+		var fid_two := String(rworld.rules.players["Rook"].get("fight_id", ""))
+		var fight_two = rworld.rules.fights.get(fid_two, null)
+		if fight_two == null:
+			_fail("the unfinished skill test has no server fight")
+		else:
+			fight_two.auto_npc = false
+			_clean_env(fight_two)
+			fight_two.setup["props"] = []
+			fight_two.prop_states = {}
+			_reset(fight_two, 0)
+			var hit := false
+			tries = 0
+			while tries < 80 and not hit and not fight_two.finished:
+				tries += 1
+				var before := int(fight_two.fighters["right"]["health"])
+				fight_two.act("left", "strike")
+				if int(fight_two.fighters["right"]["health"]) < before:
+					hit = true
+			if not hit:
+				_fail("the unfinished skill fight did not land a strike")
+			else:
+				var earned := Progress.skills_of(
+					fight_two.fighters["left"], Progress.load_config()
+				)
+				if int(earned.get("striking", {}).get("experience", 0)) <= 0:
+					_fail("the unfinished fight did not earn a skill on the fight copy")
+				_ask(rworld, "Rook", "fight_tick", {})
+				_expect_saved_pvp_progress(
+					rworld, ra_id, ra_role, empty, "an unfinished fight mid-tick"
+				)
+				_ask(rworld, "Rook", "fight_leave", {})
+				if not (rworld.rules.view("Rook").get("fight", {}) as Dictionary).is_empty():
+					_fail("the unfinished online skill fight did not close")
+				_expect_saved_pvp_progress(
+					rworld, ra_id, ra_role, empty, "an unfinished fight left by its striker"
+				)
+				_expect_saved_pvp_progress(
+					rworld, rb_id, rb_role, empty, "an unfinished fight left by the other player"
+				)
+	_free_pvp(refused)
+	await process_frame
 
 
 func _test_pvp_health_saved_and_survives_restart() -> void:
