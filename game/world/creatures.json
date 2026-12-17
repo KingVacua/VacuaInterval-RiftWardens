@@ -1,5 +1,5 @@
 {
-  "note": "PLACEHOLDER: One wild creature for Jermont to rename and tune. The server owns every spawn from the wild map # creature: lines; this file holds the display name, health, wind-up, active, recovery, damage range, palette colour, drop and the small fixed intent set with plain tells. Every number a player sees lives here. Rename the id, name, tells and drop freely.",
+  "note": "PLACEHOLDER: One wild creature for Jermont to rename and tune. The server owns every spawn from the wild map # creature: lines; this file holds the display name, health, wind-up, active, recovery, damage range, palette colour, drop and the small fixed intent set with a clear tell and a vague tell for each intent. Every number a player sees lives here. Rename the id, name, tells and drop freely. The reading skill and its tuning numbers live in game/fight/reading.json.",
   "respawn_seconds": 45.0,
   "creatures": [
     {
@@ -18,6 +18,7 @@
           "kind": "press",
           "aim": "head",
           "tell": "it presses forward",
+          "vague_tell": "it moves to strike",
           "line": "A forward press. Beaten by give ground."
         },
         {
@@ -26,6 +27,7 @@
           "kind": "hold",
           "aim": "body",
           "tell": "it holds its ground",
+          "vague_tell": "it moves to strike",
           "line": "A steady hold. Beaten by press."
         },
         {
@@ -34,6 +36,7 @@
           "kind": "give_ground",
           "aim": "legs",
           "tell": "it gives ground",
+          "vague_tell": "it moves to strike",
           "line": "A backward step. Beaten by hold."
         }
       ]

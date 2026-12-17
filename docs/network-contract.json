@@ -10,8 +10,8 @@
     "movement": "planned: server validates client input (not implemented)",
     "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
-    "ground_items": "server owns ground piles on town and wild tiles and every drop and take; each pile belongs to one map and the view carries only the player's own map piles; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile on that map can take them; banked items never drop; clients cannot set ground piles directly; the ground_piles view field carries tile, item id and count only; with the wild creature fields below protocol is 14",
-    "maps": "server owns two maps, town and wild, loaded from plain map files with one gate tile each in the # gate: x y header; stepping onto a gate uses the existing walk step, clears the path and moves the player to the other map's gate tile with one plain line; a fight ends before any gate move; town services are refused on wild; players on different maps cannot see each other in players_at, talk, trade or fight challenges; the view map field names the player's map; the character save stores map beside x and y; wild creatures stay on wild and never cross the gate; protocol is 14",
+    "ground_items": "server owns ground piles on town and wild tiles and every drop and take; each pile belongs to one map and the view carries only the player's own map piles; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile on that map can take them; banked items never drop; clients cannot set ground piles directly; the ground_piles view field carries tile, item id and count only; with the wild creature and reading fields below protocol is 15",
+    "maps": "server owns two maps, town and wild, loaded from plain map files with one gate tile each in the # gate: x y header; stepping onto a gate uses the existing walk step, clears the path and moves the player to the other map's gate tile with one plain line; a fight ends before any gate move; town services are refused on wild; players on different maps cannot see each other in players_at, talk, trade or fight challenges; the view map field names the player's map; the character save stores map beside x and y; wild creatures stay on wild and never cross the gate; protocol is 15",
     "wild_creatures": "server owns every wild creature; one kind lives in game/world/creatures.json with placeholder names and numbers for Jermont; spawns are fixed # creature: x y lines in the wild map file only; each round the server picks one fixed intent from its own seeded stream before the player chooses and shows a plain tell; the player picks one of the ten existing table moves, and the round resolves through the same shared table percent and active path as player fights; no creature in town; a loss never deletes items or skills, ends the fight, restores health and stands the player on the last safe tile; a win commits skill gains through the existing path, shows a plain win line and drops the item on the creature's tile through ground piles when there is room; creatures are server-only memory state, not saved, so restart restores every creature",
     "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field was added for the bank",
     "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field was added for the work spot",
@@ -27,7 +27,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 14,
+  "protocol_version": 15,
   "maps": {
     "owner": "server",
     "ids": ["town", "wild"],
@@ -51,7 +51,7 @@
     "map_isolation": "players on different maps do not appear in each other's players_at or who, do not hear each other's say, cannot trade (that player is too far away) and cannot challenge each other to a fight (too far to fight); ground piles belong to one map",
     "client_rules": "the town view loads the matching map file for the map field in the view, uses the same camera, walk and path code, draws the gate tile as a wooden frame with a dark opening in the existing palette, and draws bank and work markers and hints on the town map only",
     "saved": "map beside x and y in the character save; reconnect and restart restore the same map and tile; old saves without map or tile load at the town start tile",
-    "fields": {"view": "map names the player's map; the new creatures[] field is empty on town and list-only on wild; protocol is 14"}
+    "fields": {"view": "map names the player's map; the new creatures[] field is empty on town and list-only on wild; protocol is 15 with the creature reading fields"}
   },
   "world_clock": {
     "owner": "server",
@@ -231,7 +231,7 @@
       "take_ground_item", "clear_ground", "ground_result"
     ],
     "fields": {
-      "view": "ground_piles[] in every view: a flat list of plain entries for the player's own map with tile, item id and count only; this view field was added at protocol 13 and stays in protocol 14",
+      "view": "ground_piles[] in every view: a flat list of plain entries for the player's own map with tile, item id and count only; this view field was added at protocol 13 and stays in protocol 15",
       "ground_piles[]": "one ground pile on the player's own map: x and y tile, item id and whole count; no owner or character name"
     }
   },
@@ -504,12 +504,19 @@
   "wild_creatures": {
     "owner": "server",
     "config": "game/world/creatures.json",
+    "reading": {
+      "config": "game/fight/reading.json",
+      "skill": "guarding",
+      "rule": "each round the creature picks its intent first from its own seeded stream; then the server snapshots the player's Guarding level and rolls on a separate reading stream using clear_chance; the intent never changes after that and player picks never affect it; clear_chance is 20% at level 1, +2% per level capped at 100% (always clear from level 41); reading_bonus is +0 at level 1, +1 per level capped at +10 (reached at level 11); reading_bonus depends on skill alone and is added to the player's shown and applied hit and block percents in a creature fight; a vague tell only hides the direction and never changes the round, the rolls or the outcome; the shown percent is always the same number the locked round applies; the level and percents are snapshotted at round start",
+      "clear_chance": {"level_min": 1, "level_max": 60, "at_min": 20, "per_level": 2, "max": 100},
+      "reading_bonus": {"level_min": 1, "level_max": 60, "at_min": 0, "per_level": 1, "max": 10}
+    },
     "placeholder": {"kind": "wild creature 1", "name": "PLACEHOLDER: Wild Creature 1", "for": "Jermont to rename and tune"},
     "spawns": "fixed # creature: x y lines in game/world/maps/wild.txt only; one line per spawn; the map loader reports blocked or out-of-bounds spawns",
     "respawn": "a defeated creature is hidden for respawn_seconds from the same file (45 seconds by default), then returns at full health; no creature state is saved, so a restart puts every spawn back",
     "town": "no creature ever spawns or stands on the town map; town views carry an empty creatures list and fight_creature in town says no creature here",
     "gate": "creatures stay on wild and cannot cross the gate; a player fight ends before any gate move and the creature stays on wild",
-    "rules": "the creature uses the same real-time table rules: no dice, hidden intent with a plain tell before each player pick, every move shows percent to land and percent to block, press beats hold, hold beats give ground, give ground beats press; the shared Fight._percent_core and _resolve_table_active path resolves both sides; the creature picks its intent from its own seeded stream before the player pick and never reads the pick",
+    "rules": "the creature uses the same real-time table rules: no dice, hidden intent with a plain tell before each player pick, every move shows percent to land and percent to block, press beats hold, hold beats give ground, give ground beats press; the shared Fight._percent_core and _resolve_table_active path resolves both sides; the creature picks its intent from its own seeded stream before the player pick and never reads the pick; each tell has a clear version and a vague version, and the existing Guarding skill decides whether the shown tell is clear or vague and how much reading bonus is included in the shown and applied percents",
     "outcomes": {
       "win": "skill experience and gains commit through the existing Progress and Caps path, the plain win line is you win the fight, the creature leaves its drop on its tile through ground piles if the tile has room, and the creature respawns after the delay",
       "loss": "the plain loss line is you lose the fight and return to your last safe tile; the fight ends, full health is restored, the player stands on the last safe town tile, and no held or banked items or skills are deleted",
@@ -529,16 +536,17 @@
       "fake_numbers": "the server rolls and keeps every number"
     },
     "fields": {
-      "view": "creatures[] in every view: the living wild creatures on the player's own map with id, kind, name, colour, x, y, health, health_max and the visible timing and damage numbers; empty on town; this view field is new, so protocol is 14",
+      "view": "creatures[] in every view: the living wild creatures on the player's own map with id, kind, name, colour, x, y, health, health_max and the visible timing and damage numbers; empty on town; the creature fight reading fields are new, so protocol is 15",
       "fight.mode": "creature in a wild creature fight",
-      "fight.creature": "plain state: id, name, colour, health, health_max, windup, active, recovery, damage_min, damage_max, round, tell, intent, awaiting_pick",
-      "fight.tells": "right carries the creature's plain word tell before each player pick; left is empty",
-      "fight.percent": "the player's shown percent to land and percent to block and the plain breakdown",
-      "fight.buttons": "the ten existing table moves with percent line for each, no other actions in a creature fight"
+      "fight.creature": "plain state: id, name, colour, health, health_max, windup, active, recovery, damage_min, damage_max, round, tell, tell_state (clear or vague), tell_clear, intent (actual only when the tell is clear, unknown when vague, empty when finished), reading_skill, reading_level, reading_chance, reading_bonus, shown_hit, shown_block, awaiting_pick",
+      "fight.reading": "plain state for the round: skill, level, chance, bonus, tell, tell_state (clear or vague), tell_clear, shown_hit, shown_block; all snapshot from Guarding and the creature intent before the player pick",
+      "fight.tells": "right carries the shown creature tell before each player pick, either the clear tell or the vague tell (for example it moves to strike); left is empty",
+      "fight.percent": "the player's shown percent to land and percent to block and the plain breakdown; includes the reading bonus and is the same number the locked round applies",
+      "fight.buttons": "the ten existing table moves with percent line for each, no other actions in a creature fight; each button's shown percents include the same reading bonus"
     },
     "client": "the wild map draws each creature as a simple palette-coloured mark with a small health bar; the existing fight scene shows the tell, percents and plain fields; no new art texture",
-    "placeholder_names": ["wild creature 1", "PLACEHOLDER: Wild Creature 1", "it presses forward", "it holds its ground", "it gives ground", "item-might"],
-    "tests": "game/tests/world_check.gd, game/tests/fight_check.gd and game/tests/account_check.gd cover spawn, respawn, win with skill gain and drop, loss with safe return and no item or skill loss, town refusal, gate isolation, tells before each pick, shared math path, and restart restoring creatures while keeping saved characters"
+    "placeholder_names": ["wild creature 1", "PLACEHOLDER: Wild Creature 1", "it presses forward", "it holds its ground", "it gives ground", "it moves to strike", "item-might"],
+    "tests": "game/tests/world_check.gd, game/tests/fight_check.gd and game/tests/account_check.gd cover spawn, respawn, win with skill gain and drop, loss with safe return and no item or skill loss, town refusal, gate isolation, tells before each pick, shared math path, reading skill clear/vague tells and shown equals applied percents across seeds, reading bonus from skill, skill gain raising later reading chance, player pick never changing the creature intent, and restart restoring creatures while keeping saved characters"
   },
   "account_limits": {
     "characters_per_account": 8,

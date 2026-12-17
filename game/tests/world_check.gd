@@ -3075,6 +3075,23 @@ func _test_wild_creature_win_drop_and_skills() -> void:
 		_fail("the server leaked a player tell in a creature fight")
 	if String(fv.get("creature", {}).get("name", "")) != "PLACEHOLDER: Wild Creature 1":
 		_fail("the fight view does not show the creature placeholder name: " + str(fv.get("creature", {})))
+	var reading_view: Dictionary = fv.get("reading", {})
+	if (
+		String(reading_view.get("skill", "")) != "guarding"
+		or int(reading_view.get("level", 0)) != 1
+		or int(reading_view.get("chance", 0)) != 20
+		or int(reading_view.get("bonus", -1)) != 0
+	):
+		_fail("the server creature view does not show the level 1 reading fields: " + str(reading_view))
+	if not ["clear", "vague"].has(String(reading_view.get("tell_state", ""))):
+		_fail("the server creature view has no clear or vague tell state: " + str(reading_view))
+	if String(fv.get("creature", {}).get("tell_state", "x")) != String(reading_view.get("tell_state", "y")):
+		_fail("the server creature and reading tell states differ")
+	if (
+		int(reading_view.get("shown_hit", -1)) != int(fv.get("percent", {}).get("hit", -2))
+		or int(reading_view.get("shown_block", -1)) != int(fv.get("percent", {}).get("block", -2))
+	):
+		_fail("the server creature view reading percents differ from the shown percent: " + str(reading_view))
 	var guard := 0
 	while guard < 40:
 		guard += 1

@@ -100,6 +100,7 @@ func _run() -> void:
 	_test_training_server_leave_win_lose_and_refusals()
 	_test_wild_creature_engine_and_config()
 	_test_wild_creature_tells_and_shared_path()
+	_test_wild_creature_reading_skill()
 	_test_fight_skill_config_and_curve()
 	_test_fight_skill_actions()
 	_test_fight_skill_percents_shown_and_used()
@@ -4425,6 +4426,27 @@ func _test_the_client_and_the_start_keys() -> void:
 	for want: String in ["fight_pick", "fight_move", "fight_press", "fight_tick"]:
 		if not kinds.has(want):
 			_fail("the client does not send " + want + ": " + str(kinds))
+	var creature_fight := Fight.new()
+	creature_fight.start_creature(7, "you", "vanguard", _creature_party(60), roles, rpg_skills, {}, "wild creature 1")
+	var creature_state: Dictionary = creature_fight.state_for("you")
+	client.receive_view(
+		{
+			"party": {"roles": [], "stats": {}, "health": {}, "items": [], "characters": {}},
+			"journal": [],
+			"buttons": [],
+			"fight": creature_state
+		}
+	)
+	var creature_status: Label = client._fight.get_node("Panel/Margin/Rows/Status")
+	var status_text := creature_status.text
+	if not status_text.contains("Reading: guarding level 60") or not status_text.contains("clear") or not status_text.contains("Shown hit"):
+		_fail("the client creature fight display does not show reading, clear or vague and shown percents: " + status_text)
+	if not status_text.contains(String(creature_state.get("tells", {}).get("right", "x"))):
+		_fail("the client creature fight display does not show the shown tell: " + status_text)
+	var creature_buttons: Array = client._fight.button_texts()
+	var first_creature_pct: Dictionary = (creature_state.get("buttons", []) as Array)[0].get("percents", {})
+	if creature_buttons.is_empty() or not String(creature_buttons[0]).contains("H%d B%d" % [int(first_creature_pct.get("hit", 0)), int(first_creature_pct.get("block", 0))]):
+		_fail("the client creature move buttons do not show the shown percents: " + str(creature_buttons))
 	client.queue_free()
 	# the solo town: F starts a fight on the marked tile, E still opens the chapter
 	var town = TownScene.instantiate()
@@ -6629,7 +6651,9 @@ func _test_wild_creature_engine_and_config() -> void:
 	var creature: Dictionary = state.get("creature", {})
 	for key: String in [
 		"id", "name", "colour", "health", "health_max", "windup", "active", "recovery",
-		"damage_min", "damage_max", "round", "tell", "intent", "awaiting_pick"
+		"damage_min", "damage_max", "round", "tell", "tell_state", "tell_clear", "intent",
+		"reading_skill", "reading_level", "reading_chance", "reading_bonus", "shown_hit",
+		"shown_block", "awaiting_pick"
 	]:
 		if not creature.has(key):
 			_fail("the creature fight state has no plain field " + key)
@@ -6646,8 +6670,24 @@ func _test_wild_creature_engine_and_config() -> void:
 		_fail("the creature tell is not shown before the pick: " + str(tells))
 	if not bool(creature.get("awaiting_pick", false)):
 		_fail("the creature state does not show that a pick is open")
-	if not ["press", "hold", "give_ground"].has(String(creature.get("intent", ""))):
-		_fail("the creature intent is outside its fixed set: " + String(creature.get("intent", "")))
+	var tell_state := String(creature.get("tell_state", ""))
+	if not ["clear", "vague"].has(tell_state):
+		_fail("the creature tell state is not clear or vague: " + tell_state)
+	if bool(creature.get("tell_clear", false)) != (tell_state == "clear"):
+		_fail("the creature tell_clear flag does not match tell_state: " + str(creature))
+	if tell_state == "clear":
+		if not ["press", "hold", "give_ground"].has(String(creature.get("intent", ""))):
+			_fail("the creature intent is outside its fixed set: " + String(creature.get("intent", "")))
+	else:
+		if String(creature.get("intent", "")) != "unknown":
+			_fail("a vague tell leaked the creature direction: " + str(creature))
+		if String(creature.get("tell", "")) != "it moves to strike":
+			_fail("a vague tell is not the directionless line: " + String(creature.get("tell", "")))
+	var reading_now: Dictionary = state.get("reading", {})
+	if String(reading_now.get("skill", "")) != "guarding" or String(reading_now.get("tell", "x")) != String(creature.get("tell", "")):
+		_fail("the creature reading state does not carry the plain tell and skill: " + str(reading_now))
+	if String(reading_now.get("tell_state", "x")) != tell_state:
+		_fail("the creature reading state tell_state differs from the creature state")
 	var buttons: Array = state.get("buttons", [])
 	if buttons.size() != 10:
 		_fail("a creature fight must offer the ten existing moves only: " + str(buttons.size()))
@@ -6670,6 +6710,10 @@ func _test_wild_creature_engine_and_config() -> void:
 		var first: Dictionary = buttons[0]
 		if int(first.get("percents", {}).get("hit", -1)) != int(shared.get("hit", -2)) or int(first.get("percents", {}).get("block", -1)) != int(shared.get("block", -2)):
 			_fail("the first creature move button percent differs from the shared path")
+	if int(reading_now.get("shown_hit", -1)) != int(pct_now.get("hit", -2)) or int(reading_now.get("shown_block", -1)) != int(pct_now.get("block", -2)):
+		_fail("the creature reading shown percents differ from the shown percent: " + str(reading_now))
+	if int(creature.get("shown_hit", -1)) != int(pct_now.get("hit", -2)) or int(creature.get("shown_block", -1)) != int(pct_now.get("block", -2)):
+		_fail("the creature shown percents differ from the shown percent: " + str(creature))
 	var ring_lines := false
 	for raw: Variant in shared.get("lines", []):
 		if String(raw).find("ring ") >= 0:
@@ -6761,6 +6805,306 @@ func _test_wild_creature_tells_and_shared_path() -> void:
 	var done: Dictionary = f1.state_for("you")
 	if not bool(done.get("finished", false)) or String(done.get("tells", {}).get("right", "x")) != "":
 		_fail("a finished creature fight still shows a hidden tell: " + str(done.get("tells", {})))
+
+
+func _creature_party(guarding_level := 1) -> Dictionary:
+	var party := _party()
+	party["characters"] = {
+		"vanguard":
+		{
+			"progress_skills":
+			{
+				"striking": {"level": 1, "experience": 0},
+				"guarding": {"level": guarding_level, "experience": 0},
+				"enduring": {"level": 1, "experience": 0},
+			}
+		}
+	}
+	return party
+
+
+func _creature_fight_started(f: Fight, seed_in: int, guarding_level: int) -> bool:
+	return f.start_creature(
+		seed_in, "you", "vanguard", _creature_party(guarding_level), roles, rpg_skills, {}, "wild creature 1"
+	)
+
+
+func _creature_clear_tells() -> Array:
+	return ["it presses forward", "it holds its ground", "it gives ground"]
+
+
+func _test_wild_creature_reading_skill() -> void:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/reading.json"))
+	if typeof(data) != TYPE_DICTIONARY:
+		_fail("fight/reading.json did not parse")
+		return
+	var cfg: Dictionary = data
+	if not String(cfg.get("note", "")).contains("Jermont"):
+		_fail("reading.json does not mark its numbers for Jermont")
+	if String(cfg.get("skill", "")) != "guarding":
+		_fail("reading.json does not use the existing guarding skill")
+	if typeof(cfg.get("clear_chance", null)) != TYPE_DICTIONARY or typeof(cfg.get("reading_bonus", null)) != TYPE_DICTIONARY:
+		_fail("reading.json does not hold clear_chance and reading_bonus")
+	var creature_data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/creatures.json"))
+	if typeof(creature_data) != TYPE_DICTIONARY:
+		_fail("creatures.json did not parse for reading")
+		return
+	var kinds: Array = (creature_data as Dictionary).get("creatures", [])
+	if kinds.is_empty() or typeof(kinds[0]) != TYPE_DICTIONARY:
+		_fail("creatures.json has no creature for reading")
+		return
+	for raw_intent: Variant in (kinds[0] as Dictionary).get("intents", []):
+		var intent: Dictionary = raw_intent
+		if String(intent.get("tell", "")).is_empty() or String(intent.get("vague_tell", "")).is_empty():
+			_fail("a creature intent does not have both a clear and a vague tell: " + str(intent))
+	var low := Fight.new()
+	if not _creature_fight_started(low, 7, 1):
+		_fail("the level 1 reading fight did not start")
+		return
+	var low_state: Dictionary = low.state_for("you")
+	var low_reading: Dictionary = low_state.get("reading", {})
+	var low_creature: Dictionary = low_state.get("creature", {})
+	if String(low_reading.get("skill", "")) != "guarding" or int(low_reading.get("level", 0)) != 1:
+		_fail("the low skill reading state does not show guarding level 1: " + str(low_reading))
+	if int(low_reading.get("chance", -1)) != 20:
+		_fail("the level 1 clear chance is not the placeholder 20%: " + str(low_reading))
+	if int(low_reading.get("bonus", -1)) != 0 or int(low_creature.get("reading_bonus", -1)) != 0:
+		_fail("the level 1 reading bonus is not the plain base 0: " + str(low_reading))
+	if String(low_creature.get("tell", "")).is_empty() or String(low_creature.get("tell", "")) != String(low_state.get("tells", {}).get("right", "")):
+		_fail("the creature tell text is not plain and repeated before the pick")
+	var low_pct: Dictionary = low_state.get("percent", {})
+	var low_shared: Dictionary = low._percent_core("left", low._action_info("left", "table:m1"))
+	if int(low_pct.get("hit", -1)) != int(low_shared.get("hit", -2)) or int(low_pct.get("block", -1)) != int(low_shared.get("block", -2)):
+		_fail("the low skill shown percent is not the shared base value")
+	var saw_vague := false
+	var clear_tells := _creature_clear_tells()
+	for seed_i in range(1, 25):
+		var scan := Fight.new()
+		if not _creature_fight_started(scan, seed_i, 1):
+			continue
+		var scan_state: Dictionary = scan.state_for("you")
+		var scan_creature: Dictionary = scan_state.get("creature", {})
+		var scan_tell := String(scan_creature.get("tell", ""))
+		var scan_kind := String(scan_creature.get("tell_state", ""))
+		if bool(scan_creature.get("tell_clear", false)) != (scan_kind == "clear"):
+			_fail("tell_state and tell_clear disagree: " + str(scan_creature))
+		if scan_kind == "vague":
+			saw_vague = true
+			if scan_tell != "it moves to strike":
+				_fail("a vague tell is not the plain directionless line: " + scan_tell)
+			if String(scan_creature.get("intent", "")) != "unknown":
+				_fail("a vague tell leaked the creature direction: " + str(scan_creature))
+			var blob := JSON.stringify(scan_state)
+			for clear_line: String in clear_tells:
+				if blob.find(clear_line) >= 0:
+					_fail("a vague view contains the clear tell " + clear_line)
+		elif scan_kind == "clear":
+			if not clear_tells.has(scan_tell):
+				_fail("a clear tell is not one of the creature clear tells: " + scan_tell)
+			if not ["press", "hold", "give_ground"].has(String(scan_creature.get("intent", ""))):
+				_fail("a clear tell has no fixed creature intent: " + str(scan_creature))
+		else:
+			_fail("the creature state has no clear or vague tell state: " + str(scan_creature))
+	if not saw_vague:
+		_fail("level 1 reading never showed a vague tell across 24 seeds")
+	var mid := Fight.new()
+	if not _creature_fight_started(mid, 7, 6):
+		_fail("the mid skill reading fight did not start")
+		return
+	var mid_state: Dictionary = mid.state_for("you")
+	var mid_reading: Dictionary = mid_state.get("reading", {})
+	if int(mid_reading.get("bonus", 0)) <= 0 or int(mid_reading.get("chance", 0)) <= 20:
+		_fail("a higher guarding level did not raise the reading chance and bonus: " + str(mid_reading))
+	var mid_shown: Dictionary = mid.percent_for_action("left", "table:m1")
+	mid.fighters["left"]["creature_read_bonus"] = 0
+	var mid_base: Dictionary = mid._percent_core("left", mid._action_info("left", "table:m1"))
+	mid.fighters["left"]["creature_read_bonus"] = int(mid_reading.get("bonus", 0))
+	if int(mid_shown.get("block", 0)) != clampi(int(mid_base.get("block", 0)) + int(mid_reading.get("bonus", 0)), 5, 95):
+		_fail("the reading bonus is not included in the shown block percent: " + str(mid_shown) + " base " + str(mid_base))
+	var mid_lines := false
+	for raw_line: Variant in mid_shown.get("lines", []):
+		if String(raw_line).find("reading ") >= 0:
+			mid_lines = true
+	if not mid_lines:
+		_fail("the reading bonus has no breakdown line: " + str(mid_shown.get("lines", [])))
+	for seed_i in range(1, 11):
+		var high := Fight.new()
+		if not _creature_fight_started(high, seed_i, 60):
+			_fail("a high skill reading fight did not start")
+			return
+		for _round_i in 4:
+			var high_state: Dictionary = high.state_for("you")
+			if bool(high_state.get("finished", false)):
+				break
+			var high_creature: Dictionary = high_state.get("creature", {})
+			var high_reading: Dictionary = high_state.get("reading", {})
+			if String(high_creature.get("tell_state", "")) != "clear" or not bool(high_creature.get("tell_clear", false)):
+				_fail("high skill did not always show a clear tell: " + str(high_creature))
+				break
+			if int(high_reading.get("chance", 0)) != 100 or int(high_reading.get("level", 0)) != 60 or int(high_reading.get("bonus", 0)) != 10:
+				_fail("high skill reading fields are not the true maximum values: " + str(high_reading))
+				break
+			var high_pct: Dictionary = high_state.get("percent", {})
+			var high_shared: Dictionary = high._percent_core("left", high._action_info("left", "table:m1"))
+			if int(high_pct.get("hit", -1)) != int(high_shared.get("hit", -2)) or int(high_pct.get("block", -1)) != int(high_shared.get("block", -2)):
+				_fail("high skill shown percent is not the true shared value")
+			for raw_btn: Variant in high_state.get("buttons", []):
+				var btn: Dictionary = raw_btn
+				if String(btn.get("id", "")) == "table:m1":
+					var bpct: Dictionary = btn.get("percents", {})
+					if int(bpct.get("hit", -1)) != int(high_pct.get("hit", -2)) or int(bpct.get("block", -1)) != int(high_pct.get("block", -2)):
+						_fail("high skill button percent is not the true shown percent")
+			var high_line := false
+			for raw_line2: Variant in high_shared.get("lines", []):
+				if String(raw_line2).find("reading ") >= 0:
+					high_line = true
+			if not high_line:
+				_fail("high skill percent has no reading line")
+			var high_play: Dictionary = high.creature_play("left", "table:m1")
+			if not bool(high_play.get("ok", false)):
+				break
+	var cycle := ["table:m1", "table:m2", "table:m3"]
+	for seed_i in [3, 7, 11, 19]:
+		var check_fight := Fight.new()
+		if not _creature_fight_started(check_fight, seed_i, 6):
+			_fail("the shown equals applied fight did not start")
+			continue
+		var rounds_guard := 0
+		while not check_fight.finished and rounds_guard < 25:
+			rounds_guard += 1
+			var st: Dictionary = check_fight.state_for("you")
+			var pick := String(cycle[(rounds_guard - 1) % cycle.size()])
+			var picked_button := {}
+			for raw_btn2: Variant in st.get("buttons", []):
+				var btn2: Dictionary = raw_btn2
+				if String(btn2.get("id", "")) == pick:
+					picked_button = btn2
+			if picked_button.is_empty():
+				_fail("the shown equals applied round has no button for " + pick)
+				break
+			var shown_pct: Dictionary = picked_button.get("percents", {})
+			var shown_h := int(shown_pct.get("hit", -1))
+			var shown_b := int(shown_pct.get("block", -1))
+			if pick == "table:m1":
+				if int(st.get("percent", {}).get("hit", -2)) != shown_h or int(st.get("percent", {}).get("block", -2)) != shown_b:
+					_fail("the state percent differs from the chosen move button percent")
+				if int(st.get("reading", {}).get("shown_hit", -2)) != shown_h or int(st.get("reading", {}).get("shown_block", -2)) != shown_b:
+					_fail("the reading shown percents differ from the shown move percents")
+			var before_lines := check_fight.log.size()
+			var played := check_fight.creature_play("left", pick)
+			if not bool(played.get("ok", false)):
+				_fail("a shown percent round was refused: " + str(played))
+				break
+			var saw_left := false
+			var saw_creature := false
+			for i in range(before_lines, check_fight.log.size()):
+				var line := String(check_fight.log[i])
+				if line.contains(": vanguard: ") and line.contains("Chance: hit "):
+					saw_left = true
+					var used := _chance_from_line(line)
+					if int(used.get("hit", -1)) != shown_h:
+						_fail("shown hit percent " + str(shown_h) + " differs from applied in seed " + str(seed_i) + ": " + line)
+				if line.contains(": PLACEHOLDER: Wild Creature 1 ") and line.contains("Chance: hit "):
+					saw_creature = true
+					var used2 := _chance_from_line(line)
+					if int(used2.get("block", -1)) != shown_b:
+						_fail("shown block percent " + str(shown_b) + " differs from applied in seed " + str(seed_i) + ": " + line)
+			if not check_fight.finished and (not saw_left or not saw_creature):
+				_fail("a creature round did not use both shared active lines in seed " + str(seed_i))
+				break
+	var forced_vague := Fight.new()
+	forced_vague._load_data()
+	forced_vague.reading_data["clear_chance"] = {"level_min": 1, "level_max": 60, "at_min": 0, "per_level": 0, "max": 0}
+	var forced_clear := Fight.new()
+	forced_clear._load_data()
+	forced_clear.reading_data["clear_chance"] = {"level_min": 1, "level_max": 60, "at_min": 100, "per_level": 0, "max": 100}
+	if not _creature_fight_started(forced_vague, 23, 1) or not _creature_fight_started(forced_clear, 23, 1):
+		_fail("the vague versus clear fights did not start")
+		return
+	var compare_rounds := 0
+	while (not forced_vague.finished or not forced_clear.finished) and compare_rounds < 25:
+		compare_rounds += 1
+		var vs: Dictionary = forced_vague.state_for("you")
+		var cs: Dictionary = forced_clear.state_for("you")
+		if String(vs.get("creature", {}).get("tell_state", "")) != "vague":
+			_fail("the forced vague fight did not show a vague tell")
+			break
+		if String(cs.get("creature", {}).get("tell_state", "")) != "clear":
+			_fail("the forced clear fight did not show a clear tell")
+			break
+		if String(vs.get("creature", {}).get("tell", "")) != "it moves to strike":
+			_fail("the forced vague fight did not show the vague tell line")
+			break
+		if forced_vague.creature_pending_intent != forced_clear.creature_pending_intent:
+			_fail("the same seed picked different creature intents for vague and clear tells")
+			break
+		var pick_same := String(cycle[(compare_rounds - 1) % cycle.size()])
+		var rv: Dictionary = forced_vague.creature_play("left", pick_same)
+		var rc: Dictionary = forced_clear.creature_play("left", pick_same)
+		if bool(rv.get("ok", false)) != bool(rc.get("ok", false)):
+			_fail("a vague tell changed whether the same move worked")
+			break
+	if not forced_vague.finished or not forced_clear.finished:
+		_fail("the vague versus clear fights did not finish together inside 25 rounds")
+	if JSON.stringify(forced_vague.log) != JSON.stringify(forced_clear.log):
+		_fail("the same seed and picks gave a different fight log for vague and clear tells")
+	if JSON.stringify(forced_vague.result) != JSON.stringify(forced_clear.result):
+		_fail("the same seed and picks gave a different result for vague and clear tells")
+	var gain_fight := Fight.new()
+	if not _creature_fight_started(gain_fight, 5, 1):
+		_fail("the skill gain reading fight did not start")
+		return
+	var before_chance := int(gain_fight.state_for("you").get("reading", {}).get("chance", 0))
+	var gain_picks := ["table:m8", "table:m7", "table:m8"]
+	var gain_round := 0
+	while not gain_fight.finished and gain_round < 25:
+		var gain_pick := (
+			String(gain_picks[gain_round]) if gain_round < gain_picks.size() else "table:m3"
+		)
+		gain_round += 1
+		var gain_play: Dictionary = gain_fight.creature_play("left", gain_pick)
+		if not bool(gain_play.get("ok", false)):
+			_fail("a skill gain reading round failed with " + gain_pick + ": " + str(gain_play))
+			break
+	var gained_level := Progress.level_of(gain_fight.fighters["left"], "guarding", Progress.load_config())
+	if gained_level <= 1:
+		_fail("the fight did not raise Guarding for the later reading chance: " + str(gained_level))
+	var later_party := _party()
+	later_party["characters"] = {
+		"vanguard": {"progress_skills": gain_fight.fighters["left"]["progress_skills"].duplicate(true)}
+	}
+	var later := Fight.new()
+	if not later.start_creature(5, "you", "vanguard", later_party, roles, rpg_skills, {}, "wild creature 1"):
+		_fail("the later reading fight did not start")
+		return
+	var later_reading: Dictionary = later.state_for("you").get("reading", {})
+	if int(later_reading.get("chance", 0)) <= before_chance:
+		_fail("the Guarding gain from a fight did not raise the later reading chance: " + str(before_chance) + " to " + str(later_reading.get("chance", 0)))
+	if int(later_reading.get("level", 0)) <= 1 or int(later_reading.get("bonus", 0)) <= 0:
+		_fail("the later reading fight did not use the saved higher Guarding level: " + str(later_reading))
+	var one := Fight.new()
+	var two := Fight.new()
+	if not _creature_fight_started(one, 7, 60) or not _creature_fight_started(two, 7, 60):
+		_fail("the intent fix fights did not start")
+		return
+	var fixed_intent := String(one.creature_pending_intent)
+	var fixed_tell := String(one.creature_pending_tell)
+	one.state_for("you")
+	one.percent_for_action("left", "table:m1")
+	one.percent_for_action("left", "table:m2")
+	one.percent_for_action("left", "table:m8")
+	if String(one.creature_pending_intent) != fixed_intent or String(one.creature_pending_tell) != fixed_tell:
+		_fail("reading state or percents changed the already chosen creature intent")
+	var one_play: Dictionary = one.creature_play("left", "table:m1")
+	var two_play: Dictionary = two.creature_play("left", "table:m3")
+	if not bool(one_play.get("ok", false)) or not bool(two_play.get("ok", false)):
+		_fail("the intent fix rounds failed")
+		return
+	if not one.finished and not two.finished:
+		if one.creature_pending_intent != two.creature_pending_intent:
+			_fail("different player picks changed the creature's next intent")
+		if String(one.creature_pending_tell) != String(two.creature_pending_tell):
+			_fail("different player picks changed the creature's next shown tell")
 
 
 # gdlint: disable=max-returns
