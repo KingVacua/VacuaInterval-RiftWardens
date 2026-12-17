@@ -643,6 +643,13 @@ func _player_fighter(
 	fighter["progress_skills"] = progress
 	var endurance := Progress.bonus_in(progress, "enduring", progress_data)
 	fighter["health_max"] = Rules.HEALTH_MAX + endurance
+	# The fight starts from the health saved with the character. A defeated
+	# character starts the next fight at 1 so the fight can still run; the
+	# saved health is written back when the fight is recorded.
+	var saved_health := Rules.health_of(party, role)
+	if saved_health <= 0:
+		saved_health = 1
+	fighter["health"] = clampi(saved_health, 1, int(fighter["health_max"]))
 	return fighter
 
 
@@ -2141,7 +2148,7 @@ func _move_check(fid: String, move: Dictionary) -> Dictionary:
 	if bool(f["down"]):
 		return {"ok": false, "reason": "down"}
 	if String(f["phase"]) != "idle":
-		return {"ok": false, "reason": "busy"}
+		return {"ok": false, "reason": "no window"}
 	var require := _requirement_reason(fid, move)
 	if not require.is_empty():
 		return {"ok": false, "reason": require}

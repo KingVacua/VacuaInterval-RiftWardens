@@ -8,7 +8,7 @@
     "role_assignment": "server assigns from its own role queue; clients cannot choose a role",
     "action_filter": "server checks role ability, 100 ms per-peer cooldown and 512-character payload limit",
     "movement": "planned: server validates client input (not implemented)",
-    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents and log; the client shows the state and sends only its own pick, move, ring choice or timed press",
+    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving or disconnecting ends the fight with a clear line",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
@@ -22,7 +22,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 11,
+  "protocol_version": 12,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -217,6 +217,18 @@
   },
   "fight": {
     "owner": "server",
+    "start": "a two-player fight starts only when both players agree: one sends fight_challenge with target and the other sends fight_answer with accept true; both must be within fighting reach (6 tiles) when the challenge and the answer are sent; one player cannot start a fight alone",
+    "same_tick": "the tell (HEAD, BODY or LEGS), the shown percents and the result come from the same server fight state at the same tick and go to both players; the same inputs always replay to the same fight",
+    "refusals": {
+      "outside_window": "no window",
+      "out_of_reach": "out of reach",
+      "out_of_stamina": "not enough stamina",
+      "not_in_fight": "that fight is over",
+      "no_pick_window": "no picks are open",
+      "fake_number": "the server rolls and keeps every number"
+    },
+    "end": "walking away (walk, stop) or leaving (fight_close, fight_leave, leave_fight, walk_away) or a disconnect ends an unfinished two-player fight for both players with a clear line: the fight ended: <name> left or the fight ended: <name> walked away; a finished fight shows the same result and log to both players",
+    "health_saved": "after a two-player fight each player's health from the result is written to the character and saved with the party like the rest of the character; the next fight starts from that saved health; no progress is lost",
     "numbers_location": "game/fight/moves.json (rules and moves entries); the move names are PLACEHOLDER entries for Jermont to rename and tune",
     "move_count": 10,
     "move_fields": ["kind", "aim", "tell", "windup", "active", "recovery", "reach", "poise", "beats", "beaten_by", "accuracy", "block", "line"],

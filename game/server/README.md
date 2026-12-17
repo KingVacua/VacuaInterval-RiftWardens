@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 11). A client with another version gets
+`PROTOCOL_VERSION`, now 12). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -124,6 +124,8 @@ under `world`:
 | `world.minute` | minute of the day, 0 to 1439 |
 | `world.clock` | plain text, for example `day 1, 6:40` |
 | `world.weather` | `clear`, `cloud` or `rain` |
+
+Protocol 12 adds the online two-player fight rules: the same tell, percents and result at the same tick to both players, plain refusals for a move outside its window, out of reach, out of stamina or not in the fight, clear leave and disconnect lines, and saved health after the fight.
 
 The client draws the map from that state in palette colours only. The map hour
 is day from 06:00 to 17:59, dusk from 18:00 to 20:59 and night from 21:00 to
@@ -306,7 +308,7 @@ client in the map gets every position. Press E on the marked tile and the
 chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
-Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
+Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). The online two-player fight is owned by the server from start to finish. The server owns the clock, wind-up, active and recovery windows, health, stamina, the ten starting moves in `game/fight/moves.json`, and the percent to land and the percent to block. The client only sends its own pick, move, ring choice, press or tick and draws what the server sends. A move outside its window, out of reach, out of stamina or from a player not in the fight changes nothing and gets a plain refusal line: `no window`, `out of reach`, `not enough stamina` or `that fight is over`. A client-sent percent, result or health is refused with `the server rolls and keeps every number`. The tell (`HEAD`, `BODY` or `LEGS`), the shown percents and the result come from the same server state and go to both players at the same tick; the same inputs replay to the same fight. A two-player fight starts only when both players agree: one sends `fight_challenge`, the other accepts with `fight_answer`, and both must be within fighting reach (six tiles). Walking away (`walk` or `stop`), leaving (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`) or a disconnect ends an unfinished two-player fight for both players and gives the other player one clear line, `the fight ended: <name> left` or `the fight ended: <name> walked away`. When a two-player fight finishes, each player's health from the result is written to the character party under `health` and saved with the rest of the character, so the next fight starts from that saved health and no progress is lost. A disconnect or crash mid-fight saves the character as it was before the fight and clears the fight state. A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (six tiles), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
 
 Fight skills: three skills live in `game/progress/skills.json` with the placeholder names `PLACEHOLDER: Striking`, `PLACEHOLDER: Guarding` and `PLACEHOLDER: Enduring` for Jermont to rename. Each runs from level 1 to 60; the `experience_to_next` list in that one file holds every level's required experience in plain sight, and each step asks for more. A landed strike raises Striking, a blocked hit or a successful guard raises Guarding, and taking a hit that leaves the player standing raises Enduring. Waiting, menu picks, missed strikes, blocked or parried hits that deal no damage, and lethal hits raise nothing. A level up prints one short line in the fight log. The skills are saved with the character under `progress_skills` and load on login. Fight gains stay in the fight copy and are written to the character only when a finished fight is recorded; a player who leaves mid-fight keeps only the skills earned before that fight started. Shown percents include the skill bonus: Striking adds to the shown hit percent, Guarding adds to the shown block percent, and Enduring adds to maximum health; each change is listed in the percent breakdown and the HUD skills line.
 
@@ -410,7 +412,7 @@ and all of its numbers live in `game/fight/moves.json`. The player's move list s
 ## Limits, safe saves and plain events
 
 These limits protect one shared server from a flood, a huge line or a broken
-message. They are counted on the server, before any game rule runs. Protocol 9 adds the training partner state, clean fight leave and the training refusal lines. Protocol 10 adds the three fight skills (`game/progress/skills.json`): saved skill levels and experience, the `progress` and `progress_line` fight state fields, and one level-up line in the fight log.
+message. They are counted on the server, before any game rule runs. Protocol 9 adds the training partner state, clean fight leave and the training refusal lines. Protocol 10 adds the three fight skills (`game/progress/skills.json`): saved skill levels and experience, the `progress` and `progress_line` fight state fields, and one level-up line in the fight log. Protocol 11 adds the ten starting moves. Protocol 12 adds the online two-player fight rules: the same tell, percents and result at the same tick to both players, plain refusals for a move outside its window, out of reach, out of stamina or not in the fight, clear leave and disconnect lines, and saved health after the fight.
 
 
 | Limit | Default | What happens |
@@ -551,9 +553,11 @@ characteristics, marks, bonds, the journal, the reflection history and the
 chapter position, with the party turn and the sequence number, the session lock
 fields (session id, login time, last-seen), the fight log and the last fight
 result. In a pvp fight only the winner keeps the new fight log; the loser gets
-`last_fight` with the result and health never below 0. An old save without the
-fight or lock fields loads with an empty log, no last result and a free
-character.
+`last_fight` with the result and health never below 0. After a finished pvp
+fight each player's health from the result is written to the character party
+health and saved with the character, and the next fight starts from that saved
+health. An old save without the fight or lock fields loads with an empty log,
+no last result and a free character.
 
 The try counts live in `limits.json` in the data folder: one list of times for
 each hashed address and account, inside the 60-second window.
