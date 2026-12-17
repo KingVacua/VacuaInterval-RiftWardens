@@ -25,6 +25,7 @@ extends RefCounted
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
+const Caps := preload("res://server/skill_caps.gd")
 
 const ITEMS_PATH := "res://fight/items.json"
 const SKILLS_PATH := "res://fight/skills.json"
@@ -181,6 +182,9 @@ var clock := 0
 var finished := false
 ## Set once the server has recorded a finished fight, so it records it once.
 var recorded := false
+## Server clock in seconds for the skill gain caps. Negative turns the caps off,
+## for solo play and direct engine tests.
+var server_now := -1.0
 var result: Dictionary = {}
 var log: Array = []
 var last_lines: Array = []
@@ -641,6 +645,7 @@ func _player_fighter(
 	)
 	var progress := Progress.skills_of(character, progress_data)
 	fighter["progress_skills"] = progress
+	fighter["skill_cap"] = Caps.state_of(character)
 	var endurance := Progress.bonus_in(progress, "enduring", progress_data)
 	fighter["health_max"] = Rules.HEALTH_MAX + endurance
 	# The fight starts from the health saved with the character. A defeated
@@ -1008,6 +1013,7 @@ func _fighter_base(
 		"table_resolved": false,
 		"progress_skills": {},
 		"progress_earned": 0,
+		"skill_cap": {"times": []},
 	}
 
 
@@ -2230,9 +2236,19 @@ func _award_skill(fid: String, sid: String, amount := 1) -> void:
 	var f: Dictionary = fighters[fid]
 	if bool(f.get("npc", false)):
 		return
+	if Progress.level_of(f, sid, progress_data) >= Progress.max_level(progress_data):
+		return
+	var cap := Caps.normalize(f.get("skill_cap", {}))
+	if server_now >= 0.0 and Caps.at_cap(cap, server_now):
+		f["skill_cap"] = cap
+		log.append(_event(f, "skill cap", Caps.CAP_LINE))
+		return
 	var result: Dictionary = Progress.award(f, sid, amount, progress_data)
 	if not bool(result.get("changed", false)):
 		return
+	if server_now >= 0.0:
+		Caps.record(cap, server_now)
+		f["skill_cap"] = cap
 	f["progress_earned"] = int(f.get("progress_earned", 0)) + amount
 	for raw_line: Variant in result.get("lines", []):
 		log.append(_event(f, "level up", String(raw_line)))

@@ -15,6 +15,8 @@ const MapLoader := preload("res://world/map.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
+const SkillCaps := preload("res://server/skill_caps.gd")
+const MethodScript := preload("res://rpg/method.gd")
 const WorldScene := preload("res://server/world.tscn")
 const WorldRulesScript := preload("res://server/world_rules.gd")
 const ClientScene := preload("res://server/client.tscn")
@@ -94,6 +96,7 @@ func _run() -> void:
 	_test_fight_skill_actions()
 	_test_fight_skill_percents_shown_and_used()
 	await _test_fight_skills_server_save_and_login()
+	await _test_skill_gain_caps()
 	await _test_training_fight_crash_keeps_character()
 	await _test_the_client_and_the_start_keys()
 	_test_online_fight_view_from_server_message()
@@ -2826,6 +2829,508 @@ func _test_online_fight_skills_gain_once_and_save() -> void:
 					rworld, rb_id, rb_role, empty, "an unfinished fight left by the other player"
 				)
 	_free_pvp(refused)
+	await process_frame
+
+
+func _cap_ask(world, name: String, action: String, payload: Dictionary) -> Dictionary:
+	world.rules.now_time = world.clock_now()
+	return _rule_ask(world, name, action, payload)
+
+
+func _answer_has_line(answer: Dictionary, text: String) -> bool:
+	var view: Dictionary = answer.get("view", {})
+	for raw: Variant in view.get("fight_lines", []):
+		if String(raw).contains(text):
+			return true
+	var fight: Dictionary = view.get("fight", {})
+	for raw_line: Variant in fight.get("log", []):
+		if String(raw_line).contains(text):
+			return true
+	for raw_log: Variant in view.get("log", []):
+		if String(raw_log).contains(text):
+			return true
+	return String(view.get("line", "")).contains(text)
+
+
+func _saved_skill_character(world, character_id: String, role: String) -> Dictionary:
+	var doc: Dictionary = world.store.load_character(character_id)
+	var party: Variant = doc.get("party", {})
+	if typeof(party) != TYPE_DICTIONARY:
+		return {}
+	var characters: Variant = (party as Dictionary).get("characters", {})
+	if typeof(characters) != TYPE_DICTIONARY:
+		return {}
+	var character: Variant = (characters as Dictionary).get(role, {})
+	if typeof(character) != TYPE_DICTIONARY:
+		return {}
+	return character
+
+
+func _skill_state_of_doc(world, character_id: String, role: String) -> Dictionary:
+	var character := _saved_skill_character(world, character_id, role)
+	return {
+		"progress_skills": character.get("progress_skills", {}),
+		"skill_cap": character.get("skill_cap", {}),
+	}
+
+
+func _store_skill_state(
+	store, character_id: String, role: String, times: Array, progress: Dictionary
+) -> void:
+	var doc: Dictionary = store.read_json(store.character_path(character_id))
+	var party: Dictionary = doc.get("party", {})
+	var characters: Dictionary = party.get("characters", {})
+	var character: Dictionary = characters.get(role, {})
+	character["skill_cap"] = {"times": times}
+	character["progress_skills"] = progress
+	characters[role] = character
+	party["characters"] = characters
+	doc["party"] = party
+	store.write_json(store.character_path(character_id), doc)
+
+
+func _start_cap_fight(world, name: String):
+	_to_mark(world, name)
+	world.rules.fixed_fight_seed = 31415
+	var started: Dictionary = _cap_ask(world, name, "start_fight", {})
+	if String(started.get("ignored", "")) != "":
+		_fail(name + " could not start the cap test fight: " + str(started.get("ignored", "")))
+		return null
+	var fid := String(world.rules.players[name].get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail(name + " has no fight object for the cap test")
+		return null
+	fight.auto_npc = false
+	_clean_env(fight)
+	fight.setup["props"] = []
+	fight.prop_states = {}
+	_reset(fight, 0)
+	return fight
+
+
+func _finish_cap_fight(world, name: String, fight, where: String) -> void:
+	if fight == null:
+		return
+	fight.fighters["right"]["health"] = 0
+	fight._check_health_end()
+	var tick: Dictionary = _cap_ask(world, name, "fight_tick", {})
+	if String(tick.get("ignored", "")) != "":
+		_fail(where + " finish tick was refused: " + str(tick.get("ignored", "")))
+	_cap_ask(world, name, "fight_close", {})
+
+
+func _login_cap(world, peer: int, character_id: String):
+	var client = _account_client(world, peer)
+	client.send("login", {"email": "cap@example.com", "password": "correct horse"})
+	client.send("enter", {"character": character_id})
+	if not bool(client.login_result.get("ok", false)):
+		_fail("the cap test login failed: " + str(client.login_result.get("line", "")))
+	return client
+
+
+## The skill gain cap counts server-accepted acts for one character, gives no
+## skill use over the cap with a plain line, saves with the character, rolls
+## from server time, survives reconnect and restart, and ignores client claims.
+func _test_skill_gain_caps() -> void:
+	if SkillCaps.HOURLY_CAP <= 0 or SkillCaps.DAILY_CAP < SkillCaps.HOURLY_CAP:
+		_fail(
+			"the skill cap constants are not in order: "
+			+ str(SkillCaps.HOURLY_CAP)
+			+ " / "
+			+ str(SkillCaps.DAILY_CAP)
+		)
+	if SkillCaps.CAP_LINE.is_empty() or SkillCaps.CAP_LINE.contains("PLACEHOLDER"):
+		_fail("the skill cap line is not a plain line: " + SkillCaps.CAP_LINE)
+	var path := base + "/skill_caps"
+	var world = _world(path)
+	world.now_override = 1000.0
+	var client = _sign_in(world, 1, "cap@example.com", "correct horse", "Capped")
+	var id := String(world.rules.players.get("Capped", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the cap test character did not enter")
+		client.link = Callable()
+		client.queue_free()
+		world.queue_free()
+		return
+	var role := String(world.rules.players["Capped"].get("role", ""))
+	var config := Progress.load_config()
+	# Acts under the cap give skill use and save with the character.
+	var fight = _start_cap_fight(world, "Capped")
+	if fight == null:
+		client.link = Callable()
+		client.queue_free()
+		world.queue_free()
+		return
+	for i in 3:
+		world.now_override += 1.1
+		var answer: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+		if String(answer.get("ignored", "")) != "" or not bool(answer.get("changed", false)):
+			_fail("a skill act under the cap was refused: " + str(answer.get("ignored", "")))
+		if _answer_has_line(answer, SkillCaps.CAP_LINE):
+			_fail("a skill act under the cap showed the cap line")
+		if int(fight.fighters["left"].get("progress_earned", 0)) != i + 1:
+			_fail(
+				"a skill act under the cap did not give skill use: "
+				+ str(fight.fighters["left"].get("progress_earned", 0))
+			)
+	if (
+		Progress.level_of(fight.fighters["left"], "guarding", config) != 2
+		or Progress.experience_of(fight.fighters["left"], "guarding", config) != 1
+	):
+		_fail(
+			(
+				"three guarding acts under the cap did not give level 2 and 1 experience: "
+				+ str(Progress.skills_of(fight.fighters["left"], config))
+			)
+		)
+	_finish_cap_fight(world, "Capped", fight, "the under-cap fight")
+	var saved_char := _saved_skill_character(world, id, role)
+	if (SkillCaps.state_of(saved_char).get("times", []) as Array).size() != 3:
+		_fail(
+			(
+				"the accepted skill acts were not saved with the character: "
+				+ str(saved_char.get("skill_cap", {}))
+			)
+		)
+	if (
+		Progress.level_of(saved_char, "guarding", config) != 2
+		or Progress.experience_of(saved_char, "guarding", config) != 1
+	):
+		_fail(
+			"the skill gain under the cap was not saved: " + str(Progress.skills_of(saved_char, config))
+		)
+	# A client-sent claim changes nothing.
+	var saved_before := JSON.stringify(_skill_state_of_doc(world, id, role))
+	var claim_actions := [
+		["set_skill_cap", {"times": []}],
+		["skill_cap", {"times": []}],
+		["clear_skill_cap", {}],
+		["reset_skill_cap", {}],
+		["set_skill", {"skill": "guarding", "level": 60, "experience": 0}],
+		["set_progress_skills", {"guarding": {"level": 60, "experience": 0}}],
+	]
+	for entry: Array in claim_actions:
+		var claim_payload: Dictionary = entry[1]
+		var claim: Dictionary = _cap_ask(world, "Capped", String(entry[0]), claim_payload)
+		if String(claim.get("ignored", "")) == "":
+			_fail("a client-sent skill claim was not refused: " + str(entry[0]))
+	if JSON.stringify(_skill_state_of_doc(world, id, role)) != saved_before:
+		_fail("a client-sent skill claim changed the saved skill or cap state")
+	world.now_override += 1.1
+	var claim_fight = _start_cap_fight(world, "Capped")
+	if claim_fight != null:
+		var left_progress := JSON.stringify(claim_fight.fighters["left"].get("progress_skills", {}))
+		var left_cap := JSON.stringify(claim_fight.fighters["left"].get("skill_cap", {}))
+		var bad: Dictionary = _cap_ask(
+			world,
+			"Capped",
+			"fight_action",
+			{
+				"id": "brace",
+				"skill_cap": {"times": []},
+				"progress_skills": {"guarding": {"level": 60, "experience": 0}},
+				"level": 60,
+				"experience": 99,
+			}
+		)
+		if String(bad.get("ignored", "")) != "the server rolls and keeps every number":
+			_fail(
+				"a fight action with a skill claim gave the wrong line: "
+				+ str(bad.get("ignored", ""))
+			)
+		if (
+			JSON.stringify(claim_fight.fighters["left"].get("progress_skills", {})) != left_progress
+			or JSON.stringify(claim_fight.fighters["left"].get("skill_cap", {})) != left_cap
+		):
+			_fail("a client-sent fight skill claim changed the fight copy")
+		if JSON.stringify(_skill_state_of_doc(world, id, role)) != saved_before:
+			_fail("a client-sent fight skill claim changed the saved character")
+		_cap_ask(world, "Capped", "fight_leave", {})
+	# The hourly cap: one act short of the cap, then the capped act gives none.
+	var store = world.store
+	client.link = Callable()
+	client.queue_free()
+	world.queue_free()
+	await process_frame
+	var hour_now := 2000.0
+	var hour_times: Array = []
+	for i in SkillCaps.HOURLY_CAP - 1:
+		hour_times.append(hour_now - 100.0)
+	_store_skill_state(store, id, role, hour_times, {"guarding": {"level": 1, "experience": 1}})
+	world = _world(path)
+	world.now_override = hour_now
+	var back = _login_cap(world, 2, id)
+	var loaded_party: Dictionary = world.rules.view("Capped").get("party", {})
+	var loaded_char: Dictionary = loaded_party.get("characters", {}).get(role, {})
+	if (SkillCaps.state_of(loaded_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP - 1:
+		_fail(
+			(
+				"the saved cap uses did not load with the character: "
+				+ str(loaded_char.get(SkillCaps.FIELD, {}))
+			)
+		)
+	fight = _start_cap_fight(world, "Capped")
+	if fight == null:
+		back.link = Callable()
+		back.queue_free()
+		world.queue_free()
+		await process_frame
+		return
+	world.now_override = hour_now
+	var edge: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+	if String(edge.get("ignored", "")) != "" or _answer_has_line(edge, SkillCaps.CAP_LINE):
+		_fail("the act at the hourly cap edge was refused: " + str(edge.get("ignored", "")))
+	if int(fight.fighters["left"].get("progress_earned", 0)) != 1:
+		_fail("the act at the hourly cap edge did not give skill use")
+	if (
+		Progress.level_of(fight.fighters["left"], "guarding", config) != 2
+		or Progress.experience_of(fight.fighters["left"], "guarding", config) != 0
+	):
+		_fail(
+			(
+				"the act at the hourly cap edge did not open level 2: "
+				+ str(Progress.skills_of(fight.fighters["left"], config))
+			)
+		)
+	world.now_override = hour_now + 1.1
+	var capped: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+	if String(capped.get("ignored", "")) != "" or not bool(capped.get("changed", false)):
+		_fail(
+			"an act over the hourly cap was refused instead of gaining nothing: "
+			+ str(capped.get("ignored", ""))
+		)
+	if not _answer_has_line(capped, SkillCaps.CAP_LINE):
+		_fail(
+			(
+				"an act over the hourly cap gave no plain cap line: "
+				+ str(capped.get("view", {}).get("fight_lines", []))
+			)
+		)
+	if int(fight.fighters["left"].get("progress_earned", 0)) != 1:
+		_fail("an act over the hourly cap still gave skill use")
+	if (
+		Progress.level_of(fight.fighters["left"], "guarding", config) != 2
+		or Progress.experience_of(fight.fighters["left"], "guarding", config) != 0
+	):
+		_fail(
+			(
+				"an act over the hourly cap changed the old level: "
+				+ str(Progress.skills_of(fight.fighters["left"], config))
+			)
+		)
+	_finish_cap_fight(world, "Capped", fight, "the hourly cap fight")
+	saved_char = _saved_skill_character(world, id, role)
+	if (SkillCaps.state_of(saved_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail(
+			(
+				"the hourly cap acts were not saved with the character: "
+				+ str(saved_char.get("skill_cap", {}))
+			)
+		)
+	if (
+		Progress.level_of(saved_char, "guarding", config) != 2
+		or Progress.experience_of(saved_char, "guarding", config) != 0
+	):
+		_fail(
+			(
+				"the saved character did not keep its old level after the hourly cap: "
+				+ str(Progress.skills_of(saved_char, config))
+			)
+		)
+	# A restart, a relog and a reconnect do not reset the cap.
+	store = world.store
+	back.link = Callable()
+	back.queue_free()
+	world.queue_free()
+	await process_frame
+	var back_now := hour_now + 2.0
+	world = _world(path)
+	world.now_override = back_now
+	back = _login_cap(world, 3, id)
+	loaded_party = world.rules.view("Capped").get("party", {})
+	loaded_char = loaded_party.get("characters", {}).get(role, {})
+	if (SkillCaps.state_of(loaded_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail(
+			(
+				"a restart did not keep the saved cap uses: "
+				+ str(loaded_char.get(SkillCaps.FIELD, {}))
+			)
+		)
+	world._on_peer_disconnected(3)
+	back.link = Callable()
+	back.queue_free()
+	await process_frame
+	back = _login_cap(world, 4, id)
+	loaded_party = world.rules.view("Capped").get("party", {})
+	loaded_char = loaded_party.get("characters", {}).get(role, {})
+	if (SkillCaps.state_of(loaded_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail(
+			(
+				"a reconnect reset the saved cap uses: "
+				+ str(loaded_char.get(SkillCaps.FIELD, {}))
+			)
+		)
+	fight = _start_cap_fight(world, "Capped")
+	if fight != null:
+		world.now_override = back_now + 1.1
+		var after_back: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+		if not _answer_has_line(after_back, SkillCaps.CAP_LINE):
+			_fail("a reconnect reset the hourly cap: the act after reconnect was not capped")
+		if int(fight.fighters["left"].get("progress_earned", 0)) != 0:
+			_fail("a skill act after reconnect still gave skill use over the cap")
+		_cap_ask(world, "Capped", "fight_leave", {})
+	# The hourly window rolls off on server time.
+	world.now_override = hour_now + 3700.0
+	fight = _start_cap_fight(world, "Capped")
+	if fight != null:
+		var rolled: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+		if String(rolled.get("ignored", "")) != "" or _answer_has_line(rolled, SkillCaps.CAP_LINE):
+			_fail("the hourly cap did not roll off after an hour: " + str(rolled.get("ignored", "")))
+		if int(fight.fighters["left"].get("progress_earned", 0)) != 1:
+			_fail("an act after the hourly window rolled off gave no skill use")
+		if (
+			Progress.level_of(fight.fighters["left"], "guarding", config) != 2
+			or Progress.experience_of(fight.fighters["left"], "guarding", config) != 1
+		):
+			_fail(
+				(
+					"the act after the hourly window rolled off did not raise the skill: "
+					+ str(Progress.skills_of(fight.fighters["left"], config))
+				)
+			)
+		_finish_cap_fight(world, "Capped", fight, "the hourly rolling window fight")
+	# The daily cap: one act short of the day cap, then the capped act gives none.
+	store = world.store
+	back.link = Callable()
+	back.queue_free()
+	world.queue_free()
+	await process_frame
+	var daily_now := 50000.0
+	var daily_times: Array = []
+	for i in SkillCaps.DAILY_CAP - 1:
+		daily_times.append(daily_now - 7200.0)
+	_store_skill_state(store, id, role, daily_times, {"guarding": {"level": 1, "experience": 0}})
+	world = _world(path)
+	world.now_override = daily_now
+	back = _login_cap(world, 5, id)
+	loaded_party = world.rules.view("Capped").get("party", {})
+	loaded_char = loaded_party.get("characters", {}).get(role, {})
+	if (SkillCaps.state_of(loaded_char).get("times", []) as Array).size() != SkillCaps.DAILY_CAP - 1:
+		_fail("the saved daily cap uses did not load with the character")
+	fight = _start_cap_fight(world, "Capped")
+	if fight != null:
+		var day_edge: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+		if String(day_edge.get("ignored", "")) != "" or _answer_has_line(day_edge, SkillCaps.CAP_LINE):
+			_fail("an act under the daily cap was refused: " + str(day_edge.get("ignored", "")))
+		if int(fight.fighters["left"].get("progress_earned", 0)) != 1:
+			_fail("an act under the daily cap gave no skill use")
+		world.now_override = daily_now + 1.1
+		var day_capped: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+		if String(day_capped.get("ignored", "")) != "" or not bool(day_capped.get("changed", false)):
+			_fail(
+				"an act over the daily cap was refused instead of gaining nothing: "
+				+ str(day_capped.get("ignored", ""))
+			)
+		if not _answer_has_line(day_capped, SkillCaps.CAP_LINE):
+			_fail("an act over the daily cap gave no plain cap line")
+		if int(fight.fighters["left"].get("progress_earned", 0)) != 1:
+			_fail("an act over the daily cap still gave skill use")
+		if (
+			Progress.level_of(fight.fighters["left"], "guarding", config) != 1
+			or Progress.experience_of(fight.fighters["left"], "guarding", config) != 1
+		):
+			_fail(
+				(
+					"an act over the daily cap changed the old level: "
+					+ str(Progress.skills_of(fight.fighters["left"], config))
+				)
+			)
+		_finish_cap_fight(world, "Capped", fight, "the daily cap fight")
+		saved_char = _saved_skill_character(world, id, role)
+		if (SkillCaps.state_of(saved_char).get("times", []) as Array).size() != SkillCaps.DAILY_CAP:
+			_fail(
+				(
+					"the daily cap acts were not saved with the character: "
+					+ str(saved_char.get("skill_cap", {}))
+				)
+			)
+		if (
+			Progress.level_of(saved_char, "guarding", config) != 1
+			or Progress.experience_of(saved_char, "guarding", config) != 1
+		):
+			_fail(
+				(
+					"the saved character did not keep its old level after the daily cap: "
+					+ str(Progress.skills_of(saved_char, config))
+				)
+			)
+		world.now_override = daily_now + 79201.0
+		fight = _start_cap_fight(world, "Capped")
+		if fight != null:
+			var day_rolled: Dictionary = _cap_ask(world, "Capped", "fight_action", {"id": "brace"})
+			if String(day_rolled.get("ignored", "")) != "" or _answer_has_line(day_rolled, SkillCaps.CAP_LINE):
+				_fail("the daily cap did not roll off after a day: " + str(day_rolled.get("ignored", "")))
+			if int(fight.fighters["left"].get("progress_earned", 0)) != 1:
+				_fail("an act after the daily window rolled off gave no skill use")
+			if Progress.level_of(fight.fighters["left"], "guarding", config) != 2:
+				_fail(
+					(
+						"an act after the daily window rolled off did not raise the level: "
+						+ str(Progress.skills_of(fight.fighters["left"], config))
+					)
+				)
+			_finish_cap_fight(world, "Capped", fight, "the daily rolling window fight")
+	# A chapter tag that raises a skill uses the same cap.
+	var probe_party: Dictionary = Rules.new_party(["vanguard"], roles, {})
+	var probe_char: Dictionary = MethodScript.character(probe_party, "vanguard")
+	probe_char["skill_cap"] = {"times": []}
+	var probe_now := 9000.0
+	for i in SkillCaps.HOURLY_CAP:
+		WorldRulesScript.note_tag(
+			probe_party,
+			probe_char,
+			"strike",
+			1,
+			world.rules.hints,
+			world.rules.traits,
+			world.rules.skills,
+			probe_now + float(i) * 1.1
+		)
+	var uses_after_cap := Skills.uses_of(probe_char, "fight hand to hand")
+	if uses_after_cap != SkillCaps.HOURLY_CAP:
+		_fail("chapter skill acts under the cap did not give skill use: " + str(uses_after_cap))
+	var extra_ok := WorldRulesScript.note_tag(
+		probe_party,
+		probe_char,
+		"strike",
+		1,
+		world.rules.hints,
+		world.rules.traits,
+		world.rules.skills,
+		probe_now + float(SkillCaps.HOURLY_CAP) * 1.1
+	)
+	if extra_ok:
+		_fail("a chapter skill act over the cap was accepted")
+	if Skills.uses_of(probe_char, "fight hand to hand") != uses_after_cap:
+		_fail("a chapter skill act over the cap gave skill use")
+	var cap_logged := false
+	var probe_log: Array = probe_party.get("log", [])
+	for raw_probe: Variant in probe_log:
+		if String(raw_probe).contains(SkillCaps.CAP_LINE):
+			cap_logged = true
+	if not cap_logged:
+		_fail("a chapter skill act over the cap gave no plain cap line: " + str(probe_log))
+	if (SkillCaps.state_of(probe_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail(
+			(
+				"the chapter cap did not keep its accepted acts: "
+				+ str(probe_char.get(SkillCaps.FIELD, {}))
+			)
+		)
+	back.link = Callable()
+	back.queue_free()
+	world.queue_free()
 	await process_frame
 
 

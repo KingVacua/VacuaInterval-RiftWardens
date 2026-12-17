@@ -13,7 +13,7 @@
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
     "training_partner": "server owns the training partner figure, its ten-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
-    "fight_skills": "server owns the three fight skills, their curve in game/progress/skills.json, their saved level and experience, and every percent or health bonus they add; a client cannot raise or set a skill",
+    "fight_skills": "server owns the three fight skills, their curve in game/progress/skills.json, their saved level and experience, every percent or health bonus they add, and the skill gain caps in game/server/skill_caps.gd (HOURLY_CAP 120 per rolling hour, DAILY_CAP 720 per rolling day); a client cannot raise or set a skill or reset a cap",
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
     "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
     "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly"
@@ -324,7 +324,15 @@
     "shown_percents": "Striking adds level minus one to shown hit; Guarding adds level minus one to shown block; Enduring adds level minus one to maximum health; every bonus is in the shown number and breakdown line and the active moment uses the same locked values",
     "saved": "with the character in the party under progress_skills as {skill_id: {level, experience}}, loaded on login",
     "online_fight": "in a two-player fight started from town each player earns the same skill points for the actions they take in that fight; when the server records the finished result it saves each player's gains once with that player's character, and the gains still load after the player leaves",
-    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight keeps only the skills earned before the fight started; a refused challenge or an unfinished fight grants nothing"
+    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight keeps only the skills earned before the fight started; a refused challenge or an unfinished fight grants nothing",
+    "caps": {
+      "rule": "game/server/skill_caps.gd",
+      "counts": "one accepted act per character across all skills that raises at least one skill; refused, out-of-turn and client-claimed acts never count",
+      "hourly": {"constant": "HOURLY_CAP", "value": 120, "window_seconds": 3600},
+      "daily": {"constant": "DAILY_CAP", "value": 720, "window_seconds": 86400},
+      "over_cap": "the act still happens in the world with no loss, earns no skill use, and the server sends the plain line No skill gain for now. The cap is reached. in the fight log and fight_lines or in the chapter view line and log",
+      "saved": "with the character under skill_cap as {times: [server seconds, ...]} so reconnect, relog and restart do not reset the caps; rolling windows use the server clock"
+    }
   },
   "training_partner": {
     "owner": "server",
