@@ -32,6 +32,7 @@ const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
 const WorldRest := preload("res://server/world_rest.gd")
+const WorldSkills := preload("res://server/world_skills.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
 
@@ -209,6 +210,7 @@ var chapter_path := ""
 var trainer_conf: Dictionary = {}
 ## Placeholder rest tuning from game/world/rest.json, loaded at start.
 var rest_config: Dictionary = {}
+var progress_config: Dictionary = {}
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -257,6 +259,7 @@ func start(path: String, save_path := "") -> bool:
 	rituals = Method.load_rituals()
 	hints = Method.load_hints()
 	skills = Skills.load_skills()
+	progress_config = Progress.load_config()
 	maps = {}
 	map = MapLoader.new()
 	map_name = TOWN_MAP
@@ -400,6 +403,8 @@ func view(name: String) -> Dictionary:
 		"resting": bool(p.get("resting", false)),
 		"health": _health_of(name),
 		"health_max": _full_health(name),
+		"skills":
+		WorldSkills.build(party, character, skills, progress_config, now_time),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
 		"path": _tiles_json(p.get("path", [])),
 		"marked": {"x": here_map.mark.x, "y": here_map.mark.y} if here_map != null else {},
@@ -865,6 +870,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _bank_withdraw(name, payload)
 		"work":
 			answer = _work(name)
+		"skills":
+			answer = _skills(name)
 	return answer
 
 
@@ -2316,6 +2323,34 @@ func _at_work(name: String) -> bool:
 	var dx := absi(here.x - WorldWork.WORK_TILE.x)
 	var dy := absi(here.y - WorldWork.WORK_TILE.y)
 	return dx + dy <= WorldWork.WORK_DISTANCE
+
+
+## True when a fight is open and this player still has a move pick to make.
+func _fight_needs_pick(name: String) -> bool:
+	if not _in_fight(name):
+		return false
+	var fid := String(players[name]["fight_id"])
+	var fight = fights.get(fid, null)
+	if fight == null or bool(fight.get("finished")):
+		return false
+	var state := _fight_view(name)
+	if String(state.get("mode", "")) == "creature":
+		return bool(state.get("creature", {}).get("awaiting_pick", false))
+	return String(state.get("picks", {}).get("stage", "")) != ""
+
+
+## The player's own plain skills view. A fight round that waits for a move pick
+## refuses the command with a clear line. Resting follows the rest rule: any
+## other command ends rest before the answer is built.
+func _skills(name: String) -> Dictionary:
+	if _fight_needs_pick(name):
+		return _no_change(name, WorldSkills.FIGHT_PICK_LINE)
+	var out := view(name)
+	var facts: Dictionary = out.get("skills", {})
+	out["line"] = String(facts.get("text", ""))
+	if _in_fight(name):
+		out["fight_lines"] = (facts.get("lines", []) as Array).duplicate()
+	return {"view": out, "changed": false, "ignored": ""}
 
 
 ## The work tile, in one place for tests and server data.

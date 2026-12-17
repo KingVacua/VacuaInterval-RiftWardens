@@ -12,7 +12,13 @@ const Skills := preload("res://rpg/skills.gd")
 
 
 func show_party(
-	party: Dictionary, roles: Array, items: Dictionary, traits := {}, mine_role := "", skills := {}
+	party: Dictionary,
+	roles: Array,
+	items: Dictionary,
+	traits := {},
+	mine_role := "",
+	skills := {},
+	growth := {}
 ) -> void:
 	if party.is_empty():
 		_text.text = "No party yet."
@@ -57,9 +63,14 @@ func show_party(
 			)
 		lines.append("")
 		lines.append("SKILLS")
-		var skill_table: Dictionary = skills if not skills.is_empty() else Skills.load_skills()
-		for id: String in skill_table:
-			lines.append(Skills.line(character, skill_table, id))
+		var growth_lines: Array = growth.get("lines", []) if typeof(growth) == TYPE_DICTIONARY else []
+		if not growth_lines.is_empty():
+			for growth_line: Variant in growth_lines:
+				lines.append(String(growth_line))
+		else:
+			var skill_table: Dictionary = skills if not skills.is_empty() else Skills.load_skills()
+			for id: String in skill_table:
+				lines.append(Skills.line(character, skill_table, id))
 	lines.append("")
 	lines.append("ITEMS")
 	var held: Array = party.get("items", [])
@@ -69,12 +80,18 @@ func show_party(
 		lines.append(item_id + _item_text(items.get(item_id, {})))
 	lines.append("")
 	lines.append("EXPERIENCE")
-	lines.append(
-		(
-			"%d to spend, %d in total"
-			% [int(party.get("experience", 0)), int(party.get("total_experience", 0))]
-		)
+	var growth_present := (
+		typeof(growth) == TYPE_DICTIONARY
+		and typeof(growth.get("lines", null)) == TYPE_ARRAY
+		and not (growth.get("lines", []) as Array).is_empty()
 	)
+	if not growth_present:
+		lines.append(
+			(
+				"%d to spend, %d in total"
+				% [int(party.get("experience", 0)), int(party.get("total_experience", 0))]
+			)
+		)
 	var used: Array = party.get("used_items", [])
 	if not used.is_empty():
 		lines.append("item used this chapter: " + String(used[0]))

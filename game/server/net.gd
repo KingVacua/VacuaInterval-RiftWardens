@@ -29,6 +29,8 @@ extends Node
 ## `take` commands. Ground piles are world state and are not saved with a
 ## character. Version 16 adds the server-owned town rest spot: the top-level
 ## `resting`, `health` and `health_max` view fields and the `rest` command.
+## Version 17 adds the player's own plain `skills` view fields and the `skills`
+## command.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -40,7 +42,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 16
+const PROTOCOL_VERSION := 17
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")
