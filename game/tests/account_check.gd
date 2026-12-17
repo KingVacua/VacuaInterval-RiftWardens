@@ -21,6 +21,7 @@ const WorldTradeScript := preload("res://server/world_trade.gd")
 const WorldBankScript := preload("res://server/world_bank.gd")
 const WorldWorkScript := preload("res://server/world_work.gd")
 const WorldRestScript := preload("res://server/world_rest.gd")
+const WorldSkillsScript := preload("res://server/world_skills.gd")
 const WorldGroundScript := preload("res://server/world_ground.gd")
 const WorldRulesScript := preload("res://server/world_rules.gd")
 const TownViewScript := preload("res://world/town_view.gd")
@@ -94,6 +95,7 @@ func _run() -> void:
 	await _test_bank_survives_reconnect_and_restart()
 	await _test_work_survives_reconnect_and_restart()
 	await _test_rest_health_survives_relog_and_restart()
+	await _test_skills_survive_relog_and_restart()
 	await _test_ground_survives_disconnect_and_second_player()
 	await _test_map_and_tile_survive_reconnect_and_restart()
 	await _test_wild_creatures_restart_and_saved_character()
@@ -2848,6 +2850,192 @@ func _test_work_survives_reconnect_and_restart() -> void:
 		_fail("the post-restart work act did not save three cap uses")
 	if absf(_work_saved_last(again.store, id) - 3006.0) > 0.001:
 		_fail("the post-restart work time was not saved: " + str(_work_saved_last(again.store, id)))
+	again.queue_free()
+
+
+func _skill_rows_match_saved(
+	facts: Dictionary, character: Dictionary, rpg_skills: Dictionary, progress_config: Dictionary, where: String
+) -> void:
+	if facts.is_empty() or not (facts.get("rows", []) is Array):
+		_fail("the skills view has no plain rows " + where)
+		return
+	for id: String in rpg_skills:
+		var name := String(rpg_skills.get(id, {}).get("name", id))
+		var row := _skill_row_named(facts, name)
+		if row.is_empty():
+			_fail("the skills view has no row for " + name + " " + where)
+			continue
+		if int(row.get("level", 0)) != RpgSkillsScript.level_of(character, id, rpg_skills) or int(row.get("to_next", -1)) != RpgSkillsScript.to_next(character, id, rpg_skills):
+			_fail("the shown skill does not match the saved skill for " + name + " " + where + ": " + str(row))
+		if String(row.get("line", "")) != RpgSkillsScript.line(character, rpg_skills, id):
+			_fail("the shown skill line does not match the existing line for " + name + " " + where)
+	for entry: Dictionary in ProgressScript.entries(progress_config):
+		var id := String(entry.get("id", ""))
+		var name := String(entry.get("name", id))
+		var row := _skill_row_named(facts, name)
+		if row.is_empty():
+			_fail("the skills view has no row for " + name + " " + where)
+			continue
+		if (
+			int(row.get("level", 0)) != ProgressScript.level_of(character, id, progress_config)
+			or int(row.get("experience", -1)) != ProgressScript.experience_of(character, id, progress_config)
+			or int(row.get("to_next", -1)) != ProgressScript.to_next(character, id, progress_config)
+		):
+			_fail("the shown fight skill does not match the saved skill for " + name + " " + where + ": " + str(row))
+
+
+func _skill_row_named(facts: Dictionary, name: String) -> Dictionary:
+	for row: Dictionary in facts.get("rows", []):
+		if String(row.get("name", "")) == name:
+			return row
+	return {}
+
+
+func _check_skills_output(client, facts: Dictionary, where: String) -> void:
+	var lines: Array = facts.get("lines", [])
+	var text := String(facts.get("text", ""))
+	if String(client.view.get("line", "")) != text:
+		_fail("the skills command line does not match the plain view fields " + where)
+	if "\n".join(PackedStringArray(lines)) != text:
+		_fail("the skills lines do not match the command text " + where)
+	var sheet: String = client._sheet.text_now()
+	for row: Dictionary in facts.get("rows", []):
+		var line := String(row.get("line", ""))
+		if not lines.has(line):
+			_fail("a skill row line is missing from the skills command output " + where + ": " + line)
+		if sheet.find(line) < 0:
+			_fail("the client sheet panel does not draw the skill line " + where + ": " + line)
+	if sheet.find(String(facts.get("text", ""))) < 0:
+		_fail("the client sheet panel does not draw the skills lines " + where)
+
+
+func _test_skills_survive_relog_and_restart() -> void:
+	var path := base + "/skills"
+	var world = _world(path)
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "skills@example.com", "correct horse", "Learner")
+	world.links["Learner"] = a.receive_view
+	var id := String(world.rules.players.get("Learner", {}).get("character", ""))
+	var role := String(world.rules.players.get("Learner", {}).get("role", ""))
+	if id.is_empty() or role.is_empty():
+		_fail("the skills test character did not enter")
+		a.queue_free()
+		world.queue_free()
+		return
+	var rpg_skills: Dictionary = world.rules.skills
+	var progress_config: Dictionary = world.rules.progress_config
+	a.last_refusal = ""
+	a.submit_command("skills")
+	if a.last_refusal != "":
+		_fail("a client skills command was refused: " + a.last_refusal)
+	var new_facts: Dictionary = a.view.get("skills", {})
+	if not bool(new_facts.get("nothing_risen", false)):
+		_fail("the new character did not see nothing has risen yet")
+	var new_lines: Array = new_facts.get("lines", [])
+	if not new_lines.has(WorldSkillsScript.NOTHING_RISEN_LINE):
+		_fail("the new character skills lines have no nothing risen yet line: " + str(new_lines))
+	_check_skills_output(a, new_facts, "for a new character")
+	a.last_refusal = ""
+	a.submit_command("skills now")
+	if a.last_refusal != "Use skills.":
+		_fail("the client accepted an argument on skills: " + a.last_refusal)
+	# Two skills rise through the server: repair by work and the strike tag by act.
+	world.rules.players["Learner"]["x"] = WorldWorkScript.WORK_TILE.x
+	world.rules.players["Learner"]["y"] = WorldWorkScript.WORK_TILE.y
+	for i in 4:
+		if i > 0:
+			world.now_override += WorldWorkScript.WORK_COOLDOWN_SECONDS
+		a.last_refusal = ""
+		a.submit_command("work")
+		if a.last_refusal != "":
+			_fail("the skills work act was refused: " + a.last_refusal)
+			break
+	world.rules.now_time = world.clock_now()
+	world.rules.players["Learner"]["acted"] = ""
+	var acted: Dictionary = world.rules.handle("Learner", "act", {"tag": "strike"}, 0)
+	if String(acted.get("ignored", "")) != "":
+		_fail("the skills strike act was refused: " + str(acted.get("ignored", "")))
+	# A fight skill rises through the existing progress skill code and saves.
+	var live_holder: Dictionary = world.rules.party.get("characters", {}).get(role, {})
+	var awarded: Dictionary = ProgressScript.award(live_holder, "striking", 3, progress_config)
+	if not bool(awarded.get("ok", false)):
+		_fail("the skills fight skill use failed: " + str(awarded))
+	world.rules.party["experience"] = 5
+	world.rules.party["total_experience"] = 9
+	world.rules.save_all()
+	var saved_char: Dictionary = _work_character_of_doc(world.store, id, role)
+	if saved_char.is_empty():
+		_fail("the skills test character save is empty")
+		a.queue_free()
+		world.queue_free()
+		return
+	a.last_refusal = ""
+	a.submit_command("skills")
+	if a.last_refusal != "":
+		_fail("the used skills command was refused: " + a.last_refusal)
+	var used_facts: Dictionary = a.view.get("skills", {})
+	if bool(used_facts.get("nothing_risen", true)):
+		_fail("skills still said nothing has risen after two skills were used")
+	_skill_rows_match_saved(used_facts, saved_char, rpg_skills, progress_config, "before relog")
+	_check_skills_output(a, used_facts, "before relog")
+	var exp: Dictionary = used_facts.get("experience", {})
+	if int(exp.get("to_spend", -1)) != 5 or int(exp.get("total", -1)) != 9:
+		_fail("the experience total fields do not match after use: " + str(exp))
+	if String(exp.get("line", "")) != "Experience: 5 to spend, 9 in total.":
+		_fail("the experience line is not plain after use: " + String(exp.get("line", "")))
+	var saved_repair := _skill_row_named(used_facts, String(rpg_skills.get("repair", {}).get("name", "repair")))
+	if saved_repair.is_empty() or int(saved_repair.get("level", 0)) != 2 or int(saved_repair.get("to_next", -1)) != 6:
+		_fail("the work skill did not show level 2 with 6 to go: " + str(saved_repair))
+	var saved_strike := _skill_row_named(used_facts, String(rpg_skills.get("fight hand to hand", {}).get("name", "")))
+	if saved_strike.is_empty() or int(saved_strike.get("level", 0)) != 1 or int(saved_strike.get("to_next", -1)) != 3:
+		_fail("the strike skill did not show its use progress: " + str(saved_strike))
+	# Relog keeps the shown level and progress equal to the saved values.
+	a.send("logout", {})
+	a.send("login", {"email": "skills@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after working skills failed")
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not re-enter after working skills: " + String(a.login_result.get("line", "")))
+		a.queue_free()
+		world.queue_free()
+		return
+	a.last_refusal = ""
+	a.submit_command("skills")
+	if a.last_refusal != "":
+		_fail("the skills command after relog was refused: " + a.last_refusal)
+	var relog_facts: Dictionary = a.view.get("skills", {})
+	_skill_rows_match_saved(relog_facts, saved_char, rpg_skills, progress_config, "after relog")
+	_check_skills_output(a, relog_facts, "after relog")
+	if String(relog_facts.get("text", "")) != String(used_facts.get("text", "")):
+		_fail("the skills text changed after relog")
+	world.queue_free()
+	await process_frame
+	# Restart the whole world and check the same saved values and command lines.
+	var again = _world(path)
+	again.now_override = 3005.0
+	var b = _client(again, 3)
+	again.links["Learner"] = b.receive_view
+	b.send("login", {"email": "skills@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the skills restart login failed: " + String(b.login_result.get("line", "")))
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the skills restart: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	b.last_refusal = ""
+	b.submit_command("skills")
+	if b.last_refusal != "":
+		_fail("the skills command after restart was refused: " + b.last_refusal)
+	var restart_facts: Dictionary = b.view.get("skills", {})
+	_skill_rows_match_saved(restart_facts, saved_char, rpg_skills, progress_config, "after restart")
+	_check_skills_output(b, restart_facts, "after restart")
+	if String(restart_facts.get("text", "")) != String(used_facts.get("text", "")):
+		_fail("the skills text changed after restart")
+	var restart_exp: Dictionary = restart_facts.get("experience", {})
+	if int(restart_exp.get("to_spend", -1)) != 5 or int(restart_exp.get("total", -1)) != 9:
+		_fail("the experience total did not survive the restart: " + str(restart_exp))
 	again.queue_free()
 
 

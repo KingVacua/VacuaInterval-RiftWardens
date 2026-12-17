@@ -16,6 +16,7 @@ const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
 const WorldRest := preload("res://server/world_rest.gd")
+const WorldSkills := preload("res://server/world_skills.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
@@ -96,6 +97,10 @@ func _run() -> void:
 	_test_rest_interrupts_block_tick_gain()
 	_test_rest_refusals_change_nothing_and_wild_fails()
 	_test_resting_player_can_be_challenged()
+	_test_skills_new_character_and_matching_output()
+	_test_skills_after_two_uses_and_other_players()
+	_test_skills_cap_line_hourly_and_daily_reset()
+	_test_skills_wild_rest_and_fight_block()
 	_test_wild_map_has_path_and_gates()
 	_test_gate_moves_out_and_back_with_lines()
 	_test_gate_refusals_change_nothing()
@@ -2798,6 +2803,270 @@ func _test_resting_player_can_be_challenged() -> void:
 		or String(rules.players["bob"].get("fight_id", "")) == ""
 	):
 		_fail("accepting the challenge after resting did not start the fight")
+
+
+func _skill_row(facts: Dictionary, name: String) -> Dictionary:
+	for row: Dictionary in facts.get("rows", []):
+		if String(row.get("name", "")) == name:
+			return row
+	return {}
+
+
+func _check_skill_row(row: Dictionary, label: String) -> void:
+	if row.is_empty():
+		_fail("the skills view has no row for " + label)
+		return
+	if String(row.get("line", "")).is_empty():
+		_fail("the skill row for " + label + " has no plain line")
+	if not row.has("level") or not row.has("to_next") or not row.has("progress_text"):
+		_fail("the skill row for " + label + " is missing plain fields: " + str(row))
+
+
+func _test_skills_new_character_and_matching_output() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.now_time = 1000.0
+	var role := String(rules.players["ann"]["role"])
+	var character := RpgMethod.character(rules.party, role)
+	var before_character := JSON.stringify(character)
+	var before_cap := JSON.stringify(SkillCaps.state_of(character))
+	var answer: Dictionary = rules.handle("ann", "skills", {}, 0)
+	if String(answer.get("ignored", "")) != "" or bool(answer.get("changed", true)):
+		_fail("skills for a new character was not a plain read answer: " + str(answer.get("ignored", "")))
+	var facts: Dictionary = rules.view("ann").get("skills", {})
+	if facts.is_empty():
+		_fail("the view has no plain skills fields")
+		return
+	if not bool(facts.get("nothing_risen", false)):
+		_fail("a new character did not see nothing risen yet")
+	var lines: Array = facts.get("lines", [])
+	if not lines.has(WorldSkills.NOTHING_RISEN_LINE):
+		_fail("the new character skills lines have no nothing risen yet line: " + str(lines))
+	var names: Array = []
+	for id: String in rules.skills:
+		var entry: Dictionary = rules.skills[id]
+		var name := String(entry.get("name", id))
+		names.append(name)
+		var row := _skill_row(facts, name)
+		_check_skill_row(row, name)
+		if row.is_empty():
+			continue
+		if int(row.get("level", 0)) != RpgSkills.level_of(character, id, rules.skills):
+			_fail("the new character skill level is wrong for " + name)
+		if int(row.get("to_next", -1)) != RpgSkills.to_next(character, id, rules.skills):
+			_fail("the new character skill progress is wrong for " + name)
+		if String(row.get("line", "")) != RpgSkills.line(character, rules.skills, id):
+			_fail("the skill line does not use the existing skill line for " + name)
+		if not lines.has(String(row.get("line", ""))):
+			_fail("the skill line is missing from the command lines: " + name)
+	for entry: Dictionary in Progress.entries(rules.progress_config):
+		var id := String(entry.get("id", ""))
+		var name := String(entry.get("name", id))
+		names.append(name)
+		var row := _skill_row(facts, name)
+		_check_skill_row(row, name)
+		if row.is_empty():
+			continue
+		if int(row.get("level", 0)) != Progress.level_of(character, id, rules.progress_config):
+			_fail("the new character fight skill level is wrong for " + name)
+		if int(row.get("experience", -1)) != Progress.experience_of(character, id, rules.progress_config):
+			_fail("the new character fight skill experience is wrong for " + name)
+		if int(row.get("to_next", -1)) != Progress.to_next(character, id, rules.progress_config):
+			_fail("the new character fight skill progress is wrong for " + name)
+		if not lines.has(String(row.get("line", ""))):
+			_fail("the fight skill line is missing from the command lines: " + name)
+	if (facts.get("rows", []) as Array).size() != names.size():
+		_fail("the skills view does not have one row per skill a new character can use")
+	if String(answer.get("view", {}).get("line", "")) != String(facts.get("text", "")):
+		_fail("the skills command line does not match the plain skills view fields")
+	if "\n".join(PackedStringArray(lines)) != String(facts.get("text", "")):
+		_fail("the skills lines do not match the joined command text")
+	var exp: Dictionary = facts.get("experience", {})
+	if int(exp.get("to_spend", -1)) != int(rules.party.get("experience", 0)) or int(exp.get("total", -1)) != int(rules.party.get("total_experience", 0)):
+		_fail("the experience fields do not match the party experience")
+	if String(exp.get("line", "")) != WorldSkills.experience_line(rules.party):
+		_fail("the experience line is wrong: " + String(exp.get("line", "")))
+	if bool(facts.get("cap_reached", true)) or not String(facts.get("cap_line", "")).is_empty() or lines.has(SkillCaps.CAP_LINE):
+		_fail("an uncapped new character showed the cap line")
+	var raw := JSON.stringify(facts)
+	for hidden: String in ["seed", "skill_cap", "progress_skills", "\"times\"", "\"uses\""]:
+		if raw.find(hidden) >= 0:
+			_fail("the skills view shows a hidden or raw field: " + hidden)
+	if (
+		JSON.stringify(character) != before_character
+		or JSON.stringify(SkillCaps.state_of(character)) != before_cap
+	):
+		_fail("the skills command changed the character or cap state")
+
+
+func _test_skills_after_two_uses_and_other_players() -> void:
+	var rules = _work_rules()
+	var ann_role := String(rules.players["ann"]["role"])
+	var bob_role := String(rules.players["bob"]["role"])
+	var ann_char := RpgMethod.character(rules.party, ann_role)
+	var bob_char := RpgMethod.character(rules.party, bob_role)
+	var worked: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(worked.get("ignored", "")) != "":
+		_fail("the skills test work act was refused: " + str(worked.get("ignored", "")))
+	rules.now_time += WorldWork.WORK_COOLDOWN_SECONDS
+	rules.players["ann"]["acted"] = ""
+	var acted: Dictionary = rules.handle("ann", "act", {"tag": "strike"}, 0)
+	if String(acted.get("ignored", "")) != "":
+		_fail("the skills test chapter act was refused: " + str(acted.get("ignored", "")))
+	var awarded: Dictionary = Progress.award(ann_char, "striking", 3, rules.progress_config)
+	if not bool(awarded.get("ok", false)):
+		_fail("the skills test fight skill use failed: " + str(awarded))
+	rules.party["experience"] = 5
+	rules.party["total_experience"] = 9
+	var ann_answer: Dictionary = rules.handle("ann", "skills", {}, 0)
+	var ann_facts: Dictionary = ann_answer.get("view", {}).get("skills", {})
+	if bool(ann_facts.get("nothing_risen", true)):
+		_fail("skills still said nothing has risen after two skills were used")
+	var ann_exp: Dictionary = ann_facts.get("experience", {})
+	if int(ann_exp.get("to_spend", -1)) != 5 or int(ann_exp.get("total", -1)) != 9:
+		_fail("the experience total fields do not match the party: " + str(ann_exp))
+	if String(ann_exp.get("line", "")) != "Experience: 5 to spend, 9 in total.":
+		_fail("the experience line is not plain: " + String(ann_exp.get("line", "")))
+	var repair_name := String(rules.skills.get(WorldWork.SKILL_ID, {}).get("name", WorldWork.SKILL_ID))
+	var strike_names: Array = RpgSkills.for_tag(rules.skills, "strike")
+	for id: String in strike_names:
+		var name := String(rules.skills.get(id, {}).get("name", id))
+		var row := _skill_row(ann_facts, name)
+		_check_skill_row(row, name)
+		if row.is_empty():
+			continue
+		var want_level := RpgSkills.level_of(ann_char, id, rules.skills)
+		var want_left := RpgSkills.to_next(ann_char, id, rules.skills)
+		if int(row.get("level", 0)) != want_level or int(row.get("to_next", -1)) != want_left:
+			_fail("the used skill row does not match the saved skill values for " + name + ": " + str(row))
+		if String(row.get("line", "")) != RpgSkills.line(ann_char, rules.skills, id):
+			_fail("the used skill line does not match the existing line for " + name)
+	var repair_row := _skill_row(ann_facts, repair_name)
+	_check_skill_row(repair_row, repair_name)
+	if not repair_row.is_empty():
+		if int(repair_row.get("level", 0)) != RpgSkills.level_of(ann_char, WorldWork.SKILL_ID, rules.skills) or int(repair_row.get("to_next", -1)) != RpgSkills.to_next(ann_char, WorldWork.SKILL_ID, rules.skills):
+			_fail("the work skill row does not match the saved skill values: " + str(repair_row))
+	var striking_name := String(Progress.entry_of("striking", rules.progress_config).get("name", "striking"))
+	var striking_row := _skill_row(ann_facts, striking_name)
+	_check_skill_row(striking_row, striking_name)
+	if not striking_row.is_empty():
+		if int(striking_row.get("level", 0)) != Progress.level_of(ann_char, "striking", rules.progress_config) or int(striking_row.get("experience", -1)) != Progress.experience_of(ann_char, "striking", rules.progress_config) or int(striking_row.get("to_next", -1)) != Progress.to_next(ann_char, "striking", rules.progress_config):
+			_fail("the fight skill row does not match the saved fight skill values: " + str(striking_row))
+	var bob_facts: Dictionary = rules.view("bob").get("skills", {})
+	if not bool(bob_facts.get("nothing_risen", false)):
+		_fail("another player saw the used skills as risen")
+	var bob_repair := _skill_row(bob_facts, repair_name)
+	if bob_repair.is_empty() or int(bob_repair.get("to_next", -1)) != RpgSkills.to_next(bob_char, WorldWork.SKILL_ID, rules.skills):
+		_fail("another player did not keep their own skill values: " + str(bob_repair))
+	if not repair_row.is_empty() and int(bob_repair.get("to_next", -1)) == int(repair_row.get("to_next", -2)):
+		_fail("one player's skill progress leaked into another player's view")
+	if String(bob_facts.get("text", "")) == String(ann_facts.get("text", "")):
+		_fail("two players with different skills received the same skills fields")
+	var lines: Array = ann_facts.get("lines", [])
+	if not lines.has(repair_row.get("line", "")) or not lines.has(striking_row.get("line", "")):
+		_fail("the used skill lines are not in the command output")
+	if String(ann_answer.get("view", {}).get("line", "")) != String(ann_facts.get("text", "")):
+		_fail("the used skills command line does not match the view fields")
+
+
+func _test_skills_cap_line_hourly_and_daily_reset() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var role := String(rules.players["ann"]["role"])
+	var character := RpgMethod.character(rules.party, role)
+	var base_now := 10000.0
+	rules.now_time = base_now
+	var hourly: Array = []
+	for i in SkillCaps.HOURLY_CAP:
+		hourly.append(base_now - float(i) * 5.0)
+	character[SkillCaps.FIELD] = {"times": hourly}
+	var hourly_facts: Dictionary = rules.handle("ann", "skills", {}, 0).get("view", {}).get("skills", {})
+	if not bool(hourly_facts.get("cap_reached", false)):
+		_fail("the skills view did not show the hourly cap reached")
+	if String(hourly_facts.get("cap_line", "")) != SkillCaps.CAP_LINE:
+		_fail("the hourly cap line is wrong: " + String(hourly_facts.get("cap_line", "")))
+	if not (hourly_facts.get("lines", []) as Array).has(SkillCaps.CAP_LINE):
+		_fail("the hourly cap line is missing from the skills lines")
+	if not String(hourly_facts.get("text", "")).ends_with(SkillCaps.CAP_LINE):
+		_fail("the hourly cap line is not at the end of the skills text")
+	rules.now_time = base_now + SkillCaps.HOUR_SECONDS + 1.0
+	var cleared_hour: Dictionary = rules.handle("ann", "skills", {}, 0).get("view", {}).get("skills", {})
+	if bool(cleared_hour.get("cap_reached", true)) or not String(cleared_hour.get("cap_line", "x")).is_empty():
+		_fail("the hourly cap line did not clear when the hour window reset")
+	if (cleared_hour.get("lines", []) as Array).has(SkillCaps.CAP_LINE):
+		_fail("the hourly cap line stayed in the skills lines after reset")
+	var daily_base: float = float(rules.now_time) + 20.0
+	rules.now_time = daily_base
+	var daily: Array = []
+	for i in SkillCaps.DAILY_CAP:
+		daily.append(daily_base - 80000.0 + float(i) * 100.0)
+	character[SkillCaps.FIELD] = {"times": daily}
+	var daily_facts: Dictionary = rules.handle("ann", "skills", {}, 0).get("view", {}).get("skills", {})
+	if not bool(daily_facts.get("cap_reached", false)):
+		_fail("the skills view did not show the daily cap reached")
+	if String(daily_facts.get("cap_line", "")) != SkillCaps.CAP_LINE:
+		_fail("the daily cap line is wrong: " + String(daily_facts.get("cap_line", "")))
+	if not (daily_facts.get("lines", []) as Array).has(SkillCaps.CAP_LINE):
+		_fail("the daily cap line is missing from the skills lines")
+	if SkillCaps.at_cap(SkillCaps.state_of(character), rules.now_time) != true:
+		_fail("the daily cap test state was not at cap")
+	rules.now_time = daily_base + SkillCaps.DAY_SECONDS + 1.0
+	var cleared_day: Dictionary = rules.handle("ann", "skills", {}, 0).get("view", {}).get("skills", {})
+	if bool(cleared_day.get("cap_reached", true)) or not String(cleared_day.get("cap_line", "x")).is_empty():
+		_fail("the daily cap line did not clear when the day window reset")
+	if (cleared_day.get("lines", []) as Array).has(SkillCaps.CAP_LINE):
+		_fail("the daily cap line stayed in the skills lines after reset")
+
+
+func _test_skills_wild_rest_and_fight_block() -> void:
+	var wild = _wild_creature_rules()
+	var wild_answer: Dictionary = wild.handle("ann", "skills", {}, 0)
+	var wild_facts: Dictionary = wild_answer.get("view", {}).get("skills", {})
+	if String(wild_answer.get("ignored", "")) != "" or wild_facts.is_empty():
+		_fail("the skills command did not work on wild: " + str(wild_answer.get("ignored", "")))
+	if String(wild_answer.get("view", {}).get("line", "")) != String(wild_facts.get("text", "")):
+		_fail("the wild skills line does not match the plain view fields")
+	var started: Dictionary = wild.handle("ann", "fight_creature", {}, 0)
+	if String(started.get("ignored", "")) != "":
+		_fail("the skills fight block creature fight did not start: " + str(started.get("ignored", "")))
+	var blocked: Dictionary = wild.handle("ann", "skills", {}, 0)
+	if String(blocked.get("ignored", "")) != WorldSkills.FIGHT_PICK_LINE:
+		_fail("a creature fight pick round did not block skills clearly: " + str(blocked.get("ignored", "")))
+	wild.handle("ann", "fight_leave", {}, 0)
+	var after_leave: Dictionary = wild.handle("ann", "skills", {}, 0)
+	if String(after_leave.get("ignored", "")) != "":
+		_fail("the skills command stayed blocked after leaving the fight: " + str(after_leave.get("ignored", "")))
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.now_time = 1000.0
+	rules.players["ann"]["x"] = 17
+	rules.players["ann"]["y"] = 13
+	var trained: Dictionary = rules.handle("ann", "start_fight", {"target": "npc"}, 0)
+	if String(trained.get("ignored", "")) != "":
+		_fail("the skills fight block trainer fight did not start: " + str(trained.get("ignored", "")))
+	var blocked_player: Dictionary = rules.handle("ann", "skills", {}, 0)
+	if String(blocked_player.get("ignored", "")) != WorldSkills.FIGHT_PICK_LINE:
+		_fail("a player fight pick round did not block skills clearly: " + str(blocked_player.get("ignored", "")))
+	var rest = _rest_spot_rules(4)
+	var conf: Dictionary = WorldRest.load_config()
+	var step := WorldRest.seconds_per_tick(conf)
+	var started_rest: Dictionary = rest.handle("ann", "rest", {}, 0)
+	if String(started_rest.get("ignored", "")) != "":
+		_fail("rest did not start for the skills rest test")
+	rest.advance_rest(step * 0.5)
+	var before: int = rest._health_of("ann")
+	var rest_answer: Dictionary = rest.handle("ann", "skills", {}, 0)
+	if String(rest_answer.get("ignored", "")) != "":
+		_fail("skills while resting was refused: " + str(rest_answer.get("ignored", "")))
+	if bool(rest.players["ann"].get("resting", false)):
+		_fail("skills did not follow the rest rule and end rest")
+	if rest._health_of("ann") != before:
+		_fail("skills while resting gave health for the interrupted tick")
+	rest.advance_rest(step * 2.0)
+	if rest._health_of("ann") != before:
+		_fail("rest kept healing after skills ended it")
+	if String(rest_answer.get("view", {}).get("line", "")) != String(rest_answer.get("view", {}).get("skills", {}).get("text", "")):
+		_fail("the rest skills line does not match the plain view fields")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:

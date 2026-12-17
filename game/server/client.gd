@@ -312,7 +312,7 @@ func submit_command(line: String) -> void:
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
 				+ "trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
-				+ "work, rest, fight <name>, fight accept, fight decline or fight creature."
+				+ "work, rest, skills, fight <name>, fight accept, fight decline or fight creature."
 			)
 		)
 		return
@@ -350,6 +350,12 @@ func submit_command(line: String) -> void:
 			return
 		send("rest", {})
 		return
+	if key == "skills":
+		if not rest.is_empty():
+			_refuse_command("Use skills.")
+			return
+		send("skills", {})
+		return
 	if key == "fight":
 		_fight_command(rest)
 		return
@@ -358,7 +364,7 @@ func submit_command(line: String) -> void:
 			"Unknown command. Use say <text>, who, board, board add <text>, "
 			+ "board remove <number>, trade <name> <item>, bank, "
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
-			+ "drop <item> [count], take <item> [count], work, rest, "
+			+ "drop <item> [count], take <item> [count], work, rest, skills, "
 			+ "fight <name>, fight accept, fight decline or fight creature."
 		)
 	)
@@ -833,7 +839,13 @@ func _show_view() -> void:
 	if not offer.is_empty():
 		_offer.text = String(offer.get("hint", "")) + "\nCost: " + String(offer.get("cost", ""))
 	_sheet.show_party(
-		view.get("party", {}), roles, items, traits, String(view.get("role", "")), skills
+		view.get("party", {}),
+		roles,
+		items,
+		traits,
+		String(view.get("role", "")),
+		skills,
+		view.get("skills", {})
 	)
 	_reflection.show_journal(view.get("journal", []), traits)
 	_status.text = _status_line()

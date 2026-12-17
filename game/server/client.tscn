@@ -333,7 +333,7 @@ text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile for th
 visible = false
 layout_mode = 2
 custom_minimum_size = Vector2(0, 40)
-placeholder_text = "say <text>, who, board, trade <name> <item>, fight <name>, fight accept"
+placeholder_text = "say <text>, who, board, skills, trade <name> <item>, fight <name>, fight accept"
 caret_blink = true
 
 [node name="CommandStatus" type="Label" parent="Margin/Rows/Main"]
