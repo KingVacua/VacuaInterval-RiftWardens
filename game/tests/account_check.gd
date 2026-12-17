@@ -21,6 +21,7 @@ const WorldTradeScript := preload("res://server/world_trade.gd")
 const WorldBankScript := preload("res://server/world_bank.gd")
 const WorldWorkScript := preload("res://server/world_work.gd")
 const WorldGroundScript := preload("res://server/world_ground.gd")
+const TownViewScript := preload("res://world/town_view.gd")
 const SkillCapsScript := preload("res://server/skill_caps.gd")
 const RpgSkillsScript := preload("res://rpg/skills.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
@@ -91,6 +92,7 @@ func _run() -> void:
 	await _test_work_survives_reconnect_and_restart()
 	await _test_ground_survives_disconnect_and_second_player()
 	_test_the_client_waits_without_a_clock()
+	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
 	_test_the_client_never_changes_town_life()
@@ -2975,6 +2977,70 @@ func _test_the_client_waits_without_a_clock() -> void:
 		_fail("the client does not show the server clock and weather: " + line.text)
 	if client._town.clock_minute != 400 or client._town.weather != "rain":
 		_fail("the client clock does not match the server state")
+	client.queue_free()
+
+
+func _test_service_hints_in_town_line() -> void:
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(_message: Dictionary) -> void: pass
+	var clock := {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"}
+	var view := _plain_view(clock)
+	view["you"] = {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}
+	client.receive_view(view)
+	var shown: String = client._town_line.text
+	if not shown.contains(TownViewScript.BANK_HINT):
+		_fail("the bank hint did not show on the bank tile: " + shown)
+	if shown.contains("PLACEHOLDER: Click the ground"):
+		_fail("the bank hint did not replace the plain walk tip: " + shown)
+	view["you"] = {"x": TownViewScript.BANK_TILE.x + 1, "y": TownViewScript.BANK_TILE.y}
+	client.receive_view(view)
+	if not client._town_line.text.contains(TownViewScript.BANK_HINT):
+		_fail("the bank hint did not show within one tile: " + client._town_line.text)
+	view["you"] = {"x": TownViewScript.WORK_TILE.x, "y": TownViewScript.WORK_TILE.y}
+	client.receive_view(view)
+	shown = client._town_line.text
+	if not shown.contains(TownViewScript.WORK_HINT) or shown.contains(TownViewScript.BANK_HINT):
+		_fail("the work hint did not show on the work spot: " + shown)
+	view["you"] = {"x": TownViewScript.WORK_TILE.x - 1, "y": TownViewScript.WORK_TILE.y}
+	client.receive_view(view)
+	if not client._town_line.text.contains(TownViewScript.WORK_HINT):
+		_fail("the work hint did not show within one tile: " + client._town_line.text)
+	view["you"] = {"x": 16, "y": 14}
+	client.receive_view(view)
+	shown = client._town_line.text
+	if shown.contains(TownViewScript.BANK_HINT) or shown.contains(TownViewScript.WORK_HINT):
+		_fail("a service hint showed away from both spots: " + shown)
+	# A server line always wins and the hint never replaces it.
+	view["you"] = {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}
+	view["line"] = "you drop item-might x2"
+	client.receive_view(view)
+	shown = client._town_line.text
+	if not shown.contains("you drop item-might x2") or shown.contains(TownViewScript.BANK_HINT):
+		_fail("the bank hint replaced a server line: " + shown)
+	view["line"] = "nothing here to take"
+	client.receive_view(view)
+	shown = client._town_line.text
+	if not shown.contains("nothing here to take") or shown.contains(TownViewScript.BANK_HINT):
+		_fail("the bank hint replaced a refusal line: " + shown)
+	# An open challenge line wins over the hint.
+	view.erase("line")
+	view["name"] = "Rook"
+	view["challenge"] = {"id": "c1", "from": "Wren", "to": "Rook", "remaining": 18.0}
+	client.receive_view(view)
+	shown = client._town_line.text
+	if not shown.contains("Wren challenges you") or shown.contains(TownViewScript.BANK_HINT):
+		_fail("the bank hint replaced a challenge line: " + shown)
+	# Chapter text stays chapter text; the town line is hidden on a chapter page.
+	var page := _plain_view(clock)
+	page["page"] = true
+	page["title"] = "Chapter title"
+	page["text"] = "Chapter text stays"
+	page["you"] = {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}
+	client.receive_view(page)
+	if client._text.text != "Chapter text stays" or client._town_line.visible:
+		_fail("the bank hint changed the chapter page: " + client._text.text)
 	client.queue_free()
 
 

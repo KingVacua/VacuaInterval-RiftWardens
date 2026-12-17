@@ -25,6 +25,7 @@ const Light := preload("res://world/light.gd")
 const PathFinder := preload("res://world/path.gd")
 const TownScene := preload("res://world/town.tscn")
 const TownViewScene := preload("res://world/town_view.tscn")
+const TownViewScript := preload("res://world/town_view.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN := "res://world/maps/town.txt"
 
@@ -82,6 +83,8 @@ func _run() -> void:
 	_test_ground_refusals_limits_and_bank()
 	_test_ground_fight_totals_and_second_player()
 	_test_client_view_shows_ground_piles()
+	_test_service_tile_constants_match_server()
+	_test_service_markers_and_hints()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -2268,6 +2271,122 @@ func _test_client_view_shows_ground_piles() -> void:
 	view_node.set_view({"world": view.get("world", {}), "ground_piles": []})
 	if not view_node.ground_piles.is_empty():
 		_fail("the client kept ground piles after the server sent none")
+	view_node.queue_free()
+
+
+func _test_service_tile_constants_match_server() -> void:
+	if TownViewScript.BANK_TILE != WorldBank.BANK_TILE:
+		_fail(
+			"the client bank tile drifted from the server: "
+			+ str(TownViewScript.BANK_TILE)
+			+ " vs "
+			+ str(WorldBank.BANK_TILE)
+		)
+	if TownViewScript.WORK_TILE != WorldWork.WORK_TILE:
+		_fail(
+			"the client work tile drifted from the server: "
+			+ str(TownViewScript.WORK_TILE)
+			+ " vs "
+			+ str(WorldWork.WORK_TILE)
+		)
+
+
+func _test_service_markers_and_hints() -> void:
+	var map = MapLoader.new()
+	if not map.load_file(TOWN):
+		_fail("the town map does not load for the service marker check: " + str(map.errors))
+		return
+	var palette = Palette.new()
+	palette.load_file()
+	for tile: Vector2i in [TownViewScript.BANK_TILE, TownViewScript.WORK_TILE]:
+		if not map.walkable(tile.x, tile.y):
+			_fail("a service spot tile is blocked: " + str(tile))
+		if TownViewScript.OBJECTS.has(map.tile_at(tile.x, tile.y)):
+			_fail("a service spot tile holds blocking art: " + str(tile))
+		var shapes: Array = TownViewScript.service_marker_shapes(tile)
+		if shapes.is_empty():
+			_fail("the client has no marker shapes for " + str(tile))
+		for raw: Variant in shapes:
+			if typeof(raw) != TYPE_DICTIONARY:
+				_fail("a service marker shape is not a dictionary")
+				continue
+			var shape: Dictionary = raw
+			var bounds: Rect2 = shape.get("bounds", Rect2())
+			if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+				_fail("a service marker shape has no size at " + str(tile))
+			if (
+				bounds.position.x < 0.0
+				or bounds.position.y < 0.0
+				or bounds.end.x > 1.0
+				or bounds.end.y > 1.0
+			):
+				_fail("a service marker shape leaves its tile at " + str(tile))
+			if not palette.has(String(shape.get("color", ""))):
+				_fail("a service marker uses a missing palette colour: " + str(shape))
+	if (
+		JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.BANK_TILE))
+		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.WORK_TILE))
+	):
+		_fail("the bank and work spot markers are not different")
+	var view_text := FileAccess.get_file_as_string("res://world/town_view.gd")
+	var draw_start := view_text.find("func _draw() -> void:")
+	if draw_start < 0:
+		_fail("the town view has no _draw function")
+	else:
+		var draw_end := view_text.find("\nfunc ", draw_start + 1)
+		var draw_body := (
+			view_text.substr(draw_start)
+			if draw_end < 0
+			else view_text.substr(draw_start, draw_end - draw_start)
+		)
+		if draw_body.find("_draw_service_marks(origin)") < 0:
+			_fail("the town view does not draw the service markers")
+	var clock := {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"}
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.BANK_HINT:
+		_fail("the bank hint did not show on the bank tile: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.BANK_TILE.x + 1, "y": TownViewScript.BANK_TILE.y},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.BANK_HINT:
+		_fail("the bank hint did not show within one tile: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.BANK_TILE.x + 2, "y": TownViewScript.BANK_TILE.y},
+		}
+	)
+	if not view_node.service_hint().is_empty():
+		_fail("the bank hint showed two tiles away: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.WORK_TILE.x, "y": TownViewScript.WORK_TILE.y},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.WORK_HINT:
+		_fail("the work hint did not show on the work spot: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.WORK_TILE.x, "y": TownViewScript.WORK_TILE.y - 1},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.WORK_HINT:
+		_fail("the work hint did not show within one tile: " + view_node.service_hint())
+	view_node.set_view({"world": clock, "you": {"x": 16, "y": 14}})
+	if not view_node.service_hint().is_empty():
+		_fail("a service hint showed away from both spots: " + view_node.service_hint())
 	view_node.queue_free()
 
 

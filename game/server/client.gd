@@ -779,15 +779,18 @@ func _show_view() -> void:
 			_town_line.text = TownView.NO_CLOCK_LINE
 		else:
 			var line := String(view.get("line", ""))
-			var tip := (
-				line
-				if not line.is_empty()
-				else (
-					"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
-					+ "Press F next to the training partner for a fight. "
-					+ "Type fight <name> to challenge a nearby player."
+			var tip := line
+			if tip.is_empty():
+				var hint: String = _town.service_hint()
+				tip = (
+					hint
+					if not hint.is_empty()
+					else (
+						"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
+						+ "Press F next to the training partner for a fight. "
+						+ "Type fight <name> to challenge a nearby player."
+					)
 				)
-			)
 			var challenge_text := challenge_line()
 			if not challenge_text.is_empty():
 				tip = (
