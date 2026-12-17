@@ -372,6 +372,27 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 				int(creature.get("round", 0)),
 			]
 		)
+		var reading: Dictionary = (
+			state.get("reading", {}) if typeof(state.get("reading", {})) == TYPE_DICTIONARY else {}
+		)
+		var tell_state := String(creature.get("tell_state", ""))
+		if tell_state.is_empty():
+			tell_state = "none"
+		creature_line += (
+			(
+				"Reading: %s level %d, clear chance %d%%. This round tell is %s (%s). Shown hit %d%%, block %d%%. Reading bonus +%d.\n"
+				% [
+					String(creature.get("reading_skill", reading.get("skill", "guarding"))),
+					int(creature.get("reading_level", reading.get("level", 1))),
+					int(creature.get("reading_chance", reading.get("chance", 0))),
+					String(creature.get("tell", reading.get("tell", ""))),
+					tell_state,
+					int(creature.get("shown_hit", reading.get("shown_hit", 0))),
+					int(creature.get("shown_block", reading.get("shown_block", 0))),
+					int(creature.get("reading_bonus", reading.get("bonus", 0))),
+				]
+			).replace("%", "%%")
+		)
 	var moment: Dictionary = state.get("moment", {})
 	if not moment.is_empty():
 		ring_line += (

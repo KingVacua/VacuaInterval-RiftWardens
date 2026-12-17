@@ -37,6 +37,7 @@ const ENV_PATH := "res://fight/environment.json"
 const MOVES_PATH := "res://fight/moves.json"
 const TRAINER_PATH := "res://fight/trainer.json"
 const CREATURES_PATH := "res://world/creatures.json"
+const READING_PATH := "res://fight/reading.json"
 const PROGRESS_PATH := "res://progress/skills.json"
 
 const MODES := ["npc", "pvp"]
@@ -197,6 +198,7 @@ var places_data: Dictionary = {}
 var npc_data: Dictionary = {}
 var trainer_data: Dictionary = {}
 var creatures_data: Dictionary = {}
+var reading_data: Dictionary = {}
 var progress_data: Dictionary = {}
 var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
@@ -222,6 +224,12 @@ var creature_rng := RandomNumberGenerator.new()
 var creature_round := 0
 var creature_pending_intent := ""
 var creature_pending_tell := ""
+var creature_pending_tell_clear := false
+var creature_pending_clear_tell := ""
+var creature_read_rng := RandomNumberGenerator.new()
+var creature_read_level := 1
+var creature_read_chance := 0
+var creature_read_bonus := 0
 var creature_id := ""
 var awaiting_creature_pick := false
 ## The record of external inputs, for an identical replay.
@@ -378,7 +386,7 @@ func start_creature(
 	kind_id := ""
 ) -> bool:
 	_load_data()
-	if not errors.is_empty():
+	if not errors.is_empty() or reading_data.is_empty():
 		return false
 	var cfg := _find_creature(kind_id)
 	if cfg.is_empty():
@@ -438,6 +446,13 @@ func start_creature(
 	fighters["right"]["pos"] = 0.0
 	creature_rng = RandomNumberGenerator.new()
 	creature_rng.seed = seed_in * 7919 + 17
+	creature_read_rng = RandomNumberGenerator.new()
+	creature_read_rng.seed = seed_in * 104729 + 31
+	creature_read_level = 1
+	creature_read_chance = 0
+	creature_read_bonus = 0
+	creature_pending_tell_clear = false
+	creature_pending_clear_tell = ""
 	creature_round = 0
 	_creature_next_round()
 	return true
@@ -489,12 +504,16 @@ func _build_creature_defs() -> void:
 			continue
 		var label := String(intent.get("label", kind.replace("_", " ")))
 		var tell := String(intent.get("tell", "it " + label))
+		var vague_tell := String(intent.get("vague_tell", "it moves to strike"))
+		if vague_tell.is_empty():
+			vague_tell = "it moves to strike"
 		creature_defs[tid] = {
 			"id": tid,
 			"name": "PLACEHOLDER: " + base_name + " " + label,
 			"kind": kind,
 			"aim": String(intent.get("aim", "body")),
 			"tell": tell,
+			"vague_tell": vague_tell,
 			"plain_tell": true,
 			"creature": true,
 			"windup": windup,
@@ -578,6 +597,33 @@ func _creature_prepare_round(fid: String) -> void:
 	f["balance"] = int(f["balance_max"])
 
 
+func _reading_skill() -> String:
+	var skill := String(reading_data.get("skill", "guarding"))
+	return skill if not skill.is_empty() else "guarding"
+
+
+func _reading_value_for(key: String, level: int) -> int:
+	var raw: Variant = reading_data.get(key, {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return 0
+	var curve: Dictionary = raw
+	var level_min := int(curve.get("level_min", 1))
+	var level_max := maxi(level_min, int(curve.get("level_max", 60)))
+	var at_min := int(curve.get("at_min", 0))
+	var per_level := int(curve.get("per_level", 0))
+	var cap := int(curve.get("max", 100))
+	var lv := clampi(level, level_min, level_max)
+	return clampi(at_min + per_level * (lv - level_min), 0, cap)
+
+
+func _creature_read_chance_for(level: int) -> int:
+	return _reading_value_for("clear_chance", level)
+
+
+func _creature_read_bonus_for(level: int) -> int:
+	return _reading_value_for("reading_bonus", level)
+
+
 func _creature_next_round() -> void:
 	if creature_intents.is_empty() or finished:
 		return
@@ -588,7 +634,22 @@ func _creature_next_round() -> void:
 	var tid := String(creature_intents[pick])
 	var def := table_move_def(tid)
 	creature_pending_intent = tid
-	creature_pending_tell = String(def.get("tell", ""))
+	# The intent is fixed above. Now snapshot the player's reading skill and
+	# decide what is shown this round on its own stream. Clarity never changes
+	# the intent, the percents, the roll or the outcome; the reading bonus
+	# comes from skill alone and is locked for the whole round.
+	creature_read_level = Progress.level_of(fighters["left"], _reading_skill(), progress_data)
+	creature_read_chance = _creature_read_chance_for(creature_read_level)
+	creature_read_bonus = _creature_read_bonus_for(creature_read_level)
+	var clear_roll := creature_read_rng.randi_range(1, 100)
+	creature_pending_clear_tell = String(def.get("tell", ""))
+	creature_pending_tell_clear = clear_roll <= creature_read_chance
+	creature_pending_tell = (
+		creature_pending_clear_tell
+		if creature_pending_tell_clear
+		else String(def.get("vague_tell", "it moves to strike"))
+	)
+	fighters["left"]["creature_read_bonus"] = creature_read_bonus
 	fighters["right"]["move"] = _table_move_from_def(def)
 	fighters["right"]["tell"] = creature_pending_tell
 	awaiting_creature_pick = true
@@ -647,6 +708,8 @@ func creature_play(fid: String, move_id: String) -> Dictionary:
 	if finished:
 		creature_pending_intent = ""
 		creature_pending_tell = ""
+		creature_pending_tell_clear = false
+		creature_pending_clear_tell = ""
 	else:
 		_creature_next_round()
 	last_lines = log.slice(before)
@@ -676,6 +739,11 @@ func _begin_common() -> void:
 	creature_round = 0
 	creature_pending_intent = ""
 	creature_pending_tell = ""
+	creature_pending_tell_clear = false
+	creature_pending_clear_tell = ""
+	creature_read_level = 1
+	creature_read_chance = 0
+	creature_read_bonus = 0
 	creature_id = ""
 	awaiting_creature_pick = false
 	trainer_mode = false
@@ -721,6 +789,7 @@ func _load_data() -> void:
 	npc_data = _read(NPC_PATH)
 	trainer_data = _read(TRAINER_PATH)
 	creatures_data = _read(CREATURES_PATH)
+	reading_data = _read(READING_PATH)
 	progress_data = Progress.load_config(PROGRESS_PATH)
 	categories_data = _read(CATEGORIES_PATH)
 	env_data = _read(ENV_PATH)
@@ -734,6 +803,7 @@ func _load_data() -> void:
 		NPC_PATH,
 		TRAINER_PATH,
 		CREATURES_PATH,
+		READING_PATH,
 		PROGRESS_PATH,
 		CATEGORIES_PATH,
 		ENV_PATH,
@@ -2875,6 +2945,8 @@ func _lateness() -> int:
 
 
 func _lateness_for(fid: String) -> int:
+	if creature_mode:
+		return 0
 	var other: Dictionary = fighters.get(opponent_of(fid), {})
 	if String(other.get("phase", "idle")) != "windup":
 		return 0
@@ -2926,6 +2998,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	var item_adj := _carried_item_bonus(fid)
 	var progress_striking := _progress_bonus(fid, "striking")
 	var progress_guarding := _progress_bonus(fid, "guarding")
+	var reading_bonus := 0
+	if creature_mode and fid == "left":
+		reading_bonus = int(f.get("creature_read_bonus", 0))
 	var hit := 0
 	var block := 30
 	var other_table_id := String(other.get("move", {}).get("table_id", ""))
@@ -2947,6 +3022,7 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 	block += int(info["mods"].get("block", 0))
 	parry += int(info["mods"].get("parry", 0))
 	block += progress_guarding
+	block += reading_bonus
 	if String(f.get("stance", "normal")) == "brace" or int(f.get("guard_defence", 0)) > 0:
 		block += 8
 		parry += 8
@@ -2969,6 +3045,9 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		if progress_striking != 0:
 			hit += progress_striking
 			lines.append("striking %s" % _signed(progress_striking))
+		if reading_bonus != 0:
+			hit += reading_bonus
+			lines.append("reading hit %s" % _signed(reading_bonus))
 		hit += int(info["mods"].get("hit", 0))
 		if int(info["mods"].get("hit", 0)) != 0:
 			lines.append("category %s" % _signed(int(info["mods"].get("hit", 0))))
@@ -3015,6 +3094,8 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 			lines.append(String(line))
 	if progress_guarding != 0:
 		lines.append("guarding %s" % _signed(progress_guarding))
+	if reading_bonus != 0:
+		lines.append("reading block %s" % _signed(reading_bonus))
 	block = clampi(block, 5, 95)
 	parry = clampi(parry, 5, 95)
 	var tags: Array = env_tags(fid)
@@ -5026,12 +5107,18 @@ func state_for(owner: String) -> Dictionary:
 	for fid: String in fighters:
 		tells[fid] = _public_tell(fid)
 	var creature_public := {}
+	var reading_public := {}
+	var show_tell := creature_pending_tell if not finished and awaiting_creature_pick else ""
+	var show_clear := creature_pending_tell_clear and not finished and awaiting_creature_pick
+	var show_state := ("clear" if show_clear else "vague") if not show_tell.is_empty() else ""
 	if creature_mode:
 		var right: Dictionary = fighters.get("right", {})
 		var timing: Variant = creature_def.get("timing", {})
 		var damage: Variant = creature_def.get("damage", {})
 		var timing_dict: Dictionary = timing if typeof(timing) == TYPE_DICTIONARY else {}
 		var damage_dict: Dictionary = damage if typeof(damage) == TYPE_DICTIONARY else {}
+		var shown_hit := int(pct_current.get("hit", 0))
+		var shown_block := int(pct_current.get("block", 0))
 		creature_public = {
 			"id": creature_kind_id,
 			"name": String(right.get("name", "")),
@@ -5044,9 +5131,32 @@ func state_for(owner: String) -> Dictionary:
 			"damage_min": int(damage_dict.get("min", 1)),
 			"damage_max": int(damage_dict.get("max", 1)),
 			"round": creature_round,
-			"tell": creature_pending_tell if not finished else "",
-			"intent": creature_pending_intent.trim_prefix("c_") if not finished else "",
+			"tell": show_tell,
+			"tell_state": show_state,
+			"tell_clear": show_clear,
+			"intent": (
+				creature_pending_intent.trim_prefix("c_")
+				if not finished and show_clear
+				else ("unknown" if not finished else "")
+			),
+			"reading_skill": _reading_skill(),
+			"reading_level": creature_read_level,
+			"reading_chance": creature_read_chance,
+			"reading_bonus": creature_read_bonus,
+			"shown_hit": shown_hit,
+			"shown_block": shown_block,
 			"awaiting_pick": awaiting_creature_pick,
+		}
+		reading_public = {
+			"skill": _reading_skill(),
+			"level": creature_read_level,
+			"chance": creature_read_chance,
+			"bonus": creature_read_bonus,
+			"tell": show_tell,
+			"tell_state": show_state,
+			"tell_clear": show_clear,
+			"shown_hit": shown_hit,
+			"shown_block": shown_block,
 		}
 	var moment := _current_moment()
 	if not moment.is_empty():
@@ -5056,6 +5166,7 @@ func state_for(owner: String) -> Dictionary:
 	return {
 		"mode": mode,
 		"creature": creature_public,
+		"reading": reading_public,
 		"seed": seed_value,
 		"setup": setup.duplicate(true),
 		"env": env.duplicate(true),

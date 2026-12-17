@@ -1,0 +1,18 @@
+{
+  "note": "PLACEHOLDER: Reading rules for wild creature fights for Jermont to tune. The existing Guarding skill governs reading. Each round the server picks the creature intent first from its own stream, then uses a separate reading stream to roll whether the tell is clear or vague from clear_chance; a vague tell only hides the direction and never changes the round. reading_bonus is the reading effect added to the player's shown and applied hit and block percents in a creature fight, from 0 at the lowest level to the cap at high level; the shown percent is always the same number the round later applies. Change the skill id or any number here freely.",
+  "skill": "guarding",
+  "clear_chance": {
+    "level_min": 1,
+    "level_max": 60,
+    "at_min": 20,
+    "per_level": 2,
+    "max": 100
+  },
+  "reading_bonus": {
+    "level_min": 1,
+    "level_max": 60,
+    "at_min": 0,
+    "per_level": 1,
+    "max": 10
+  }
+}
