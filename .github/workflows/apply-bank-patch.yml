@@ -17,7 +17,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          cat .deliver/c* | base64 -d | xz -d > /tmp/bank.patch
+          cat .deliver/c* | base64 -d | xz -d | base64 -d > /tmp/bank.patch
           echo "e2660461cef42cbfd20d24aa7652d1f3f8ce1ff7841dabafd6e0aea950dca7bb  /tmp/bank.patch" | sha256sum -c -
           git apply --binary --whitespace=nowarn /tmp/bank.patch
           git status --short
