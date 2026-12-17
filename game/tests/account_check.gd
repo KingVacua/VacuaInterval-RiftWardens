@@ -19,6 +19,9 @@ const NetScript := preload("res://server/net.gd")
 const WorldTalkScript := preload("res://server/world_talk.gd")
 const WorldTradeScript := preload("res://server/world_trade.gd")
 const WorldBankScript := preload("res://server/world_bank.gd")
+const WorldWorkScript := preload("res://server/world_work.gd")
+const SkillCapsScript := preload("res://server/skill_caps.gd")
+const RpgSkillsScript := preload("res://rpg/skills.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -84,6 +87,7 @@ func _run() -> void:
 	_test_talk_and_board_between_two_clients()
 	_test_trade_between_two_clients()
 	await _test_bank_survives_reconnect_and_restart()
+	await _test_work_survives_reconnect_and_restart()
 	_test_the_client_waits_without_a_clock()
 	_test_the_client_never_moves_the_clock()
 	_test_the_client_never_places_a_townsperson()
@@ -2679,6 +2683,161 @@ func _test_bank_survives_reconnect_and_restart() -> void:
 	var final_saved: Dictionary = again.store.load_character(id)
 	if not final_saved.get("bank", []).is_empty():
 		_fail("the emptied bank was not saved with the character: " + str(final_saved.get("bank", [])))
+	again.queue_free()
+
+
+func _work_character_of_doc(store, character_id: String, role: String) -> Dictionary:
+	var doc: Dictionary = store.load_character(character_id)
+	var party: Variant = doc.get("party", {})
+	if typeof(party) != TYPE_DICTIONARY:
+		return {}
+	var characters: Variant = (party as Dictionary).get("characters", {})
+	if typeof(characters) != TYPE_DICTIONARY:
+		return {}
+	return (characters as Dictionary).get(role, {})
+
+
+func _work_saved_last(store, character_id: String) -> float:
+	var doc: Dictionary = store.load_character(character_id)
+	return float(doc.get("work", {}).get("last", -1.0))
+
+
+func _test_work_survives_reconnect_and_restart() -> void:
+	var world = _world(base + "/work")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "work@example.com", "correct horse", "Maker")
+	world.links["Maker"] = a.receive_view
+	var id := String(world.rules.players.get("Maker", {}).get("character", ""))
+	var role := String(world.rules.players.get("Maker", {}).get("role", ""))
+	if id.is_empty() or role.is_empty():
+		_fail("the work test character did not enter")
+		a.queue_free()
+		world.queue_free()
+		return
+	var skill_name := String(
+		world.rules.skills.get(WorldWorkScript.SKILL_ID, {}).get("name", "")
+	)
+	if skill_name.is_empty():
+		_fail("the work skill has no existing name: " + WorldWorkScript.SKILL_ID)
+	# Away from the work spot the command line says no work here.
+	world.rules.players["Maker"]["x"] = 2
+	world.rules.players["Maker"]["y"] = 25
+	a.last_refusal = ""
+	a.submit_command("work")
+	if a.last_refusal != WorldWorkScript.NO_WORK_LINE:
+		_fail("a client work away from the work spot was not refused: " + a.last_refusal)
+	if RpgSkillsScript.uses_of(_work_character_of_doc(world.store, id, role), WorldWorkScript.SKILL_ID) != 0:
+		_fail("work away from the work spot gave skill use")
+	# Exactly 4 tiles from the work spot works from the town command line.
+	world.rules.players["Maker"]["x"] = WorldWorkScript.WORK_TILE.x
+	world.rules.players["Maker"]["y"] = WorldWorkScript.WORK_TILE.y + WorldWorkScript.WORK_DISTANCE
+	a.last_refusal = ""
+	a.submit_command("work")
+	if a.last_refusal != "":
+		_fail("a client work at the work spot was refused: " + a.last_refusal)
+	if String(a.view.get("line", "")) != WorldWorkScript.work_line(skill_name):
+		_fail("the client work line is wrong: " + String(a.view.get("line", "")))
+	var character := _work_character_of_doc(world.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 1:
+		_fail("one client work act did not save one skill use")
+	if (SkillCapsScript.state_of(character).get("times", []) as Array).size() != 1:
+		_fail("one client work act did not save one cap use")
+	if absf(_work_saved_last(world.store, id) - 3000.0) > 0.001:
+		_fail("the work time was not saved with the character: " + str(_work_saved_last(world.store, id)))
+	# Work again too soon is refused and adds nothing.
+	world.now_override = 3000.0 + WorldWorkScript.WORK_COOLDOWN_SECONDS - 0.5
+	a.last_refusal = ""
+	a.submit_command("work")
+	if a.last_refusal != WorldWorkScript.TOO_SOON_LINE:
+		_fail("a client work too soon was not refused: " + a.last_refusal)
+	character = _work_character_of_doc(world.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 1:
+		_fail("a refused work too soon added a skill use")
+	# Logout and log in again: the same character keeps its work state and uses.
+	a.send("logout", {})
+	a.send("login", {"email": "work@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after working failed")
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not re-enter after working: " + String(a.login_result.get("line", "")))
+		a.queue_free()
+		world.queue_free()
+		return
+	a.last_refusal = ""
+	a.submit_command("work")
+	if a.last_refusal != WorldWorkScript.TOO_SOON_LINE:
+		_fail("the work wait did not survive a reconnect: " + a.last_refusal)
+	character = _work_character_of_doc(world.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 1:
+		_fail("a reconnect reset the work skill use")
+	if absf(_work_saved_last(world.store, id) - 3000.0) > 0.001:
+		_fail("a reconnect changed the saved work time")
+	# At the end of the wait, another work act saves the second use.
+	world.now_override = 3000.0 + WorldWorkScript.WORK_COOLDOWN_SECONDS
+	a.last_refusal = ""
+	a.submit_command("work")
+	if a.last_refusal != "":
+		_fail("a client work after the wait was refused: " + a.last_refusal)
+	character = _work_character_of_doc(world.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 2:
+		_fail("the second client work act did not save two uses")
+	if (SkillCapsScript.state_of(character).get("times", []) as Array).size() != 2:
+		_fail("the second client work act did not save two cap uses")
+	if absf(_work_saved_last(world.store, id) - 3003.0) > 0.001:
+		_fail("the second work time was not saved: " + str(_work_saved_last(world.store, id)))
+	# Restart the whole world still inside the wait: the saved work state refuses.
+	world.queue_free()
+	await process_frame
+	var again = _world(base + "/work")
+	again.now_override = 3003.0 + WorldWorkScript.WORK_COOLDOWN_SECONDS - 0.5
+	var b = _client(again, 3)
+	again.links["Maker"] = b.receive_view
+	b.send("login", {"email": "work@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after the work restart failed")
+		again.queue_free()
+		return
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the work restart: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	character = _work_character_of_doc(again.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 2:
+		_fail("the work skill uses did not load after restart")
+	if (SkillCapsScript.state_of(character).get("times", []) as Array).size() != 2:
+		_fail("the work cap uses did not load after restart")
+	if absf(float(again.rules.players["Maker"].get("work", {}).get("last", -1.0)) - 3003.0) > 0.001:
+		_fail(
+			(
+				"the work time did not load after restart: "
+				+ str(again.rules.players["Maker"].get("work", {}))
+			)
+		)
+	# After a restart the character returns to the town start tile; go back to work.
+	again.rules.players["Maker"]["x"] = WorldWorkScript.WORK_TILE.x
+	again.rules.players["Maker"]["y"] = WorldWorkScript.WORK_TILE.y + WorldWorkScript.WORK_DISTANCE
+	b.last_refusal = ""
+	b.submit_command("work")
+	if b.last_refusal != WorldWorkScript.TOO_SOON_LINE:
+		_fail("the work wait did not survive a restart: " + b.last_refusal)
+	character = _work_character_of_doc(again.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 2:
+		_fail("a restart reset the work skill uses")
+	# After the wait the work act works and saves the third use.
+	again.now_override = 3003.0 + WorldWorkScript.WORK_COOLDOWN_SECONDS
+	b.last_refusal = ""
+	b.submit_command("work")
+	if b.last_refusal != "":
+		_fail("work after the restart and wait was refused: " + b.last_refusal)
+	character = _work_character_of_doc(again.store, id, role)
+	if RpgSkillsScript.uses_of(character, WorldWorkScript.SKILL_ID) != 3:
+		_fail("the post-restart work act did not save three uses")
+	if (SkillCapsScript.state_of(character).get("times", []) as Array).size() != 3:
+		_fail("the post-restart work act did not save three cap uses")
+	if absf(_work_saved_last(again.store, id) - 3006.0) > 0.001:
+		_fail("the post-restart work time was not saved: " + str(_work_saved_last(again.store, id)))
 	again.queue_free()
 
 

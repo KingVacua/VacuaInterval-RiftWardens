@@ -11,6 +11,7 @@
     "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player; protocol stays 12",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
     "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field, protocol stays 12",
+    "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field, protocol stays 12",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
     "training_partner": "server owns the training partner figure, its ten-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
@@ -252,6 +253,34 @@
       "saved": "bank[] in the character save beside inventory[], kept in held order with repeats as counts"
     }
   },
+  "work": {
+    "owner": "server",
+    "tile": {"x": 26, "y": 13},
+    "tile_constant": "WORK_TILE in game/server/world_work.gd, for Jermont to move",
+    "distance_tiles": 4,
+    "distance_rule": "sum of x and y gaps on the town map from the work tile; the same reach as trade",
+    "skill": {"id": "repair", "name": "PLACEHOLDER: Repair", "config": "game/rpg/skills.json", "rule": "existing skill id and name as they are; no skill is renamed or added"},
+    "rule": "one work act records one skill use through the same skill use and cap rules as chapters and fights; over the hourly or daily cap the act still takes its wait, earns no use and takes nothing away",
+    "cooldown": {"constant": "WORK_COOLDOWN_SECONDS", "seconds": 3.0, "clock": "server seconds, saved with the character under work as {last: server seconds}"},
+    "commands": ["work"],
+    "actions": {"work": ["work"]},
+    "refusals": {
+      "no_work": "no work here",
+      "too_soon": "you need to wait before working again",
+      "cap": "No skill gain for now. The cap is reached.",
+      "direct_set": "the server rolls and keeps every number"
+    },
+    "refused_direct": ["set_work", "work_time", "set_work_time", "clear_work", "reset_work", "work_result"],
+    "caps": {
+      "rule": "game/server/skill_caps.gd",
+      "counts": "one accepted work act counts once toward the same hourly and daily cap times as fight acts and chapter acts; a refused, out-of-range, too-soon or over-cap work act earns no use; a fight act counts toward the work cap too",
+      "saved": "with the character in the party under skill_cap as {times: [...]}, shared with fights and chapters"
+    },
+    "fields": {
+      "view": "line (plain work line or the existing cap line) and refused (one-shot refusal to the sender); no new view field, protocol stays 12",
+      "saved": "work {last: server seconds} in the character save beside bank[] and inventory[]; skill uses under party character skills; cap times under skill_cap"
+    }
+  },
   "fight": {
     "owner": "server",
     "start": "a player walking the town challenges another player with fight_challenge and target; the server checks that both are within fighting reach (4 tiles, the same as talk and trade) and that neither is already in a fight, sends the open challenge to both players as challenge, and the other answers with fight_answer and accept true or false; a declined challenge says challenge declined and starts no fight; one player cannot start a fight alone",
@@ -365,10 +394,10 @@
     "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight, a disconnect, logout, flood close or a server stop/restart mid-fight keeps only the skills, cap uses and health earned before the fight started; a refused challenge or an unfinished fight grants nothing",
     "caps": {
       "rule": "game/server/skill_caps.gd",
-      "counts": "one accepted act per character across all skills that raises at least one skill; refused, out-of-turn and client-claimed acts never count",
+      "counts": "one accepted act per character across all skills that raises at least one skill, including a fight action, a chapter tag that raises a skill and a work act at the work spot; refused, out-of-turn, out-of-range, too-soon and client-claimed acts never count",
       "hourly": {"constant": "HOURLY_CAP", "value": 120, "window_seconds": 3600},
       "daily": {"constant": "DAILY_CAP", "value": 720, "window_seconds": 86400},
-      "over_cap": "the act still happens in the world with no loss, earns no skill use, and the server sends the plain line No skill gain for now. The cap is reached. in the fight log and fight_lines or in the chapter view line and log",
+      "over_cap": "the act still happens in the world with no loss, earns no skill use, and the server sends the plain line No skill gain for now. The cap is reached. in the fight log and fight_lines, in the chapter view line and log, or in the work view line",
       "saved": "with the character under skill_cap as {times: [server seconds, ...]} so reconnect, relog and restart do not reset the caps; rolling windows use the server clock"
     }
   },

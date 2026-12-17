@@ -2,9 +2,10 @@ extends RefCounted
 ## Caps on the acts that raise a skill, kept by the server for one character.
 ##
 ## The cap counts every skill gain for one character across all skills together,
-## from the fight skills and the chapter skills. One accepted act that raises at
-## least one skill counts once. Only server-accepted acts count: a refused act,
-## an out-of-turn act and anything a client claims never count.
+## from the fight skills, the chapter skills and the town work spot. One accepted
+## act that raises at least one skill counts once. Only server-accepted acts
+## count: a refused act, an out-of-turn act, an out-of-range or too-soon work
+## act and anything a client claims never count.
 ##
 ## The accepted act times are saved with the character under "skill_cap" as
 ## {"times": [server seconds, ...]} so a reconnect, a relog or a restart does

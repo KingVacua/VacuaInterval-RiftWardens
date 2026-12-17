@@ -16,6 +16,7 @@ const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
+const WorldWorkScript := preload("res://server/world_work.gd")
 const MethodScript := preload("res://rpg/method.gd")
 const WorldScene := preload("res://server/world.tscn")
 const WorldRulesScript := preload("res://server/world_rules.gd")
@@ -102,6 +103,7 @@ func _run() -> void:
 	_test_fight_skill_percents_shown_and_used()
 	await _test_fight_skills_server_save_and_login()
 	await _test_skill_gain_caps()
+	await _test_work_uses_fight_cap_both_ways()
 	await _test_training_fight_crash_keeps_character()
 	await _test_the_client_and_the_start_keys()
 	_test_online_fight_view_from_server_message()
@@ -3776,6 +3778,116 @@ func _test_skill_gain_caps() -> void:
 	back.link = Callable()
 	back.queue_free()
 	world.queue_free()
+	await process_frame
+
+
+## Work and fights share the same skill gains caps in both directions: work acts
+## count toward the fight cap and fight acts count toward the work cap.
+func _test_work_uses_fight_cap_both_ways() -> void:
+	# Work fills the last open cap slot; the next fight act is then capped.
+	var world = _world(base + "/work_cap_work_first")
+	world.now_override = 2000.0
+	var client = _sign_in(world, 1, "workcap@example.com", "correct horse", "Worker")
+	world.links["Worker"] = client.receive_view
+	var id := String(world.rules.players.get("Worker", {}).get("character", ""))
+	var role := String(world.rules.players.get("Worker", {}).get("role", ""))
+	if id.is_empty() or role.is_empty() or not world.rules.party.get("characters", {}).has(role):
+		_fail("the work cap test character did not enter")
+		client.link = Callable()
+		client.queue_free()
+		world.queue_free()
+		await process_frame
+		return
+	var character: Dictionary = world.rules.party["characters"][role]
+	var edge_times: Array = []
+	for i in SkillCaps.HOURLY_CAP - 1:
+		edge_times.append(2000.0 - 100.0)
+	character["skill_cap"] = {"times": edge_times}
+	world.rules.players["Worker"]["x"] = WorldWorkScript.WORK_TILE.x
+	world.rules.players["Worker"]["y"] = WorldWorkScript.WORK_TILE.y
+	world.now_override = 2000.0
+	var worked: Dictionary = _cap_ask(world, "Worker", "work", {})
+	if String(worked.get("ignored", "")) != "" or not bool(worked.get("changed", false)):
+		_fail("the work act at the cap edge was refused: " + str(worked.get("ignored", "")))
+	var skill_name := String(
+		world.rules.skills.get(WorldWorkScript.SKILL_ID, {}).get("name", "")
+	)
+	if String(worked.get("view", {}).get("line", "")) != WorldWorkScript.work_line(skill_name):
+		_fail("the work act at the cap edge gave no work line")
+	if (SkillCaps.state_of(character).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail("the work act at the cap edge did not fill the shared cap")
+	var saved_char := _saved_skill_character(world, id, role)
+	if Skills.uses_of(saved_char, WorldWorkScript.SKILL_ID) != 1:
+		_fail("the work act at the cap edge did not save one skill use")
+	if (SkillCaps.state_of(saved_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail("the work act at the cap edge was not saved in the shared cap")
+	var fight = _start_cap_fight(world, "Worker")
+	if fight != null:
+		world.now_override = 2000.0
+		var capped: Dictionary = _cap_ask(world, "Worker", "fight_action", {"id": "brace"})
+		if String(capped.get("ignored", "")) != "" or not _answer_has_line(capped, SkillCaps.CAP_LINE):
+			_fail("a fight act over the cap filled by work gave no cap line")
+		if int(fight.fighters["left"].get("progress_earned", 0)) != 0:
+			_fail("a fight act over the cap filled by work still gained a fight skill")
+		_finish_cap_fight(world, "Worker", fight, "the work-first cap fight")
+		saved_char = _saved_skill_character(world, id, role)
+		if (SkillCaps.state_of(saved_char).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+			_fail("the work-filled shared cap changed after the fight")
+	client.link = Callable()
+	client.queue_free()
+	world.queue_free()
+	await process_frame
+	# A fight fills the last open cap slot; the next work act is then capped.
+	var world2 = _world(base + "/work_cap_fight_first")
+	world2.now_override = 2000.0
+	var client2 = _sign_in(world2, 1, "workcap2@example.com", "correct horse", "WorkerTwo")
+	world2.links["WorkerTwo"] = client2.receive_view
+	var id2 := String(world2.rules.players.get("WorkerTwo", {}).get("character", ""))
+	var role2 := String(world2.rules.players.get("WorkerTwo", {}).get("role", ""))
+	if id2.is_empty() or role2.is_empty() or not world2.rules.party.get("characters", {}).has(role2):
+		_fail("the fight cap test character did not enter")
+		client2.link = Callable()
+		client2.queue_free()
+		world2.queue_free()
+		await process_frame
+		return
+	var character2: Dictionary = world2.rules.party["characters"][role2]
+	var edge_times2: Array = []
+	for i in SkillCaps.HOURLY_CAP - 1:
+		edge_times2.append(2000.0 - 100.0)
+	character2["skill_cap"] = {"times": edge_times2}
+	var fight2 = _start_cap_fight(world2, "WorkerTwo")
+	if fight2 != null:
+		world2.now_override = 2000.0
+		var edge: Dictionary = _cap_ask(world2, "WorkerTwo", "fight_action", {"id": "brace"})
+		if String(edge.get("ignored", "")) != "" or _answer_has_line(edge, SkillCaps.CAP_LINE):
+			_fail("the fight act at the cap edge was refused: " + str(edge.get("ignored", "")))
+		if int(fight2.fighters["left"].get("progress_earned", 0)) != 1:
+			_fail("the fight act at the cap edge did not gain a fight skill")
+		world2.now_override = 2001.1
+		_finish_cap_fight(world2, "WorkerTwo", fight2, "the fight-first cap fight")
+		var saved2 := _saved_skill_character(world2, id2, role2)
+		if (SkillCaps.state_of(saved2).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+			_fail("the fight act at the cap edge did not fill the shared cap")
+		world2.rules.players["WorkerTwo"]["x"] = WorldWorkScript.WORK_TILE.x
+		world2.rules.players["WorkerTwo"]["y"] = WorldWorkScript.WORK_TILE.y
+		world2.now_override = 2001.1
+		var capped_work: Dictionary = _cap_ask(world2, "WorkerTwo", "work", {})
+		if String(capped_work.get("ignored", "")) != "" or not bool(capped_work.get("changed", false)):
+			_fail("work over the cap filled by fight was refused instead of gaining nothing")
+		if String(capped_work.get("view", {}).get("line", "")) != SkillCaps.CAP_LINE:
+			_fail("work over the cap filled by fight gave no cap line")
+		var saved2b := _saved_skill_character(world2, id2, role2)
+		if Skills.uses_of(saved2b, WorldWorkScript.SKILL_ID) != 0:
+			_fail("work over the cap filled by fight still gave a skill use")
+		if (SkillCaps.state_of(saved2b).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+			_fail("work over the cap filled by fight changed the cap times")
+		var doc2: Dictionary = world2.store.load_character(id2)
+		if absf(float(doc2.get("work", {}).get("last", -1.0)) - 2001.1) > 0.001:
+			_fail("the capped work act did not save its short wait")
+	client2.link = Callable()
+	client2.queue_free()
+	world2.queue_free()
 	await process_frame
 
 
