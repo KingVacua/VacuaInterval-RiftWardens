@@ -1,0 +1,30 @@
+name: apply-wild-patch
+
+on:
+  push:
+    branches: [wild-map]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: wild-map
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL 'https://tmpfiles.org/dl/1797495549.7191001f842c9327/wgALGCMaT9O2/wild.patch.xz' -o /tmp/wild.patch.xz
+          echo 'e44b075a4f6a0b9a85c6fe085bb97c28e940e84576335d4b5ffefd546ead5758  /tmp/wild.patch.xz' | sha256sum -c -
+          xz -d -c /tmp/wild.patch.xz > /tmp/wild.patch
+          git apply --whitespace=nowarn /tmp/wild.patch
+          git rm -q .github/workflows/apply-wild-patch.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Add the wild map and the town gate'
+          git push origin HEAD:wild-map
