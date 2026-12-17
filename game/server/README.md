@@ -299,6 +299,45 @@ trade set action is refused with `the server holds the items`.
 | `trade_line` | plain notice sent to both sides when a trade opens, changes, closes or ends |
 | `refused` | clear refusal line in the reply to the sender only |
 
+## Bank and safe items
+
+Each character owns a bank list on the server. It is saved with the character
+beside `inventory` under `bank`, and it comes back after a reconnect, a relog
+and a server restart. The bank spot is at tile 18, 13 (road, two tiles east of
+the marked chapter tile 16, 13 and above the board). The tile is `BANK_TILE` in
+`game/server/world_bank.gd`; Jermont can move the bank by changing that one
+line. The bank can be used within 4 tiles of its tile (the sum of the x and y
+gaps), the same reach as trade.
+
+The town command line takes `bank` to list the bank, `bank deposit <item>` and
+`bank deposit <item> <count>` to move items from your own inventory into your
+bank, and `bank withdraw <item>` and `bank withdraw <item> <count>` to move them
+back. A missing count means 1. The list uses the existing view `line` field:
+`bank: empty`, or for example `bank: item-might x2, item-rest x1`. A deposit or
+withdraw also puts a short plain line in `line`. No new view field is needed;
+protocol stays 12.
+
+Refusals are plain and go only to the sender: `no bank here` when the character
+is more than 4 tiles from the bank, `you do not have that item` when the
+inventory lacks the item or enough copies, `the bank does not have that item`
+when the bank lacks it, and `not a number` when the count is not a positive
+whole number.
+
+Banked items count as not held. They cannot be traded, used, dropped or carried
+into a fight, and a fight cannot touch the bank. The total of each item across
+inventory plus bank stays the same through every deposit, withdraw and refused
+command; only server rules can change it. Another player cannot read or change
+your bank, and a direct action that tries to set or clear a bank is refused
+with `the server holds the items`. A deposit or withdraw that changes your
+inventory closes any open trade with the same `the trade stopped: inventory
+changed` line as a drop or use.
+
+| Field | Meaning |
+| --- | --- |
+| `bank[]` (saved) | the character's bank item ids in saved order, with repeats as counts; not a new view field |
+| `line` | plain bank list or short deposit/withdraw line in the view |
+| `refused` | one of the four plain bank refusal lines, to the sender only |
+
 ## The town
 
 A player joins the town at a free start tile next to the marked tile. Click the
@@ -392,6 +431,9 @@ A client sends only these, each with its own sequence number:
 | `trade_decline` | decline the open trade |
 | `trade_change` | replace your own side of the open trade (`items`) |
 | `drop_item` | drop an item from your own inventory (`item`) |
+| `bank` | read your own bank list when at the bank tile (aliases `bank_read`, `bank_list`) |
+| `bank_deposit` | move `count` copies of `item` (default 1) from your inventory into your bank |
+| `bank_withdraw` | move `count` copies of `item` (default 1) from your bank into your inventory |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
@@ -558,7 +600,7 @@ unchanged as a free character.
 ## What is saved
 
 Everything the server owns, in one file per character: the role, health, stat
-raises, party items, the character's own inventory, experience, skills with uses, the fight skills with level and experience (`progress_skills`), the skill gain cap times (`skill_cap`), the weight table, talents, traits,
+raises, party items, the character's own inventory and bank list (`bank`), experience, skills with uses, the fight skills with level and experience (`progress_skills`), the skill gain cap times (`skill_cap`), the weight table, talents, traits,
 characteristics, marks, bonds, the journal, the reflection history and the
 chapter position, with the party turn and the sequence number, the session lock
 fields (session id, login time, last-seen), the fight log and the last fight
@@ -620,7 +662,8 @@ and three difficulty steps, the town life: market open and closed, shop stock
 and restock hours, crowd size and who is out, talk and the board: distance,
 line cleaning, sender names, the nearby list, board notices and the board
 clear hour, the skill gain caps and their rolling windows, each character's own
-items, drops and uses, trade distance, the 30
+items and bank list, the bank tile at 18, 13 and the 4-tile bank reach, deposits,
+withdrawals and bank refusals, drops and uses, trade distance, the 30
 second trade limit, accepts, changes and every item move. The rules live in
 `game/rpg` and are called, not copied. The one check
 rule is `WorldRules.resolve_check`, and the local solo game calls the same

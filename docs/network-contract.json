@@ -10,6 +10,7 @@
     "movement": "planned: server validates client input (not implemented)",
     "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player; protocol stays 12",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
+    "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field, protocol stays 12",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
     "training_partner": "server owns the training partner figure, its ten-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
@@ -213,6 +214,42 @@
       "trade.remaining": "seconds left before the 30 second limit",
       "trade.open": "true while the offer is open",
       "trade_line": "plain notice sent to both sides, for example one side changed the trade or trade complete"
+    }
+  },
+  "bank": {
+    "owner": "server",
+    "tile": {"x": 18, "y": 13},
+    "tile_constant": "BANK_TILE in game/server/world_bank.gd, for Jermont to move",
+    "distance_tiles": 4,
+    "distance_rule": "sum of x and y gaps on the town map from the bank tile; the same reach as trade",
+    "rule": "each character owns its own bank list saved with the character under bank beside inventory; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; the total of each item across inventory plus bank never changes except by server rules; trade, fight and other players cannot touch the bank",
+    "commands": [
+      "bank",
+      "bank deposit <item>",
+      "bank deposit <item> <count>",
+      "bank withdraw <item>",
+      "bank withdraw <item> <count>"
+    ],
+    "count_rule": "count defaults to 1; a count that is not a positive whole number is refused with not a number",
+    "actions": {
+      "list": ["bank", "bank_read", "bank_list"],
+      "deposit": ["bank_deposit"],
+      "withdraw": ["bank_withdraw"]
+    },
+    "refusals": {
+      "no_bank": "no bank here",
+      "missing_inventory": "you do not have that item",
+      "missing_bank": "the bank does not have that item",
+      "bad_count": "not a number",
+      "direct_set": "the server holds the items"
+    },
+    "refused_direct": [
+      "set_bank", "set_banks", "set_bank_items", "give_bank_item", "take_bank_item",
+      "clear_bank", "bank_result", "bank_set"
+    ],
+    "fields": {
+      "view": "line (plain bank list or short deposit/withdraw line) and refused (one-shot refusal to the sender); no new view field, protocol stays 12",
+      "saved": "bank[] in the character save beside inventory[], kept in held order with repeats as counts"
     }
   },
   "fight": {
