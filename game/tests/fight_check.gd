@@ -71,6 +71,11 @@ func _run() -> void:
 	_test_pvp_out_of_window_reach_stamina_and_fake_numbers()
 	_test_pvp_same_tell_percents_and_result_to_both()
 	_test_pvp_walk_leave_and_disconnect_lines()
+	_test_pvp_drop_ends_fight_and_frees_both()
+	_test_pvp_both_drop_ends_cleanly()
+	_test_pvp_windup_drop_ends_cleanly()
+	_test_pvp_logout_and_flood_end_fight()
+	await _test_pvp_restart_midfight_is_clean()
 	_test_online_fight_start_and_end_in_town()
 	await _test_online_fight_skills_gain_once_and_save()
 	await _test_pvp_health_saved_and_survives_restart()
@@ -2432,6 +2437,446 @@ func _test_pvp_walk_leave_and_disconnect_lines() -> void:
 	if world.store == null or world.store.load_character(String(pair["b_id"])).is_empty():
 		_fail("a disconnected player lost the character save")
 	_free_pvp(pair)
+
+
+func _pvp_fight_strip(world, where: String):
+	var fid := String(world.rules.players.get("Rook", {}).get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		_fail(where + " has no server fight")
+		return null
+	fight.auto_npc = false
+	_clean_env(fight)
+	fight.setup["props"] = []
+	fight.prop_states = {}
+	_reset(fight, 0)
+	return fight
+
+
+func _pvp_strike(fight, fid: String, where: String) -> bool:
+	var other := "right" if fid == "left" else "left"
+	var tries := 0
+	while tries < 80 and not fight.finished:
+		tries += 1
+		var before := int(fight.fighters[other]["health"])
+		var acted: Dictionary = fight.act(fid, "strike")
+		if not bool(acted.get("ok", false)):
+			_fail(where + " strike failed: " + str(acted))
+			return false
+		if int(fight.fighters[other]["health"]) < before:
+			return true
+	_fail(where + " strike did not land")
+	return false
+
+
+## Both fighters earn skill progress on the fight copy, but nothing reaches the
+## saved characters before the fight is finished.
+func _pvp_earn_progress(world, fight, where: String) -> void:
+	if not _pvp_strike(fight, "left", where + " left"):
+		return
+	if not _pvp_strike(fight, "right", where + " right"):
+		return
+	if int(fight.fighters["left"].get("progress_earned", 0)) <= 0:
+		_fail(where + " left earned no skill on the fight copy")
+	if int(fight.fighters["right"].get("progress_earned", 0)) <= 0:
+		_fail(where + " right earned no skill on the fight copy")
+	var a_id := String(world.rules.players["Rook"].get("character", ""))
+	var b_id := String(world.rules.players["Wren"].get("character", ""))
+	var a_role := String(world.rules.players["Rook"].get("role", ""))
+	var b_role := String(world.rules.players["Wren"].get("role", ""))
+	_expect_saved_pvp_progress(
+		world, a_id, a_role, {"striking": 0, "guarding": 0, "enduring": 0}, where + " left"
+	)
+	_expect_saved_pvp_progress(
+		world, b_id, b_role, {"striking": 0, "guarding": 0, "enduring": 0}, where + " right"
+	)
+
+
+## Checks one saved character after an unfinished fight: no fight field, no
+## partial gain, no cap use, no last fight and no changed health.
+func _pvp_doc_clean(store, character_id: String, role: String, where: String) -> void:
+	var doc: Dictionary = store.load_character(character_id)
+	if doc.is_empty():
+		_fail(where + " has no saved character")
+		return
+	if doc.has("fight_id") or doc.has("fight"):
+		_fail(where + " saved a fight state field")
+	if not (doc.get("last_fight", {}) as Dictionary).is_empty():
+		_fail(where + " saved a last fight from the unfinished fight")
+	if not (doc.get("fight_log", []) as Array).is_empty():
+		_fail(where + " saved a fight log from the unfinished fight")
+	var party: Variant = doc.get("party", {})
+	var character: Dictionary = {}
+	if typeof(party) == TYPE_DICTIONARY:
+		var p: Dictionary = party
+		if int(p.get("health", {}).get(role, -1)) != Rules.start_health():
+			_fail(where + " changed saved health: " + str(p.get("health", {})))
+		var all: Variant = p.get("characters", {})
+		if typeof(all) == TYPE_DICTIONARY and (all as Dictionary).has(role):
+			var row: Variant = (all as Dictionary)[role]
+			if typeof(row) == TYPE_DICTIONARY:
+				character = row
+	var skills := Progress.skills_of(character, Progress.load_config())
+	for sid: String in ["striking", "guarding", "enduring"]:
+		var row: Dictionary = skills.get(sid, {})
+		if int(row.get("level", 0)) != 1 or int(row.get("experience", -1)) != 0:
+			_fail(where + " saved partial skill " + sid + ": " + str(row))
+	var cap: Variant = character.get("skill_cap", {})
+	if typeof(cap) == TYPE_DICTIONARY and not ((cap as Dictionary).get("times", []) as Array).is_empty():
+		_fail(where + " saved a partial cap use: " + str(cap))
+
+
+func _pvp_expect_clean(world, pair: Dictionary, where: String) -> void:
+	var a_id := String(pair.get("a_id", ""))
+	var b_id := String(pair.get("b_id", ""))
+	var a_role := String(world.rules.players.get("Rook", {}).get("role", ""))
+	var b_role := String(world.rules.players.get("Wren", {}).get("role", ""))
+	_pvp_doc_clean(world.store, a_id, a_role, where + " Rook")
+	_pvp_doc_clean(world.store, b_id, b_role, where + " Wren")
+
+
+func _pvp_reconnect(world, peer: int, email: String, character_id: String, name: String):
+	var client = _account_client(world, peer)
+	world.links[name] = client.receive_view
+	client.send("login", {"email": email, "password": "correct horse"})
+	client.send("enter", {"character": character_id})
+	if not bool(client.login_result.get("ok", false)):
+		_fail("reconnect " + name + " failed: " + String(client.login_result.get("line", "")))
+	return client
+
+
+func _pvp_check_free(world, name: String, where: String) -> void:
+	var said: Dictionary = _ask(world, name, "say", {"text": "still here"})
+	if String(said.get("ignored", "")) != "":
+		_fail(where + " " + name + " cannot talk: " + str(said.get("ignored", "")))
+	var p: Dictionary = world.rules.players.get(name, {})
+	var to := {"x": 16, "y": 14}
+	if int(p.get("x", -1)) == 16 and int(p.get("y", -1)) == 14:
+		to = {"x": 17, "y": 14}
+	var walked: Dictionary = _ask(world, name, "walk", {"to": to})
+	if String(walked.get("ignored", "")) != "":
+		_fail(where + " " + name + " cannot move: " + str(walked.get("ignored", "")))
+
+
+func _pvp_progress_total(state: Dictionary) -> int:
+	var total := 0
+	for sid: String in ["striking", "guarding", "enduring"]:
+		total += int((state.get(sid, {}) as Dictionary).get("experience", 0))
+	return total
+
+
+func _pvp_line_ok(line: String, name: String) -> bool:
+	return line.contains(name) and line.contains("left") and line.contains("the fight")
+
+
+## A drops mid-fight: B gets one plain line, the fight clears for both, no
+## partial skill gain is saved, both can play and challenge again, and a later
+## finished fight still saves skill gains.
+func _test_pvp_drop_ends_fight_and_frees_both() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_drop_clean", 30)
+	var world = pair["world"]
+	var a_id := String(pair["a_id"])
+	var b_id := String(pair["b_id"])
+	var a_role := String(world.rules.players["Rook"].get("role", ""))
+	var b_role := String(world.rules.players["Wren"].get("role", ""))
+	var started: Dictionary = _start_pvp_pair(world)
+	if String(started.get("ignored", "")) != "":
+		_fail("the drop test fight did not start: " + str(started.get("ignored", "")))
+		_free_pvp(pair)
+		return
+	var fight = _pvp_fight_strip(world, "the drop test")
+	if fight == null:
+		_free_pvp(pair)
+		return
+	_pvp_earn_progress(world, fight, "the drop test")
+	_pvp_expect_clean(world, pair, "before the drop")
+	# Player A (Rook, peer 1) drops.
+	world._on_peer_disconnected(1)
+	if not world.rules.fights.is_empty():
+		_fail("a drop left the pvp fight on the server")
+	if not String(world.rules.players["Rook"].get("fight_id", "")).is_empty():
+		_fail("a drop left the dropped player in a fight")
+	if not String(world.rules.players["Wren"].get("fight_id", "")).is_empty():
+		_fail("a drop left the other player in a fight")
+	var b_view: Dictionary = world.rules.view("Wren")
+	if not (b_view.get("fight", {}) as Dictionary).is_empty():
+		_fail("a drop did not clear the fight from the other view")
+	var line := String(b_view.get("line", ""))
+	if not _pvp_line_ok(line, "Rook"):
+		_fail("a drop gave no plain line to the other player: " + line)
+	var b_client = pair["b"]
+	if b_client.fight_visible() or not b_client.town_visible():
+		_fail("the client did not close the fight view on a drop")
+	if not b_client._town_line.text.contains(line):
+		_fail("the client town view did not show the drop line: " + b_client._town_line.text)
+	if not b_client._fight._timer.is_stopped():
+		_fail("the client fight timer kept running after a drop")
+	_pvp_expect_clean(world, pair, "after the drop")
+	# B is free to move, talk and trade after the drop.
+	_pvp_check_free(world, "Wren", "after the drop")
+	var back_a = _pvp_reconnect(world, 3, "a@example.com", a_id, "Rook")
+	if not bool(world.rules.players.get("Rook", {}).get("online", false)):
+		_fail("the dropped player could not come back online")
+	if not (world.rules.view("Rook").get("fight", {}) as Dictionary).is_empty():
+		_fail("the reconnected player still had a fight")
+	world.rules.trade.set_inventory("Rook", ["item-might"])
+	var offer: Dictionary = _ask(world, "Rook", "trade_offer", {"target": "Wren", "items": ["item-might"]})
+	if String(offer.get("ignored", "")) != "":
+		_fail("a trade after the drop was refused: " + str(offer.get("ignored", "")))
+	var declined: Dictionary = _ask(world, "Wren", "trade_accept", {"accept": false})
+	if String(declined.get("ignored", "")) != "":
+		_fail("closing the trade after the drop was refused: " + str(declined.get("ignored", "")))
+	# A new challenge from either side works.
+	var asked: Dictionary = _ask(world, "Rook", "fight_challenge", {"target": "Wren"})
+	if String(asked.get("ignored", "")) != "":
+		_fail("a challenge after the drop was refused: " + str(asked.get("ignored", "")))
+	var accepted: Dictionary = _ask(world, "Wren", "fight_answer", {"accept": true})
+	if String(accepted.get("ignored", "")) != "" or world.rules.fights.is_empty():
+		_fail("a new fight after the drop did not start: " + str(accepted.get("ignored", "")))
+	else:
+		var second = _pvp_fight_strip(world, "the new fight after a drop")
+		if second != null:
+			if _pvp_strike(second, "left", "the normal finish left"):
+				if _pvp_strike(second, "right", "the normal finish right"):
+					second.fighters["right"]["health"] = 0
+					second._check_health_end()
+					var end_tick: Dictionary = _ask(world, "Wren", "fight_tick", {})
+					if String(end_tick.get("ignored", "")) != "":
+						_fail("the normal finish tick was refused: " + str(end_tick.get("ignored", "")))
+					var a_total := _pvp_progress_total(_saved_pvp_progress(world, a_id, a_role))
+					var b_total := _pvp_progress_total(_saved_pvp_progress(world, b_id, b_role))
+					if a_total <= 0 or b_total <= 0:
+						_fail(
+							"a finished fight did not save skill gains: "
+							+ str(a_total) + " / " + str(b_total)
+						)
+					_ask(world, "Rook", "fight_close", {})
+	back_a.link = Callable()
+	back_a.queue_free()
+	_free_pvp(pair)
+
+
+## Both players drop: the fight clears once, both saves stay clean and both can
+## reconnect and start a new fight.
+func _test_pvp_both_drop_ends_cleanly() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_both_drop", 30)
+	var world = pair["world"]
+	var a_id := String(pair["a_id"])
+	var b_id := String(pair["b_id"])
+	_start_pvp_pair(world)
+	var fight = _pvp_fight_strip(world, "the both-drop test")
+	if fight == null:
+		_free_pvp(pair)
+		return
+	_pvp_earn_progress(world, fight, "the both-drop test")
+	_pvp_expect_clean(world, pair, "before both drops")
+	world._on_peer_disconnected(1)
+	world._on_peer_disconnected(2)
+	if not world.rules.fights.is_empty():
+		_fail("both drops left the pvp fight on the server")
+	if not String(world.rules.players["Rook"].get("fight_id", "")).is_empty():
+		_fail("both drops left Rook in a fight")
+	if not String(world.rules.players["Wren"].get("fight_id", "")).is_empty():
+		_fail("both drops left Wren in a fight")
+	if bool(world.rules.players["Rook"].get("online", true)):
+		_fail("both drops left Rook online")
+	if bool(world.rules.players["Wren"].get("online", true)):
+		_fail("both drops left Wren online")
+	_pvp_expect_clean(world, pair, "after both drops")
+	var back_a = _pvp_reconnect(world, 3, "a@example.com", a_id, "Rook")
+	var back_b = _pvp_reconnect(world, 4, "b@example.com", b_id, "Wren")
+	if (world.rules.view("Rook").get("fight", {}) as Dictionary).size() > 0:
+		_fail("Rook came back into the old fight")
+	if (world.rules.view("Wren").get("fight", {}) as Dictionary).size() > 0:
+		_fail("Wren came back into the old fight")
+	var accepted: Dictionary = _start_pvp_pair(world)
+	if String(accepted.get("ignored", "")) != "" or world.rules.fights.is_empty():
+		_fail("both players could not start a new fight after both drops: " + str(accepted.get("ignored", "")))
+	else:
+		_ask(world, "Rook", "fight_close", {})
+	_pvp_expect_clean(world, pair, "after both reconnect")
+	for client in [back_a, back_b]:
+		client.link = Callable()
+		client.queue_free()
+	_free_pvp(pair)
+
+
+## A drop during the wind-up before any hit lands ends the fight with no gain.
+func _test_pvp_windup_drop_ends_cleanly() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_windup_drop", 30)
+	var world = pair["world"]
+	var a_id := String(pair["a_id"])
+	_start_pvp_pair(world)
+	var fight = _pvp_fight_strip(world, "the wind-up test")
+	if fight == null:
+		_free_pvp(pair)
+		return
+	var right_health := int(fight.fighters["right"]["health"])
+	var left_move: Dictionary = _ask(world, "Rook", "fight_move", {"id": "strike"})
+	var right_move: Dictionary = _ask(world, "Wren", "fight_move", {"id": "strike"})
+	if String(left_move.get("ignored", "")) != "" or String(right_move.get("ignored", "")) != "":
+		_fail("a wind-up move was refused: " + str(left_move.get("ignored", "")) + " / " + str(right_move.get("ignored", "")))
+	if String(fight.fighters["left"]["phase"]) != "windup" or String(fight.fighters["right"]["phase"]) != "windup":
+		_fail("both players were not in the wind-up before the drop")
+	if int(fight.fighters["right"]["health"]) != right_health or fight.clock != 0:
+		_fail("a hit landed during the wind-up before the drop")
+	if int(fight.fighters["left"].get("progress_earned", 0)) != 0 or int(fight.fighters["right"].get("progress_earned", 0)) != 0:
+		_fail("a wind-up move gave skill progress before a hit landed")
+	_pvp_expect_clean(world, pair, "during the wind-up")
+	world._on_peer_disconnected(1)
+	if not world.rules.fights.is_empty():
+		_fail("a wind-up drop left the fight on the server")
+	if not (world.rules.view("Wren").get("fight", {}) as Dictionary).is_empty():
+		_fail("a wind-up drop left the other player in the fight")
+	if not _pvp_line_ok(String(world.rules.view("Wren").get("line", "")), "Rook"):
+		_fail("a wind-up drop gave no plain line: " + String(world.rules.view("Wren").get("line", "")))
+	_pvp_expect_clean(world, pair, "after the wind-up drop")
+	_pvp_check_free(world, "Wren", "after the wind-up drop")
+	var back_a = _pvp_reconnect(world, 3, "a@example.com", a_id, "Rook")
+	var accepted: Dictionary = _start_pvp_pair(world)
+	if String(accepted.get("ignored", "")) != "" or world.rules.fights.is_empty():
+		_fail("a new fight after the wind-up drop did not start: " + str(accepted.get("ignored", "")))
+	else:
+		_ask(world, "Rook", "fight_close", {})
+	back_a.link = Callable()
+	back_a.queue_free()
+	_free_pvp(pair)
+
+
+## A flood close and a logout during an online fight both end the fight for
+## both players, give the other one plain line and save no partial gain.
+func _test_pvp_logout_and_flood_end_fight() -> void:
+	var pair: Dictionary = _pvp_pair(base + "/pvp_flood_close", 30)
+	var world = pair["world"]
+	var a_id := String(pair["a_id"])
+	_start_pvp_pair(world)
+	var fight = _pvp_fight_strip(world, "the flood close test")
+	if fight == null:
+		_free_pvp(pair)
+		return
+	_pvp_earn_progress(world, fight, "the flood close test")
+	var closed := [0]
+	world.peer_close_links[1] = func() -> void: closed[0] += 1
+	for i: int in 1000:
+		world.request(1, {"action": "ping", "payload": {}, "seq": i + 1})
+	if not world.closed_peers.has(1) or closed[0] != 1:
+		_fail("the flood did not close the fighting connection once: " + str(closed[0]))
+	if not world.rules.fights.is_empty():
+		_fail("a flood close left the fight on the server")
+	var b_view: Dictionary = world.rules.view("Wren")
+	if not (b_view.get("fight", {}) as Dictionary).is_empty():
+		_fail("a flood close left the other player in the fight")
+	if not _pvp_line_ok(String(b_view.get("line", "")), "Rook"):
+		_fail("a flood close gave no plain line: " + String(b_view.get("line", "")))
+	if bool(world.rules.players["Rook"].get("online", true)):
+		_fail("a flood close left the flooding player online")
+	_pvp_expect_clean(world, pair, "after the flood close")
+	_pvp_check_free(world, "Wren", "after the flood close")
+	var back_a = _pvp_reconnect(world, 3, "a@example.com", a_id, "Rook")
+	var accepted: Dictionary = _start_pvp_pair(world)
+	if String(accepted.get("ignored", "")) != "" or world.rules.fights.is_empty():
+		_fail("a new fight after the flood close did not start: " + str(accepted.get("ignored", "")))
+	else:
+		_ask(world, "Rook", "fight_close", {})
+	back_a.link = Callable()
+	back_a.queue_free()
+	_free_pvp(pair)
+	# Logout during a fight.
+	pair = _pvp_pair(base + "/pvp_logout_close", 30)
+	world = pair["world"]
+	a_id = String(pair["a_id"])
+	_start_pvp_pair(world)
+	fight = _pvp_fight_strip(world, "the logout close test")
+	if fight == null:
+		_free_pvp(pair)
+		return
+	_pvp_earn_progress(world, fight, "the logout close test")
+	pair["a"].send("logout", {})
+	if not bool(pair["a"].login_result.get("logged_out", false)):
+		_fail("the logout during a fight did not log out: " + str(pair["a"].login_result))
+	if not world.rules.fights.is_empty():
+		_fail("a logout during a fight left the fight on the server")
+	b_view = world.rules.view("Wren")
+	if not (b_view.get("fight", {}) as Dictionary).is_empty():
+		_fail("a logout during a fight left the other player in the fight")
+	if not _pvp_line_ok(String(b_view.get("line", "")), "Rook"):
+		_fail("a logout during a fight gave no plain line: " + String(b_view.get("line", "")))
+	var b_client = pair["b"]
+	if b_client.fight_visible() or not b_client.town_visible():
+		_fail("the client did not close the fight view on a logout")
+	if not b_client._town_line.text.contains(String(b_view.get("line", ""))):
+		_fail("the client town line did not show the logout line: " + b_client._town_line.text)
+	if bool(world.rules.players["Rook"].get("online", true)):
+		_fail("a logout during a fight left the player online")
+	_pvp_expect_clean(world, pair, "after the logout")
+	_free_pvp(pair)
+
+
+## A server stop mid-fight saves clean characters with no partial fight state
+## or skill gain. After restart both load clean, play normally and a finished
+## fight still saves skill gains as before.
+func _test_pvp_restart_midfight_is_clean() -> void:
+	var path := base + "/pvp_restart_mid"
+	var pair: Dictionary = _pvp_pair(path, 30)
+	var world = pair["world"]
+	var store = world.store
+	var a_id := String(pair["a_id"])
+	var b_id := String(pair["b_id"])
+	var a_role := String(world.rules.players["Rook"].get("role", ""))
+	var b_role := String(world.rules.players["Wren"].get("role", ""))
+	_start_pvp_pair(world)
+	var fight = _pvp_fight_strip(world, "the restart test")
+	if fight == null:
+		_free_pvp(pair)
+		return
+	_pvp_earn_progress(world, fight, "the restart test")
+	if int(fight.fighters["left"].get("progress_earned", 0)) <= 0:
+		_fail("the restart test has no left skill gain on the fight copy")
+	if int(fight.fighters["right"].get("progress_earned", 0)) <= 0:
+		_fail("the restart test has no right skill gain on the fight copy")
+	# Stop the server mid-fight.
+	_free_pvp(pair)
+	await process_frame
+	_pvp_doc_clean(store, a_id, a_role, "a restart mid-fight Rook")
+	_pvp_doc_clean(store, b_id, b_role, "a restart mid-fight Wren")
+	# Restart and load both characters clean.
+	var again = _world(path)
+	again.rules.fixed_fight_seed = 30
+	var back_a = _pvp_reconnect(again, 3, "a@example.com", a_id, "Rook")
+	var back_b = _pvp_reconnect(again, 4, "b@example.com", b_id, "Wren")
+	if not bool(again.rules.players.get("Rook", {}).get("online", false)):
+		_fail("Rook did not load after the mid-fight restart")
+	if not bool(again.rules.players.get("Wren", {}).get("online", false)):
+		_fail("Wren did not load after the mid-fight restart")
+	if not (again.rules.view("Rook").get("fight", {}) as Dictionary).is_empty():
+		_fail("Rook loaded with the old fight after a mid-fight restart")
+	if not (again.rules.view("Wren").get("fight", {}) as Dictionary).is_empty():
+		_fail("Wren loaded with the old fight after a mid-fight restart")
+	_pvp_expect_clean(again, pair, "after the mid-fight restart")
+	var accepted: Dictionary = _start_pvp_pair(again)
+	if String(accepted.get("ignored", "")) != "" or again.rules.fights.is_empty():
+		_fail("a new fight after the mid-fight restart did not start: " + str(accepted.get("ignored", "")))
+	else:
+		var second = _pvp_fight_strip(again, "the post-restart fight")
+		if second != null:
+			if _pvp_strike(second, "left", "the post-restart left") and _pvp_strike(second, "right", "the post-restart right"):
+				second.fighters["right"]["health"] = 0
+				second._check_health_end()
+				var end_tick: Dictionary = _ask(again, "Wren", "fight_tick", {})
+				if String(end_tick.get("ignored", "")) != "":
+					_fail("the post-restart finish tick was refused: " + str(end_tick.get("ignored", "")))
+				var a_total := _pvp_progress_total(_saved_pvp_progress(again, a_id, a_role))
+				var b_total := _pvp_progress_total(_saved_pvp_progress(again, b_id, b_role))
+				if a_total <= 0 or b_total <= 0:
+					_fail("a finished fight after restart did not save skill gains: " + str(a_total) + " / " + str(b_total))
+				_ask(again, "Rook", "fight_close", {})
+	_pvp_check_free(again, "Rook", "after the mid-fight restart")
+	_pvp_check_free(again, "Wren", "after the mid-fight restart")
+	for client in [back_a, back_b]:
+		client.link = Callable()
+		client.queue_free()
+	again.queue_free()
+	await process_frame
 
 
 func _test_online_fight_start_and_end_in_town() -> void:
