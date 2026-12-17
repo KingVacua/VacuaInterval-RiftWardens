@@ -19,6 +19,7 @@ const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
+const Caps := preload("res://server/skill_caps.gd")
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const MapLoader := preload("res://world/map.gd")
 const PathFinder := preload("res://world/path.gd")
@@ -381,6 +382,10 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 	if not players.has(name):
 		return {"view": {}, "changed": false, "ignored": "unknown player"}
 	var p: Dictionary = players[name]
+	for fid: Variant in fights:
+		var active_fight = fights[fid]
+		if active_fight != null:
+			active_fight.server_now = now_time
 	var expired_deliver := expire_trades()
 	var answer := {"view": view(name), "changed": false, "ignored": ""}
 	if seq > 0 and seq == int(p.get("seq", 0)):
@@ -582,6 +587,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			"set_health",
 			"set_roll",
 			"set_fight_seed",
+			"set_skill_cap",
+			"skill_cap",
+			"clear_skill_cap",
+			"reset_skill_cap",
+			"set_skill",
+			"set_progress_skills",
 		]
 	):
 		return _no_change(name, Fight.SERVER_OWNS)
@@ -876,6 +887,7 @@ func _start_fight(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, TRAINER_EMPTY_LINE)
 	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
 	var fight = Fight.new()
+	fight.server_now = now_time
 	var style_in: Dictionary = p.get("last_fight", {}).get("style", {}).get("left", {})
 	if not fight.start_training(pick, name, String(p["role"]), party, roles, skills, style_in):
 		return _no_change(name, "the fight cannot start")
@@ -1084,6 +1096,7 @@ func _start_pvp_fight(a: String, b: String) -> String:
 	var party_b := _pvp_party(b)
 	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
 	var fight = Fight.new()
+	fight.server_now = now_time
 	if not fight.start_pvp(pick, a, role_a, party_a, b, role_b, party_b, roles, skills):
 		return "the fight cannot start"
 	fight_seq += 1
@@ -1346,6 +1359,7 @@ func _commit_fight_skills(fight) -> void:
 			continue
 		var character: Dictionary = Method.character(party, role)
 		Progress.commit(character, fighter.get("progress_skills", {}), config)
+		Caps.commit(character, fighter.get("skill_cap", {}))
 
 
 func _fight_close(name: String) -> Dictionary:
@@ -1897,18 +1911,23 @@ func _choose(name: String, payload: Dictionary) -> Dictionary:
 		_apply_item(choice["item"], name)
 	var role := String(players[name]["role"])
 	var character := Method.character(party, role)
+	var capped := false
 	for tag: String in choice.get("tags", []):
-		note_tag(
+		if not note_tag(
 			party,
 			character,
 			tag,
 			Method.decision_points(bool(choice.get("costly", false))),
 			hints,
 			traits,
-			skills
-		)
+			skills,
+			now_time
+		):
+			capped = true
 	players[name]["acted"] = beat_id
 	_enter(String(choice.get("next", "")))
+	if capped:
+		players[name]["line"] = Caps.CAP_LINE
 	return {"view": view(name), "changed": true}
 
 
@@ -2000,7 +2019,8 @@ func _act(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, "unknown tag")
 	var role := String(players[name]["role"])
 	var character := Method.character(party, role)
-	note_tag(party, character, tag, 1, hints, traits, skills)
+	if not note_tag(party, character, tag, 1, hints, traits, skills, now_time):
+		players[name]["line"] = Caps.CAP_LINE
 	players[name]["acted"] = beat_id
 	return {"view": view(name), "changed": true}
 
@@ -2357,13 +2377,23 @@ static func note_tag(
 	points: int,
 	hints: Dictionary,
 	traits: Dictionary,
-	skills: Dictionary
-) -> void:
+	skills: Dictionary,
+	now := -1.0
+) -> bool:
 	Method.add_weight(character, tag, points)
 	var line := Method.hint(character, hints, tag)
 	if not line.is_empty():
 		Rules.add_log(party, line)
 	Method.behaviour_offer(character, traits, party.get("pool", []), tag)
+	if Skills.for_tag(skills, tag).is_empty():
+		return true
+	var cap := Caps.state_of(character)
+	if now >= 0.0:
+		if not Caps.try_use(cap, now):
+			character[Caps.FIELD] = cap
+			Rules.add_log(party, Caps.CAP_LINE)
+			return false
+		character[Caps.FIELD] = cap
 	for id: String in Skills.use(character, skills, tag):
 		Rules.add_log(
 			party,
@@ -2374,6 +2404,7 @@ static func note_tag(
 				+ "."
 			)
 		)
+	return true
 
 
 static func first_tag(beat: Dictionary) -> String:
