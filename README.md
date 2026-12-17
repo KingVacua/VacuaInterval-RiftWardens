@@ -1,14 +1,14 @@
-# VacuaInterval-RiftWardens
+# Unacceptable Online
 
-VacuaInterval: Rift Wardens - a multiplayer massive online game (MMO) set in the VacuaInterval universe. Players join a shared persistent world as Rift Wardens, with pre-push audit and role-based member control.
+Unacceptable Online - a multiplayer massive online game (MMO) tied to the Unacceptable graphic novel, with pre-push audit and role-based member control.
 
 ## Genre
 
-Multiplayer massive online game (MMO): a persistent shared world, many concurrent players, roles and party/guild-style groups. Co-op play with one or two players is the current playtest scope while the online layer is built.
+Multiplayer massive online game (MMO): a persistent shared world, many concurrent players, roles and party/guild-style groups. The current prototype runs 2-4 players on a dedicated authoritative server (see `docs/network-contract.json`) and is growing toward a massive online world.
 
 ## Progress with the book
 
-The game opens content as the graphic novel comes out. One file holds the plan:
+The game opens content as each issue of the Unacceptable graphic novel comes out. One file holds the plan:
 `game/progression.json`.
 
 - It lists the issues, in order, each with `released`.
