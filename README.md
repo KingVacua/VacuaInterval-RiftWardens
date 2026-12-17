@@ -1,6 +1,10 @@
 # VacuaInterval-RiftWardens
 
-VacuaInterval: Rift Wardens - co-op multiplayer game with pre-push audit and role-based member control.
+VacuaInterval: Rift Wardens - a multiplayer massive online game (MMO) set in the VacuaInterval universe. Players join a shared persistent world as Rift Wardens, with pre-push audit and role-based member control.
+
+## Genre
+
+Multiplayer massive online game (MMO): a persistent shared world, many concurrent players, roles and party/guild-style groups. Co-op play with one or two players is the current playtest scope while the online layer is built.
 
 ## Progress with the book
 
