@@ -20,6 +20,7 @@ const WorldTalkScript := preload("res://server/world_talk.gd")
 const WorldTradeScript := preload("res://server/world_trade.gd")
 const WorldBankScript := preload("res://server/world_bank.gd")
 const WorldWorkScript := preload("res://server/world_work.gd")
+const WorldRestScript := preload("res://server/world_rest.gd")
 const WorldGroundScript := preload("res://server/world_ground.gd")
 const WorldRulesScript := preload("res://server/world_rules.gd")
 const TownViewScript := preload("res://world/town_view.gd")
@@ -92,6 +93,7 @@ func _run() -> void:
 	_test_trade_between_two_clients()
 	await _test_bank_survives_reconnect_and_restart()
 	await _test_work_survives_reconnect_and_restart()
+	await _test_rest_health_survives_relog_and_restart()
 	await _test_ground_survives_disconnect_and_second_player()
 	await _test_map_and_tile_survive_reconnect_and_restart()
 	await _test_wild_creatures_restart_and_saved_character()
@@ -2849,6 +2851,120 @@ func _test_work_survives_reconnect_and_restart() -> void:
 	again.queue_free()
 
 
+func _saved_health(store, character_id: String, role: String) -> int:
+	var doc: Dictionary = store.load_character(character_id)
+	return int(doc.get("party", {}).get("health", {}).get(role, -1))
+
+
+func _test_rest_health_survives_relog_and_restart() -> void:
+	var world = _world(base + "/rest")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "rest@example.com", "correct horse", "Sleeper")
+	world.links["Sleeper"] = a.receive_view
+	var id := String(world.rules.players.get("Sleeper", {}).get("character", ""))
+	var role := String(world.rules.players.get("Sleeper", {}).get("role", ""))
+	if id.is_empty() or role.is_empty():
+		_fail("the rest test character did not enter")
+		a.queue_free()
+		world.queue_free()
+		return
+	var conf: Dictionary = WorldRestScript.load_config()
+	if conf.is_empty():
+		_fail("rest.json is missing for the saved health test")
+		world.queue_free()
+		return
+	var step := WorldRestScript.seconds_per_tick(conf)
+	var gain := WorldRestScript.health_per_tick(conf)
+	var full: int = world.rules._full_health("Sleeper")
+	world.rules.party["health"][role] = 4
+	world.rules.players["Sleeper"]["x"] = WorldRestScript.REST_TILE.x
+	world.rules.players["Sleeper"]["y"] = WorldRestScript.REST_TILE.y
+	world.rules.players["Sleeper"]["path"] = []
+	world.rules.save_all()
+	if _saved_health(world.store, id, role) != 4:
+		_fail("the saved rest test health did not start at 4")
+	var before_character := JSON.stringify(world.rules.party.get("characters", {}))
+	a.last_refusal = ""
+	a.submit_command("rest")
+	if a.last_refusal != "":
+		_fail("a client rest on the rest tile was refused: " + a.last_refusal)
+	if not bool(a.view.get("resting", false)):
+		_fail("the client view did not show resting after rest")
+	if int(a.view.get("health", -1)) != 4 or int(a.view.get("health_max", -1)) != full:
+		_fail("the client view did not show the plain health fields: " + str(a.view.get("health", -1)))
+	if String(a.view.get("line", "")) != WorldRestScript.START_LINE:
+		_fail("the client rest line is wrong: " + String(a.view.get("line", "")))
+	if not a._status.text.contains("Health: 4 of " + str(full)):
+		_fail("the client status did not show health: " + a._status.text)
+	if not a._status.text.contains("Resting."):
+		_fail("the client status did not show resting: " + a._status.text)
+	# One server timer tick on the world path recovers health and saves it.
+	world.advance_world(step + 0.001)
+	var after_one := mini(full, 4 + gain)
+	if int(a.view.get("health", -1)) != after_one:
+		_fail("one server rest tick did not reach the client view: " + str(a.view.get("health", -1)))
+	if _saved_health(world.store, id, role) != after_one:
+		_fail("one rest tick did not save health on the character: " + str(_saved_health(world.store, id, role)))
+	if bool(a.view.get("resting", false)) and not a._status.text.contains("Resting."):
+		_fail("the client status dropped resting while resting: " + a._status.text)
+	if after_one >= full and bool(a.view.get("resting", false)):
+		_fail("reaching full health on a server tick did not end rest")
+	if JSON.stringify(world.rules.party.get("characters", {})) != before_character:
+		_fail("rest changed skills, experience or character progress in the saved path")
+	var kept := int(a.view.get("health", after_one))
+	# Log out and back in: the recovered health stays and resting is not saved.
+	a.send("logout", {})
+	a.send("login", {"email": "rest@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after resting failed")
+		a.queue_free()
+		world.queue_free()
+		return
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not re-enter after resting: " + String(a.login_result.get("line", "")))
+		a.queue_free()
+		world.queue_free()
+		return
+	if int(a.view.get("health", -1)) != kept:
+		_fail("relog did not keep the recovered health: " + str(a.view.get("health", -1)))
+	if bool(a.view.get("resting", false)):
+		_fail("relog kept the resting flag")
+	if _saved_health(world.store, id, role) != kept:
+		_fail("relog saved the wrong health: " + str(_saved_health(world.store, id, role)))
+	# Restart the whole world: the same recovered health loads from the save.
+	world.queue_free()
+	await process_frame
+	var again = _world(base + "/rest")
+	again.now_override = 3000.0
+	var b = _client(again, 3)
+	again.links["Sleeper"] = b.receive_view
+	b.send("login", {"email": "rest@example.com", "password": "correct horse"})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the login after the rest restart failed")
+		again.queue_free()
+		return
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the rest restart: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if int(b.view.get("health", -1)) != kept:
+		_fail("restart did not keep the recovered health: " + str(b.view.get("health", -1)))
+	if int(b.view.get("health_max", -1)) != full:
+		_fail("restart did not keep the plain health_max field: " + str(b.view.get("health_max", -1)))
+	if bool(b.view.get("resting", false)):
+		_fail("restart kept the resting flag")
+	if _saved_health(again.store, id, role) != kept:
+		_fail("restart saved the wrong health: " + str(_saved_health(again.store, id, role)))
+	var before_parsed: Variant = JSON.parse_string(before_character)
+	var after_parsed: Variant = JSON.parse_string(JSON.stringify(again.rules.party.get("characters", {})))
+	if JSON.stringify(after_parsed) != JSON.stringify(before_parsed):
+		_fail("restart changed skills, experience or character progress")
+	b.queue_free()
+	again.queue_free()
+
+
 func _ground_totals(rules, names: Array) -> Dictionary:
 	var out := {}
 	for who: String in names:
@@ -3236,11 +3352,26 @@ func _test_service_hints_in_town_line() -> void:
 	client.receive_view(view)
 	if not client._town_line.text.contains(TownViewScript.WORK_HINT):
 		_fail("the work hint did not show within one tile: " + client._town_line.text)
+	view["you"] = {"x": TownViewScript.REST_TILE.x, "y": TownViewScript.REST_TILE.y}
+	client.receive_view(view)
+	shown = client._town_line.text
+	if not shown.contains(TownViewScript.REST_HINT):
+		_fail("the rest hint did not show on the rest spot: " + shown)
+	if shown.contains(TownViewScript.BANK_HINT) or shown.contains(TownViewScript.WORK_HINT):
+		_fail("another service hint showed on the rest spot: " + shown)
+	view["you"] = {"x": TownViewScript.REST_TILE.x - 1, "y": TownViewScript.REST_TILE.y}
+	client.receive_view(view)
+	if not client._town_line.text.contains(TownViewScript.REST_HINT):
+		_fail("the rest hint did not show within one tile: " + client._town_line.text)
 	view["you"] = {"x": 16, "y": 14}
 	client.receive_view(view)
 	shown = client._town_line.text
-	if shown.contains(TownViewScript.BANK_HINT) or shown.contains(TownViewScript.WORK_HINT):
-		_fail("a service hint showed away from both spots: " + shown)
+	if (
+		shown.contains(TownViewScript.BANK_HINT)
+		or shown.contains(TownViewScript.WORK_HINT)
+		or shown.contains(TownViewScript.REST_HINT)
+	):
+		_fail("a service hint showed away from every spot: " + shown)
 	# A server line always wins and the hint never replaces it.
 	view["you"] = {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}
 	view["line"] = "you drop item-might x2"

@@ -2,6 +2,7 @@
 # time: day
 # mark: 16 13
 # gate: 19 29
+# rest: 14 14
 # legend: . ground
 # legend: , road
 # legend: = pavement

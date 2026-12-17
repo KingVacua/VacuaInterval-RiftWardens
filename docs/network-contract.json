@@ -10,8 +10,8 @@
     "movement": "planned: server validates client input (not implemented)",
     "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
-    "ground_items": "server owns ground piles on town and wild tiles and every drop and take; each pile belongs to one map and the view carries only the player's own map piles; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile on that map can take them; banked items never drop; clients cannot set ground piles directly; the ground_piles view field carries tile, item id and count only; with the wild creature and reading fields below protocol is 15",
-    "maps": "server owns two maps, town and wild, loaded from plain map files with one gate tile each in the # gate: x y header; stepping onto a gate uses the existing walk step, clears the path and moves the player to the other map's gate tile with one plain line; a fight ends before any gate move; town services are refused on wild; players on different maps cannot see each other in players_at, talk, trade or fight challenges; the view map field names the player's map; the character save stores map beside x and y; wild creatures stay on wild and never cross the gate; protocol is 15",
+    "ground_items": "server owns ground piles on town and wild tiles and every drop and take; each pile belongs to one map and the view carries only the player's own map piles; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile on that map can take them; banked items never drop; clients cannot set ground piles directly; the ground_piles view field carries tile, item id and count only; with the town rest spot fields below protocol is 16",
+    "maps": "server owns two maps, town and wild, loaded from plain map files with one gate tile each in the # gate: x y header; stepping onto a gate uses the existing walk step, clears the path and moves the player to the other map's gate tile with one plain line; a fight ends before any gate move; town services are refused on wild; players on different maps cannot see each other in players_at, talk, trade or fight challenges; the view map field names the player's map; the character save stores map beside x and y; wild creatures stay on wild and never cross the gate; protocol is 16",
     "wild_creatures": "server owns every wild creature; one kind lives in game/world/creatures.json with placeholder names and numbers for Jermont; spawns are fixed # creature: x y lines in the wild map file only; each round the server picks one fixed intent from its own seeded stream before the player chooses and shows a plain tell; the player picks one of the ten existing table moves, and the round resolves through the same shared table percent and active path as player fights; no creature in town; a loss never deletes items or skills, ends the fight, restores health and stands the player on the last safe tile; a win commits skill gains through the existing path, shows a plain win line and drops the item on the creature's tile through ground piles when there is room; creatures are server-only memory state, not saved, so restart restores every creature",
     "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field was added for the bank",
     "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field was added for the work spot",
@@ -27,7 +27,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 15,
+  "protocol_version": 16,
   "maps": {
     "owner": "server",
     "ids": ["town", "wild"],
@@ -51,7 +51,7 @@
     "map_isolation": "players on different maps do not appear in each other's players_at or who, do not hear each other's say, cannot trade (that player is too far away) and cannot challenge each other to a fight (too far to fight); ground piles belong to one map",
     "client_rules": "the town view loads the matching map file for the map field in the view, uses the same camera, walk and path code, draws the gate tile as a wooden frame with a dark opening in the existing palette, and draws bank and work markers and hints on the town map only",
     "saved": "map beside x and y in the character save; reconnect and restart restore the same map and tile; old saves without map or tile load at the town start tile",
-    "fields": {"view": "map names the player's map; the new creatures[] field is empty on town and list-only on wild; protocol is 15 with the creature reading fields"}
+    "fields": {"view": "map names the player's map; the new creatures[] field is empty on town and list-only on wild; protocol is 16 with the rest spot fields"}
   },
   "world_clock": {
     "owner": "server",
@@ -231,7 +231,7 @@
       "take_ground_item", "clear_ground", "ground_result"
     ],
     "fields": {
-      "view": "ground_piles[] in every view: a flat list of plain entries for the player's own map with tile, item id and count only; this view field was added at protocol 13 and stays in protocol 15",
+      "view": "ground_piles[] in every view: a flat list of plain entries for the player's own map with tile, item id and count only; this view field was added at protocol 13 and stays in protocol 16",
       "ground_piles[]": "one ground pile on the player's own map: x and y tile, item id and whole count; no owner or character name"
     }
   },
@@ -343,6 +343,34 @@
       "view": "line (plain work line or the existing cap line) and refused (one-shot refusal to the sender); no new view field was added for the work spot",
       "saved": "work {last: server seconds} in the character save beside bank[] and inventory[]; skill uses under party character skills; cap times under skill_cap"
     }
+  },
+  "rest": {
+    "owner": "server",
+    "tile": {"x": 14, "y": 14},
+    "map_header": "# rest: 14 14 in game/world/maps/town.txt, read by game/world/map.gd",
+    "tile_constant": "REST_TILE in game/server/world_rest.gd, matched by client REST_TILE in game/world/town_view.gd in a headless drift test",
+    "config": "game/world/rest.json: placeholder health_per_tick 1, seconds_per_tick 1.0 and plain_server_timer true for Jermont to tune",
+    "command": "rest starts and stays resting while the player stands on the rest tile on town; rest never works on the wild map and says no rest here",
+    "rule": "each plain server timer tick raises health by health_per_tick up to full health and shows a plain line; reaching full health ends rest on its own with a plain line; rest never grants skill or experience, never moves a player and never protects from a fight challenge",
+    "health": "health changes go through the existing saved-character party.health path; a rest tick saves all seated characters; a relog or restart keeps recovered health; the server stays the only owner of health; resting and the tick accumulator are not saved",
+    "interrupts": "any other command, a move step, a trade, a bank action, a work action, a ground action, a gate move, a fight start, a challenge received, a disconnect or a stop ends rest at once with no recovery for the interrupted tick",
+    "actions": {"rest": ["rest"]},
+    "refusals": {
+      "not_on_tile_or_wild": "no rest here",
+      "full_health": "you are already at full health",
+      "in_fight": "the fight is open",
+      "trade_open": "you are trading",
+      "bank_state": "you are banking",
+      "working": "you are working",
+      "chapter_open": "the chapter is open"
+    },
+    "fields": {
+      "view": "top-level resting (bool), health (int) and health_max (int) on every view; these fields make protocol 16",
+      "line": "plain rest lines: you start resting; you rest: health +N, now X of Y; you finish resting: health X of Y",
+      "saved": "party.health[role] as before; resting and the tick accumulator are not saved and no new saved field was added"
+    },
+    "client": "small palette bed marker on the rest tile like the bank and work markers; town hint rest spot: type rest within one tile; town marker list includes the rest tile; status line shows Health: X of Y. and Resting.",
+    "tests": "game/tests/world_check.gd and game/tests/account_check.gd cover full recovery by ticks, every listed interrupt with no interrupted tick gain, refusals in every listed state and on wild, relog and restart health persistence, no skill gain, challenge while resting, and the tile drift check"
   },
   "fight": {
     "owner": "server",
@@ -536,7 +564,7 @@
       "fake_numbers": "the server rolls and keeps every number"
     },
     "fields": {
-      "view": "creatures[] in every view: the living wild creatures on the player's own map with id, kind, name, colour, x, y, health, health_max and the visible timing and damage numbers; empty on town; the creature fight reading fields are new, so protocol is 15",
+      "view": "creatures[] in every view: the living wild creatures on the player's own map with id, kind, name, colour, x, y, health, health_max and the visible timing and damage numbers; empty on town; the creature fight reading fields were added at protocol 15 and remain in protocol 16 with the rest spot fields",
       "fight.mode": "creature in a wild creature fight",
       "fight.creature": "plain state: id, name, colour, health, health_max, windup, active, recovery, damage_min, damage_max, round, tell, tell_state (clear or vague), tell_clear, intent (actual only when the tell is clear, unknown when vague, empty when finished), reading_skill, reading_level, reading_chance, reading_bonus, shown_hit, shown_block, awaiting_pick",
       "fight.reading": "plain state for the round: skill, level, chance, bonus, tell, tell_state (clear or vague), tell_clear, shown_hit, shown_block; all snapshot from Guarding and the creature intent before the player pick",

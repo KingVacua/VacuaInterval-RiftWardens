@@ -31,6 +31,7 @@ const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
+const WorldRest := preload("res://server/world_rest.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
 
@@ -50,7 +51,6 @@ const CHAPTER_ACTIONS := [
 	"roll",
 	"advance",
 	"use_item",
-	"rest",
 	"act",
 	"take_offer",
 	"pass_offer",
@@ -207,6 +207,8 @@ var store
 var chapter_path := ""
 ## The training partner figure and its stated reading rule.
 var trainer_conf: Dictionary = {}
+## Placeholder rest tuning from game/world/rest.json, loaded at start.
+var rest_config: Dictionary = {}
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -296,6 +298,11 @@ func start(path: String, save_path := "") -> bool:
 	creatures = WorldCreatures.new()
 	if not creatures.setup(maps.get(WILD_MAP, null)):
 		errors.append_array(creatures.errors)
+	rest_config = WorldRest.load_config()
+	if rest_config.is_empty():
+		errors.append("rest config is missing or invalid: " + WorldRest.CONFIG_PATH)
+	if map != null and map.rest != WorldRest.REST_TILE:
+		errors.append("town rest tile does not match world_rest REST_TILE")
 	trainer_conf = {}
 	var trainer_text := FileAccess.get_file_as_string(TRAINER)
 	if not trainer_text.is_empty():
@@ -340,6 +347,8 @@ func join(name: String, peer := 0) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"resting": false,
+		"rest_elapsed": 0.0,
 		"work": {},
 		"fight_id": "",
 		"fight_log": [],
@@ -359,6 +368,7 @@ func join(name: String, peer := 0) -> Dictionary:
 func leave(name: String) -> void:
 	if not players.has(name):
 		return
+	_end_rest(name)
 	if _in_fight(name):
 		_end_fight_state(name, _fight_left_line(name, "left"))
 	players[name]["online"] = false
@@ -387,6 +397,9 @@ func view(name: String) -> Dictionary:
 		"town_life": town_life() if player_map == TOWN_MAP else {},
 		"page": bool(p.get("page", false)),
 		"line": String(p.get("line", "")),
+		"resting": bool(p.get("resting", false)),
+		"health": _health_of(name),
+		"health_max": _full_health(name),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
 		"path": _tiles_json(p.get("path", [])),
 		"marked": {"x": here_map.mark.x, "y": here_map.mark.y} if here_map != null else {},
@@ -453,6 +466,9 @@ func advance_world(delta: float) -> bool:
 		changed = true
 	if creatures != null and creatures.advance(delta):
 		changed = true
+	if advance_rest(delta):
+		save_all()
+		changed = true
 	return changed
 
 
@@ -490,7 +506,10 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 	else:
 		if seq > 0:
 			p["seq"] = seq
+		var was_resting := bool(p.get("resting", false))
 		answer = _dispatch(name, action, payload)
+		if was_resting and not bool(p.get("resting", false)) and not bool(answer.get("changed", false)):
+			answer["changed"] = true
 		if bool(answer.get("changed", false)):
 			save_all()
 	if not expired_deliver.is_empty():
@@ -541,6 +560,8 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"resting": false,
+		"rest_elapsed": 0.0,
 		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
@@ -578,6 +599,8 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"resting": false,
+		"rest_elapsed": 0.0,
 		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
@@ -671,6 +694,8 @@ func _hello(name: String, seq: int) -> Dictionary:
 
 func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	var answer := {"view": view(name), "changed": false, "ignored": "unknown command"}
+	if action != "rest":
+		_end_rest(name)
 	var refusal := ""
 	if action in TIME_ACTIONS:
 		refusal = SERVER_OWNS_CLOCK
@@ -852,6 +877,7 @@ func step() -> bool:
 		var route: Array = p.get("path", [])
 		if route.is_empty():
 			continue
+		_end_rest(name)
 		var next: Vector2i = route.pop_front()
 		p["path"] = route
 		var map_id := _map_of_player(name)
@@ -883,6 +909,7 @@ func step() -> bool:
 ## "Walk to this tile". The server checks the tile and finds the path itself,
 ## so a client never says where its character is.
 func _walk(name: String, payload: Dictionary) -> Dictionary:
+	_end_rest(name)
 	var left_fight := false
 	if _in_fight(name):
 		left_fight = _end_fight_state(name, _fight_left_line(name, "walked away"))
@@ -909,6 +936,7 @@ func _walk(name: String, payload: Dictionary) -> Dictionary:
 
 
 func _stop(name: String) -> Dictionary:
+	_end_rest(name)
 	if _in_fight(name):
 		_end_fight_state(name, _fight_left_line(name, "walked away"))
 	players[name]["path"] = []
@@ -1183,6 +1211,8 @@ func _challenge(name: String, payload: Dictionary) -> Dictionary:
 	}
 	players[name]["line"] = ""
 	players[to]["line"] = ""
+	_end_rest(name)
+	_end_rest(to)
 	return {"view": view(name), "changed": true, "ignored": "", "challenge": cid}
 
 
@@ -2057,6 +2087,7 @@ func _trade_offer(name: String, payload: Dictionary) -> Dictionary:
 	if not trade.offer_id_for(name).is_empty() or not trade.offer_id_for(target).is_empty():
 		return _no_change(name, WorldTrade.ALREADY_OPEN_LINE)
 	var offer: Dictionary = trade.open_offer(name, target, list, now_time)
+	_end_rest(target)
 	var out := view(name)
 	out["trade"] = trade.state_for(String(offer.get("id", "")), now_time)
 	out["trade_line"] = WorldTrade.OFFERED_LINE
@@ -2647,10 +2678,157 @@ func _use_item(name: String, payload: Dictionary) -> Dictionary:
 
 func _rest(name: String) -> Dictionary:
 	var beat := current_beat()
-	if not beat.has("rest"):
-		return _no_change(name, "no rest here")
-	Rules.rest(party, int(beat.get("rest", {}).get("health", 0)))
-	return {"view": view(name), "changed": true}
+	if bool(players[name].get("page", false)) and beat.has("rest"):
+		_end_rest(name)
+		Rules.rest(party, int(beat.get("rest", {}).get("health", 0)))
+		return {"view": view(name), "changed": true}
+	return _rest_at_spot(name)
+
+
+## The fixed town rest tile, in one place for tests and server data.
+func rest_tile() -> Vector2i:
+	return WorldRest.REST_TILE
+
+
+func _health_of(name: String) -> int:
+	var role := String(players.get(name, {}).get("role", ""))
+	if role.is_empty():
+		return 0
+	return Rules.health_of(party, role)
+
+
+## Full health uses the same value as a fight: base health plus the Enduring
+## bonus. No rest code writes progress, skills or experience.
+func _full_health(name: String) -> int:
+	var role := String(players.get(name, {}).get("role", ""))
+	if role.is_empty():
+		return Rules.HEALTH_MAX
+	var character := Method.character(party, role)
+	return Rules.HEALTH_MAX + Progress.bonus_of(character, "enduring")
+
+
+func _at_rest(name: String) -> bool:
+	if not players.has(name):
+		return false
+	if _map_of_player(name) != TOWN_MAP:
+		return false
+	var p: Dictionary = players[name]
+	return (
+		int(p.get("x", -1)) == WorldRest.REST_TILE.x
+		and int(p.get("y", -1)) == WorldRest.REST_TILE.y
+	)
+
+
+func _end_rest(name: String) -> bool:
+	if not players.has(name):
+		return false
+	var p: Dictionary = players[name]
+	var was := bool(p.get("resting", false))
+	p["resting"] = false
+	p["rest_elapsed"] = 0.0
+	return was
+
+
+## The plain line when a resting player is in another busy state. Empty means
+## rest is allowed. A refusal never changes health.
+func _rest_block_line(name: String) -> String:
+	var p: Dictionary = players.get(name, {})
+	if bool(p.get("page", false)):
+		return "the chapter is open"
+	if trade != null and not trade.offer_id_for(name).is_empty():
+		return CREATURE_TRADING_LINE
+	if _at_bank(name) or bool(p.get("banking", false)):
+		return CREATURE_BANKING_LINE
+	var last := WorldWork.last_of(p.get("work", {}))
+	if (
+		bool(p.get("working", false))
+		or (last >= 0.0 and now_time - last < WorldWork.WORK_COOLDOWN_SECONDS)
+	):
+		return CREATURE_WORKING_LINE
+	return ""
+
+
+## Starts or stays in resting on the town rest tile. A refusal never changes
+## health or position, and rest never works on the wild map.
+func _rest_at_spot(name: String) -> Dictionary:
+	var p: Dictionary = players[name]
+	if _map_of_player(name) != TOWN_MAP or not _at_rest(name):
+		return _no_change(name, WorldRest.NO_REST_LINE)
+	var busy := _rest_block_line(name)
+	if not busy.is_empty():
+		if bool(p.get("resting", false)):
+			_end_rest(name)
+		return _no_change(name, busy)
+	var full := _full_health(name)
+	var health := _health_of(name)
+	if health >= full:
+		_end_rest(name)
+		return _no_change(name, WorldRest.FULL_HEALTH_LINE)
+	if bool(p.get("resting", false)):
+		return {"view": view(name), "changed": false, "ignored": ""}
+	p["resting"] = true
+	p["rest_elapsed"] = 0.0
+	p["path"] = []
+	p["line"] = WorldRest.START_LINE
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
+## Advances resting by server seconds. Each full tick restores health up to
+## full, saves on the world clock path, and ends rest when full. Any invalid
+## state ends rest at once with no gain for that partial tick.
+func advance_rest(delta: float) -> bool:
+	if rest_config.is_empty() or not WorldRest.is_plain_timer(rest_config):
+		return false
+	var step := WorldRest.seconds_per_tick(rest_config)
+	var gain := WorldRest.health_per_tick(rest_config)
+	if step <= 0.0 or gain <= 0:
+		return false
+	var changed := false
+	for name: String in order:
+		if not players.has(name):
+			continue
+		var p: Dictionary = players[name]
+		if not bool(p.get("resting", false)):
+			continue
+		if (
+			not bool(p.get("online", true))
+			or _in_fight(name)
+			or not _rest_block_line(name).is_empty()
+			or not _at_rest(name)
+		):
+			if _end_rest(name):
+				changed = true
+			continue
+		var full := _full_health(name)
+		var health := _health_of(name)
+		if health >= full:
+			_end_rest(name)
+			p["line"] = WorldRest.finish_line(health, full)
+			changed = true
+			continue
+		var elapsed := float(p.get("rest_elapsed", 0.0)) + maxf(delta, 0.0)
+		var ticks := 0
+		while elapsed + 0.000001 >= step and bool(p.get("resting", false)):
+			elapsed -= step
+			health = _health_of(name)
+			if health >= full:
+				_end_rest(name)
+				p["line"] = WorldRest.finish_line(health, full)
+				break
+			var before := health
+			var next := mini(full, before + gain)
+			party["health"][String(p["role"])] = next
+			ticks += 1
+			if next >= full:
+				_end_rest(name)
+				p["line"] = WorldRest.finish_line(next, full)
+				break
+			p["line"] = WorldRest.tick_line(next - before, next, full)
+		if ticks > 0:
+			changed = true
+		if bool(p.get("resting", false)):
+			p["rest_elapsed"] = elapsed
+	return changed
 
 
 ## "I act this way": one use on the tag of this page, once per player per page.

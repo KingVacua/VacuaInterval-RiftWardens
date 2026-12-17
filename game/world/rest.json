@@ -1,0 +1,6 @@
+{
+	"what": "PLACEHOLDER: town rest spot tuning. Change these numbers freely; no code edits are needed. health_per_tick is the health gained each server tick. seconds_per_tick is the real-time gap between ticks. plain_server_timer true means the server ticks rest on its own clock and clients never tick it.",
+	"health_per_tick": 1,
+	"seconds_per_tick": 1.0,
+	"plain_server_timer": true
+}
