@@ -1,0 +1,33 @@
+name: apply-bank-patch
+
+on:
+  push:
+    branches: [bank-town-spot]
+
+permissions: write-all
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cat .deliver/c* | base64 -d | xz -d > /tmp/bank.patch
+          echo "e2660461cef42cbfd20d24aa7652d1f3f8ce1ff7841dabafd6e0aea950dca7bb  /tmp/bank.patch" | sha256sum -c -
+          git apply --binary --whitespace=nowarn /tmp/bank.patch
+          git status --short
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -rf .deliver .github/workflows/apply-bank-patch.yml
+          git add -A
+          git commit -m "Add town bank spot, bank list, commands, saves and tests"
+          git push
