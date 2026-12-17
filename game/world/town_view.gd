@@ -18,6 +18,16 @@ const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
 ## state; these tiles only place the palette drawing.
 const MARKET_TILE := Vector2i(13, 13)
 const SHOP_TILE := Vector2i(27, 13)
+## The bank and work spot tiles match the server constants in
+## game/server/world_bank.gd and game/server/world_work.gd. The client draws
+## only their markers; the server owns both services. A headless check fails
+## if these constants drift from the server ones.
+const BANK_TILE := Vector2i(18, 13)
+const WORK_TILE := Vector2i(26, 13)
+## Client-only short town line hints near a service spot. No server field is
+## used for them.
+const BANK_HINT := "bank: type bank to see your bank"
+const WORK_HINT := "work spot: type work"
 ## The clear line a client shows when it has no server clock yet.
 const NO_CLOCK_LINE := "Waiting for the world clock from the server."
 
@@ -185,6 +195,19 @@ func _clock_label(day_value: int, minute_value: int) -> String:
 	return "day " + str(day_value) + ", " + str(hour_value) + ":" + minute_part
 
 
+## A short client-side hint when the player is on or within one tile of the
+## bank or the work spot, or empty. The distance is the sum of the x and y
+## tile gaps, like other town reach checks. No server message is used.
+func service_hint() -> String:
+	if you.x < 0 or you.y < 0:
+		return ""
+	if absi(you.x - BANK_TILE.x) + absi(you.y - BANK_TILE.y) <= 1:
+		return BANK_HINT
+	if absi(you.x - WORK_TILE.x) + absi(you.y - WORK_TILE.y) <= 1:
+		return WORK_HINT
+	return ""
+
+
 func _sync_light() -> void:
 	if light == null:
 		return
@@ -248,6 +271,7 @@ func _draw() -> void:
 	_draw_mark(origin)
 	_draw_light(origin)
 	_draw_town_life(origin)
+	_draw_service_marks(origin)
 	_draw_ground_piles(origin)
 	_draw_path(origin)
 	_draw_townspeople(origin)
@@ -490,6 +514,45 @@ func _draw_path(origin: Vector2) -> void:
 	for tile: Vector2i in path:
 		var centre := origin + (Vector2(tile) + Vector2(0.5, 0.5)) * t
 		draw_circle(centre, maxf(2.0, t * 0.12), palette.faded("now", 0.6))
+
+
+## Draws the small bank strongbox and workbench marks in the same palette style
+## as the market and shop marks. They are client-side overlays from the tile
+## constants only; they never change the map tiles or walking.
+func _draw_service_marks(origin: Vector2) -> void:
+	_draw_service_mark(origin, BANK_TILE)
+	_draw_service_mark(origin, WORK_TILE)
+
+
+func _draw_service_mark(origin: Vector2, tile: Vector2i) -> void:
+	var r := _rect(origin, tile.x, tile.y)
+	var t := r.size.x
+	for raw: Variant in service_marker_shapes(tile):
+		var shape: Dictionary = raw
+		var bounds: Rect2 = shape["bounds"]
+		var box := Rect2(r.position + bounds.position * t, bounds.size * t)
+		draw_rect(box, palette.color(String(shape["color"])))
+		draw_rect(box, palette.color("outline"), false, 1.0)
+
+
+## Tile-local marker shapes in fractions of one tile. The bank gets a small
+## strongbox with a lid and lock; the work spot gets a small workbench with a
+## tool. Every colour is a palette name.
+static func service_marker_shapes(tile: Vector2i) -> Array:
+	if tile == BANK_TILE:
+		return [
+			{"bounds": Rect2(0.2, 0.4, 0.6, 0.4), "color": "bench"},
+			{"bounds": Rect2(0.18, 0.3, 0.64, 0.14), "color": "door"},
+			{"bounds": Rect2(0.44, 0.5, 0.12, 0.14), "color": "lamp_light"},
+		]
+	if tile == WORK_TILE:
+		return [
+			{"bounds": Rect2(0.14, 0.36, 0.72, 0.2), "color": "bench"},
+			{"bounds": Rect2(0.2, 0.56, 0.1, 0.24), "color": "outline"},
+			{"bounds": Rect2(0.7, 0.56, 0.1, 0.24), "color": "outline"},
+			{"bounds": Rect2(0.56, 0.22, 0.18, 0.14), "color": "sign"},
+		]
+	return []
 
 
 ## Draws the market, the shop stock and the crowd from the server town life
