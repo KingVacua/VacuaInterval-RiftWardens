@@ -24,7 +24,10 @@ extends Node
 ## same tell, percents and result at the same tick to both players, plain
 ## refusals for a move outside its window, out of reach, out of stamina or out
 ## of the fight, clear leave and disconnect lines, and saved health after the
-## fight.
+## fight. Version 13 adds server-owned ground piles on town tiles: the
+## `ground_piles` view field (tile, item id and count only) and the `drop` and
+## `take` commands. Ground piles are world state and are not saved with a
+## character.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -36,7 +39,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 12
+const PROTOCOL_VERSION := 13
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

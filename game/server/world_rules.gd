@@ -31,6 +31,7 @@ const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
+const WorldGround := preload("res://server/world_ground.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -120,6 +121,13 @@ const TRADE_SET_ACTIONS := [
 	"clear_bank",
 	"bank_result",
 	"bank_set",
+	"set_ground",
+	"set_ground_items",
+	"set_ground_piles",
+	"give_ground_item",
+	"take_ground_item",
+	"clear_ground",
+	"ground_result",
 ]
 ## A challenge that nobody answers in this many seconds expires.
 const CHALLENGE_SECONDS := 20.0
@@ -177,6 +185,9 @@ var talk
 var trade
 ## Per-character bank lists, owned by the server and saved with the character.
 var bank
+## Piles of items on town tiles, owned by the server as world state. Not saved
+## with any character; they last while the server runs.
+var ground
 ## The one character name that may add or remove board notices. Empty means
 ## the board is read-only for every player until the server sets an owner.
 var owner_name := ""
@@ -231,6 +242,8 @@ func start(path: String, save_path := "") -> bool:
 	trade.setup()
 	bank = WorldBank.new()
 	bank.setup()
+	ground = WorldGround.new()
+	ground.setup()
 	trainer_conf = {}
 	var trainer_text := FileAccess.get_file_as_string(TRAINER)
 	if not trainer_text.is_empty():
@@ -322,6 +335,7 @@ func view(name: String) -> Dictionary:
 		"path": _tiles_json(p.get("path", [])),
 		"marked": {"x": map.mark.x, "y": map.mark.y} if map != null else {},
 		"players_at": _players_at(),
+		"ground_piles": ground.view_list() if ground != null else [],
 		"title": String(chapter.get("title", "")),
 		"notice": String(chapter.get("text_status", "")) == "placeholder",
 		"text": String(beat.get("text", "")),
@@ -633,6 +647,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, Fight.SERVER_OWNS)
 	if action == "roll" and _in_fight(name):
 		return _no_change(name, Fight.SERVER_OWNS)
+	if _in_fight(name) and action in ["drop", "drop_item", "take"]:
+		return _no_change(name, ALREADY_FIGHTING_LINE)
 	if (
 		_in_fight(name)
 		and (
@@ -652,7 +668,6 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"trade_accept",
 				"trade_decline",
 				"trade_change",
-				"drop_item",
 				"bank",
 				"bank_read",
 				"bank_list",
@@ -740,6 +755,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _trade_change(name, payload)
 		"drop_item", "drop":
 			answer = _drop_item(name, payload)
+		"take":
+			answer = _take_ground(name, payload)
 		"bank", "bank_read", "bank_list":
 			answer = _bank_read(name)
 		"bank_deposit":
@@ -1919,7 +1936,7 @@ func _bank_item(payload: Dictionary) -> String:
 
 
 ## Lists the caller's own bank when at the bank. The plain list line uses the
-## existing view line field, so protocol 12 needs no new field.
+## existing view line field, so the bank needs no new field.
 func _bank_read(name: String) -> Dictionary:
 	if not _at_bank(name):
 		return _no_change(name, WorldBank.NO_BANK_LINE)
@@ -2006,7 +2023,7 @@ func work_tile() -> Vector2i:
 ## checks the short server-clock wait, uses the shared skill cap and records
 ## one skill use through the same rule chapters and fights use. Over the cap
 ## the act still takes its wait, adds no use, and takes nothing away. The plain
-## answer uses the existing view line, so protocol 12 needs no new field.
+## answer uses the existing view line, so work needs no new field.
 func _work(name: String) -> Dictionary:
 	if not _at_work(name):
 		return _no_change(name, WorldWork.NO_WORK_LINE)
@@ -2042,18 +2059,68 @@ func _work(name: String) -> Dictionary:
 	return {"view": out, "changed": true, "ignored": ""}
 
 
+## Drops `count` held copies of one item on the player's own tile. Banked items
+## are never held, so they can never drop. The tile merges the same item into
+## one pile and keeps other items as separate piles, up to MAX_PILES_PER_TILE.
+## Returns the change and closes any open trade with the inventory notice.
 func _drop_item(name: String, payload: Dictionary) -> Dictionary:
-	var item_id := ""
-	if typeof(payload.get("item", null)) == TYPE_STRING:
-		item_id = String(payload.get("item", "")).strip_edges()
-	if item_id.is_empty() or trade.count_item(name, item_id) <= 0:
-		return _no_change(name, WorldTrade.NO_ITEM_LINE)
-	trade.remove_items(name, [item_id])
-	if (party.get("items", []) as Array).has(item_id):
+	var count := _bank_count(payload)
+	if count <= 0:
+		return _no_change(name, WorldGround.NOT_NUMBER_LINE)
+	var item_id := _bank_item(payload)
+	if item_id.is_empty() or trade.count_item(name, item_id) < count:
+		return _no_change(name, WorldGround.NO_ITEM_LINE)
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	if not ground.can_add(here, item_id):
+		return _no_change(name, WorldGround.TILE_FULL_LINE)
+	var moving: Array = []
+	for i in count:
+		moving.append(item_id)
+	trade.remove_items(name, moving)
+	if trade.count_item(name, item_id) <= 0 and (party.get("items", []) as Array).has(item_id):
 		(party["items"] as Array).erase(item_id)
-	Rules.add_log(party, name + " dropped " + item_id + ".")
+	ground.add_items(here, item_id, count)
+	Rules.add_log(party, name + " dropped " + item_id + " x" + str(count) + ".")
+	p["line"] = WorldGround.drop_line(item_id, count)
 	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
 	var out := view(name)
+	out["line"] = String(p["line"])
+	if deliver.has(name):
+		out["trade"] = {}
+		out["trade_line"] = WorldTrade.INVENTORY_LINE
+	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
+
+
+## Takes up to `count` copies of one item from a pile on the player's own tile
+## into held inventory. Same tile only, not reach. A missing item says nothing
+## here to take; taking over the held count limit says no room and moves nothing.
+## Returns the change and closes any open trade with the inventory notice.
+func _take_ground(name: String, payload: Dictionary) -> Dictionary:
+	var count := _bank_count(payload)
+	if count <= 0:
+		return _no_change(name, WorldGround.NOT_NUMBER_LINE)
+	var item_id := _bank_item(payload)
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var have: int = int(ground.count_at(here, item_id)) if not item_id.is_empty() else 0
+	if have <= 0:
+		return _no_change(name, WorldGround.NOTHING_LINE)
+	var amount := mini(count, have)
+	if trade.inventory_of(name).size() + amount > WorldGround.MAX_HELD_ITEMS:
+		return _no_change(name, WorldGround.NO_ROOM_LINE)
+	ground.remove_items(here, item_id, amount)
+	var moving: Array = []
+	for i in amount:
+		moving.append(item_id)
+	trade.add_items(name, moving)
+	if not (party.get("items", []) as Array).has(item_id):
+		(party["items"] as Array).append(item_id)
+	Rules.add_log(party, name + " took " + item_id + " x" + str(amount) + ".")
+	p["line"] = WorldGround.take_line(item_id, amount)
+	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
+	var out := view(name)
+	out["line"] = String(p["line"])
 	if deliver.has(name):
 		out["trade"] = {}
 		out["trade_line"] = WorldTrade.INVENTORY_LINE

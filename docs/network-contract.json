@@ -8,10 +8,11 @@
     "role_assignment": "server assigns from its own role queue; clients cannot choose a role",
     "action_filter": "server checks role ability, 100 ms per-peer cooldown and 512-character payload limit",
     "movement": "planned: server validates client input (not implemented)",
-    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player; protocol stays 12",
+    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
-    "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field, protocol stays 12",
-    "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field, protocol stays 12",
+    "ground_items": "server owns ground piles on town tiles and every drop and take; piles are world state that lasts while the server runs, are not tied to a character and are not saved with a character; any player on that tile can take them; banked items never drop; clients cannot set ground piles directly; the new ground_piles view field carries tile, item id and count only, so protocol is 13",
+    "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field was added for the bank",
+    "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field was added for the work spot",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
     "training_partner": "server owns the training partner figure, its ten-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
@@ -24,7 +25,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 12,
+  "protocol_version": 13,
   "world_clock": {
     "owner": "server",
     "start": {"day": 1, "minute": 400, "clock": "day 1, 6:40"},
@@ -168,8 +169,43 @@
       "trade_result", "complete_trade"
     ],
     "fields": {
-      "view": "inventory (the player's own items in held order)",
+      "view": "inventory (the player's own items in held order) and ground_piles[] for piles in the world",
       "inventory[]": "own item ids, with repeats kept as counts"
+    }
+  },
+  "ground_items": {
+    "owner": "server",
+    "rule": "ground piles are world state: they last while the server runs, are not tied to a character, are not saved with a character, and any player on that tile can take them; drop moves held items to the current tile and take moves pile items on the same tile into held inventory; held plus bank plus ground stays exact unless another player takes or leaves something",
+    "tile_max_piles": 8,
+    "tile_max_constant": "MAX_PILES_PER_TILE in game/server/world_ground.gd",
+    "held_limit": 20,
+    "held_limit_constant": "MAX_HELD_ITEMS in game/server/world_ground.gd (the game had no earlier held item count limit)",
+    "distance_rule": "drop and take use the player's own tile only, not reach",
+    "merge_rule": "two piles of the same item on the same tile merge into one pile; different items on one tile stay separate piles",
+    "bank_rule": "banked items are not held and never drop; a bank is never touched by drop or take",
+    "fight_rule": "drop and take are refused during an open fight with the existing line you are already in a fight and change nothing",
+    "commands": ["drop <item> [count]", "take <item> [count]"],
+    "count_rule": "count defaults to 1; a count that is not a positive whole number is refused with not a number",
+    "actions": {
+      "drop": ["drop", "drop_item"],
+      "take": ["take"]
+    },
+    "refusals": {
+      "missing_item": "you do not have that item",
+      "bad_count": "not a number",
+      "nothing": "nothing here to take",
+      "tile_full": "the tile is full",
+      "no_room": "no room",
+      "in_fight": "you are already in a fight",
+      "direct_set": "the server holds the items"
+    },
+    "refused_direct": [
+      "set_ground", "set_ground_items", "set_ground_piles", "give_ground_item",
+      "take_ground_item", "clear_ground", "ground_result"
+    ],
+    "fields": {
+      "view": "ground_piles[] in every view: a flat list of plain entries with tile, item id and count only; this new view field is needed for the client to see piles, so protocol is 13",
+      "ground_piles[]": "one ground pile: x and y tile on the town map, item id and whole count; no owner or character name"
     }
   },
   "trade": {
@@ -249,7 +285,7 @@
       "clear_bank", "bank_result", "bank_set"
     ],
     "fields": {
-      "view": "line (plain bank list or short deposit/withdraw line) and refused (one-shot refusal to the sender); no new view field, protocol stays 12",
+      "view": "line (plain bank list or short deposit/withdraw line) and refused (one-shot refusal to the sender); no new view field was added for the bank",
       "saved": "bank[] in the character save beside inventory[], kept in held order with repeats as counts"
     }
   },
@@ -277,7 +313,7 @@
       "saved": "with the character in the party under skill_cap as {times: [...]}, shared with fights and chapters"
     },
     "fields": {
-      "view": "line (plain work line or the existing cap line) and refused (one-shot refusal to the sender); no new view field, protocol stays 12",
+      "view": "line (plain work line or the existing cap line) and refused (one-shot refusal to the sender); no new view field was added for the work spot",
       "saved": "work {last: server seconds} in the character save beside bank[] and inventory[]; skill uses under party character skills; cap times under skill_cap"
     }
   },
