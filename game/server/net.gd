@@ -20,7 +20,11 @@ extends Node
 ## Version 11 adds the last four starting moves: ten moves in the table, each
 ## move's kind, tell, active ticks, block base and plain line, and the four new
 ## uses: gain ground, guard while giving ground, punish a held guard and work
-## only at short reach.
+## only at short reach. Version 12 adds the online two-player fight rules: the
+## same tell, percents and result at the same tick to both players, plain
+## refusals for a move outside its window, out of reach, out of stamina or out
+## of the fight, clear leave and disconnect lines, and saved health after the
+## fight.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -32,7 +36,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 11
+const PROTOCOL_VERSION := 12
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

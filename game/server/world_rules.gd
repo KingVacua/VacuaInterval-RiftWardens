@@ -37,6 +37,13 @@ const TRAINER_RANGE := 1
 const TRAINER_EMPTY_LINE := "no one here to train with"
 const ALREADY_FIGHTING_LINE := "you are already in a fight"
 const FIGHT_OVER_LINE := "that fight is over"
+const FIGHT_LEFT_LINE := "the fight ended: "
+const FIGHT_ENDED_NOTICE := "the fight ended"
+
+
+## A plain line for both players when a fight ends before a result.
+func _fight_left_line(who: String, how := "left") -> String:
+	return FIGHT_LEFT_LINE + who + " " + how
 const TRAINER_TARGETS := [
 	"",
 	"npc",
@@ -258,7 +265,7 @@ func leave(name: String) -> void:
 	if not players.has(name):
 		return
 	if _in_fight(name):
-		_end_fight_state(name)
+		_end_fight_state(name, _fight_left_line(name, "left"))
 	players[name]["online"] = false
 	players[name]["peer"] = 0
 	_cancel_trade_for_player(name, WorldTrade.LEFT_LINE, true)
@@ -587,8 +594,6 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"take_offer",
 				"pass_offer",
 				"raise",
-				"walk",
-				"stop",
 				"press",
 				"close",
 				"trade_offer",
@@ -598,7 +603,6 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"drop_item",
 			]
 		)
-		and not ((action == "walk" or action == "stop") and _is_training_fight(name))
 	):
 		return _no_change(name, "the fight is open")
 	match action:
@@ -703,8 +707,8 @@ func step() -> bool:
 ## so a client never says where its character is.
 func _walk(name: String, payload: Dictionary) -> Dictionary:
 	var left_fight := false
-	if _in_fight(name) and _is_training_fight(name):
-		left_fight = _end_fight_state(name)
+	if _in_fight(name):
+		left_fight = _end_fight_state(name, _fight_left_line(name, "walked away"))
 	if map == null:
 		return {"view": view(name), "changed": left_fight, "ignored": "no map"}
 	var p: Dictionary = players[name]
@@ -725,8 +729,8 @@ func _walk(name: String, payload: Dictionary) -> Dictionary:
 
 
 func _stop(name: String) -> Dictionary:
-	if _in_fight(name) and _is_training_fight(name):
-		_end_fight_state(name)
+	if _in_fight(name):
+		_end_fight_state(name, _fight_left_line(name, "walked away"))
 	players[name]["path"] = []
 	return {"view": view(name), "changed": true}
 
@@ -764,10 +768,39 @@ func _fight_finished(name: String) -> bool:
 	return fight != null and bool(fight.get("finished"))
 
 
-func _end_fight_state(name: String) -> bool:
+## Ends one fight for the player. A pvp fight left before a result ends for
+## both players, and both get one plain line. A finished fight is recorded
+## first, then the player returns to town.
+func _end_fight_state(name: String, line := "") -> bool:
 	var fid := String(players.get(name, {}).get("fight_id", ""))
 	if fid.is_empty():
 		return false
+	var fight = fights.get(fid, null)
+	if fight != null and String(fight.get("mode")) == "pvp":
+		if bool(fight.get("finished")):
+			_record_fight(fight)
+			players[name]["fight_id"] = ""
+			players[name]["line"] = line if not line.is_empty() else FIGHT_ENDED_NOTICE
+			var still_open := false
+			for other: String in players:
+				if String(players[other].get("fight_id", "")) == fid:
+					still_open = true
+					break
+			if not still_open:
+				fights.erase(fid)
+			return true
+		var spoken := line if not line.is_empty() else _fight_left_line(name, "left")
+		var shared := false
+		for other: String in players:
+			if String(players[other].get("fight_id", "")) != fid:
+				continue
+			players[other]["fight_id"] = ""
+			if bool(players[other].get("online", true)) or other == name:
+				players[other]["line"] = spoken
+			shared = true
+		if shared:
+			fights.erase(fid)
+		return true
 	players[name]["fight_id"] = ""
 	var kept := false
 	for other: String in players:
@@ -1265,6 +1298,16 @@ func _record_fight(fight) -> void:
 		result_copy["health"] = health
 		players[owner]["last_fight"] = result_copy
 		if pvp:
+			# The fight health becomes the character's saved health, side by side.
+			var role := String(players[owner].get("role", ""))
+			if not role.is_empty():
+				var limit := maxi(
+					Rules.HEALTH_MAX,
+					int(fight.fighters[fid].get("health_max", Rules.HEALTH_MAX))
+				)
+				var saved_health: Dictionary = party.get("health", {})
+				saved_health[role] = clampi(int(health.get(fid, 0)), 0, limit)
+				party["health"] = saved_health
 			if not winner_owner.is_empty() and owner == winner_owner:
 				var joined: Array = (players[owner].get("fight_log", []) as Array).duplicate()
 				joined.append_array(fight.log.duplicate())
@@ -1301,7 +1344,7 @@ func _fight_close(name: String) -> Dictionary:
 	var fight = fights.get(fid, null)
 	if fight != null and bool(fight.get("finished")):
 		_record_fight(fight)
-	_end_fight_state(name)
+	_end_fight_state(name, _fight_left_line(name, "left"))
 	return {"view": view(name), "changed": true}
 
 
