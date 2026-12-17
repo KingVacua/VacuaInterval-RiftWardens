@@ -50,6 +50,8 @@ const FIGHT_ENDED_NOTICE := "the fight ended"
 
 ## A plain line for both players when a fight ends before a result.
 func _fight_left_line(who: String, how := "left") -> String:
+	if how == "left":
+		return FIGHT_LEFT_LINE + who + " left the fight."
 	return FIGHT_LEFT_LINE + who + " " + how
 const TRAINER_TARGETS := [
 	"",

@@ -8,7 +8,7 @@
     "role_assignment": "server assigns from its own role queue; clients cannot choose a role",
     "action_filter": "server checks role ability, 100 ms per-peer cooldown and 512-character payload limit",
     "movement": "planned: server validates client input (not implemented)",
-    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving or disconnecting ends the fight with a clear line",
+    "combat": "server owns the fight seed, clock, moves, ring choices, tells, percents, log and saved health; the client shows the state and sends only its own pick, move, ring choice or timed press; a two-player fight starts only when both players agree at reach, both players see the same tell, percents and result at the same tick, and walking away, leaving, disconnecting, logging out, a flood close or a server stop/restart ends an unfinished fight with a clear line, no partial skill gain and no locked player; protocol stays 12",
     "inventory": "server owns each character's own item list and the trade offers; clients cannot set an inventory, give an item, force a trade or complete a trade directly",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
     "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
@@ -240,7 +240,8 @@
       "challenge_declined": "challenge declined",
       "challenge_expired": "challenge expired"
     },
-    "end": "walking away (walk, stop) or leaving (fight_close, fight_leave, leave_fight, walk_away) or a disconnect ends an unfinished two-player fight for both players with a clear line: the fight ended: <name> left or the fight ended: <name> walked away; a finished fight shows the same result, log and plain result_line to both players; closing a finished fight with fight_close returns both players to their town tiles together with the same server result line, clears the fight state and changes no tile, inventory or chapter place",
+    "end": "walking away (walk, stop) or leaving (fight_close, fight_leave, leave_fight, walk_away) or a disconnect, logout, idle session end or flood close ends an unfinished two-player fight for both players with a clear line: the fight ended: <name> left the fight. or the fight ended: <name> walked away; a finished fight shows the same result, log and plain result_line to both players; closing a finished fight with fight_close returns both players to their town tiles together with the same server result line, clears the fight state and changes no tile, inventory or chapter place",
+    "unfinished_cleanup": "when an unfinished two-player fight ends by disconnect, logout, idle session end, flood close or server stop/restart, the server clears fight_id for both players, removes the fight, gives the remaining player one plain line (the fight ended: <name> left the fight.), gives no skill gain, cap use or health change from the unfinished fight to either side, and both characters can move, talk, trade and start a new fight; the client closes the fight view and returns to the town view showing that line; after a server restart mid-fight the saved characters hold no fight state and no partial gain and load clean",
     "health_saved": "after a two-player fight each player's health from the result is written to the character and saved with the party like the rest of the character; the next fight starts from that saved health; no progress is lost",
     "numbers_location": "game/fight/moves.json (rules and moves entries); the move names are PLACEHOLDER entries for Jermont to rename and tune",
     "move_count": 10,
@@ -324,7 +325,7 @@
     "shown_percents": "Striking adds level minus one to shown hit; Guarding adds level minus one to shown block; Enduring adds level minus one to maximum health; every bonus is in the shown number and breakdown line and the active moment uses the same locked values",
     "saved": "with the character in the party under progress_skills as {skill_id: {level, experience}}, loaded on login",
     "online_fight": "in a two-player fight started from town each player earns the same skill points for the actions they take in that fight; when the server records the finished result it saves each player's gains once with that player's character, and the gains still load after the player leaves",
-    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight keeps only the skills earned before the fight started; a refused challenge or an unfinished fight grants nothing",
+    "mid_fight_leave": "gains stay in the fight copy and are written to the character only when a finished fight is recorded; leaving mid-fight, a disconnect, logout, flood close or a server stop/restart mid-fight keeps only the skills, cap uses and health earned before the fight started; a refused challenge or an unfinished fight grants nothing",
     "caps": {
       "rule": "game/server/skill_caps.gd",
       "counts": "one accepted act per character across all skills that raises at least one skill; refused, out-of-turn and client-claimed acts never count",

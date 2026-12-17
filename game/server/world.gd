@@ -769,6 +769,8 @@ func _release_claim(peer: int) -> void:
 	var session_id := String(session.get("session", ""))
 	var character_id := String(session.get("character", ""))
 	var name := String(_peers.get(peer, ""))
+	if name.is_empty() and rules != null:
+		name = _name_of_peer(peer)
 	if not character_id.is_empty() and store != null:
 		var doc: Dictionary = store.load_character(character_id)
 		if not doc.is_empty():
@@ -898,6 +900,8 @@ func _rate_guard(peer: int, key: String, name: String) -> String:
 			_notify_rate(peer, name, FLOOD_CLOSE_LINE)
 			if peer > 0:
 				_close_peer(peer)
+			else:
+				_close_flooded_name(name)
 		return FLOOD_CLOSE_LINE
 	if kept.size() > COMMAND_RATE_LIMIT:
 		if now - float(_rate_notice_at.get(key, -1000000.0)) >= COMMAND_RATE_WINDOW:
@@ -967,6 +971,8 @@ func _note_event(line: String) -> void:
 	print(line)
 
 
+## Closes one connection and drops its character before the socket is gone,
+## so a flood or a close never leaves the other fighter locked in a fight.
 func _close_peer(peer: int) -> void:
 	if closed_peers.has(peer):
 		return
@@ -976,11 +982,27 @@ func _close_peer(peer: int) -> void:
 	_command_times.erase(key)
 	_rate_notice_at.erase(key)
 	_flood_notice_at.erase(key)
+	_drop_peer(peer)
 	if peer_close_links.has(peer):
 		(peer_close_links[peer] as Callable).call()
 		return
 	if listen and peer != 0 and multiplayer.has_multiplayer_peer():
 		_disconnect_peer_later(peer)
+
+
+## A flooded name on the old no-account path has no peer id. Close the real
+## peer when one is known; otherwise drop the seat and end any fight.
+func _close_flooded_name(name: String) -> void:
+	if rules == null or name.is_empty() or not rules.players.has(name):
+		return
+	var peer := int(rules.players[name].get("peer", 0))
+	if peer > 0:
+		_close_peer(peer)
+		return
+	var was_online := bool(rules.players[name].get("online", true))
+	rules.leave(name)
+	if was_online:
+		_broadcast()
 
 
 func _disconnect_peer_later(peer: int) -> void:
@@ -1128,24 +1150,32 @@ func _on_message(peer: int, action, payload, seq) -> void:
 	request(peer, {"action": action, "payload": payload, "seq": seq})
 
 
+## Releases one peer: frees the character claim, ends any open fight for both
+## players and tells the rest of the world. Safe to call more than once.
+func _drop_peer(peer: int) -> void:
+	var had_peer := _peers.has(peer) or sessions.has(peer)
+	if not had_peer and rules != null:
+		had_peer = not _name_of_peer(peer).is_empty()
+	_gone_peers[peer] = true
+	peer_addresses.erase(peer)
+	var kept: Array = []
+	for entry: Dictionary in _jobs:
+		if int(entry.get("peer", 0)) != peer:
+			kept.append(entry)
+	_jobs = kept
+	_release_claim(peer)
+	if had_peer:
+		_broadcast()
+
+
 func _on_peer_disconnected(id: int) -> void:
-	var had_peer := _peers.has(id) or sessions.has(id)
-	_gone_peers[id] = true
 	_connections.erase(id)
 	closed_peers.erase(id)
 	var key := "peer:" + str(id)
 	_command_times.erase(key)
 	_rate_notice_at.erase(key)
 	_flood_notice_at.erase(key)
-	peer_addresses.erase(id)
-	var kept: Array = []
-	for entry: Dictionary in _jobs:
-		if int(entry.get("peer", 0)) != id:
-			kept.append(entry)
-	_jobs = kept
-	_release_claim(id)
-	if had_peer:
-		_broadcast()
+	_drop_peer(id)
 
 
 ## A clean stop drops every live claim, so a restart never locks a player out.

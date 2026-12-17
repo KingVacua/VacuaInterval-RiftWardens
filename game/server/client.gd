@@ -708,6 +708,8 @@ func _show_view() -> void:
 	var page := bool(view.get("page", false))
 	var fight: Dictionary = view.get("fight", {})
 	var in_fight := not fight.is_empty()
+	if not in_fight and _fight != null:
+		_fight.close_view()
 	_show_command_ui(not in_fight)
 	_login.hide()
 	_characters.hide()

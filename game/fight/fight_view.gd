@@ -85,6 +85,17 @@ func show_state(new_state: Dictionary, lines: Array = [], refused: String = "") 
 			_timer.start()
 
 
+## Closes the fight view when the server ends the fight (for example when the
+## other player disconnects). It stops the tick timer and clears the old
+## state so the town view can show the server line without further ticks.
+func close_view() -> void:
+	if _timer != null:
+		_timer.stop()
+	state = {}
+	server_lines = []
+	refusal_line = ""
+
+
 ## Shows one server view message for an online fight. The message holds the
 ## server fight state, the lines from the last server action and any refusal
 ## line. The view only draws what the server sent.
