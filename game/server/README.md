@@ -338,6 +338,40 @@ changed` line as a drop or use.
 | `line` | plain bank list or short deposit/withdraw line in the view |
 | `refused` | one of the four plain bank refusal lines, to the sender only |
 
+## Work spot
+
+The town has one server-owned work spot at tile 26, 13 (pavement, one tile west
+of the shop at 27, 13). The tile is `WORK_TILE` in `game/server/world_work.gd`;
+Jermont can move the work spot by changing that one line. A character can work
+within 4 tiles of it (the sum of the x and y gaps), the same reach as trade.
+
+At the work spot, the town command line takes `work`. One `work` does one act:
+the server picks the existing `repair` skill from `game/rpg/skills.json`, records
+one skill use through the same use and cap rules as chapters and fights, and
+puts a plain line in the existing view `line` field, for example
+`you work for a while: PLACEHOLDER: Repair use +1`. The skill ids and names are
+unchanged. Over the hourly or daily cap from `game/server/skill_caps.gd`, the
+act still takes its short wait, earns no use, takes nothing away, and shows the
+existing line `No skill gain for now. The cap is reached.` Work counts toward the
+same rolling cap times as fight acts and chapter acts, and fight acts count
+toward the work cap.
+
+One work act takes a short wait before the next one: `WORK_COOLDOWN_SECONDS`
+(3.0 seconds on the server clock). Work again before the wait ends is refused
+with `you need to wait before working again`; work away from the work spot is
+refused with `no work here`. Both refusals add nothing. The work state is saved
+with the character under `work` as `{"last": server seconds}`, and the skill use
+and cap times are saved as usual, so all of it survives reconnect, relog and
+restart. Direct actions that try to set or clear the work state are refused with
+`the server rolls and keeps every number`. No new view field is needed; protocol
+stays 12. Item ids and item definitions are unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `work` (saved) | `{"last": server seconds}` on the character save beside `bank` and `inventory`; not a new view field |
+| `line` | plain work line or the existing cap line in the view |
+| `refused` | `no work here` or `you need to wait before working again`, to the sender only |
+
 ## The town
 
 A player joins the town at a free start tile next to the marked tile. Click the
@@ -351,7 +385,7 @@ Fight: stand within one tile of the training partner and press F to fight it in 
 
 Fight skills: three skills live in `game/progress/skills.json` with the placeholder names `PLACEHOLDER: Striking`, `PLACEHOLDER: Guarding` and `PLACEHOLDER: Enduring` for Jermont to rename. Each runs from level 1 to 60; the `experience_to_next` list in that one file holds every level's required experience in plain sight, and each step asks for more. A landed strike raises Striking, a blocked hit or a successful guard raises Guarding, and taking a hit that leaves the player standing raises Enduring. Waiting, menu picks, missed strikes, blocked or parried hits that deal no damage, and lethal hits raise nothing. A level up prints one short line in the fight log. The skills are saved with the character under `progress_skills` and load on login. Fight gains stay in the fight copy and are written to the character only when a finished fight is recorded; a player who leaves mid-fight keeps only the skills earned before that fight started. An online two-player fight started from town uses the same rule: each player earns the skills for the actions they take in that fight, both players' gains are saved once with their own character when the result is recorded, and a refused challenge or an unfinished fight grants nothing. Shown percents include the skill bonus: Striking adds to the shown hit percent, Guarding adds to the shown block percent, and Enduring adds to maximum health; each change is listed in the percent breakdown and the HUD skills line.
 
-Skill gain caps: the server counts every skill-raising act for one character across all skills together in `game/server/skill_caps.gd`. The hourly cap is `HOURLY_CAP` (120) acts in a rolling hour and the daily cap is `DAILY_CAP` (720) acts in a rolling day; both windows use the server clock (`HOUR_SECONDS` 3600 and `DAY_SECONDS` 86400) and old acts drop out as time passes. The caps are the same for every character, and Jermont can tune the two numbers in that one file. One accepted act that raises at least one skill counts once (a fight action that raises a fight skill, or a chapter tag that raises a skill). Only server-accepted acts count: a refused or out-of-turn act and anything a client claims never count, and a client action that tries to set or clear the cap or a skill is refused with `the server rolls and keeps every number`. When an act is over the cap, the act still happens in the world with no loss, earns no skill use, and the player gets the plain line `No skill gain for now. The cap is reached.` in the server response (the fight log and `fight_lines` in a fight, the view line and log in the chapter). The accepted times are saved with the character under `skill_cap` as `{"times": [...]}`, so a reconnect, a relog or a restart does not reset them.
+Skill gain caps: the server counts every skill-raising act for one character across all skills together in `game/server/skill_caps.gd`. The hourly cap is `HOURLY_CAP` (120) acts in a rolling hour and the daily cap is `DAILY_CAP` (720) acts in a rolling day; both windows use the server clock (`HOUR_SECONDS` 3600 and `DAY_SECONDS` 86400) and old acts drop out as time passes. The caps are the same for every character, and Jermont can tune the two numbers in that one file. One accepted act that raises at least one skill counts once (a fight action that raises a fight skill, a chapter tag that raises a skill, or a work act at the work spot). Only server-accepted acts count: a refused or out-of-turn act and anything a client claims never count, and a client action that tries to set or clear the cap or a skill is refused with `the server rolls and keeps every number`. When an act is over the cap, the act still happens in the world with no loss, earns no skill use, and the player gets the plain line `No skill gain for now. The cap is reached.` in the server response (the fight log and `fight_lines` in a fight, the view line and log in the chapter, or the view line for work). The accepted times are saved with the character under `skill_cap` as `{"times": [...]}`, so a reconnect, a relog or a restart does not reset them.
 
 Training partner: the new town figure and its rule set live in `game/fight/trainer.json`; the name is a placeholder for Jermont to rename. It uses only the ten moves in `game/fight/moves.json`, with the same wind-up, active and recovery table, the same ring rule and the same percent display. Its poise is fixed at 6. Before 3 player moves it uses `start_move`; after that it chooses the table move whose `beats` is the most used player move in the last 3 exchanges, with ties going to the most recent move in the window. If that answer is out of reach or costs more poise than it has, it begins the first table move in table order that works. It starts its ring at `start_ring`; after 2 ring losses in a row it changes to the ring that beats the player's last ring, and a ring win or tie resets the count. It reads only completed moves and ring outcomes, so nothing is hidden beyond what a player can learn by watching. Its read chance is capped at no more than a player's best read (90%). One fixed difficulty setting has three steps: step 1 slow has reaction 4 ticks and read cap 60%; step 2 steady (the default step) has reaction 2 ticks and read cap 75%; step 3 sharp has reaction 1 tick and read cap 90%. All steps use the same ten moves, wind-up, active and recovery table and fixed poise; only reaction time and read cap change. The live fight state carries `fight.trainer` with the public rule state (step, reaction, read cap, move history, ring losses, planned ring and next move).
 
@@ -434,6 +468,7 @@ A client sends only these, each with its own sequence number:
 | `bank` | read your own bank list when at the bank tile (aliases `bank_read`, `bank_list`) |
 | `bank_deposit` | move `count` copies of `item` (default 1) from your inventory into your bank |
 | `bank_withdraw` | move `count` copies of `item` (default 1) from your bank into your inventory |
+| `work` | one work act at the work spot: raises the existing `repair` skill by one use and counts toward the shared skill caps |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
 A message that names a position (`move`, `teleport`, `position`,
@@ -600,7 +635,7 @@ unchanged as a free character.
 ## What is saved
 
 Everything the server owns, in one file per character: the role, health, stat
-raises, party items, the character's own inventory and bank list (`bank`), experience, skills with uses, the fight skills with level and experience (`progress_skills`), the skill gain cap times (`skill_cap`), the weight table, talents, traits,
+raises, party items, the character's own inventory and bank list (`bank`), the work state (`work`), experience, skills with uses, the fight skills with level and experience (`progress_skills`), the skill gain cap times (`skill_cap`), the weight table, talents, traits,
 characteristics, marks, bonds, the journal, the reflection history and the
 chapter position, with the party turn and the sequence number, the session lock
 fields (session id, login time, last-seen), the fight log and the last fight

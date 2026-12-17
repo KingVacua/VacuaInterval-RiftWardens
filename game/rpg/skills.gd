@@ -88,34 +88,48 @@ static func to_next(character: Dictionary, id: String, skills := {}) -> int:
 	return maxi(0, int(caps[level - 1]) - uses_of(character, id))
 
 
+## One use on one skill by id. Returns true when the level rose. The work spot
+## uses this to raise one named skill through the same row, cap and journal
+## rule as the tag path.
+static func use_one(character: Dictionary, skills: Dictionary, id: String) -> bool:
+	if not skills.has(id):
+		return false
+	return _add_use(character, skills, id)
+
+
 ## One use on every skill the tag names. Returns the ids that rose a level.
 ## A tag that names no skill changes nothing and returns an empty list.
 static func use(character: Dictionary, skills: Dictionary, tag: String) -> Array:
 	var risen: Array = []
-	var table: Dictionary = character.get("skills", {})
 	for id: String in for_tag(skills, tag):
-		var row: Dictionary = table.get(id, {"uses": 0, "level": 1})
-		var caps := caps_of(skills, id)
-		var before := maxi(int(row.get("level", 1)), level_for(int(row.get("uses", 0)), caps))
-		var uses := int(row.get("uses", 0)) + 1
-		var level := maxi(before, level_for(uses, caps))
-		table[id] = {"uses": uses, "level": level}
-		if level > before:
+		if _add_use(character, skills, id):
 			risen.append(id)
-			(
-				character["journal"]
-				. append(
-					{
-						"act": RISE_ACT,
-						"became":
-						String(skills[id].get("name", id)) + " (level " + str(level) + ")",
-						"kind": "skill",
-						"id": id,
-					}
-				)
-			)
-	character["skills"] = table
 	return risen
+
+
+static func _add_use(character: Dictionary, skills: Dictionary, id: String) -> bool:
+	var table: Dictionary = character.get("skills", {})
+	var row: Dictionary = table.get(id, {"uses": 0, "level": 1})
+	var caps := caps_of(skills, id)
+	var before := maxi(int(row.get("level", 1)), level_for(int(row.get("uses", 0)), caps))
+	var uses := int(row.get("uses", 0)) + 1
+	var level := maxi(before, level_for(uses, caps))
+	table[id] = {"uses": uses, "level": level}
+	character["skills"] = table
+	if level <= before:
+		return false
+	(
+		character["journal"]
+		. append(
+			{
+				"act": RISE_ACT,
+				"became": String(skills[id].get("name", id)) + " (level " + str(level) + ")",
+				"kind": "skill",
+				"id": id,
+			}
+		)
+	)
+	return true
 
 
 ## What a level adds to a roll: one less than the level.

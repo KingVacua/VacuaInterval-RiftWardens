@@ -14,6 +14,10 @@ const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
+const WorldWork := preload("res://server/world_work.gd")
+const SkillCaps := preload("res://server/skill_caps.gd")
+const RpgSkills := preload("res://rpg/skills.gd")
+const RpgMethod := preload("res://rpg/method.gd")
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
@@ -70,6 +74,9 @@ func _run() -> void:
 	_test_bank_tile_is_free_near_centre_and_reachable()
 	_test_bank_deposit_list_withdraw_and_refusals()
 	_test_bank_separate_from_trade_fight_and_other_players()
+	_test_work_tile_is_free_near_shop_and_reachable()
+	_test_work_raises_skill_and_refuses()
+	_test_work_cap_and_claims()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -1719,6 +1726,213 @@ func _test_bank_separate_from_trade_fight_and_other_players() -> void:
 		_fail("a direct bank action changed the bank")
 	if _bank_totals(rules, ["ann", "bob"]) != totals:
 		_fail("the bank safety checks changed item totals")
+
+
+func _work_rules():
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["x"] = WorldWork.WORK_TILE.x
+	rules.players["ann"]["y"] = WorldWork.WORK_TILE.y
+	rules.now_time = 1000.0
+	return rules
+
+
+func _work_character(rules, name: String) -> Dictionary:
+	var role := String(rules.players[name]["role"])
+	return RpgMethod.character(rules.party, role)
+
+
+func _work_snapshot(rules, name: String) -> String:
+	var character := _work_character(rules, name)
+	return JSON.stringify(
+		{
+			"skills": character.get("skills", {}),
+			"progress_skills": character.get("progress_skills", {}),
+			"skill_cap": SkillCaps.state_of(character),
+			"health": rules.party.get("health", {}),
+			"items": rules.party.get("items", []),
+			"inventory": rules.trade.inventory_of(name),
+			"bank": rules.bank.bank_of(name),
+		}
+	)
+
+
+func _test_work_tile_is_free_near_shop_and_reachable() -> void:
+	var map = MapLoader.new()
+	if not map.load_file(TOWN):
+		_fail("the town map does not load for the work check: " + str(map.errors))
+		return
+	var tile: Vector2i = WorldWork.WORK_TILE
+	var rules = _rules()
+	if rules.work_tile() != tile:
+		_fail("the server work tile does not match the work module")
+	if not map.walkable(tile.x, tile.y):
+		_fail("the work tile is not free and walkable: " + str(tile))
+	if tile == map.mark:
+		_fail("the work tile sits on the marked chapter tile: " + str(tile))
+	if tile == WorldBank.BANK_TILE or tile == Vector2i(18, 14):
+		_fail("the work tile sits on the bank or the board: " + str(tile))
+	if tile == WorldLife.MARKET_TILE or tile == WorldLife.SHOP_TILE:
+		_fail("the work tile sits on the market or shop: " + str(tile))
+	if absi(tile.x - WorldLife.SHOP_TILE.x) + absi(tile.y - WorldLife.SHOP_TILE.y) > 4:
+		_fail("the work tile is not near the shop: " + str(tile))
+	if tile == Vector2i(17, 13):
+		_fail("the work tile sits on the training partner: " + str(tile))
+	for def: Dictionary in WorldPeople.DEFINITIONS:
+		for key: String in ["home", "work", "resting"]:
+			if (def[key] as Vector2i) == tile:
+				_fail("the work tile is used by a townsperson: " + str(tile))
+	if WorldRules.START_TILES.has(tile):
+		_fail("the work tile sits on a player start tile: " + str(tile))
+	if PathFinder.find(map, Vector2i(16, 14), tile).is_empty():
+		_fail("there is no path to the work tile: " + str(tile))
+
+
+func _test_work_raises_skill_and_refuses() -> void:
+	var rules = _work_rules()
+	var character := _work_character(rules, "ann")
+	var skill_entry: Dictionary = rules.skills.get(WorldWork.SKILL_ID, {})
+	if skill_entry.is_empty():
+		_fail("the work skill is not in the game skill list: " + WorldWork.SKILL_ID)
+		return
+	var skill_name := String(skill_entry.get("name", ""))
+	if skill_name.is_empty():
+		_fail("the work skill has no existing name")
+	# Away from the work spot, work says no work here and adds nothing.
+	rules.players["ann"]["x"] = 2
+	rules.players["ann"]["y"] = 25
+	var before_away := _work_snapshot(rules, "ann")
+	var work_before := JSON.stringify(rules.players["ann"].get("work", {}))
+	var away: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(away.get("ignored", "")) != WorldWork.NO_WORK_LINE:
+		_fail("work away from the work spot was not refused: " + str(away.get("ignored", "")))
+	if bool(away.get("changed", true)):
+		_fail("work away from the work spot was marked as changed")
+	if (
+		_work_snapshot(rules, "ann") != before_away
+		or JSON.stringify(rules.players["ann"].get("work", {})) != work_before
+	):
+		_fail("work away from the work spot changed the character")
+	# Exactly 4 tiles from the work spot works, like trade reach.
+	rules.players["ann"]["x"] = WorldWork.WORK_TILE.x
+	rules.players["ann"]["y"] = WorldWork.WORK_TILE.y + WorldWork.WORK_DISTANCE
+	var before_uses := RpgSkills.uses_of(character, WorldWork.SKILL_ID)
+	var made: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(made.get("ignored", "")) != "" or not bool(made.get("changed", false)):
+		_fail("a valid work act was refused: " + str(made.get("ignored", "")))
+	var made_line := String(made.get("view", {}).get("line", ""))
+	if made_line != WorldWork.work_line(skill_name):
+		_fail("the work line is wrong: " + made_line)
+	if RpgSkills.uses_of(character, WorldWork.SKILL_ID) != before_uses + 1:
+		_fail(
+			(
+				"one work act did not raise the skill by one use: "
+				+ str(RpgSkills.uses_of(character, WorldWork.SKILL_ID))
+			)
+		)
+	if (SkillCaps.state_of(character).get("times", []) as Array).size() != 1:
+		_fail("one work act did not count once toward the skill caps")
+	if float(rules.players["ann"].get("work", {}).get("last", -1.0)) != rules.now_time:
+		_fail("the work time was not saved on the character state")
+	# Work again too soon is refused and changes nothing.
+	var after_first := _work_snapshot(rules, "ann")
+	var work_after_first := JSON.stringify(rules.players["ann"].get("work", {}))
+	var soon: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(soon.get("ignored", "")) != WorldWork.TOO_SOON_LINE:
+		_fail("working again too soon was not refused: " + str(soon.get("ignored", "")))
+	if bool(soon.get("changed", true)):
+		_fail("working again too soon was marked as changed")
+	if (
+		_work_snapshot(rules, "ann") != after_first
+		or JSON.stringify(rules.players["ann"].get("work", {})) != work_after_first
+	):
+		_fail("working again too soon changed the character")
+	rules.now_time += WorldWork.WORK_COOLDOWN_SECONDS - 0.01
+	var almost: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(almost.get("ignored", "")) != WorldWork.TOO_SOON_LINE:
+		_fail("working just before the wait ended was not refused")
+	if (
+		_work_snapshot(rules, "ann") != after_first
+		or JSON.stringify(rules.players["ann"].get("work", {})) != work_after_first
+	):
+		_fail("working just before the wait ended changed the character")
+	# At the end of the wait, work works again and records the second use.
+	rules.now_time += 0.01
+	var second: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(second.get("ignored", "")) != "" or not bool(second.get("changed", false)):
+		_fail("work after the wait was refused: " + str(second.get("ignored", "")))
+	if String(second.get("view", {}).get("line", "")) != WorldWork.work_line(skill_name):
+		_fail("the second work line is wrong")
+	if RpgSkills.uses_of(character, WorldWork.SKILL_ID) != before_uses + 2:
+		_fail("the second work act did not record one use")
+	if (SkillCaps.state_of(character).get("times", []) as Array).size() != 2:
+		_fail("the second work act did not count toward the skill caps")
+	if float(rules.players["ann"].get("work", {}).get("last", -1.0)) != rules.now_time:
+		_fail("the second work time was not recorded")
+
+
+func _test_work_cap_and_claims() -> void:
+	var rules = _work_rules()
+	var character := _work_character(rules, "ann")
+	# Fill the rolling hour with real work acts, each after the short wait.
+	var made_count := 0
+	for i in SkillCaps.HOURLY_CAP:
+		if i > 0:
+			rules.now_time += WorldWork.WORK_COOLDOWN_SECONDS
+		var made: Dictionary = rules.handle("ann", "work", {}, 0)
+		if String(made.get("ignored", "")) != "" or not bool(made.get("changed", false)):
+			_fail("a work act under the hourly cap was refused: " + str(made.get("ignored", "")))
+			break
+		made_count += 1
+	if made_count != SkillCaps.HOURLY_CAP:
+		_fail("only " + str(made_count) + " work acts passed under the hourly cap")
+	if RpgSkills.uses_of(character, WorldWork.SKILL_ID) != SkillCaps.HOURLY_CAP:
+		_fail("work uses under the cap did not match the acts")
+	if (SkillCaps.state_of(character).get("times", []) as Array).size() != SkillCaps.HOURLY_CAP:
+		_fail("work acts under the cap did not fill the cap times")
+	# Work over the hourly cap shows the existing cap line and gains nothing.
+	rules.now_time += WorldWork.WORK_COOLDOWN_SECONDS
+	var before_capped := _work_snapshot(rules, "ann")
+	var cap_before := JSON.stringify(SkillCaps.state_of(character))
+	var capped: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(capped.get("ignored", "")) != "" or not bool(capped.get("changed", false)):
+		_fail("work over the hourly cap was refused instead of gaining nothing")
+	if String(capped.get("view", {}).get("line", "")) != SkillCaps.CAP_LINE:
+		_fail(
+			(
+				"work over the hourly cap gave no cap line: "
+				+ String(capped.get("view", {}).get("line", ""))
+			)
+		)
+	if _work_snapshot(rules, "ann") != before_capped:
+		_fail("work over the hourly cap changed the character or items")
+	if JSON.stringify(SkillCaps.state_of(character)) != cap_before:
+		_fail("work over the hourly cap added a cap use")
+	if float(rules.players["ann"].get("work", {}).get("last", -1.0)) != rules.now_time:
+		_fail("the capped work act did not take its short wait")
+	# The capped act still takes the wait before the next work.
+	var work_after_cap := JSON.stringify(rules.players["ann"].get("work", {}))
+	var again: Dictionary = rules.handle("ann", "work", {}, 0)
+	if String(again.get("ignored", "")) != WorldWork.TOO_SOON_LINE:
+		_fail("work after a capped work act was not refused for the wait")
+	if (
+		_work_snapshot(rules, "ann") != before_capped
+		or JSON.stringify(rules.players["ann"].get("work", {})) != work_after_cap
+	):
+		_fail("refused work after a capped act changed the character")
+	# A client cannot set or clear the work state directly.
+	for action: String in [
+		"set_work", "work_time", "set_work_time", "clear_work", "reset_work", "work_result"
+	]:
+		var direct: Dictionary = rules.handle("ann", action, {"last": 1.0}, 0)
+		if String(direct.get("ignored", "")) == "":
+			_fail("a direct work action was accepted: " + action)
+	if (
+		_work_snapshot(rules, "ann") != before_capped
+		or JSON.stringify(rules.players["ann"].get("work", {})) != work_after_cap
+	):
+		_fail("a direct work action changed the character")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:

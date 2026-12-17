@@ -30,6 +30,7 @@ const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
 const WorldBank := preload("res://server/world_bank.gd")
+const WorldWork := preload("res://server/world_work.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -272,6 +273,7 @@ func join(name: String, peer := 0) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"work": {},
 		"fight_id": "",
 		"fight_log": [],
 		"last_fight": {},
@@ -461,6 +463,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
@@ -493,6 +496,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"path": [],
 		"page": false,
 		"line": "",
+		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
@@ -541,6 +545,7 @@ func _save_one(name: String) -> void:
 		"party": party,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
+		"work": WorldWork.normalize(p.get("work", {})),
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
 		"session_id": String(owned.get("session_id", "")),
@@ -617,6 +622,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			"reset_skill_cap",
 			"set_skill",
 			"set_progress_skills",
+			"set_work",
+			"work_time",
+			"set_work_time",
+			"clear_work",
+			"reset_work",
+			"work_result",
 		]
 	):
 		return _no_change(name, Fight.SERVER_OWNS)
@@ -647,6 +658,7 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"bank_list",
 				"bank_deposit",
 				"bank_withdraw",
+				"work",
 			]
 		)
 	):
@@ -734,6 +746,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _bank_deposit(name, payload)
 		"bank_withdraw":
 			answer = _bank_withdraw(name, payload)
+		"work":
+			answer = _work(name)
 	return answer
 
 
@@ -1969,6 +1983,63 @@ func _bank_withdraw(name: String, payload: Dictionary) -> Dictionary:
 		out["trade"] = {}
 		out["trade_line"] = WorldTrade.INVENTORY_LINE
 	return {"view": out, "changed": true, "ignored": "", "deliver": deliver}
+
+
+## True when a character stands within work reach: 4 tiles from WORK_TILE,
+## the same x plus y gap rule as trade.
+func _at_work(name: String) -> bool:
+	if not players.has(name):
+		return false
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var dx := absi(here.x - WorldWork.WORK_TILE.x)
+	var dy := absi(here.y - WorldWork.WORK_TILE.y)
+	return dx + dy <= WorldWork.WORK_DISTANCE
+
+
+## The work tile, in one place for tests and server data.
+func work_tile() -> Vector2i:
+	return WorldWork.WORK_TILE
+
+
+## One work act at the work spot. The server picks the existing repair skill,
+## checks the short server-clock wait, uses the shared skill cap and records
+## one skill use through the same rule chapters and fights use. Over the cap
+## the act still takes its wait, adds no use, and takes nothing away. The plain
+## answer uses the existing view line, so protocol 12 needs no new field.
+func _work(name: String) -> Dictionary:
+	if not _at_work(name):
+		return _no_change(name, WorldWork.NO_WORK_LINE)
+	var p: Dictionary = players[name]
+	var last := WorldWork.last_of(p.get("work", {}))
+	if last >= 0.0 and now_time - last < WorldWork.WORK_COOLDOWN_SECONDS:
+		return _no_change(name, WorldWork.TOO_SOON_LINE)
+	var role := String(p["role"])
+	var character := Method.character(party, role)
+	var cap := Caps.state_of(character)
+	var line := ""
+	if not Caps.try_use(cap, now_time):
+		character[Caps.FIELD] = cap
+		line = Caps.CAP_LINE
+	else:
+		character[Caps.FIELD] = cap
+		var skill_name := String(skills.get(WorldWork.SKILL_ID, {}).get("name", WorldWork.SKILL_ID))
+		if Skills.use_one(character, skills, WorldWork.SKILL_ID):
+			Rules.add_log(
+				party,
+				(
+					skill_name
+					+ " is now level "
+					+ str(Skills.level_of(character, WorldWork.SKILL_ID, skills))
+					+ "."
+				)
+			)
+		line = WorldWork.work_line(skill_name)
+	p["work"] = WorldWork.with_last(now_time)
+	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
 
 
 func _drop_item(name: String, payload: Dictionary) -> Dictionary:
