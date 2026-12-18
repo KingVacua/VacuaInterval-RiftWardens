@@ -1,0 +1,66 @@
+{
+  "note": "PLACEHOLDER: Recurring world event schedule for Jermont to rename and tune. Every id, name, description, effect kind and number here is placeholder data. Windows use server clock time in HH:MM on the game day (day 1 starts at 00:00). daily windows repeat every game day; weekly windows repeat every 7 game days with day 1 to 7 (day 1 is weekday 1); one_off windows happen on one game day only. announce_before_minutes is the lead time for the schedule line before an event starts.",
+  "announce_before_minutes": 30,
+  "events": [
+    {
+      "id": "PLACEHOLDER market evening",
+      "name": "PLACEHOLDER: Market Evening Hours",
+      "description": "PLACEHOLDER: The town market stays open for extra evening hours.",
+      "kind": "town",
+      "windows": [
+        {"type": "daily", "start": "18:00", "end": "20:00"}
+      ],
+      "effects": [
+        {"kind": "market_extra_hours"}
+      ]
+    },
+    {
+      "id": "PLACEHOLDER rest evening",
+      "name": "PLACEHOLDER: Evening Rest Bonus",
+      "description": "PLACEHOLDER: Resting recovers extra health during the evening.",
+      "kind": "rest",
+      "windows": [
+        {"type": "daily", "start": "19:00", "end": "22:00"}
+      ],
+      "effects": [
+        {"kind": "rest_bonus", "health_per_tick": 1}
+      ]
+    },
+    {
+      "id": "PLACEHOLDER work morning",
+      "name": "PLACEHOLDER: Morning Work Bonus",
+      "description": "PLACEHOLDER: Work waits a little less between acts in the morning.",
+      "kind": "work",
+      "windows": [
+        {"type": "daily", "start": "12:00", "end": "14:00"}
+      ],
+      "effects": [
+        {"kind": "work_bonus", "cooldown_cut_seconds": 1.5}
+      ]
+    },
+    {
+      "id": "PLACEHOLDER wild surge",
+      "name": "PLACEHOLDER: Wild Creature Surge",
+      "description": "PLACEHOLDER: One extra wild creature appears for the surge.",
+      "kind": "wild",
+      "windows": [
+        {"type": "weekly", "day": 6, "start": "12:00", "end": "15:00"}
+      ],
+      "effects": [
+        {"kind": "extra_creature_spawn", "creature_kind": "wild creature 1", "x": 2, "y": 2}
+      ]
+    },
+    {
+      "id": "PLACEHOLDER gather day",
+      "name": "PLACEHOLDER: Town Gather Node",
+      "description": "PLACEHOLDER: A small gather pile appears on one town tile.",
+      "kind": "gather",
+      "windows": [
+        {"type": "one_off", "day": 5, "start": "10:00", "end": "12:00"}
+      ],
+      "effects": [
+        {"kind": "gather_node", "item": "item-might", "count": 1, "x": 16, "y": 14}
+      ]
+    }
+  ]
+}

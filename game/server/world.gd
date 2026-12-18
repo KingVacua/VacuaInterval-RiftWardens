@@ -295,11 +295,25 @@ func advance_world(delta: float) -> bool:
 	if rules == null or rules.env == null:
 		return false
 	var changed: bool = rules.advance_world(delta)
+	_flush_event_announcements()
 	if rules.take_board_cleared():
 		_broadcast_board()
 	elif changed:
 		_broadcast()
 	return changed
+
+
+## Sends event schedule and start lines through the existing say/chat path to
+## every online player.
+func _flush_event_announcements() -> void:
+	if rules == null:
+		return
+	var announcements: Array = rules.take_event_announcements()
+	if announcements.is_empty():
+		return
+	for name: String in rules.players:
+		if bool(rules.players[name].get("online", false)):
+			_send_to(name, _view_with(name, {"events": announcements.duplicate(true)}))
 
 
 ## Checks the challenge clock now, as a test or a quiet server can do.

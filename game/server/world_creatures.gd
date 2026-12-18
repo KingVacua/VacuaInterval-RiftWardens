@@ -172,6 +172,48 @@ func setup(source_map) -> bool:
 	return errors.is_empty()
 
 
+## Replaces the creatures added by active world events. Ids start with
+## event:, so fixed map spawns and their respawn state stay untouched. A
+## restart rebuilds these from the event clock alone.
+func set_event_creatures(event_entries: Array) -> void:
+	var kept: Array = []
+	for creature: Dictionary in creatures:
+		if not String(creature.get("id", "")).begins_with("event:"):
+			kept.append(creature)
+	creatures = kept
+	for raw_entry: Variant in event_entries:
+		if typeof(raw_entry) != TYPE_DICTIONARY:
+			continue
+		var event_entry: Dictionary = raw_entry
+		var kind_id := String(event_entry.get("creature_kind", ""))
+		if not kinds.has(kind_id):
+			continue
+		var entry: Dictionary = kinds[kind_id]
+		var kind: Dictionary = entry.get("def", {})
+		var x := int(event_entry.get("x", 0))
+		var y := int(event_entry.get("y", 0))
+		creatures.append(
+			{
+				"id": "event:" + String(event_entry.get("event", kind_id)) + "@" + str(x) + "," + str(y),
+				"kind": kind_id,
+				"name": String(kind.get("name", "")),
+				"colour": String(kind.get("colour", "")),
+				"x": x,
+				"y": y,
+				"spawn_x": x,
+				"spawn_y": y,
+				"health": maxi(1, int(kind.get("health", 1))),
+				"health_max": maxi(1, int(kind.get("health", 1))),
+				"respawn_seconds": float(entry.get("respawn_seconds", respawn_seconds)),
+				"alive": true,
+				"engaged": false,
+				"engaged_by": "",
+				"respawn_at": -1.0,
+				"kind_def": kind.duplicate(true),
+			}
+		)
+
+
 ## True when a plain command target names a generic creature or one loaded kind.
 func matches_target(target: String) -> bool:
 	var lower := target.to_lower()
