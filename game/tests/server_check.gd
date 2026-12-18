@@ -38,6 +38,7 @@ func _run() -> void:
 	_test_connection_cap_closes_the_extra()
 	_test_bad_lines_are_refused_without_hurting_others()
 	_test_trade_completes_under_load()
+	_test_say_trade_work_flood_is_rate_limited()
 	_test_log_lines_appear_once()
 	_test_two_clients_play_to_the_end()
 	if failures.is_empty():
@@ -355,6 +356,123 @@ func _test_trade_completes_under_load() -> void:
 	a.queue_free()
 	b.queue_free()
 	world.queue_free()
+
+
+func _test_say_trade_work_flood_is_rate_limited() -> void:
+	var limit: int = WorldScript.COMMAND_RATE_LIMIT
+	# Rapid say: dropped at the rate limit with one line, then conversation works.
+	var world = _world()
+	world.now_override = 4000.0
+	var a = _join_peer(world, 1, "A")
+	_join_peer(world, 2, "B")
+	var seen: Array = []
+	world.links["A"] = func(view: Dictionary) -> void:
+		seen.append(view)
+		a.receive_view(view)
+	seen.clear()
+	for i in limit + 5:
+		world.request(1, {"action": "say", "payload": {"text": "line " + str(i)}, "seq": i + 1})
+	var rate_notices := 0
+	var say_events := 0
+	for view: Dictionary in seen:
+		if String(view.get("refused", "")) == WorldScript.RATE_LIMIT_LINE:
+			rate_notices += 1
+		for raw_event: Variant in view.get("events", []):
+			if typeof(raw_event) == TYPE_DICTIONARY and String((raw_event as Dictionary).get("type", "")) == "say":
+				say_events += 1
+	if rate_notices != 1:
+		_fail("say flood did not get one plain rate line: " + str(rate_notices))
+	if a.last_refusal != WorldScript.RATE_LIMIT_LINE:
+		_fail("say flood did not show the rate line to the client: " + a.last_refusal)
+	if say_events != limit:
+		_fail("say flood delivered the wrong number of lines: " + str(say_events))
+	if world.closed_peers.has(1) or not world._connections.has(1):
+		_fail("say flood closed a connection below the flood limit")
+	world.now_override += 2.0
+	seen.clear()
+	a.last_refusal = ""
+	for i in 8:
+		world.now_override += 0.05
+		var spoken: Dictionary = world.request(
+			1, {"action": "say", "payload": {"text": "normal " + str(i)}, "seq": 100 + i}
+		)
+		if String(spoken.get("ignored", "")) != "":
+			_fail("the rate limit blocked normal conversation: " + str(spoken.get("ignored", "")))
+	if a.last_refusal == WorldScript.RATE_LIMIT_LINE:
+		_fail("normal conversation got a stale rate line: " + a.last_refusal)
+	a.queue_free()
+	world.queue_free()
+	# Rapid trade offers: one plain rate line, the first offer stays valid.
+	var trade_world = _world()
+	trade_world.now_override = 4200.0
+	var trade_a = _join_peer(trade_world, 1, "A")
+	_join_peer(trade_world, 2, "B")
+	trade_world.rules.trade.set_inventory("A", ["item-might"])
+	var trade_seen: Array = []
+	trade_world.links["A"] = func(view: Dictionary) -> void:
+		trade_seen.append(view)
+		trade_a.receive_view(view)
+	trade_seen.clear()
+	for i in limit + 5:
+		trade_world.request(
+			1,
+			{
+				"action": "trade_offer",
+				"payload": {"target": "B", "items": ["item-might"]},
+				"seq": i + 1,
+			}
+		)
+	var trade_notices := 0
+	for view: Dictionary in trade_seen:
+		if String(view.get("refused", "")) == WorldScript.RATE_LIMIT_LINE:
+			trade_notices += 1
+	if trade_notices != 1:
+		_fail("trade flood did not get one plain rate line: " + str(trade_notices))
+	if trade_a.last_refusal != WorldScript.RATE_LIMIT_LINE:
+		_fail("trade flood did not show the rate line to the client: " + trade_a.last_refusal)
+	if trade_world.closed_peers.has(1) or not trade_world._connections.has(1):
+		_fail("trade flood closed a connection below the flood limit")
+	if trade_world.rules.trade.offers.size() != 1:
+		_fail("trade flood opened the wrong number of offers: " + str(trade_world.rules.trade.offers.size()))
+	trade_world.now_override += 2.0
+	var declined: Dictionary = trade_world.request(
+		2, {"action": "trade_decline", "payload": {}, "seq": 1}
+	)
+	if String(declined.get("ignored", "")) != "":
+		_fail("a trade after the rate window was refused: " + str(declined.get("ignored", "")))
+	trade_a.queue_free()
+	trade_world.queue_free()
+	# Rapid work: one plain rate line, then work still works after the wait.
+	var work_world = _world()
+	work_world.now_override = 4400.0
+	var work_a = _join_peer(work_world, 1, "A")
+	var work_tile: Vector2i = work_world.rules.work_tile()
+	work_world.rules.players["A"]["x"] = work_tile.x
+	work_world.rules.players["A"]["y"] = work_tile.y
+	var work_seen: Array = []
+	work_world.links["A"] = func(view: Dictionary) -> void:
+		work_seen.append(view)
+		work_a.receive_view(view)
+	work_seen.clear()
+	for i in limit + 5:
+		work_world.request(1, {"action": "work", "payload": {}, "seq": i + 1})
+	var work_notices := 0
+	for view: Dictionary in work_seen:
+		if String(view.get("refused", "")) == WorldScript.RATE_LIMIT_LINE:
+			work_notices += 1
+	if work_notices != 1:
+		_fail("work flood did not get one plain rate line: " + str(work_notices))
+	if work_a.last_refusal != WorldScript.RATE_LIMIT_LINE:
+		_fail("work flood did not show the rate line to the client: " + work_a.last_refusal)
+	if work_world.closed_peers.has(1) or not work_world._connections.has(1):
+		_fail("work flood closed a connection below the flood limit")
+	work_world.now_override += 10.0
+	work_a.last_refusal = ""
+	var worked: Dictionary = work_world.request(1, {"action": "work", "payload": {}, "seq": 200})
+	if String(worked.get("ignored", "")) != "":
+		_fail("work after the flood window and wait was refused: " + str(worked.get("ignored", "")))
+	work_a.queue_free()
+	work_world.queue_free()
 
 
 func _test_log_lines_appear_once() -> void:

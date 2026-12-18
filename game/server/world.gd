@@ -1139,6 +1139,8 @@ func _on_hello(peer: int, name, version) -> void:
 	_gone_peers.erase(peer)
 	_send_handshake(peer)
 	var clean := String(name).strip_edges().substr(0, WorldRules.MAX_NAME)
+	if rules.talk != null:
+		clean = rules.talk.clean_text(String(name)).substr(0, WorldRules.MAX_NAME)
 	if clean.is_empty():
 		return
 	var had_player := rules.players.has(clean) and bool(rules.players[clean].get("online", false))
