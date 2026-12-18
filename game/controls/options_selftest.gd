@@ -198,6 +198,36 @@ static func _test_save_reload_reset_and_fallbacks(fail: Callable) -> void:
 		fail.call("normalizing a partial file value failed")
 	if mixed.set_value("view_zoom", 9.0) or mixed.set_value("text_size", "huge"):
 		fail.call("an out-of-range or unknown choice was accepted")
+	# Huge or hostile files fall back to defaults without a crash.
+	_write_text(path, "{\"version\": 1, \"values\": {\"text_size\": \"large\"}, \"pad\": \"" + "x".repeat(GameSettings.MAX_SAVE_BYTES + 1) + "\"}")
+	var huge = _manager(path)
+	if huge.load_status != "broken":
+		fail.call("a huge options file was not reported broken: " + huge.load_status)
+	if huge.get_value("text_size") != "normal":
+		fail.call("a huge options file did not fall back to defaults")
+	_write_text(path, "{\"version\": 1e300, \"values\": {\"text_size\": \"large\"}}")
+	var wild_version = _manager(path)
+	if wild_version.load_status == "loaded" or wild_version.get_value("text_size") != "normal":
+		fail.call("a huge version number was accepted: " + wild_version.load_status)
+	# Saving is atomic: a clean save leaves no temporary file behind.
+	_write_text(path, "{ not json")
+	var repaired = _manager(path)
+	if repaired.load_status != "broken" or not repaired.set_value("text_size", "large"):
+		fail.call("a broken options file could not be repaired by a save")
+	if FileAccess.file_exists(path + ".tmp"):
+		fail.call("an options save left a temporary file behind")
+	var reloaded = _manager(path)
+	if reloaded.load_status != "loaded" or reloaded.get_value("text_size") != "large":
+		fail.call("an options save after a broken file did not reload cleanly: " + reloaded.load_status)
+	# Hostile UI style values fall back safely instead of failing a conversion.
+	if UiStyle.interface_scale({"interface_scale": {"x": 1}}) != 1.0:
+		fail.call("a dictionary interface scale did not fall back to 1.0")
+	if UiStyle.interface_scale({"interface_scale": "wide"}) != 1.0:
+		fail.call("a text interface scale did not fall back to 1.0")
+	if UiStyle.interface_scale({"interface_scale": NAN}) != 1.0 or UiStyle.interface_scale({"interface_scale": 9.0}) != 1.5:
+		fail.call("a non-finite or huge interface scale was not bounded")
+	if UiStyle.text_size_multiplier({"text_size": {"x": 1}}) != 1.0:
+		fail.call("a dictionary text size did not fall back to 1.0")
 	# The command-line reset helper deletes the save file.
 	if not GameSettings.reset_saved_file(path) or FileAccess.file_exists(path):
 		fail.call("reset_saved_file did not remove the saved options")

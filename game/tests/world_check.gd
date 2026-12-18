@@ -156,6 +156,7 @@ func _run() -> void:
 	_test_interactives_rest_bonus_and_busy()
 	_test_interactives_malformed_config_refuses_start()
 	_test_interactives_client_command_and_panel()
+	_test_hardening_audit()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -7652,6 +7653,452 @@ func _test_event_malformed_config_refuses_start() -> void:
 				joined += String(item) + " "
 			if joined.find("event") < 0 and String(entry[0]) != "broken json":
 				_fail("the malformed events error does not name the event: " + joined)
+
+
+func _test_hardening_audit() -> void:
+	_test_hardening_event_configs()
+	_test_hardening_area_configs()
+	_test_hardening_interactive_configs()
+	_test_hardening_map_file_limits()
+	_test_hardening_authority_and_payloads()
+	_test_hardening_interactive_state_store()
+	_test_hardening_event_phase_no_double_apply()
+
+
+func _config_start_check(rules, path_key: String, path: String, label: String, expect_unknown := false) -> void:
+	rules.set(path_key, path)
+	var started: bool = rules.start(CHAPTER)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if started:
+		_fail("malformed config started the server: " + label)
+		return
+	if rules.errors.is_empty():
+		_fail("malformed config stopped start with no error: " + label)
+		return
+	var joined := ""
+	for item: Variant in rules.errors:
+		joined += String(item) + " "
+	if joined.find("event") < 0 and joined.find("area") < 0 and joined.find("creature") < 0 and joined.find("interactive") < 0:
+		_fail("malformed config error is unclear for " + label + ": " + joined)
+	if expect_unknown and joined.find("unknown") < 0:
+		_fail("unknown key config did not say unknown for " + label + ": " + joined)
+
+
+func _test_hardening_event_configs() -> void:
+	var valid: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://world/events.json"))
+	var cases: Array = []
+	var bad: Dictionary = valid.duplicate(true)
+	bad["extra"] = 1
+	cases.append(["event unknown top key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["extra"] = 1
+	cases.append(["event unknown entry key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["windows"][0]["extra"] = 1
+	cases.append(["event unknown window key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["effects"][0]["extra"] = 1
+	cases.append(["event unknown effect key", bad, true])
+	bad = valid.duplicate(true)
+	bad["announce_before_minutes"] = 999999
+	cases.append(["event huge lead", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[1] as Dictionary)["effects"][0]["health_per_tick"] = 999999
+	cases.append(["event huge rest health", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[2] as Dictionary)["effects"][0]["cooldown_cut_seconds"] = 999999.0
+	cases.append(["event huge work cut", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[4] as Dictionary)["effects"][0]["count"] = 999999
+	cases.append(["event huge gather count", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[4] as Dictionary)["effects"][0]["count"] = 0
+	cases.append(["event zero gather count", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[4] as Dictionary)["windows"][0]["day"] = 999999
+	cases.append(["event huge one-off day", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["windows"][0]["day"] = 1
+	cases.append(["event daily day key", bad, false])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[3] as Dictionary)["effects"][0]["x"] = 999999
+	cases.append(["event huge spawn x", bad, false])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _write_temp_events(JSON.stringify(entry[1]))
+		var rules = WorldRules.new()
+		_config_start_check(rules, "events_path", path, String(entry[0]), bool(entry[2]))
+	var huge_path := _write_temp_events("x".repeat(262145))
+	var huge_rules = WorldRules.new()
+	huge_rules.events_path = huge_path
+	if huge_rules.start(CHAPTER):
+		_fail("a huge event schedule started the server")
+	else:
+		var huge_joined := ""
+		for item: Variant in huge_rules.errors:
+			huge_joined += String(item) + " "
+		if huge_joined.find("large") < 0:
+			_fail("a huge event file did not say too large: " + huge_joined)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(huge_path))
+
+
+func _test_hardening_area_configs() -> void:
+	var valid: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://world/areas.json"))
+	var cases: Array = []
+	var bad: Dictionary = valid.duplicate(true)
+	bad["extra"] = 1
+	cases.append(["area unknown top key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["extra"] = 1
+	cases.append(["area unknown entry key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["size"]["extra"] = 1
+	cases.append(["area unknown size key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][0]["extra"] = 1
+	cases.append(["area unknown exit key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[1] as Dictionary)["creature_spawns"][0]["extra"] = 1
+	cases.append(["area unknown spawn key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[1] as Dictionary)["creature_spawns"][0]["count"] = 0
+	cases.append(["area zero spawn count", bad, true])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["file"] = "res://world/events.json"
+	cases.append(["area bad map path", bad, false])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["file"] = "res://world/maps/../events.json"
+	cases.append(["area map traversal", bad, false])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["id"] = "../town"
+	cases.append(["area bad id", bad, false])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][0]["to"] = "../wild"
+	cases.append(["area bad exit destination", bad, false])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["size"]["width"] = 999
+	cases.append(["area huge width", bad, false])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[1] as Dictionary)["creature_spawns"][0]["kind"] = {"x": 1}
+	cases.append(["area non-string creature kind", bad, false])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _write_temp_events(JSON.stringify(entry[1]))
+		var rules = WorldRules.new()
+		_config_start_check(rules, "areas_path", path, String(entry[0]), bool(entry[2]))
+	var huge_path := _write_temp_events("x".repeat(262145))
+	var huge_rules = WorldRules.new()
+	huge_rules.areas_path = huge_path
+	if huge_rules.start(CHAPTER):
+		_fail("a huge areas config started the server")
+	else:
+		var huge_joined := ""
+		for item: Variant in huge_rules.errors:
+			huge_joined += String(item) + " "
+		if huge_joined.find("large") < 0:
+			_fail("a huge areas file did not say too large: " + huge_joined)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(huge_path))
+
+
+func _test_hardening_interactive_configs() -> void:
+	var valid: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://world/interactives.json"))
+	var cases: Array = []
+	var bad: Dictionary = valid.duplicate(true)
+	bad["extra"] = 1
+	cases.append(["interactive unknown top key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["extra"] = 1
+	cases.append(["interactive unknown entry key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[2] as Dictionary)["effect"]["extra"] = 1
+	cases.append(["interactive unknown effect key", bad, true])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[2] as Dictionary)["effect"]["count"] = 10000
+	cases.append(["interactive huge chest count", bad, false])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[2] as Dictionary)["effect"]["count"] = -1
+	cases.append(["interactive negative chest count", bad, false])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[3] as Dictionary)["effect"]["health"] = 10000
+	cases.append(["interactive huge rest health", bad, false])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[9] as Dictionary)["effect"]["radius"] = 1000
+	cases.append(["interactive huge light radius", bad, false])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["effect"] = {"kind": "light", "radius": 3, "starts_lit": false}
+	cases.append(["interactive kind effect mismatch", bad, false])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["label"] = {"x": 1}
+	cases.append(["interactive non-string label", bad, false])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["id"] = "bad\nid"
+	cases.append(["interactive newline id", bad, false])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _write_temp_interactives(JSON.stringify(entry[1]))
+		var rules = WorldRules.new()
+		_config_start_check(rules, "interactives_path", path, String(entry[0]), bool(entry[2]))
+	var huge_path := _write_temp_interactives("x".repeat(262145))
+	var huge_rules = WorldRules.new()
+	huge_rules.interactives_path = huge_path
+	if huge_rules.start(CHAPTER):
+		_fail("a huge interactives config started the server")
+	else:
+		var huge_joined := ""
+		for item: Variant in huge_rules.errors:
+			huge_joined += String(item) + " "
+		if huge_joined.find("large") < 0:
+			_fail("a huge interactives file did not say too large: " + huge_joined)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(huge_path))
+
+
+func _test_hardening_map_file_limits() -> void:
+	var huge := _write_temp_events("x".repeat(131073))
+	var loader = MapLoader.new()
+	if loader.load_file(huge):
+		_fail("a huge map file loaded clean")
+	elif String(loader.errors[0] if not loader.errors.is_empty() else "").find("large") < 0:
+		_fail("a huge map file did not say too large: " + str(loader.errors))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(huge))
+	var bad_mark := _write_temp_events("# name: bad\n# time: day\n# mark: abc def\n# legend: . ground\n# map\n..\n..\n")
+	loader = MapLoader.new()
+	if loader.load_file(bad_mark):
+		_fail("a map with a bad mark line loaded clean")
+	elif String(loader.errors[0] if not loader.errors.is_empty() else "").find("mark") < 0:
+		_fail("a bad mark line did not name the mark: " + str(loader.errors))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_mark))
+	var out_mark := _write_temp_events("# name: bad\n# time: day\n# mark: 99 0\n# legend: . ground\n# map\n..\n..\n")
+	loader = MapLoader.new()
+	if loader.load_file(out_mark):
+		_fail("a map with an out-of-bounds mark loaded clean")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(out_mark))
+	var wide := _write_temp_events("# name: bad\n# time: day\n# legend: . ground\n# map\n" + ".".repeat(130) + "\n")
+	loader = MapLoader.new()
+	if loader.load_file(wide):
+		_fail("an oversized map loaded clean")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(wide))
+
+
+func _test_hardening_authority_and_payloads() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.players["ann"]["map"] = "town"
+	var exits: Array = rules.areas.exits_of("town")
+	if exits.is_empty():
+		_fail("the authority test found no town exit")
+		return
+	var exit: Dictionary = exits[0]
+	var exit_tile := Vector2i(int(exit.get("x", 0)), int(exit.get("y", 0)))
+	_place_interactive_player(rules, "ann", "town", exit_tile)
+	for payload: Dictionary in [{"to": "wild"}, {"x": 1, "y": 1}]:
+		var refused: Dictionary = rules.handle("ann", "use_exit", payload, 0)
+		if String(refused.get("ignored", "")) != WorldRules.SERVER_OWNS_AREAS:
+			_fail("use_exit with an extra payload was not owned by the server: " + str(refused.get("ignored", "")))
+		if rules._map_of_player("ann") != "town" or int(rules.players["ann"].get("x", -1)) != exit_tile.x:
+			_fail("use_exit with an extra payload moved the character")
+	for action: String in ["set_map", "change_map", "set_player_map", "warp", "set_area"]:
+		var refused: Dictionary = rules.handle("ann", action, {"map": "wild", "x": 3, "y": 3}, 0)
+		if String(refused.get("ignored", "")) != WorldRules.SERVER_OWNS_AREAS:
+			_fail("map action was not refused as server-owned: " + action + " " + str(refused.get("ignored", "")))
+		if rules._map_of_player("ann") != "town":
+			_fail("map action changed the player map: " + action)
+	var active_before: Array = rules.view("ann").get("events", {}).get("active", []).duplicate(true)
+	for action: String in ["trigger_event", "start_event", "set_event", "set_event_phase", "apply_event_effect"]:
+		var refused: Dictionary = rules.handle("ann", action, {"event": "PLACEHOLDER market evening"}, 0)
+		if String(refused.get("ignored", "")) != WorldRules.SERVER_OWNS_EVENTS:
+			_fail("event action was not refused as server-owned: " + action + " " + str(refused.get("ignored", "")))
+	if JSON.stringify(rules.view("ann").get("events", {}).get("active", [])) != JSON.stringify(active_before):
+		_fail("an event direct action changed the active events")
+	var chest: Dictionary = _interactive_for(rules, "town", "chest", "take_once")
+	var chest_id := String(chest.get("id", ""))
+	var taken_before: Dictionary = rules.players["ann"].get("interactive_taken", {}).duplicate(true)
+	for action: String in ["set_interactive_state", "open_door", "claim_chest", "pick_reward"]:
+		var refused: Dictionary = rules.handle("ann", action, {"id": chest_id, "open": true}, 0)
+		if String(refused.get("ignored", "")) != WorldInteractives.SERVER_OWNS_LINE:
+			_fail("interactive action was not refused as server-owned: " + action + " " + str(refused.get("ignored", "")))
+	if JSON.stringify(rules.players["ann"].get("interactive_taken", {})) != JSON.stringify(taken_before):
+		_fail("an interactive direct action changed chest state")
+	var sign_entry: Dictionary = _interactive_for(rules, "town", "sign", "read_text")
+	var sign_id := String(sign_entry.get("id", ""))
+	_place_interactive_player(rules, "ann", "town", Vector2i(int(sign_entry.get("x", 0)), int(sign_entry.get("y", 0))))
+	var both: Dictionary = rules.handle("ann", "use", {"id": sign_id, "target": sign_id}, 0)
+	if String(both.get("ignored", "")) != WorldInteractives.SERVER_OWNS_LINE:
+		_fail("use with both id and target was not refused: " + str(both.get("ignored", "")))
+	var valid: Dictionary = rules.handle("ann", "use", {"id": sign_id}, 1)
+	if String(valid.get("ignored", "")) != "" or String(valid.get("view", {}).get("line", "")) != String(sign_entry.get("description", "")):
+		_fail("a valid sign use stopped working after hardening: " + str(valid.get("ignored", "")))
+
+
+func _test_hardening_interactive_state_store() -> void:
+	# 1. Backup includes the new state file; corrupt main recovers from .bak.
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var state_path := String(store.root).path_join(WorldInteractives.STATE_NAME)
+	var rules = WorldRules.new()
+	rules.store = store
+	if not rules.start(CHAPTER):
+		_fail("the state store test rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	var door: Dictionary = _interactive_for(rules, "town", "door", "open_close")
+	var door_id := String(door.get("id", ""))
+	var door_tile := Vector2i(int(door.get("x", 0)), int(door.get("y", 0)))
+	_place_interactive_player(rules, "ann", "town", door_tile)
+	if String(rules.handle("ann", "use", {"id": door_id}, 1).get("ignored", "")) != "":
+		_fail("the state store door did not open")
+	if not FileAccess.file_exists(state_path):
+		_fail("the interactive use did not write interactive_state.json")
+	var backup_dir: String = store.backup()
+	if backup_dir.is_empty() or not FileAccess.file_exists(backup_dir.path_join(WorldInteractives.STATE_NAME)):
+		_fail("store backup did not include interactive_state.json: " + backup_dir)
+	rules.handle("ann", "use", {"id": door_id}, 2)
+	rules.handle("ann", "use", {"id": door_id}, 3)
+	var corrupt := FileAccess.open(state_path, FileAccess.WRITE)
+	corrupt.store_string("{bad json")
+	corrupt.close()
+	var recovered = WorldRules.new()
+	recovered.store = store
+	if not recovered.start(CHAPTER):
+		_fail("a restart with a corrupt state file failed to start: " + str(recovered.errors))
+	elif recovered.interactives.is_open(door_id):
+		_fail("a corrupt state file did not fall back to the older .bak state")
+	if FileAccess.file_exists(state_path):
+		_fail("the corrupt state file was not removed on recovery")
+	var saw_state_log := false
+	for line: Variant in store.events:
+		if String(line) == "ignored half save: " + WorldInteractives.STATE_NAME:
+			saw_state_log = true
+	if not saw_state_log:
+		_fail("corrupt state recovery wrote no plain event line: " + str(store.events))
+	store.clear()
+	if FileAccess.file_exists(state_path):
+		_fail("store.clear did not remove interactive_state.json")
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+	# 2. A failed write keeps the old file and leaves only a temp file.
+	var temp2 := _grant_temp_store()
+	var store2 = temp2.store
+	var state_path2 := String(store2.root).path_join(WorldInteractives.STATE_NAME)
+	var rules2 = WorldRules.new()
+	rules2.store = store2
+	if not rules2.start(CHAPTER):
+		_fail("the atomic state test rules did not start: " + str(rules2.errors))
+		return
+	rules2.join("ann", 1)
+	_place_interactive_player(rules2, "ann", "town", door_tile)
+	rules2.handle("ann", "use", {"id": door_id}, 1)
+	var before_text := FileAccess.get_file_as_string(state_path2)
+	store2.fail_before_rename = true
+	var failed_save: Dictionary = rules2.handle("ann", "use", {"id": door_id}, 2)
+	store2.fail_before_rename = false
+	if String(failed_save.get("ignored", "")) != "":
+		_fail("a use with a failed state write was refused: " + str(failed_save.get("ignored", "")))
+	if FileAccess.get_file_as_string(state_path2) != before_text:
+		_fail("a failed state write changed the main state file")
+	if not FileAccess.file_exists(state_path2 + ".tmp"):
+		_fail("a failed state write left no temporary file to recover")
+	var restarted2 = WorldRules.new()
+	restarted2.store = store2
+	if not restarted2.start(CHAPTER):
+		_fail("restart after a failed state write did not start: " + str(restarted2.errors))
+	else:
+		if not restarted2.interactives.is_open(door_id):
+			_fail("restart did not keep the last good open door state")
+	if FileAccess.file_exists(state_path2 + ".tmp"):
+		_fail("the leftover state temp file was not removed on recovery")
+	store2._remove_tree(ProjectSettings.globalize_path(String(temp2.get("dir", ""))))
+	# 3. Missing and huge state files fall back without a crash.
+	var temp3 := _grant_temp_store()
+	var store3 = temp3.store
+	var state_path3 := String(store3.root).path_join(WorldInteractives.STATE_NAME)
+	var rules3 = WorldRules.new()
+	rules3.store = store3
+	if not rules3.start(CHAPTER):
+		_fail("the missing state test rules did not start: " + str(rules3.errors))
+		return
+	rules3.join("ann", 1)
+	_place_interactive_player(rules3, "ann", "town", door_tile)
+	rules3.handle("ann", "use", {"id": door_id}, 1)
+	rules3.handle("ann", "use", {"id": door_id}, 2)
+	var huge := FileAccess.open(state_path3, FileAccess.WRITE)
+	huge.store_string("{\"states\":{\"" + "x".repeat(StoreScript.MAX_JSON_BYTES + 100) + "\"}}")
+	huge.close()
+	var restarted3 = WorldRules.new()
+	restarted3.store = store3
+	if not restarted3.start(CHAPTER):
+		_fail("restart with a huge state file did not start: " + str(restarted3.errors))
+	elif not restarted3.interactives.is_open(door_id):
+		_fail("a huge state file did not fall back to the open .bak state")
+	store3._remove_tree(ProjectSettings.globalize_path(String(temp3.get("dir", ""))))
+	# 4. Missing file on a clean store is the normal first start.
+	var temp4 := _grant_temp_store()
+	var store4 = temp4.store
+	var rules4 = WorldRules.new()
+	rules4.store = store4
+	if not rules4.start(CHAPTER):
+		_fail("a clean store without interactive_state.json did not start: " + str(rules4.errors))
+	elif rules4.interactives.is_open(door_id):
+		_fail("a clean store did not use the configured starting door state")
+	store4._remove_tree(ProjectSettings.globalize_path(String(temp4.get("dir", ""))))
+
+
+func _test_hardening_event_phase_no_double_apply() -> void:
+	var env = WorldEnv.new()
+	env.set_time(5, 9 * 60 + 59)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the event phase test rules did not start: " + str(rules.errors))
+		return
+	var tile := Vector2i(16, 14)
+	if rules.ground.count_at(tile, "item-might", "town") != 0:
+		_fail("the gather pile appeared before its event window")
+	rules.advance_world(1.0)
+	if rules.ground.count_at(tile, "item-might", "town") != 1:
+		_fail("the gather pile did not appear once at the event start")
+	rules.advance_world(1.0)
+	if rules.ground.count_at(tile, "item-might", "town") != 1:
+		_fail("the gather pile double-applied on the next tick")
+	rules.advance_world(120.0)
+	if rules.ground.count_at(tile, "item-might", "town") != 0:
+		_fail("the gather pile stayed after the event ended")
+	# Partial take then a player drop keeps the player's item after event end.
+	var env2 = WorldEnv.new()
+	env2.set_time(5, 9 * 60 + 59)
+	var rules2 = WorldRules.new()
+	rules2.env_override = env2
+	if not rules2.start(CHAPTER):
+		_fail("the gather take test rules did not start: " + str(rules2.errors))
+		return
+	rules2.join("ann", 1)
+	rules2.advance_world(1.0)
+	_place_interactive_player(rules2, "ann", "town", tile)
+	var took: Dictionary = rules2.handle("ann", "take", {"item": "item-might", "count": 1}, 0)
+	if String(took.get("ignored", "")) != "" or rules2.ground.count_at(tile, "item-might", "town") != 0:
+		_fail("could not take the event gather pile: " + str(took.get("ignored", "")))
+	var dropped: Dictionary = rules2.handle("ann", "drop", {"item": "item-might", "count": 1}, 1)
+	if String(dropped.get("ignored", "")) != "" or rules2.ground.count_at(tile, "item-might", "town") != 1:
+		_fail("could not drop a player item on the gather tile: " + str(dropped.get("ignored", "")))
+	rules2.advance_world(120.0)
+	if rules2.ground.count_at(tile, "item-might", "town") != 1:
+		_fail("event cleanup removed a player's own dropped item")
+	# A big clock jump across inactive days starts the next weekly occurrence fresh.
+	var env3 = WorldEnv.new()
+	env3.set_time(6, 12 * 60 + 30)
+	var rules3 = WorldRules.new()
+	rules3.env_override = env3
+	if not rules3.start(CHAPTER):
+		_fail("the weekly jump test rules did not start: " + str(rules3.errors))
+		return
+	var creature_id := "event:PLACEHOLDER wild surge@2,2"
+	var first_spawn: Dictionary = rules3.creatures.by_id(creature_id)
+	if first_spawn.is_empty():
+		_fail("the weekly event creature was missing before the clock jump")
+	else:
+		first_spawn["alive"] = false
+	rules3.advance_world(7.0 * 1440.0)
+	var next_spawn: Dictionary = rules3.creatures.by_id(creature_id)
+	if next_spawn.is_empty() or not bool(next_spawn.get("alive", false)):
+		_fail("a large clock jump skipped the next weekly event occurrence")
 
 
 func _test_solo_play_is_unchanged() -> void:

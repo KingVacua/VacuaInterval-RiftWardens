@@ -9,6 +9,21 @@ extends RefCounted
 
 const CONFIG_PATH := "res://world/areas.json"
 const MapLoader := preload("res://world/map.gd")
+const MAX_FILE_BYTES := 262144
+const MAX_AREAS := 64
+const MAX_EXITS := 32
+const MAX_SPAWNS := 128
+const MAX_ID_LENGTH := 32
+const MAX_NAME_LENGTH := 200
+const MAX_WIDTH := 128
+const MAX_HEIGHT := 128
+const MAX_TILE_COORDINATE := 1023
+const MAP_PREFIX := "res://world/maps/"
+const TOP_KEYS := ["note", "areas"]
+const AREA_KEYS := ["id", "name", "safe", "size", "file", "creature_spawns", "exits"]
+const SIZE_KEYS := ["width", "height"]
+const EXIT_KEYS := ["x", "y", "to"]
+const SPAWN_KEYS := ["kind", "x", "y"]
 
 var config: Dictionary = {}
 var area_order: Array = []
@@ -26,7 +41,16 @@ func setup(path := CONFIG_PATH) -> bool:
 	if not FileAccess.file_exists(path):
 		errors.append("no areas data at " + path)
 		return false
-	var text := FileAccess.get_file_as_string(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		errors.append("cannot read areas data at " + path)
+		return false
+	if file.get_length() > MAX_FILE_BYTES:
+		file.close()
+		errors.append("areas data at " + path + " is too large")
+		return false
+	var text := file.get_as_text()
+	file.close()
 	if text.is_empty():
 		errors.append("no areas data at " + path)
 		return false
@@ -39,7 +63,9 @@ func setup(path := CONFIG_PATH) -> bool:
 		errors.append("areas data at " + path + " is not a JSON object")
 		return false
 	config = parsed
-	if not String(config.get("note", "")).begins_with("PLACEHOLDER:"):
+	_check_keys(config, TOP_KEYS, "areas")
+	var raw_note: Variant = config.get("note", null)
+	if typeof(raw_note) != TYPE_STRING or String(raw_note).length() > 4000 or not String(raw_note).begins_with("PLACEHOLDER:"):
 		errors.append("the areas note is not a PLACEHOLDER line")
 	var raw_areas: Variant = config.get("areas", null)
 	if typeof(raw_areas) != TYPE_ARRAY:
@@ -49,6 +75,8 @@ func setup(path := CONFIG_PATH) -> bool:
 	if list.is_empty():
 		errors.append("areas data has no area entries")
 		return false
+	if list.size() > MAX_AREAS:
+		errors.append("areas data has too many area entries: " + str(list.size()))
 	for raw_area: Variant in list:
 		_load_area(raw_area)
 	if areas.is_empty() and errors.is_empty():
@@ -67,13 +95,44 @@ func setup(path := CONFIG_PATH) -> bool:
 	return true
 
 
-func _is_whole(raw: Variant) -> bool:
+func _check_keys(data: Dictionary, allowed: Array, context: String) -> void:
+	for raw_key: Variant in data:
+		var key := String(raw_key)
+		if not allowed.has(key):
+			errors.append("unknown " + context + " key: " + key)
+
+
+func _plain_text(text: String, max_length: int) -> bool:
+	if text.is_empty() or text.length() > max_length:
+		return false
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if code < 32 or code == 127:
+			return false
+	return true
+
+
+func _safe_id(text: String, max_length: int) -> bool:
+	if text.is_empty() or text.length() > max_length:
+		return false
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if not ((code >= 97 and code <= 122) or (code >= 48 and code <= 57) or code == 95):
+			return false
+	return true
+
+
+func _is_whole_in_range(raw: Variant, low: int, high: int) -> bool:
 	if typeof(raw) == TYPE_INT:
-		return true
+		return int(raw) >= low and int(raw) <= high
 	if typeof(raw) == TYPE_FLOAT:
 		var value := float(raw)
-		return value == floorf(value)
+		return is_finite(value) and value == floorf(value) and value >= float(low) and value <= float(high)
 	return false
+
+
+func _is_whole(raw: Variant) -> bool:
+	return _is_whole_in_range(raw, -MAX_TILE_COORDINATE, MAX_TILE_COORDINATE)
 
 
 func _load_area(raw_area: Variant) -> void:
@@ -81,16 +140,25 @@ func _load_area(raw_area: Variant) -> void:
 		errors.append("an area entry is not an object")
 		return
 	var area: Dictionary = raw_area
-	var area_id := String(area.get("id", "")).strip_edges()
+	var raw_id: Variant = area.get("id", null)
+	if typeof(raw_id) != TYPE_STRING:
+		errors.append("an area entry has no id")
+		return
+	var area_id := String(raw_id).strip_edges()
 	if area_id.is_empty():
 		errors.append("an area entry has no id")
+		return
+	if not _safe_id(area_id, MAX_ID_LENGTH):
+		errors.append("the area id has bad characters or is too long: " + area_id)
 		return
 	if areas.has(area_id):
 		errors.append("the area id is repeated: " + area_id)
 		return
-	var display := String(area.get("name", ""))
-	if not display.begins_with("PLACEHOLDER:"):
+	_check_keys(area, AREA_KEYS, "area " + area_id)
+	var raw_name: Variant = area.get("name", null)
+	if typeof(raw_name) != TYPE_STRING or not _plain_text(String(raw_name), MAX_NAME_LENGTH) or not String(raw_name).begins_with("PLACEHOLDER:"):
 		errors.append("the area name is not a placeholder: " + area_id)
+	var display := String(raw_name) if typeof(raw_name) == TYPE_STRING else ""
 	if typeof(area.get("safe", null)) != TYPE_BOOL:
 		errors.append("the area needs a true or false safe field: " + area_id)
 		return
@@ -100,15 +168,20 @@ func _load_area(raw_area: Variant) -> void:
 		errors.append("the area has no size object: " + area_id)
 		return
 	var size_dict: Dictionary = size
-	if not _is_whole(size_dict.get("width", null)) or int(size_dict.get("width", 0)) <= 0:
-		errors.append("the area needs a positive whole width: " + area_id)
-	if not _is_whole(size_dict.get("height", null)) or int(size_dict.get("height", 0)) <= 0:
-		errors.append("the area needs a positive whole height: " + area_id)
+	_check_keys(size_dict, SIZE_KEYS, "area size " + area_id)
+	if not _is_whole_in_range(size_dict.get("width", null), 1, MAX_WIDTH):
+		errors.append("the area needs a positive whole width up to " + str(MAX_WIDTH) + ": " + area_id)
+	if not _is_whole_in_range(size_dict.get("height", null), 1, MAX_HEIGHT):
+		errors.append("the area needs a positive whole height up to " + str(MAX_HEIGHT) + ": " + area_id)
 	var width := int(size_dict.get("width", 0))
 	var height := int(size_dict.get("height", 0))
-	var file_path := String(area.get("file", "")).strip_edges()
+	var raw_file: Variant = area.get("file", null)
+	var file_path := String(raw_file).strip_edges() if typeof(raw_file) == TYPE_STRING else ""
 	if file_path.is_empty():
 		errors.append("the area has no map file path: " + area_id)
+		return
+	if not file_path.begins_with(MAP_PREFIX) or not file_path.ends_with(".txt") or file_path.contains("..") or file_path.contains("\\"):
+		errors.append("the area map file path is outside world maps: " + area_id)
 		return
 	var map = MapLoader.new()
 	if not map.load_file(file_path):
@@ -136,35 +209,46 @@ func _load_area(raw_area: Variant) -> void:
 	if typeof(raw_exits) != TYPE_ARRAY or (raw_exits as Array).is_empty():
 		errors.append("the area has no exits array: " + area_id)
 		return
+	if (raw_exits as Array).size() > MAX_EXITS:
+		errors.append("the area has too many exits: " + area_id)
 	var clean_exits: Array = []
 	for raw_exit: Variant in raw_exits:
 		if typeof(raw_exit) != TYPE_DICTIONARY:
 			errors.append("an area exit is not an object: " + area_id)
 			continue
 		var exit: Dictionary = raw_exit
+		_check_keys(exit, EXIT_KEYS, "area exit " + area_id)
 		if not _is_whole(exit.get("x", null)) or not _is_whole(exit.get("y", null)):
 			errors.append("an area exit needs whole x and y tiles: " + area_id)
 			continue
-		var to_id := String(exit.get("to", "")).strip_edges()
+		var raw_to: Variant = exit.get("to", null)
+		var to_id := String(raw_to).strip_edges() if typeof(raw_to) == TYPE_STRING else ""
 		if to_id.is_empty():
 			errors.append("an area exit has no destination: " + area_id)
+			continue
+		if not _safe_id(to_id, MAX_ID_LENGTH):
+			errors.append("an area exit has a bad destination: " + area_id + " -> " + to_id)
 			continue
 		clean_exits.append({"x": int(exit.get("x", -1)), "y": int(exit.get("y", -1)), "to": to_id})
 	var raw_spawns: Variant = area.get("creature_spawns", null)
 	if typeof(raw_spawns) != TYPE_ARRAY:
 		errors.append("the area has no creature_spawns array: " + area_id)
 		return
+	if (raw_spawns as Array).size() > MAX_SPAWNS:
+		errors.append("the area has too many creature spawns: " + area_id)
 	var clean_spawns: Array = []
 	for raw_spawn: Variant in raw_spawns:
 		if typeof(raw_spawn) != TYPE_DICTIONARY:
 			errors.append("an area creature spawn is not an object: " + area_id)
 			continue
 		var spawn: Dictionary = raw_spawn
+		_check_keys(spawn, SPAWN_KEYS, "area creature spawn " + area_id)
 		if not _is_whole(spawn.get("x", null)) or not _is_whole(spawn.get("y", null)):
 			errors.append("an area creature spawn needs whole x and y tiles: " + area_id)
 			continue
-		var kind_id := String(spawn.get("kind", "")).strip_edges()
-		if kind_id.is_empty():
+		var raw_kind: Variant = spawn.get("kind", null)
+		var kind_id := String(raw_kind).strip_edges() if typeof(raw_kind) == TYPE_STRING else ""
+		if kind_id.is_empty() or not _plain_text(kind_id, 80):
 			errors.append("an area creature spawn has no kind: " + area_id)
 			continue
 		clean_spawns.append({"kind": kind_id, "x": int(spawn.get("x", -1)), "y": int(spawn.get("y", -1))})
