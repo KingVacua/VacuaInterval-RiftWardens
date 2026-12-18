@@ -59,6 +59,8 @@ var ground_piles: Array = []
 var creatures: Array = []
 ## Exits from the server view: plain x, y, to and to_name fields.
 var exits: Array = []
+## Nearby interactives from the server view: plain id, kind, x, y, label, description, state.
+var interactives: Array = []
 var you := Vector2i(-1, -1)
 var path: Array = []
 var marked := Vector2i(-1, -1)
@@ -180,6 +182,7 @@ func set_view(view: Dictionary) -> void:
 	ground_piles = _ground_piles_list(view.get("ground_piles", null))
 	creatures = _creatures_list(view.get("creatures", null))
 	exits = _exits_list(view.get("exits", null))
+	interactives = _interactives_list(view.get("interactives", null))
 	apply_town_life(view.get("town_life", null))
 	queue_redraw()
 
@@ -357,6 +360,7 @@ func _draw() -> void:
 	_draw_objects(origin)
 	_draw_gate(origin)
 	_draw_exits(origin)
+	_draw_interactives(origin)
 	_draw_mark(origin)
 	_draw_light(origin)
 	_draw_town_life(origin)
@@ -562,6 +566,66 @@ func _exits_list(raw: Variant) -> Array:
 				"y": int(data.get("y", 0)),
 				"to": String(data.get("to", "")),
 				"to_name": String(data.get("to_name", data.get("to", ""))),
+			}
+		)
+	return out
+
+
+## Draws each nearby server interactive with a small palette marker. Open
+## doors, gates, levers and lit light objects get a lighter top strip.
+func _draw_interactives(origin: Vector2) -> void:
+	if map == null or interactives.is_empty():
+		return
+	for entry: Dictionary in interactives:
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if tile.x < 0 or tile.y < 0 or tile.x >= int(map.width) or tile.y >= int(map.height):
+			continue
+		var r := _rect(origin, tile.x, tile.y)
+		var t := r.size.x
+		var colour := "sign"
+		match String(entry.get("kind", "")):
+			"door":
+				colour = "door"
+			"gate":
+				colour = "fence"
+			"chest":
+				colour = "bench"
+			"well":
+				colour = "water"
+			"campfire":
+				colour = "lamp_light" if String(entry.get("state", "")) == "lit" else "road"
+			"lever":
+				colour = "lamp_metal_hi"
+			_:
+				colour = "sign"
+		var box := Rect2(r.position + Vector2(0.28, 0.3) * t, Vector2(0.44, 0.4) * t)
+		draw_rect(box, palette.color(colour))
+		draw_rect(box, palette.color("outline"), false, 1.0)
+		if String(entry.get("state", "")) in ["open", "lit"]:
+			var top := Rect2(box.position + Vector2(0.06, 0.04) * t, Vector2(0.32, 0.1) * t)
+			draw_rect(top, palette.color("lamp_light"))
+
+
+## Reads plain interactive entries from the server view. Anything malformed is ignored.
+func _interactives_list(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry: Variant in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var data: Dictionary = entry
+		if not data.has("x") or not data.has("y"):
+			continue
+		out.append(
+			{
+				"id": String(data.get("id", "")),
+				"kind": String(data.get("kind", "")),
+				"x": int(data.get("x", 0)),
+				"y": int(data.get("y", 0)),
+				"label": String(data.get("label", "")),
+				"description": String(data.get("description", "")),
+				"state": String(data.get("state", "")),
 			}
 		)
 	return out

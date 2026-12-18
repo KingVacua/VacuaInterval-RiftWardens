@@ -40,6 +40,7 @@ const WorldShop := preload("res://server/world_shop.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
 const WorldEvents := preload("res://server/world_events.gd")
 const WorldAreas := preload("res://server/world_areas.gd")
+const WorldInteractives := preload("res://server/world_interactives.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -56,6 +57,7 @@ const NO_EXIT_LINE := "no exit here"
 const EXIT_BLOCKED_LINE := "the exit is blocked"
 ## Plain refusal for chapter actions outside the town map.
 const NO_CHAPTER_LINE := "no chapter here"
+const INTERACTIVE_ACTIONS := ["use", "use_interactive", "interact"]
 const CHAPTER_ACTIONS := [
 	"choose",
 	"roll",
@@ -290,6 +292,11 @@ var env_override = null
 var world_events
 ## The event data path; tests can point it at a temporary file.
 var events_path := WorldEvents.CONFIG_PATH
+## Server-owned world objects from game/world/interactives.json.
+var interactives
+## The interactive data path; tests can point it at a temporary file.
+var interactives_path := WorldInteractives.CONFIG_PATH
+var _interactive_state_loaded := false
 var _event_announcements: Array = []
 var _event_ground: Dictionary = {}
 var _event_spawn_sig := ""
@@ -395,6 +402,10 @@ func start(path: String, save_path := "") -> bool:
 		return false
 	shop = WorldShop.new()
 	shop.setup(WorldShop.starting_wallet(shop_config))
+	interactives = WorldInteractives.new()
+	if not interactives.setup(interactives_path, areas, maps, items):
+		errors.append_array(interactives.errors)
+		return false
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
 		errors.append("rest config is missing or invalid: " + WorldRest.CONFIG_PATH)
@@ -414,6 +425,8 @@ func start(path: String, save_path := "") -> bool:
 	_event_spawn_sig = ""
 	world_events.prime(env.total_minutes())
 	_sync_event_world()
+	_interactive_state_loaded = false
+	_load_interactive_world_state()
 	return true
 
 
@@ -452,6 +465,7 @@ func join(name: String, peer := 0) -> Dictionary:
 		"resting": false,
 		"rest_elapsed": 0.0,
 		"work": {},
+		"interactive_taken": {},
 		"fight_id": "",
 		"fight_log": [],
 		"last_fight": {},
@@ -508,6 +522,10 @@ func view(name: String) -> Dictionary:
 		"map": player_map if here_map != null else map_name,
 		"map_name": areas.display_name(player_map) if areas != null else player_map,
 		"exits": _exits_view(player_map),
+		"interactives":
+		interactives.near_view(player_map, Vector2i(int(p.get("x", 0)), int(p.get("y", 0))), _interactive_taken_of(p))
+		if interactives != null
+		else [],
 		"wallet": wallet,
 		"shop": shop_facts,
 		"world": env.state() if env != null else {},
@@ -770,7 +788,7 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 	var expired_deliver := expire_trades()
 	var answer := {"view": view(name), "changed": false, "ignored": ""}
 	var grant_before: Dictionary = {}
-	var grant_active := store != null
+	var grant_active := store != null and not INTERACTIVE_ACTIONS.has(action)
 	if seq > 0 and seq == int(p.get("seq", 0)):
 		answer["ignored"] = "repeat"
 	elif seq > 0 and seq < int(p.get("seq", 0)):
@@ -841,6 +859,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"resting": false,
 		"rest_elapsed": 0.0,
 		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
+		"interactive_taken": {},
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
@@ -848,6 +867,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
+	_load_interactive_taken(name, doc)
 	order.append(name)
 	_skip_turn_to_a_seat()
 	return view(name)
@@ -881,6 +901,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"resting": false,
 		"rest_elapsed": 0.0,
 		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
+		"interactive_taken": {},
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
@@ -888,6 +909,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
+	_load_interactive_taken(name, doc)
 	order.append(name)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -903,6 +925,7 @@ func save_all() -> void:
 		return
 	for name: String in players:
 		_save_one(name)
+	_save_interactive_world_state()
 
 
 func _save_one(name: String) -> void:
@@ -936,6 +959,8 @@ func _save_one(name: String) -> void:
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
 		"wallet": shop.wallet_of(name) if shop != null else 0,
 		"work": WorldWork.normalize(p.get("work", {})),
+		"interactive_taken": _interactive_taken_of(p).keys(),
+		"interactive_world": interactives.snapshot() if interactives != null else {},
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
 		"session_id": String(owned.get("session_id", "")),
@@ -1063,6 +1088,9 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"shop",
 				"buy",
 				"sell",
+				"use",
+				"use_interactive",
+				"interact",
 			]
 		)
 	):
@@ -1166,6 +1194,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _shop_buy(name, payload)
 		"sell":
 			answer = _shop_sell(name, payload)
+		"use", "use_interactive", "interact":
+			answer = _use_interactive(name, payload)
 		"skills":
 			answer = _skills(name)
 		"discoveries":
@@ -2273,6 +2303,56 @@ func _load_wallet(name: String, doc: Dictionary) -> void:
 	shop.load_wallet(name, doc.get(WorldShop.FIELD, null))
 
 
+## Restores one character's own taken chest ids from a saved document.
+func _load_interactive_taken(name: String, doc: Dictionary) -> void:
+	if not players.has(name):
+		return
+	var taken: Dictionary = {}
+	var raw: Variant = doc.get("interactive_taken", [])
+	if typeof(raw) == TYPE_ARRAY:
+		for entry: Variant in raw:
+			if typeof(entry) == TYPE_STRING and not String(entry).is_empty():
+				taken[String(entry)] = true
+	elif typeof(raw) == TYPE_DICTIONARY:
+		for key: Variant in raw:
+			if bool((raw as Dictionary)[key]):
+				taken[String(key)] = true
+	players[name]["interactive_taken"] = taken
+	if not _interactive_state_loaded and interactives != null:
+		var world_saved: Variant = doc.get("interactive_world", null)
+		if typeof(world_saved) == TYPE_DICTIONARY and not (world_saved as Dictionary).is_empty():
+			interactives.load_snapshot(world_saved)
+			_interactive_state_loaded = true
+
+
+func _interactive_taken_of(p: Dictionary) -> Dictionary:
+	var raw: Variant = p.get("interactive_taken", {})
+	if typeof(raw) == TYPE_DICTIONARY:
+		return raw
+	return {}
+
+
+## Loads saved open, gate, lever and lit states from the server store.
+func _load_interactive_world_state() -> void:
+	if store == null or interactives == null or String(store.root).is_empty():
+		return
+	var path := String(store.root).path_join(WorldInteractives.STATE_NAME)
+	var data: Dictionary = store.read_json(path)
+	if data.is_empty():
+		return
+	interactives.load_snapshot(data)
+	_interactive_state_loaded = true
+
+
+## Writes shared open, gate, lever and lit states through the server store.
+func _save_interactive_world_state() -> void:
+	if store == null or interactives == null or String(store.root).is_empty():
+		return
+	var path := String(store.root).path_join(WorldInteractives.STATE_NAME)
+	store.write_json(path, interactives.snapshot())
+	_interactive_state_loaded = true
+
+
 ## Expires offers past the time limit and returns the plain notices for both
 ## sides. Also records the names so an accept after the limit says expired.
 func expire_trades() -> Dictionary:
@@ -2889,6 +2969,109 @@ func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
 	var out := view(name)
 	out["line"] = line
 	return {"view": out, "changed": true, "ignored": ""}
+
+
+## Uses one interactive within the same 4-tile x-plus-y reach as the shop.
+## The server owns every effect and refuses a bad target, wrong map, out-of-
+## reach tile, busy character, already used chest, already open or closed
+## door, gate or lever, already lit light object or full health. A refusal
+## changes nothing and writes no grant line. Successful shared state changes
+## are saved through the store; chest taken state is saved with the character.
+func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
+	if not players.has(name):
+		return _no_change(name, "unknown player")
+	var target := ""
+	for raw_key: Variant in payload:
+		var key := String(raw_key)
+		if key != "id" and key != "target":
+			return _no_change(name, WorldInteractives.SERVER_OWNS_LINE)
+		if typeof(payload[raw_key]) != TYPE_STRING:
+			return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
+		if target.is_empty():
+			target = String(payload[raw_key]).strip_edges()
+	if target.is_empty():
+		return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
+	if interactives == null:
+		return _no_change(name, WorldInteractives.NO_INTERACTIVE_LINE)
+	var entry: Dictionary = interactives.entry_of(target)
+	if entry.is_empty():
+		return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
+	var map_id := _map_of_player(name)
+	if map_id != String(entry.get("map", "")):
+		return _no_change(name, WorldInteractives.WRONG_MAP_LINE)
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var gap := absi(here.x - int(entry.get("x", 0))) + absi(here.y - int(entry.get("y", 0)))
+	if gap > WorldInteractives.INTERACTIVE_DISTANCE:
+		return _no_change(name, WorldInteractives.TOO_FAR_LINE)
+	var busy := _town_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var effect: Dictionary = entry.get("effect", {})
+	var effect_kind := String(effect.get("kind", ""))
+	var label := String(entry.get("label", ""))
+	var line := ""
+	var changed := false
+	match effect_kind:
+		"read_text":
+			line = String(entry.get("description", ""))
+		"open_close", "open", "close":
+			var mode := String(effect.get("mode", "toggle"))
+			var current: bool = interactives.is_open(target)
+			var desired: bool = not current
+			if mode == "open":
+				desired = true
+			elif mode == "close":
+				desired = false
+			if desired == current:
+				return _no_change(name, WorldInteractives.ALREADY_OPEN_LINE if current else WorldInteractives.ALREADY_CLOSED_LINE)
+			interactives.set_open(target, desired)
+			_save_interactive_world_state()
+			line = ("you open the " if desired else "you close the ") + label
+			changed = true
+		"take_once":
+			var taken: Dictionary = _interactive_taken_of(p)
+			if taken.has(target):
+				return _no_change(name, WorldInteractives.ALREADY_USED_LINE)
+			var item_id := String(effect.get("item", ""))
+			var count := maxi(1, int(effect.get("count", 1)))
+			var item_list: Array = []
+			for _i in count:
+				item_list.append(item_id)
+			if trade != null:
+				trade.add_items(name, item_list)
+			if not (party.get("items", []) as Array).has(item_id):
+				(party["items"] as Array).append(item_id)
+			taken[target] = true
+			p["interactive_taken"] = taken
+			line = WorldGround.take_line(item_id, count)
+			changed = true
+		"rest_bonus":
+			var full := _full_health(name)
+			var health := _health_of(name)
+			if health >= full:
+				return _no_change(name, WorldRest.FULL_HEALTH_LINE)
+			var amount := maxi(1, int(effect.get("health", 1)))
+			var next := mini(full, health + amount)
+			var role := String(p.get("role", ""))
+			var health_table: Dictionary = party.get("health", {})
+			health_table[role] = next
+			party["health"] = health_table
+			line = "you rest: health +" + str(next - health) + ", now " + str(next) + " of " + str(full)
+			changed = true
+		"light":
+			if interactives.is_lit(target):
+				return _no_change(name, WorldInteractives.ALREADY_LIT_LINE)
+			interactives.set_lit(target, true)
+			_save_interactive_world_state()
+			line = "you light the " + label
+			changed = true
+		_:
+			return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
+	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": changed, "ignored": ""}
 
 
 ## The work tile, in one place for tests and server data.
