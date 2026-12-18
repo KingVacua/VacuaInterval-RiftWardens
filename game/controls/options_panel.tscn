@@ -1,0 +1,102 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://controls/options_panel.gd" id="1_options"]
+
+[node name="OptionsPanel" type="PanelContainer"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 56.0
+offset_top = 36.0
+offset_right = -56.0
+offset_bottom = -36.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_options")
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 16
+
+[node name="Rows" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="Margin/Rows"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 28
+text = "Controls and options"
+
+[node name="Help" type="Label" parent="Margin/Rows"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 3
+text = "Pick a binding, then press a new key, mouse button or controller button. Escape cancels."
+
+[node name="DeviceLine" type="Label" parent="Margin/Rows"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Input: Keyboard and mouse"
+
+[node name="Warning" type="HBoxContainer" parent="Margin/Rows"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="WarningLabel" type="Label" parent="Margin/Rows/Warning"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+text = ""
+
+[node name="Replace" type="Button" parent="Margin/Rows/Warning"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 36)
+text = "Replace"
+
+[node name="CancelWarning" type="Button" parent="Margin/Rows/Warning"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 36)
+text = "Cancel"
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/Rows"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="List" type="VBoxContainer" parent="Margin/Rows/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Status" type="Label" parent="Margin/Rows"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 3
+text = ""
+
+[node name="Footer" type="HBoxContainer" parent="Margin/Rows"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="ResetAll" type="Button" parent="Margin/Rows/Footer"]
+layout_mode = 2
+custom_minimum_size = Vector2(190, 38)
+text = "Reset all to defaults"
+
+[node name="Spacer" type="Control" parent="Margin/Rows/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Close" type="Button" parent="Margin/Rows/Footer"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 38)
+text = "Close"

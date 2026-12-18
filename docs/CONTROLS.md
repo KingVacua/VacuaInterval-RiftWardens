@@ -1,0 +1,126 @@
+# Controls
+
+You can play Rift Wardens with a keyboard and mouse, or with a controller.
+The game shows the input it last saw on the line `Input: Keyboard and mouse` or
+`Input: Controller`, so you always know which one is active.
+
+Press `O` or the `Start` button to open **Controls and options**. Every action
+is listed there with its keyboard and mouse binding, its controller binding,
+and a short description. You can change any binding, reset one action, or reset
+all actions. Changes are saved on disk as soon as you make them.
+
+## Keyboard and mouse defaults
+
+- Move with `W`, `A`, `S`, `D`.
+- Use or interact with `E` or the middle mouse button.
+- Pick a tile or card with a left click or `Space`.
+- Talk with `T`, or press `Enter` to type in the chat line.
+- Open your bag with `I`, your character and skills with `C`, and the map with
+  `M`.
+- Use the town services: shop `P`, bank `B`, work `G`, rest `R`.
+- Start a fight with the training partner using `F`.
+- In a fight, use moves 1 to 10 with the number keys `1` to `0`, and parry with
+  `Space`.
+- Confirm with `Enter`, cancel or close with `Escape` or right click, and move
+  menu focus with the arrow keys.
+- Open or close options with `O`.
+
+## Controller defaults
+
+- Move with the left stick.
+- Confirm and interact with `A` (Cross), and cancel or close with `B`
+  (Circle).
+- Pick with `Y`; talk with `L3` and chat with `R3`.
+- Use the bag on `LB` and the character sheet on `RB`. Open the map with
+  `Back`.
+- Use the shop on `LT`, the bank on `RT`, work on `D-pad up`, and rest on
+  `D-pad down`.
+- Start a fight with the training partner using `X`.
+- In a fight, the ten moves are on `X`, `Y`, `LB`, `RB`, `LT`, `RT`, and the
+  four right-stick directions. Parry is on `L3`.
+- Use `D-pad` to move menu focus, `A` to confirm, `B` to cancel, and `Start`
+  for options.
+
+Some buttons do different jobs on different screens. For example, `X` starts a
+fight in town and is fight move 1 in a fight, and `LB` opens your bag in town
+and is fight move 3 in a fight. The options panel checks for a clash only when
+two actions can be used on the same screen.
+
+## What each button does
+
+### Movement
+
+| Action | Keyboard and mouse | Controller | What it does |
+| --- | --- | --- | --- |
+| Move up | `W` | Left stick up | Walk one tile up. |
+| Move down | `S` | Left stick down | Walk one tile down. |
+| Move left | `A` | Left stick left | Walk one tile left. |
+| Move right | `D` | Left stick right | Walk one tile right. |
+
+### Town
+
+| Action | Keyboard and mouse | Controller | What it does |
+| --- | --- | --- | --- |
+| Use / interact | `E`, Middle click | `A` | Use the tile under you, open the marked chapter, or use a service spot. |
+| Pick / click | `Space`, Left click | `Y` | Click a tile or card to pick it. With a controller, pick the tile under you. |
+| Attack / fight | `F` | `X` | Start a fight with the training partner when you stand next to them. |
+| Talk | `T` | `L3` | Open the chat line with say ready to talk to nearby players. |
+| Chat | `Enter` | `R3` | Put the cursor in the chat line to type a message or command. |
+| Inventory / bag | `I` | `LB` | Open or close your bag and character sheet. |
+| Character / skills | `C` | `RB` | Open your character sheet and skills. |
+| Map | `M` | `Back` | Show the map name and where you are. |
+| Shop | `P` | `LT` | Ask the shop for its stock and your wallet. |
+| Bank | `B` | `RT` | Ask the bank for your stored items. |
+| Work | `G` | D-pad up | Do a work shift at the work spot. |
+| Rest | `R` | D-pad down | Rest at the rest spot to get your health back. |
+
+### Fight
+
+| Action | Keyboard and mouse | Controller | What it does |
+| --- | --- | --- | --- |
+| Parry | `Space` | `L3` | Press in the open window to parry the next hit. |
+| Fight move 1 | `1` | `X` | Use fight move 1. |
+| Fight move 2 | `2` | `Y` | Use fight move 2. |
+| Fight move 3 | `3` | `LB` | Use fight move 3. |
+| Fight move 4 | `4` | `RB` | Use fight move 4. |
+| Fight move 5 | `5` | `LT` | Use fight move 5. |
+| Fight move 6 | `6` | `RT` | Use fight move 6. |
+| Fight move 7 | `7` | Right stick left | Use fight move 7. |
+| Fight move 8 | `8` | Right stick up | Use fight move 8. |
+| Fight move 9 | `9` | Right stick down | Use fight move 9. |
+| Fight move 10 | `0` | Right stick right | Use fight move 10. |
+
+### Menus
+
+| Action | Keyboard and mouse | Controller | What it does |
+| --- | --- | --- | --- |
+| Menu up | Up arrow | D-pad up | Move the menu focus up. |
+| Menu down | Down arrow | D-pad down | Move the menu focus down. |
+| Menu left | Left arrow | D-pad left | Move the menu focus left. |
+| Menu right | Right arrow | D-pad right | Move the menu focus right. |
+| Confirm | `Enter` | `A` | Press the focused button or pick a card. |
+| Cancel / close | `Esc`, Right click | `B` | Close a panel, leave a menu, or stop walking. |
+| Options | `O` | `Start` | Open or close the controls options panel. |
+
+## Change a binding
+
+1. Press `O` or `Start` to open **Controls and options**.
+2. Find the action you want to change.
+3. Press its **Keyboard** button or **Controller** button.
+4. Press the new key, mouse button, or controller button.
+5. If another action on the same screen already uses that button, a yellow
+   warning says which action uses it. Press **Replace** to give the other
+   action your old binding, or **Cancel** to keep everything as it was.
+6. Press `Escape` while the panel waits for a new button to stop without a
+   change.
+7. Press **Reset** on one row to restore that action, or **Reset all to
+   defaults** to restore every action.
+8. Press **Close**, `Escape`, `B`, or `O` to close the panel.
+
+Bindings are saved in `controls.json` in your game data folder and loaded when
+the game starts. If the file is missing, from an old version, or broken, the
+game uses the defaults instead and does not crash.
+
+The action list lives in one file, `game/controls/controls.gd`. The options
+panel, the input handling, and this manual all come from that list, so they
+stay in step.

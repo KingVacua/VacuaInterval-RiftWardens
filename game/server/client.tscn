@@ -1,4 +1,4 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://server/client.gd" id="1_client"]
 [ext_resource type="Script" path="res://server/net.gd" id="2_net"]
@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" path="res://rpg/reflection.tscn" id="4_reflection"]
 [ext_resource type="PackedScene" path="res://world/town_view.tscn" id="5_town"]
 [ext_resource type="PackedScene" path="res://fight/fight_view.tscn" id="6_fight"]
+[ext_resource type="PackedScene" path="res://controls/options_panel.tscn" id="7_options"]
 
 [node name="World" type="Control"]
 layout_mode = 3
@@ -335,6 +336,12 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 15
 autowrap_mode = 3
 
+[node name="MapLine" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
 [node name="Command" type="LineEdit" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
@@ -410,8 +417,17 @@ layout_mode = 2
 [node name="Sheet" parent="Margin/Rows" instance=ExtResource("3_sheet")]
 layout_mode = 2
 
+[node name="InputDeviceLine" type="Label" parent="Margin/Rows/Main"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Input: Keyboard and mouse"
+
 [node name="LogOut" type="Button" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
 custom_minimum_size = Vector2(0, 40)
 text = "Log out"
+
+[node name="Options" parent="." instance=ExtResource("7_options")]
+visible = false
+layout_mode = 1

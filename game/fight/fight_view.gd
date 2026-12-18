@@ -282,6 +282,62 @@ func _add_parry_button() -> void:
 	_add_button(text, disabled, func() -> void: pressed.emit())
 
 
+## Uses the numbered fight choice (1 to 10). During a pick it picks that offer.
+## Otherwise it starts the matching table move. A disabled choice is ignored.
+func trigger_number(number: int) -> bool:
+	if number < 1 or state.is_empty() or bool(state.get("finished", false)):
+		return false
+	var picks: Dictionary = state.get("picks", {})
+	if not String(picks.get("stage", "")).is_empty():
+		var offers: Array = picks.get("offers", [])
+		if number > offers.size():
+			return false
+		var raw_card: Variant = offers[number - 1]
+		if typeof(raw_card) != TYPE_DICTIONARY:
+			return false
+		var card: Dictionary = raw_card
+		if bool(card.get("disabled", false)):
+			return false
+		var pick_id := String(card.get("id", ""))
+		if pick_id.is_empty():
+			return false
+		picked.emit(pick_id)
+		return true
+	var wanted := "m" + str(number)
+	for raw_button: Variant in state.get("buttons", []):
+		if typeof(raw_button) != TYPE_DICTIONARY:
+			continue
+		var button: Dictionary = raw_button
+		var action_id := String(button.get("id", ""))
+		if not action_id.begins_with("table:"):
+			continue
+		var short_id := action_id.trim_prefix("table:")
+		if short_id != wanted and short_id.trim_prefix("m") != str(number):
+			continue
+		if bool(button.get("disabled", false)):
+			return false
+		var raw_parts: Variant = button.get("parts", {})
+		var parts: Dictionary = raw_parts if typeof(raw_parts) == TYPE_DICTIONARY else {}
+		moved.emit(action_id, parts)
+		return true
+	if _moves != null and number <= _moves.get_child_count():
+		var child := _moves.get_child(number - 1)
+		if child is Button and not (child as Button).disabled:
+			(child as Button).pressed.emit()
+			return true
+	return false
+
+
+func try_parry() -> bool:
+	if state.is_empty() or bool(state.get("finished", false)):
+		return false
+	var parry: Dictionary = state.get("parry", {})
+	if not bool(parry.get("windup", false)):
+		return false
+	pressed.emit()
+	return true
+
+
 func button_texts() -> Array:
 	var out: Array = []
 	for child: Node in _buttons.get_children():
