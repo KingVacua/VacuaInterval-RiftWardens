@@ -292,3 +292,21 @@ jobs:
             exit 1
           fi
           echo "The fight engine, the scene, the server and the save hold."
+      - name: Play through check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/play_through_check.gd > play_through.log 2>&1
+          code=$?
+          set -e
+          cat play_through.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Play through check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "PLAY THROUGH OK" play_through.log; then
+            echo "::error title=Play through check failed::the log has no PLAY THROUGH OK"
+            exit 1
+          fi
+          echo "Two players use the living world, restart the server, and keep their map, tile, chest, door, lever, light, event and skills."
