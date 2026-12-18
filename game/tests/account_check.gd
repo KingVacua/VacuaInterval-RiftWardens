@@ -3725,6 +3725,12 @@ func _test_shop_wallet_items_and_stock_relog_restart() -> void:
 		_fail("the client view did not show the new wallet and stock")
 	if a.own_inventory != [buy_item]:
 		_fail("the client did not show the bought item in held items: " + str(a.own_inventory))
+	if a._shop_line.text.isEmpty():
+		_fail("the client shop line stayed empty after a buy")
+	elif not a._shop_line.text.contains("Wallet: " + str(after_buy_wallet) + " "):
+		_fail("the client shop line did not show the player's own wallet: " + a._shop_line.text)
+	elif not a._shop_line.text.contains("Shop stock: " + str(stock_after_buy) + " of "):
+		_fail("the client shop line did not show the current shop stock: " + a._shop_line.text)
 	var grant_path: String = world.store.root.path_join(StoreScript.GRANT_NAME)
 	var grant_text := (
 		FileAccess.get_file_as_string(grant_path) if FileAccess.file_exists(grant_path) else ""
@@ -3749,6 +3755,10 @@ func _test_shop_wallet_items_and_stock_relog_restart() -> void:
 		or int(other_view.get("shop", {}).get("wallet", -1)) != start_wallet
 	):
 		_fail("another player's view did not hold that player's own wallet: " + str(other_view.get("wallet", null)))
+	if other._shop_line.text.find("Wallet: " + str(after_buy_wallet) + " ") >= 0:
+		_fail("another player's client showed the shopper's wallet: " + other._shop_line.text)
+	if other._shop_line.text.find("Wallet: " + str(start_wallet) + " ") < 0:
+		_fail("another player's client did not show that player's own wallet: " + other._shop_line.text)
 	var other_json := JSON.stringify(other_view)
 	if other_json.find("\"wallet\":" + str(after_buy_wallet)) >= 0:
 		_fail("another player's view carried Shopper's wallet value")
@@ -4033,7 +4043,16 @@ func _test_service_hints_in_town_line() -> void:
 	root.add_child(client)
 	client.link = func(_message: Dictionary) -> void: pass
 	var clock := {"day": 1, "minute": 400, "clock": "day 1, 6:40", "weather": "clear"}
-	var view := _plain_view(clock)
+	var 	view := _plain_view(clock)
+	var cfg: Dictionary = WorldShopScript.load_config()
+	var currency := WorldShopScript.currency_name(cfg)
+	view["wallet"] = 17
+	view["shop"] = {
+		"currency": currency,
+		"wallet": 17,
+		"stock": 3,
+		"max_stock": WorldLifeScript.SHOP_MAX,
+	}
 	view["you"] = {"x": TownViewScript.BANK_TILE.x, "y": TownViewScript.BANK_TILE.y}
 	client.receive_view(view)
 	var shown: String = client._town_line.text
@@ -4065,6 +4084,47 @@ func _test_service_hints_in_town_line() -> void:
 	client.receive_view(view)
 	if not client._town_line.text.contains(TownViewScript.REST_HINT):
 		_fail("the rest hint did not show within one tile: " + client._town_line.text)
+	var expected_shop_line := (
+		"Wallet: 17 "
+		+ currency
+		+ ". Shop stock: 3 of "
+		+ str(WorldLifeScript.SHOP_MAX)
+		+ "."
+	)
+	if client._shop_line.text != expected_shop_line or not client._shop_line.visible:
+		_fail("the plain shop line did not show the player's own wallet and stock: " + client._shop_line.text)
+	view["you"] = {"x": TownViewScript.SHOP_TILE.x, "y": TownViewScript.SHOP_TILE.y}
+	client.receive_view(view)
+	shown = client._town_line.text
+	if not shown.contains(TownViewScript.SHOP_HINT):
+		_fail("the shop hint did not show on the shop tile: " + shown)
+	if shown.contains(TownViewScript.BANK_HINT):
+		_fail("another service hint showed on the shop tile: " + shown)
+	view["you"] = {
+		"x": TownViewScript.SHOP_TILE.x + TownViewScript.SHOP_HINT_DISTANCE,
+		"y": TownViewScript.SHOP_TILE.y,
+	}
+	client.receive_view(view)
+	if not client._town_line.text.contains(TownViewScript.SHOP_HINT):
+		_fail("the shop hint did not show at 4 tiles: " + client._town_line.text)
+	view["you"] = {
+		"x": TownViewScript.SHOP_TILE.x + TownViewScript.SHOP_HINT_DISTANCE + 1,
+		"y": TownViewScript.SHOP_TILE.y,
+	}
+	client.receive_view(view)
+	if client._town_line.text.contains(TownViewScript.SHOP_HINT):
+		_fail("the shop hint showed at 5 tiles: " + client._town_line.text)
+	# Another player's wallet in a stray field never shows in the viewing player's line.
+	var other_view := view.duplicate(true)
+	other_view["wallet"] = 23
+	other_view["shop"]["wallet"] = 23
+	other_view["players_at"] = [
+		{"name": "Rook", "role": "vanguard", "x": 16, "y": 14, "now": false, "wallet": 17}
+	]
+	client.receive_view(other_view)
+	shown = client._shop_line.text
+	if shown.find("Wallet: 23 ") < 0 or shown.find("Wallet: 17 ") >= 0:
+		_fail("another player's wallet entered the shop line: " + shown)
 	view["you"] = {"x": 16, "y": 14}
 	client.receive_view(view)
 	shown = client._town_line.text
@@ -4072,6 +4132,7 @@ func _test_service_hints_in_town_line() -> void:
 		shown.contains(TownViewScript.BANK_HINT)
 		or shown.contains(TownViewScript.WORK_HINT)
 		or shown.contains(TownViewScript.REST_HINT)
+		or shown.contains(TownViewScript.SHOP_HINT)
 	):
 		_fail("a service hint showed away from every spot: " + shown)
 	# A server line always wins and the hint never replaces it.

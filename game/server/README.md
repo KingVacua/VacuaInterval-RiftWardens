@@ -562,14 +562,26 @@ in a view. These fields make protocol 19. Each wallet change writes one plain
 grant line with the old and new wallet amount and reason `shop`; buy and sell
 item changes use the ordinary inventory grant lines. The client command line
 takes `shop`, `buy <item>` and `sell <item>`, and bad arguments are refused with
-`Use shop.` or `Use buy <item> or sell <item>.`. Headless tests in
+`Use shop.` or `Use buy <item> or sell <item>.`. The client draws a plain shop stall mark on tile 27, 13 in the same palette
+style as the bank, work and rest marks. `SHOP_TILE` in
+`game/world/town_view.gd` matches the server shop tile in
+`game/server/world_life.gd`, and a headless drift test fails if they differ.
+Within 4 tiles of the shop tile on town, with no server line showing, the town
+line shows `shop: type shop to buy or sell`; it does not show out of range or
+on wild. The client also shows a plain `Wallet: N <currency>. Shop stock: N of
+M.` line for the viewing player only, built from the existing `wallet` and
+`shop` view fields; it never shows another player's wallet and keeps the
+placeholder currency name plain.
+
+Headless tests in
 `game/tests/world_check.gd` and `game/tests/account_check.gd` cover placeholder
 values from `shop.json`, config validation and start refusal, tuned config
 values, buying, selling up to `SHOP_MAX`, refusals leaving money, items and
 stock unchanged with no grant line, busy and fight refusals, direct action and
 extra payload refusals, wallet and stock bounds, a negative saved wallet loading
 at 0, the last-item two-player race, multi-player carried party items, relog and
-restart behavior, another player's wallet never appearing in a view, grant log
+restart behavior, another player's wallet never appearing in a view or client
+line, the shop marker and 4-tile hint in range and out of range, grant log
 lines and the client commands.
 
 ## Grant log
@@ -606,16 +618,18 @@ chapter page opens for that player; `close` goes back to the town. A door says
 which door it is.
 
 The client shows the bank tile at 18, 13 with a small strongbox mark, the work
-spot tile at 26, 13 with a small workbench mark and the rest spot tile at
-14, 14 with a small bed mark in the palette style of the market and shop. The
-client constants `BANK_TILE`, `WORK_TILE` and `REST_TILE` in
-`game/world/town_view.gd` match the server constants and the town map rest
-header, and a headless test fails if they drift. Near any spot, when no other
-town line is showing, the client shows a short hint (`bank: type bank to see
-your bank`, `work spot: type work` or `rest spot: type rest`) in the existing
-town line. The hint and markers are client-side only; they never replace
-chapter text, fight lines, challenge lines or server lines, and add no new
-server message beyond the server's protocol 19 view fields. The tiles stay walkable.
+spot tile at 26, 13 with a small workbench mark, the rest spot tile at 14, 14
+with a small bed mark and the shop tile at 27, 13 with a small stall mark in
+the palette style of the market. The client constants `BANK_TILE`, `WORK_TILE`,
+`REST_TILE` and `SHOP_TILE` in `game/world/town_view.gd` match the server
+constants and the town map rest header, and a headless test fails if they
+drift. Near any spot, when no other town line is showing, the client shows a
+short hint (`bank: type bank to see your bank`, `work spot: type work`,
+`rest spot: type rest`, or within 4 tiles of the shop `shop: type shop to buy
+or sell`) in the existing town line. The hint and markers are client-side only;
+they never replace chapter text, fight lines, challenge lines or server lines,
+and add no new server message beyond the server's protocol 19 view fields. The
+tiles stay walkable.
 
 ## The wild map and the gate
 

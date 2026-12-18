@@ -20,7 +20,8 @@ const MAP_FILES := {
 	"wild": "res://world/maps/wild.txt",
 }
 ## The fixed map tiles for the market and the shop. The server owns their
-## state; these tiles only place the palette drawing.
+## state; these tiles only place the palette drawing. The shop tile matches
+## SHOP_TILE in game/server/world_life.gd; a headless drift check guards it.
 const MARKET_TILE := Vector2i(13, 13)
 const SHOP_TILE := Vector2i(27, 13)
 ## The bank, work spot and rest spot tiles match the server constants in
@@ -32,10 +33,13 @@ const BANK_TILE := Vector2i(18, 13)
 const WORK_TILE := Vector2i(26, 13)
 const REST_TILE := Vector2i(14, 14)
 ## Client-only short town line hints near a service spot. No server field is
-## used for them.
+## used for them. The shop hint uses the same 4-tile reach as the shop server
+## command, measured as the sum of the x and y gaps.
 const BANK_HINT := "bank: type bank to see your bank"
 const WORK_HINT := "work spot: type work"
 const REST_HINT := "rest spot: type rest"
+const SHOP_HINT := "shop: type shop to buy or sell"
+const SHOP_HINT_DISTANCE := 4
 ## The clear line a client shows when it has no server clock yet.
 const NO_CLOCK_LINE := "Waiting for the world clock from the server."
 
@@ -224,19 +228,27 @@ func _clock_label(day_value: int, minute_value: int) -> String:
 	return "day " + str(day_value) + ", " + str(hour_value) + ":" + minute_part
 
 
-## A short client-side hint when the player is on or within one tile of the
-## bank, the work spot or the rest spot, or empty. The distance is the sum of
-## the x and y tile gaps, like other town reach checks. No server message is
-## used.
+## A short client-side hint when the player is near the bank, the work spot,
+## the rest spot or the shop, or empty. The bank, work and rest hints use one
+## tile; the shop hint uses 4 tiles, the same reach as the shop commands. The
+## distance is the sum of the x and y tile gaps, like other town reach checks.
+## No server message is used.
 func service_hint() -> String:
 	if not _is_town() or you.x < 0 or you.y < 0:
 		return ""
+	if you == SHOP_TILE:
+		return SHOP_HINT
 	if absi(you.x - BANK_TILE.x) + absi(you.y - BANK_TILE.y) <= 1:
 		return BANK_HINT
 	if absi(you.x - WORK_TILE.x) + absi(you.y - WORK_TILE.y) <= 1:
 		return WORK_HINT
 	if absi(you.x - REST_TILE.x) + absi(you.y - REST_TILE.y) <= 1:
 		return REST_HINT
+	if (
+		SHOP_HINT_DISTANCE > 0
+		and absi(you.x - SHOP_TILE.x) + absi(you.y - SHOP_TILE.y) <= SHOP_HINT_DISTANCE
+	):
+		return SHOP_HINT
 	return ""
 
 
@@ -609,8 +621,8 @@ func _draw_path(origin: Vector2) -> void:
 		draw_circle(centre, maxf(2.0, t * 0.12), palette.faded("now", 0.6))
 
 
-## Draws the small bank strongbox, workbench and rest bed marks in the same
-## palette style as the market and shop marks. They are client-side overlays
+## Draws the small bank strongbox, workbench, rest bed and shop stall marks in
+## the same palette style as the market mark. They are client-side overlays
 ## from the tile constants only; they never change the map tiles or walking.
 func _draw_service_marks(origin: Vector2) -> void:
 	for tile: Vector2i in service_marker_tiles():
@@ -621,7 +633,7 @@ func _draw_service_marks(origin: Vector2) -> void:
 func service_marker_tiles() -> Array:
 	if not _is_town():
 		return []
-	return [BANK_TILE, WORK_TILE, REST_TILE]
+	return [BANK_TILE, WORK_TILE, REST_TILE, SHOP_TILE]
 
 
 func _draw_service_mark(origin: Vector2, tile: Vector2i) -> void:
@@ -637,8 +649,9 @@ func _draw_service_mark(origin: Vector2, tile: Vector2i) -> void:
 
 ## Tile-local marker shapes in fractions of one tile. The bank gets a small
 ## strongbox with a lid and lock; the work spot gets a small workbench with a
-## tool; the rest spot gets a small bed with a pillow and blanket. Every colour
-## is a palette name.
+## tool; the rest spot gets a small bed with a pillow and blanket; the shop
+## gets a small stall with an awning and two goods boxes. Every colour is a
+## palette name.
 static func service_marker_shapes(tile: Vector2i) -> Array:
 	if tile == BANK_TILE:
 		return [
@@ -659,6 +672,13 @@ static func service_marker_shapes(tile: Vector2i) -> Array:
 			{"bounds": Rect2(0.14, 0.72, 0.72, 0.12), "color": "bench"},
 			{"bounds": Rect2(0.14, 0.24, 0.24, 0.2), "color": "skin_light"},
 			{"bounds": Rect2(0.44, 0.42, 0.38, 0.1), "color": "cloth_mid"},
+		]
+	if tile == SHOP_TILE:
+		return [
+			{"bounds": Rect2(0.12, 0.3, 0.76, 0.22), "color": "sign"},
+			{"bounds": Rect2(0.18, 0.56, 0.64, 0.26), "color": "bench"},
+			{"bounds": Rect2(0.26, 0.62, 0.16, 0.14), "color": "wall_top"},
+			{"bounds": Rect2(0.58, 0.62, 0.16, 0.14), "color": "wall_top"},
 		]
 	return []
 

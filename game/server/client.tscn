@@ -329,6 +329,12 @@ theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
 text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. Press F next to the training partner for a fight. Type fight <name> to challenge a nearby player."
 
+[node name="ShopLine" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
 [node name="Command" type="LineEdit" parent="Margin/Rows/Main"]
 visible = false
 layout_mode = 2
