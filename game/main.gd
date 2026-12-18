@@ -23,7 +23,7 @@ func _ready() -> void:
 		get_tree().change_scene_to_file("res://server/client.tscn")
 		return
 	var open: Array = Progression.open_chapters
-	print("Rift Wardens starting. Open chapters: " + ", ".join(open))
+	print("Unacceptable Online starting. Open chapters: " + ", ".join(open))
 	if open.is_empty():
 		push_error("progression: no chapter is open. Gate one chapter at 0.")
 		return

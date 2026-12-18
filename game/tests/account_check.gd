@@ -1049,7 +1049,7 @@ func _test_mail_payload_shape() -> void:
 	var sender = MailScript.new()
 	if sender.ready_to_send():
 		_fail("a mail sender with no key says it is ready")
-	sender.from = "Rift Wardens <no-reply@example.com>"
+	sender.from = "Unacceptable Online <no-reply@example.com>"
 	sender.key = "test-key"
 	if not sender.ready_to_send():
 		_fail("a mail sender with a key and a from address is not ready")

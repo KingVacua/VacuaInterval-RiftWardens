@@ -1,7 +1,11 @@
 config_version=5
 
 [application]
-config/name="Rift Wardens"
+; The project title is Unacceptable Online. The save folder keeps the old name
+; RiftWardens so existing saves still load (user:// resolves to the same path).
+config/name="Unacceptable Online"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="godot/app_userdata/RiftWardens"
 config/features=PackedStringArray("4.4")
 run/main_scene="res://main.tscn"
 

@@ -83,8 +83,8 @@ fresh one:
 rm "$HOME/.local/share/godot/app_userdata/RiftWardens/rpg_save.json"
 ```
 
-The folder name is the project name. If the file is not there, the game has not
-saved yet.
+The folder keeps the old name `RiftWardens` so existing saves still load. If the
+file is not there, the game has not saved yet.
 
 1. Play the first way. Strike gains 1 on the opening page, 1 on the choice
    page, 2 for the costly choice, 1 on the fight page and 1 on the last page:

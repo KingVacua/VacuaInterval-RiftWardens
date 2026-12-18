@@ -36,7 +36,7 @@ func host() -> Error:
 	var peer := _make_peer()
 	var err: Error = peer.create_server(PORT, MAX_PLAYERS)
 	if err != OK:
-		push_error("RiftWardens: create_server failed (%s)" % err)
+		push_error("Unacceptable Online: create_server failed (%s)" % err)
 		return err
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -48,7 +48,7 @@ func join(address: String) -> Error:
 	var peer := _make_peer()
 	var err: Error = peer.create_client(address, PORT)
 	if err != OK:
-		push_error("RiftWardens: create_client failed (%s)" % err)
+		push_error("Unacceptable Online: create_client failed (%s)" % err)
 		return err
 	multiplayer.multiplayer_peer = peer
 	return OK
@@ -60,7 +60,7 @@ func _on_peer_connected(id: int) -> void:
 	var role := _next_role()
 	if not assign_role(id, role):
 		# Never keep a peer that can act on nothing. Close it and say so.
-		push_warning("RiftWardens: no role for peer %s, disconnecting" % id)
+		push_warning("Unacceptable Online: no role for peer %s, disconnecting" % id)
 		if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 			multiplayer.multiplayer_peer.disconnect_peer(id, true)
 		return
