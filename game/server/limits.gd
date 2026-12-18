@@ -42,6 +42,15 @@ func key(kind: String, value: String, bucket: String) -> String:
 	return kind + ":" + value.sha256_text() + ":" + bucket
 
 
+## Drops the per-connection keys of one peer that has gone. Account, address
+## and reset keys stay, because a new connection must not reset those counts.
+func forget_peer(peer: int) -> void:
+	var prefix := "peer:" + str(peer) + ":"
+	for raw_key: Variant in counts.keys():
+		if String(raw_key).begins_with(prefix):
+			counts.erase(raw_key)
+
+
 ## True when every key is under the limit at this time.
 func allowed(keys: Array, now: float) -> bool:
 	for k: String in keys:
