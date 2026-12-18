@@ -19,6 +19,8 @@ const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const WorldRules := preload("res://server/world_rules.gd")
+const GameSettings := preload("res://controls/game_settings.gd")
+const UiStyle := preload("res://controls/ui_style.gd")
 
 ## Empty means "wait for start()"; the chapter list sets that.
 @export var chapter_path := "res://chapters/chapter_01.json"
@@ -28,6 +30,8 @@ var save_path := "user://rpg_save.json"
 
 ## Tests set a die to make a roll repeatable. -1 rolls a real one.
 var fixed_die := -1
+## Shared settings manager. When empty the screen loads options.json itself.
+var settings
 
 var chapter: Dictionary = {}
 var beats: Dictionary = {}
@@ -54,11 +58,25 @@ var _announced := false
 
 
 func _ready() -> void:
+	if settings == null:
+		settings = GameSettings.new()
+	if not settings.changed.is_connected(_on_settings_changed):
+		settings.changed.connect(_on_settings_changed)
 	if _offer != null:
 		_offer.taken.connect(take_offer)
 		_offer.passed.connect(pass_offer)
 	if not chapter_path.is_empty():
 		start(chapter_path)
+	_apply_ui_style()
+
+
+func _on_settings_changed(_id: Variant = null, _value: Variant = null) -> void:
+	_apply_ui_style()
+
+
+func _apply_ui_style() -> void:
+	if settings != null and is_node_ready():
+		UiStyle.apply_tree(self, settings.values)
 
 
 ## Loads a chapter and shows its first beat. Returns false and shows why not.
@@ -336,12 +354,14 @@ func _show_beat(beat_id: String) -> void:
 		_add_item_buttons()
 		_add_ritual_buttons()
 		_refresh_offer()
+		_apply_ui_style()
 		return
 	var check: Dictionary = beat.get("check", {})
 	if not check.is_empty():
 		_show_check_beat(beat, check)
 		_add_ritual_buttons()
 		_refresh_offer()
+		_apply_ui_style()
 		return
 	_text.text = String(beat["text"])
 	var next := String(beat.get("next", ""))
@@ -349,6 +369,7 @@ func _show_beat(beat_id: String) -> void:
 	_add_item_buttons()
 	_add_ritual_buttons()
 	_refresh_offer()
+	_apply_ui_style()
 
 
 ## Shows the roll, the target and the result, and which beat follows each way.
@@ -466,6 +487,7 @@ func _finish() -> void:
 	_refresh_sheet()
 	_refresh_reflection()
 	_refresh_offer()
+	_apply_ui_style()
 	if _announced:
 		return
 	_announced = true
@@ -539,6 +561,7 @@ func _show_errors(extra: Array = []) -> void:
 	_status.text = ""
 	_end.text = ""
 	_clear_choices()
+	_apply_ui_style()
 
 
 ## The role this screen belongs to. In co-op it is the player's own role, so an

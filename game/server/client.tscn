@@ -417,6 +417,12 @@ layout_mode = 2
 [node name="Sheet" parent="Margin/Rows" instance=ExtResource("3_sheet")]
 layout_mode = 2
 
+[node name="PerfReadout" type="Label" parent="Margin/Rows/Main"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = ""
+
 [node name="InputDeviceLine" type="Label" parent="Margin/Rows/Main"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 14

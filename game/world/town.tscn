@@ -49,6 +49,13 @@ theme_override_font_sizes/font_size = 16
 text = "PLACEHOLDER: Click the ground to walk. Press E on the marked tile."
 vertical_alignment = 1
 
+[node name="PerfReadout" type="Label" parent="Bar/Row"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = ""
+vertical_alignment = 1
+
 [node name="DeviceLine" type="Label" parent="Bar/Row"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 14

@@ -15,11 +15,19 @@ signal ticked
 signal closed
 
 const FightDraw := preload("res://fight/fight_draw.gd")
+const UiStyle := preload("res://controls/ui_style.gd")
 
 var state: Dictionary = {}
 ## The lines the server sent with the last action, and its last refusal line.
 var server_lines: Array = []
 var refusal_line := ""
+## Display and graphics settings applied to this fight. Defaults keep old look.
+var colorblind_safe := false
+var shadows_level := "high"
+var effects_level := "high"
+var reduce_motion := false
+var texture_filter_level := "linear"
+var _ui_values: Dictionary = {}
 var _timer: Timer
 
 @onready var _picture: TextureRect = $Picture
@@ -42,6 +50,25 @@ func _ready() -> void:
 	add_child(_timer)
 
 
+func apply_visual_settings(values: Dictionary) -> void:
+	_ui_values = values.duplicate(true)
+	colorblind_safe = bool(values.get("colorblind_safe", false))
+	shadows_level = String(values.get("shadows", "high"))
+	effects_level = String(values.get("effects", "high"))
+	reduce_motion = bool(values.get("reduce_motion", false))
+	texture_filter_level = String(values.get("texture_filter", "linear"))
+	var filter_mode := (
+		CanvasItem.TEXTURE_FILTER_NEAREST
+		if texture_filter_level == "nearest"
+		else CanvasItem.TEXTURE_FILTER_LINEAR
+	)
+	texture_filter = filter_mode
+	if _picture != null:
+		_picture.texture_filter = filter_mode
+	if is_node_ready() and not state.is_empty():
+		show_state(state, server_lines, refusal_line)
+
+
 func _on_tick() -> void:
 	if state.is_empty() or bool(state.get("finished", false)):
 		_timer.stop()
@@ -62,6 +89,15 @@ func show_state(new_state: Dictionary, lines: Array = [], refused: String = "") 
 	if not is_node_ready():
 		return
 	var draw := FightDraw.new()
+	draw.colorblind = colorblind_safe
+	draw.shadows_level = shadows_level
+	draw.effects_level = effects_level
+	draw.reduce_motion = reduce_motion
+	_picture.texture_filter = (
+		CanvasItem.TEXTURE_FILTER_NEAREST
+		if texture_filter_level == "nearest"
+		else CanvasItem.TEXTURE_FILTER_LINEAR
+	)
 	_picture.texture = ImageTexture.create_from_image(draw.render(state))
 	_title.text = "PLACEHOLDER: Fight"
 	var left: Dictionary = state.get("fighters", {}).get("left", {})
@@ -78,6 +114,8 @@ func show_state(new_state: Dictionary, lines: Array = [], refused: String = "") 
 	_add_ring_buttons()
 	_add_action_buttons()
 	_add_parry_button()
+	if not _ui_values.is_empty():
+		UiStyle.apply_tree(self, _ui_values)
 	if _timer != null:
 		if bool(state.get("finished", false)):
 			_timer.stop()
@@ -142,6 +180,8 @@ func _add_button(text: String, disabled: bool, callback: Callable) -> void:
 	node.custom_minimum_size = Vector2(0, 34)
 	node.add_theme_font_size_override("font_size", 11)
 	node.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	node.pressed.connect(callback)
 	_buttons.add_child(node)
 
@@ -157,7 +197,8 @@ func _add_move_button(
 	node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	node.add_theme_font_size_override("font_size", 10)
 	node.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	node.clip_text = true
+	node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	node.clip_text = false
 	node.pressed.connect(callback)
 	_moves.add_child(node)
 
@@ -387,10 +428,7 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 	var tell_foe := String(tells.get(foe_id, ""))
 	var tell_line := (
 		"Tells: you %s, foe %s.\n"
-		% [
-			tell_you if not tell_you.is_empty() else "none",
-			tell_foe if not tell_foe.is_empty() else "none",
-		]
+		% [_tell_display(tell_you), _tell_display(tell_foe)]
 	)
 	var pct_now: Dictionary = (
 		state.get("percent", {}) if typeof(state.get("percent", {})) == TYPE_DICTIONARY else {}
@@ -505,6 +543,14 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 	if not progress_line.is_empty():
 		return text + "\n" + progress_line + "\n"
 	return text
+
+
+func _tell_display(tell: String) -> String:
+	if tell.is_empty():
+		return "none"
+	if not colorblind_safe:
+		return tell
+	return tell + " (" + UiStyle.tell_marker(tell) + " marker)"
 
 
 func _result_text(state: Dictionary) -> String:
