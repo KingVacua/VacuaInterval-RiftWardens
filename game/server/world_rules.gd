@@ -137,14 +137,49 @@ const SERVER_OWNS_WALLET := "the server owns the wallet"
 const SERVER_OWNS_CROWD := "the server sets the crowd"
 const SERVER_OWNS_NIGHT_OUT := "the server sets who is out"
 const MARKET_ACTIONS := ["open_market", "close_market", "set_market", "set_market_open", "market"]
-const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock"]
+const SHOP_ACTIONS := [
+	"restock_shop",
+	"restock",
+	"set_shop",
+	"set_stock",
+	"set_shop_stock",
+	"set_stock_count",
+	"set_price",
+	"set_prices",
+	"set_buy_price",
+	"set_sell_price",
+	"set_item_price",
+	"set_item_prices",
+	"set_shop_price",
+	"set_shop_prices",
+	"set_currency",
+	"set_currency_name",
+	"set_shop_currency",
+	"set_quantity",
+	"set_stock_value",
+	"add_stock",
+	"remove_stock",
+	"restock_items",
+]
 const WALLET_ACTIONS := [
 	"set_wallet",
 	"set_wallet_amount",
+	"set_wallet_value",
+	"set_shop_wallet",
+	"set_starting_wallet",
 	"add_wallet",
 	"give_wallet",
+	"add_money",
 	"set_money",
 	"give_money",
+	"add_coins",
+	"set_coins",
+	"give_coins",
+	"add_cash",
+	"set_cash",
+	"give_cash",
+	"set_wallet_balance",
+	"add_wallet_value",
 	"set_balance",
 	"clear_wallet",
 	"reset_wallet",
@@ -230,6 +265,8 @@ var progress_config: Dictionary = {}
 var discoveries_config: Dictionary = {}
 ## Placeholder shop currency, wallet and prices from game/world/shop.json.
 var shop_config: Dictionary = {}
+## The shop data file path; tests can point it at a temporary file.
+var shop_config_path := WorldShop.CONFIG_PATH
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -326,8 +363,11 @@ func start(path: String, save_path := "") -> bool:
 	creatures = WorldCreatures.new()
 	if not creatures.setup(maps.get(WILD_MAP, null)):
 		errors.append_array(creatures.errors)
-	shop_config = WorldShop.load_config()
-	errors.append_array(WorldShop.validate(shop_config, items))
+	shop_config = WorldShop.load_config(shop_config_path)
+	var shop_errors: Array = WorldShop.validate(shop_config, items)
+	if not shop_errors.is_empty():
+		errors.append_array(shop_errors)
+		return false
 	shop = WorldShop.new()
 	shop.setup(WorldShop.starting_wallet(shop_config))
 	rest_config = WorldRest.load_config()
@@ -422,7 +462,7 @@ func view(name: String) -> Dictionary:
 	var player_map := _map_of_player(name)
 	var here_map = _map_of(player_map)
 	var wallet: int = shop.wallet_of(name) if shop != null else 0
-	var stock: int = life.shop_stock if life != null else 0
+	var stock: int = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX) if life != null else 0
 	var shop_facts: Dictionary = (
 		WorldShop.build_view(
 			wallet,
@@ -485,6 +525,8 @@ func town_life() -> Dictionary:
 	if env == null:
 		return {}
 	var out: Dictionary = life.state(env.minute) if life != null else {}
+	if out.has("shop_stock"):
+		out["shop_stock"] = clampi(int(out.get("shop_stock", 0)), 0, WorldLife.SHOP_MAX)
 	out["people_out"] = people.out_count() if people != null else 0
 	return out
 
@@ -2596,6 +2638,17 @@ func _shop_read(name: String, payload: Dictionary) -> Dictionary:
 	return {"view": out, "changed": false, "ignored": ""}
 
 
+## True when any player in the world still carries this item. Used so a sell
+## never removes a shared carried item from another player.
+func _shop_anyone_holds(item_id: String) -> bool:
+	if trade == null:
+		return false
+	for other: String in players:
+		if trade.count_item(other, item_id) > 0:
+			return true
+	return false
+
+
 ## Buys one configured item when the character can pay and the shop has stock.
 ## The server lowers the stock by one, takes the price from the wallet and adds
 ## the item to held inventory. A refusal changes nothing.
@@ -2608,7 +2661,10 @@ func _shop_buy(name: String, payload: Dictionary) -> Dictionary:
 	var item_id := _shop_item(payload)
 	if not WorldShop.has_item(shop_config, item_id):
 		return _no_change(name, WorldShop.UNKNOWN_ITEM_LINE)
-	if life == null or life.shop_stock <= 0:
+	if life == null:
+		return _no_change(name, WorldShop.NO_STOCK_LINE)
+	life.shop_stock = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
+	if life.shop_stock <= 0:
 		return _no_change(name, WorldShop.NO_STOCK_LINE)
 	var price := WorldShop.buy_price(shop_config, item_id)
 	if shop.wallet_of(name) < price:
@@ -2640,12 +2696,18 @@ func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
 	if trade.count_item(name, item_id) <= 0:
 		return _no_change(name, WorldShop.NO_ITEM_LINE)
 	trade.remove_items(name, [item_id])
-	if trade.count_item(name, item_id) <= 0 and (party.get("items", []) as Array).has(item_id):
+	if (
+		trade.count_item(name, item_id) <= 0
+		and not _shop_anyone_holds(item_id)
+		and (party.get("items", []) as Array).has(item_id)
+	):
 		(party["items"] as Array).erase(item_id)
 	var price := WorldShop.sell_price(shop_config, item_id)
 	shop.add_wallet(name, price)
-	if life != null and life.shop_stock < WorldLife.SHOP_MAX:
-		life.shop_stock += 1
+	if life != null:
+		life.shop_stock = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
+		if life.shop_stock < WorldLife.SHOP_MAX:
+			life.shop_stock += 1
 	var line := WorldShop.sell_line(item_id, price, WorldShop.currency_name(shop_config))
 	players[name]["line"] = line
 	var out := view(name)

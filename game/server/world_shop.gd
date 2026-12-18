@@ -93,7 +93,8 @@ static func validate(config: Dictionary, items: Dictionary) -> Array:
 		return errors
 	if not String(config.get("note", "")).begins_with("PLACEHOLDER:"):
 		errors.append("shop config note is not a placeholder")
-	if currency_name(config).is_empty():
+	var raw_currency: Variant = config.get("currency_name", null)
+	if typeof(raw_currency) != TYPE_STRING or String(raw_currency).strip_edges().is_empty():
 		errors.append("shop config has no currency_name")
 	if not config.has("starting_wallet") or _whole(config.get("starting_wallet", -1)) < 0:
 		errors.append("shop config has a bad starting_wallet")
@@ -144,12 +145,15 @@ func add_wallet(name: String, delta: int) -> int:
 	return next
 
 
-## Restores a saved wallet amount from a character document, or starts at the
-## configured default when the save is old or malformed.
+## Restores a saved wallet amount from a character document. An old save with
+## no wallet starts at the configured default. A negative or malformed saved
+## wallet loads at 0 and never creates money or a negative wallet.
 func load_wallet(name: String, raw: Variant) -> void:
-	var amount := _whole(raw)
-	if amount < 0:
-		amount = default_wallet
+	var amount := default_wallet
+	if typeof(raw) != TYPE_NIL:
+		amount = _whole(raw)
+		if amount < 0:
+			amount = 0
 	wallets[name] = amount
 
 
