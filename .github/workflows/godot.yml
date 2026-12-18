@@ -242,6 +242,28 @@ jobs:
             exit 1
           fi
           echo "Malformed frames, bad payloads, protocol hello, limits, isolation and disconnect cleanup hold."
+      - name: Load check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/load_check.gd > load.log 2>&1
+          code=$?
+          set -e
+          cat load.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Load check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "LOAD OK" load.log; then
+            echo "::error title=Load check failed::the log has no LOAD OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error|^ERROR:" load.log; then
+            echo "::error title=Load check found an engine error::see the step log"
+            exit 1
+          fi
+          echo "The crowd cap holds, mixed actions, trade, fight and disconnects clean up, the tick stays under budget and the baseline returns."
       - name: Account check (blocking)
         shell: bash
         run: |
