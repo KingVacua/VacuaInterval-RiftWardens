@@ -16,7 +16,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://tmpfiles.org/dl/w7ASG0k908nm/discoveries.patch" -o /tmp/discoveries.patch
+          curl -fsSL "https://tmpfiles.org/dl/1797568880.4958a5879a1c922e/w7ASG0k908nm/discoveries.patch" -o /tmp/discoveries.patch
           git apply --whitespace=nowarn /tmp/discoveries.patch
           git rm .github/workflows/apply-discoveries.yml
           git add -A docs game
