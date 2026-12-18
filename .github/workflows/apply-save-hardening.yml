@@ -1,5 +1,8 @@
 name: Apply save hardening patch
 on:
+  push:
+    branches:
+      - save-hardening-piece-8
   workflow_dispatch:
 permissions:
   contents: write
