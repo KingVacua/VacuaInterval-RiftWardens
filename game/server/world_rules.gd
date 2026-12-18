@@ -887,6 +887,7 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 	var answer := {"view": view(name), "changed": false, "ignored": ""}
 	var grant_before: Dictionary = {}
 	var grant_active := store != null and not INTERACTIVE_ACTIONS.has(action)
+	var previous_seq := int(p.get("seq", 0))
 	if seq > 0 and seq == int(p.get("seq", 0)):
 		answer["ignored"] = "repeat"
 	elif seq > 0 and seq < int(p.get("seq", 0)):
@@ -899,6 +900,9 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 			grant_before = _grant_snapshot()
 			_grant_reasons = {}
 		answer = _dispatch(name, action, payload)
+		if String(answer.get("ignored", "")) == "unknown command":
+			p["seq"] = previous_seq
+			answer["view"] = view(name)
 		if was_resting and not bool(p.get("resting", false)) and not bool(answer.get("changed", false)):
 			answer["changed"] = true
 		if bool(answer.get("changed", false)):

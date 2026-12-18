@@ -798,11 +798,21 @@ message. They are counted on the server, before any game rule runs. Protocol 9 a
 | Commands per connection | 20 in 1.0 second | Extra commands are dropped and one plain line `Too many commands. Slow down.` is sent. The connection stays open. |
 | Flood per connection | 200 in 1.0 second | One plain line `Too many commands. Connection closed.` is sent and the connection is closed. |
 | Bytes per command | 4096 UTF-8 bytes | The command is refused with `that command is too large`. |
+| Bytes per inbound frame | 8192 bytes | A WebSocket frame with more payload bytes is closed before a command runs; a huge claimed length is never allocated. |
+| Queued inbound frames | 64 per connection | Extra queued frames are dropped at the transport cap. |
+| Handshake time | 5 seconds | A connection that does not finish the WebSocket handshake in time is closed. |
+| Idle session or connection | 3600 seconds without traffic | An idle session gets `Your session ended. Log in again.` and releases its character. An idle connection with no session, including a partial frame or a one-byte drip, is closed with the plain `connection closed` line. |
 | Open connections | 64, set by `max_connections` or `--max-connections=` | A new connection over the cap gets `The server is full. Try again later.` and is closed. |
 
-A wrong JSON shape or a non-dictionary body is refused with
+A wrong JSON shape, a non-finite sequence number, a payload nested deeper than
+32 levels or a non-dictionary body is refused with
 `that command is not valid`; an empty body is refused with
-`that command is empty`; an unknown command is refused with `unknown command`.
+`that command is empty`; an unknown command is refused with `unknown command`
+and does not advance the player's sequence number. A command needs a valid
+version `hello` first; a client that skips it gets `that command is not valid`
+and cannot run a game command. A wrong version gets
+`This game is out of date. Update it and try again.` and is ended. Hello
+messages share the command rate and flood limits.
 A refusal goes only to the sender. A bad line never closes the server and never
 changes another player's view or inventory. A player who types fast is not
 disconnected at the rate limit; only a flood over the flood limit is closed.
@@ -819,9 +829,9 @@ save. The broken main file is removed so a later save cannot copy it over the
 good backup.
 
 Important events add one plain line to standard output and to the owner-only
-`events.log`: `player joined`, `player left`, `save wrote`, `save failed`,
-`line refused` and `trade completed`. Lines hold no account names, emails or
-paths to private files; the half-save line names only the file.
+`events.log`: `player joined`, `player left`, `connection closed`, `save wrote`,
+`save failed`, `line refused` and `trade completed`. Lines hold no account
+names, emails or paths to private files; the half-save line names only the file.
 
 ## Accounts
 

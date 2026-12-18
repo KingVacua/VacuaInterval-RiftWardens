@@ -220,6 +220,28 @@ jobs:
             exit 1
           fi
           echo "The server rolls, two clients see one result, a drop reconnects, a repeat changes nothing."
+      - name: Network check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/net_check.gd > net.log 2>&1
+          code=$?
+          set -e
+          cat net.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Network check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "NET OK" net.log; then
+            echo "::error title=Network check failed::the log has no NET OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" net.log; then
+            echo "::error title=Network check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Malformed frames, bad payloads, protocol hello, limits, isolation and disconnect cleanup hold."
       - name: Account check (blocking)
         shell: bash
         run: |

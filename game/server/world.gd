@@ -46,6 +46,8 @@ const COMMAND_RATE_WINDOW := 1.0
 const COMMAND_FLOOD_LIMIT := 200
 ## The most bytes one command may hold.
 const COMMAND_MAX_BYTES := 4096
+## The deepest nesting one command may hold before it is refused as bad shape.
+const COMMAND_MAX_DEPTH := 32
 ## The default cap on open connections. Set it with `--max-connections=`.
 const MAX_CONNECTIONS := 64
 const RATE_LIMIT_LINE := "Too many commands. Slow down."
@@ -54,6 +56,8 @@ const CONNECTION_CAP_LINE := "The server is full. Try again later."
 const EMPTY_COMMAND_LINE := "that command is empty"
 const BAD_COMMAND_LINE := "that command is not valid"
 const LONG_COMMAND_LINE := "that command is too large"
+## Plain event line when a live connection closes without a seated player.
+const CONNECTION_CLOSED_LINE := "connection closed"
 ## Actions that stay on the current page, so the client keeps its place and
 ## shows the line in the status text.
 const STAY_ACTIONS := [
@@ -149,6 +153,11 @@ var _job_thread: Thread
 var _job: Dictionary = {}
 var _job_peer := 0
 var _job_action := ""
+## Peers that sent a valid version hello on this connection.
+var _hello_peers := {}
+## peer -> last time the connection sent traffic, for the idle timeout.
+var _peer_last_seen := {}
+## Peers whose running hash job must be ignored when it finishes.
 var _gone_peers := {}
 
 @onready var _net: Node = $Net
@@ -189,6 +198,9 @@ func _ready() -> void:
 	if not listen:
 		return
 	var peer := WebSocketMultiplayerPeer.new()
+	peer.inbound_buffer_size = NetScript.MAX_FRAME_BYTES
+	peer.max_queued_packets = NetScript.MAX_QUEUED_PACKETS
+	peer.handshake_timeout = NetScript.HANDSHAKE_TIMEOUT_SECONDS
 	var tls: TLSOptions = null
 	var cert_path := _arg("--tls-cert=", OS.get_environment("RIFT_TLS_CERT"))
 	var key_path := _arg("--tls-key=", OS.get_environment("RIFT_TLS_KEY"))
@@ -339,6 +351,7 @@ func request(peer: int, message) -> Dictionary:
 		return {}
 	if closed_peers.has(peer):
 		return {"view": {}, "changed": false, "ignored": FLOOD_CLOSE_LINE}
+	_touch_peer(peer)
 	var rate_line := _rate_guard(peer, "peer:" + str(peer), "")
 	if not rate_line.is_empty():
 		return {"view": {}, "changed": false, "ignored": rate_line}
@@ -850,7 +863,9 @@ func flush_last_seen() -> void:
 
 
 ## Ends every session that sent nothing for SESSION_IDLE_SECONDS and tells its
-## peer. Returns the number of ended sessions.
+## peer. Also closes a connection with no session that sent nothing for the
+## same time, so a drip or a partial frame cannot hold a slot forever.
+## Returns the number of ended sessions and closed idle connections.
 func _expire_idle_sessions(now: float) -> int:
 	var ended: Array = []
 	for peer: int in sessions.keys():
@@ -861,7 +876,17 @@ func _expire_idle_sessions(now: float) -> int:
 		_reply(peer, {"ok": false, "ended": true, "line": SESSION_ENDED_LINE})
 	if not ended.is_empty():
 		_broadcast()
-	return ended.size()
+	var idle: Array = []
+	for peer: int in _connections.keys():
+		if sessions.has(peer):
+			continue
+		if now - float(_peer_last_seen.get(peer, now)) > SESSION_IDLE_SECONDS:
+			idle.append(peer)
+	for peer: int in idle:
+		_note_event(CONNECTION_CLOSED_LINE)
+		_reply(peer, {"ok": false, "ended": true, "line": CONNECTION_CLOSED_LINE})
+		_close_peer(peer)
+	return ended.size() + idle.size()
 
 
 ## Ends idle sessions now. A test can call this after moving the clock.
@@ -870,7 +895,9 @@ func expire_idle_sessions() -> void:
 
 
 ## Checks one command shape and byte size. A huge or malformed command gets a
-## plain line and never reaches a rule or another player.
+## plain line and never reaches a rule or another player. The depth and size
+## walk runs before JSON.stringify so deep JSON cannot reach the engine
+## stringify stack or print an engine error.
 # gdlint: disable=max-returns
 func _message_problem(message: Variant) -> String:
 	if typeof(message) != TYPE_DICTIONARY:
@@ -890,8 +917,60 @@ func _message_problem(message: Variant) -> String:
 		var seq_value: Variant = msg.get("seq", 0)
 		if typeof(seq_value) != TYPE_INT and typeof(seq_value) != TYPE_FLOAT:
 			return BAD_COMMAND_LINE
+		if typeof(seq_value) == TYPE_FLOAT and not is_finite(float(seq_value)):
+			return BAD_COMMAND_LINE
+	var walk := _message_walk(msg, 0, [0])
+	if not walk.is_empty():
+		return walk
 	var text := JSON.stringify(msg)
 	if text.to_utf8_buffer().size() > COMMAND_MAX_BYTES:
+		return LONG_COMMAND_LINE
+	return ""
+
+
+## Bounds one command tree before JSON.stringify: depth, JSON value types,
+## finite numbers and an approximate UTF-8 size that stops a huge body early.
+# gdlint: disable=max-returns
+func _message_walk(value: Variant, depth: int, size: Array) -> String:
+	if depth > COMMAND_MAX_DEPTH:
+		return BAD_COMMAND_LINE
+	match typeof(value):
+		TYPE_NIL:
+			size[0] += 4
+		TYPE_BOOL:
+			size[0] += 5
+		TYPE_INT:
+			size[0] += str(value).length()
+		TYPE_FLOAT:
+			if not is_finite(float(value)):
+				return BAD_COMMAND_LINE
+			size[0] += str(value).length()
+		TYPE_STRING:
+			size[0] += String(value).to_utf8_buffer().size() + 2
+		TYPE_DICTIONARY:
+			var dict: Dictionary = value
+			size[0] += 2
+			for key: Variant in dict:
+				if typeof(key) != TYPE_STRING:
+					return BAD_COMMAND_LINE
+				size[0] += String(key).to_utf8_buffer().size() + 3
+				var child := _message_walk(dict[key], depth + 1, size)
+				if not child.is_empty():
+					return child
+				if size[0] > COMMAND_MAX_BYTES:
+					return LONG_COMMAND_LINE
+		TYPE_ARRAY:
+			var arr: Array = value
+			size[0] += 2
+			for item: Variant in arr:
+				var child := _message_walk(item, depth + 1, size)
+				if not child.is_empty():
+					return child
+				if size[0] > COMMAND_MAX_BYTES:
+					return LONG_COMMAND_LINE
+		_:
+			return BAD_COMMAND_LINE
+	if size[0] > COMMAND_MAX_BYTES:
 		return LONG_COMMAND_LINE
 	return ""
 
@@ -992,10 +1071,6 @@ func _close_peer(peer: int) -> void:
 		return
 	closed_peers.append(peer)
 	_connections.erase(peer)
-	var key := "peer:" + str(peer)
-	_command_times.erase(key)
-	_rate_notice_at.erase(key)
-	_flood_notice_at.erase(key)
 	_drop_peer(peer)
 	if peer_close_links.has(peer):
 		(peer_close_links[peer] as Callable).call()
@@ -1044,6 +1119,7 @@ func _on_peer_connected(id: int) -> void:
 		return
 	closed_peers.erase(id)
 	_connections[id] = true
+	_peer_last_seen[id] = clock_now()
 
 
 func _with_characters(peer: int, answer: Dictionary) -> Dictionary:
@@ -1127,15 +1203,20 @@ func _send_to(name: String, view: Dictionary) -> void:
 func _on_hello(peer: int, name, version) -> void:
 	if peer == 0:
 		return
+	_touch_peer(peer)
+	var rate_line := _rate_guard(peer, "hello:" + str(peer), "")
+	if not rate_line.is_empty():
+		return
 	if typeof(version) != TYPE_INT and typeof(version) != TYPE_FLOAT:
 		_refuse_peer(peer, BAD_COMMAND_LINE)
 		return
-	if int(version) != NetScript.PROTOCOL_VERSION:
+	if not is_finite(float(version)) or int(version) != NetScript.PROTOCOL_VERSION:
 		_reply(peer, {"ok": false, "ended": true, "line": NetScript.OUTDATED_LINE})
 		return
 	if typeof(name) != TYPE_STRING:
 		_refuse_peer(peer, BAD_COMMAND_LINE)
 		return
+	_hello_peers[peer] = true
 	_gone_peers.erase(peer)
 	_send_handshake(peer)
 	var clean := String(name).strip_edges().substr(0, WorldRules.MAX_NAME)
@@ -1165,35 +1246,60 @@ func _send_handshake(peer: int) -> void:
 
 
 func _on_message(peer: int, action, payload, seq) -> void:
+	if peer == 0:
+		return
+	_touch_peer(peer)
+	if not _hello_peers.has(peer):
+		var rate_line := _rate_guard(peer, "peer:" + str(peer), "")
+		if not rate_line.is_empty():
+			return
+		_refuse_peer(peer, BAD_COMMAND_LINE)
+		return
 	request(peer, {"action": action, "payload": payload, "seq": seq})
+
+
+## Records that a live connection sent something, so the idle timeout spares it.
+func _touch_peer(peer: int) -> void:
+	if peer > 0 and _connections.has(peer):
+		_peer_last_seen[peer] = clock_now()
 
 
 ## Releases one peer: frees the character claim, ends any open fight for both
 ## players and tells the rest of the world. Safe to call more than once.
-func _drop_peer(peer: int) -> void:
+## Returns true when the peer held a player or a session. Only a running hash
+## job keeps a gone-peer marker, so the map cannot grow with closed sockets.
+func _drop_peer(peer: int) -> bool:
 	var had_peer := _peers.has(peer) or sessions.has(peer)
 	if not had_peer and rules != null:
 		had_peer = not _name_of_peer(peer).is_empty()
-	_gone_peers[peer] = true
 	peer_addresses.erase(peer)
+	_peer_last_seen.erase(peer)
+	_hello_peers.erase(peer)
+	for prefix: String in ["peer:", "hello:"]:
+		var key := prefix + str(peer)
+		_command_times.erase(key)
+		_rate_notice_at.erase(key)
+		_flood_notice_at.erase(key)
 	var kept: Array = []
 	for entry: Dictionary in _jobs:
 		if int(entry.get("peer", 0)) != peer:
 			kept.append(entry)
 	_jobs = kept
+	if _job_thread != null and _job_peer == peer:
+		_gone_peers[peer] = true
 	_release_claim(peer)
 	if had_peer:
 		_broadcast()
+	return had_peer
 
 
 func _on_peer_disconnected(id: int) -> void:
+	var was_connected: bool = _connections.has(id)
 	_connections.erase(id)
 	closed_peers.erase(id)
-	var key := "peer:" + str(id)
-	_command_times.erase(key)
-	_rate_notice_at.erase(key)
-	_flood_notice_at.erase(key)
-	_drop_peer(id)
+	var had_peer: bool = _drop_peer(id)
+	if was_connected and not had_peer:
+		_note_event(CONNECTION_CLOSED_LINE)
 
 
 ## A clean stop drops every live claim, so a restart never locks a player out.
