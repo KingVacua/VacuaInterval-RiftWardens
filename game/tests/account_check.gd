@@ -88,6 +88,12 @@ func _run() -> void:
 	_test_easy_passwords_are_refused()
 	_test_a_bad_save_falls_back_to_the_backup()
 	await _test_a_half_save_is_ignored_and_last_good_save_loads()
+	await _test_save_hardening_atomic_write()
+	await _test_save_hardening_corrupt_files()
+	await _test_save_hardening_backup_recovery()
+	_test_save_hardening_concurrency()
+	_test_save_hardening_path_safety()
+	await _test_save_hardening_restart_after_crash()
 	_test_plain_event_lines_appear_once()
 	_test_client_returns_to_login_when_the_server_closes()
 	_test_the_handshake_carries_the_clock_and_weather()
@@ -2041,6 +2047,369 @@ func _test_a_half_save_is_ignored_and_last_good_save_loads() -> void:
 		return
 	if String(again.rules.players.get("Rook", {}).get("character", "")) != id:
 		_fail("the character did not take its seat from the last good save")
+	again.queue_free()
+
+
+func _write_text(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_fail("could not write test file " + path.get_file())
+		return
+	file.store_string(text)
+	file.close()
+
+
+func _test_save_hardening_atomic_write() -> void:
+	var path := base + "/save_atomic"
+	var world = _world(path)
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "atomic@example.com", "correct horse", "Rook")
+	if String(world.rules.players.get("Rook", {}).get("character", "")).is_empty():
+		_fail("the atomic save test did not get a character: " + str(a.login_result))
+		world.queue_free()
+		return
+	var id := String(world.rules.players["Rook"]["character"])
+	var file: String = world.store.character_path(id)
+	var good := FileAccess.get_file_as_string(file)
+	var doc: Dictionary = world.store.load_character(id)
+	doc["wallet"] = 7
+	world.store.fail_before_rename = true
+	if world.store.save_character(doc):
+		_fail("a save stopped before rename reported success")
+	world.store.fail_before_rename = false
+	if FileAccess.get_file_as_string(file) != good:
+		_fail("a save stopped before rename changed the main file")
+	if not FileAccess.file_exists(file + ".tmp"):
+		_fail("a save stopped before rename left no temporary file")
+	doc = world.store.load_character(id)
+	doc["wallet"] = 9
+	world.store.fail_write = true
+	if world.store.save_character(doc):
+		_fail("a save with a failed write reported success")
+	world.store.fail_write = false
+	if FileAccess.get_file_as_string(file) != good:
+		_fail("a save with a failed write changed the main file")
+	if FileAccess.file_exists(file + ".tmp"):
+		_fail("a save with a failed write left a temporary file")
+	var acct_file: String = world.store.account_path("atomic@example.com")
+	var acct_name := acct_file.get_file()
+	world.queue_free()
+	await process_frame
+	_write_text(acct_file + ".tmp", "{\"id\":")
+	_write_text(path.path_join("limits.json") + ".tmp", "{\"window\":")
+	_write_text(file + ".tmp", "{\"id\":")
+	var again = _world(path)
+	for name: String in [acct_name + ".tmp", "limits.json.tmp", file.get_file() + ".tmp"]:
+		if _event_count(again, "ignored half save: " + name) != 1:
+			_fail("startup did not log one plain line for " + name + ": " + str(again.events))
+	for leftover: String in [acct_file + ".tmp", path.path_join("limits.json") + ".tmp", file + ".tmp"]:
+		if FileAccess.file_exists(leftover):
+			_fail("startup did not remove a leftover temp file: " + leftover.get_file())
+	again.queue_free()
+
+
+func _test_save_hardening_corrupt_files() -> void:
+	var path := base + "/save_corrupt"
+	var world = _world(path)
+	world.now_override = 1000.0
+	_sign_in(world, 1, "corrupt@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "good@example.com", "correct horse", "Wren")
+	var a_id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var b_id := String(world.rules.players.get("Wren", {}).get("character", ""))
+	if a_id.is_empty() or b_id.is_empty():
+		_fail("the corrupt file test did not get two characters: " + str(b.login_result))
+		world.queue_free()
+		return
+	var acct_bad: String = world.store.account_path("corrupt@example.com")
+	var acct_bad_name := acct_bad.get_file()
+	var char_bad: String = world.store.character_path(a_id)
+	var char_bad_name := char_bad.get_file()
+	var good_char: String = world.store.character_path(b_id)
+	world.queue_free()
+	await process_frame
+	var good_text := FileAccess.get_file_as_string(good_char)
+	_write_text(acct_bad, "{\"email\":\"corrupt@example.com\",\"id\":")
+	_write_text(char_bad, "")
+	var again = _world(path)
+	if _event_count(again, "ignored half save: " + acct_bad_name) != 1:
+		_fail("a corrupt account file did not log one plain line: " + str(again.events))
+	if _event_count(again, "ignored half save: " + char_bad_name) != 1:
+		_fail("a corrupt character file did not log one plain line: " + str(again.events))
+	for line: Variant in again.events:
+		var text := String(line)
+		if text.contains("accounts/") or text.contains("characters/") or text.contains("user://"):
+			_fail("a corrupt save line holds a private path: " + text)
+	if FileAccess.file_exists(acct_bad):
+		_fail("the corrupt account file was not ignored and removed")
+	if FileAccess.file_exists(char_bad):
+		_fail("the corrupt character file was not ignored and removed")
+	if FileAccess.get_file_as_string(good_char) != good_text:
+		_fail("a corrupt file changed another player's character file")
+	var other = _client(again, 3)
+	other.send("login", {"email": "good@example.com", "password": "correct horse"})
+	other.send("enter", {"character": b_id})
+	if not bool(other.login_result.get("ok", false)):
+		_fail(
+			"another account could not play after corrupt files: "
+			+ String(other.login_result.get("line", ""))
+		)
+	var lost = _client(again, 4)
+	lost.send("login", {"email": "corrupt@example.com", "password": "correct horse"})
+	if bool(lost.login_result.get("ok", false)):
+		_fail("a corrupt account with no backup logged in")
+	if String(lost.login_result.get("line", "")) != "No account with that email and password.":
+		_fail("a corrupt account gave no plain refusal line: " + String(lost.login_result.get("line", "")))
+	if again.store.load_character(b_id).is_empty():
+		_fail("another character was lost after the corrupt files")
+	# A main file that goes bad while the server runs falls back and logs once.
+	if not FileAccess.file_exists(good_char + ".bak"):
+		_fail("the running corrupt read test has no backup")
+	else:
+		_write_text(good_char, "{not json")
+		again.events.clear()
+		var loaded: Dictionary = again.store.load_character(b_id)
+		if String(loaded.get("id", "")) != b_id:
+			_fail("a corrupt character file read while running did not use the backup")
+		if _event_count(again, "ignored half save: " + good_char.get_file()) != 1:
+			_fail("a corrupt read while running did not log one plain line: " + str(again.events))
+		again.store.load_character(b_id)
+		if _event_count(again, "ignored half save: " + good_char.get_file()) != 1:
+			_fail("a repeated corrupt read logged more than one line: " + str(again.events))
+	again.queue_free()
+
+
+func _test_save_hardening_backup_recovery() -> void:
+	var path := base + "/save_backup"
+	var world = _world(path)
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "backup@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the backup recovery test did not get a character")
+		world.queue_free()
+		return
+	var acct_file: String = world.store.account_path("backup@example.com")
+	var acct_name := acct_file.get_file()
+	var char_file: String = world.store.character_path(id)
+	a.send("request_reset", {"name": "Rook"})
+	if not FileAccess.file_exists(acct_file + ".bak"):
+		_fail("a second account save made no backup file")
+	if not FileAccess.file_exists(char_file + ".bak"):
+		_fail("the character had no backup file")
+	world.queue_free()
+	await process_frame
+	var char_bak := FileAccess.get_file_as_string(char_file + ".bak")
+	_write_text(acct_file, "{bad json")
+	_write_text(char_file, "")
+	var again = _world(path)
+	if _event_count(again, "ignored half save: " + acct_name) != 1:
+		_fail("a corrupt account with a backup did not log one plain line: " + str(again.events))
+	if FileAccess.file_exists(acct_file):
+		_fail("a corrupt account file with a backup was not removed on recovery")
+	var inv = _client(again, 2)
+	inv.send("login", {"email": "backup@example.com", "password": "correct horse"})
+	if not bool(inv.login_result.get("ok", false)):
+		_fail(
+			"the account backup did not load after a corrupt main: "
+			+ String(inv.login_result.get("line", ""))
+		)
+	var loaded: Dictionary = again.store.load_character(id)
+	if String(loaded.get("id", "")) != id:
+		_fail("the character backup did not load after a corrupt main")
+	if not FileAccess.file_exists(char_file + ".bak"):
+		_fail("recovery removed the valid character backup")
+	if FileAccess.get_file_as_string(char_file + ".bak") != char_bak:
+		_fail("recovery changed the valid character backup")
+	# A save over a corrupt main must keep the older good .bak file.
+	var doc: Dictionary = again.store.load_character(id)
+	doc["wallet"] = 42
+	_write_text(char_file, "{newer corrupt")
+	if not again.store.save_character(doc):
+		_fail("a save over a corrupt main failed")
+	if FileAccess.get_file_as_string(char_file + ".bak") != char_bak:
+		_fail("a save over a corrupt main replaced the good .bak file")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(char_file))
+	if typeof(parsed) != TYPE_DICTIONARY or int((parsed as Dictionary).get("wallet", -1)) != 42:
+		_fail("the new save over a corrupt main is not complete")
+	again.queue_free()
+
+
+func _test_save_hardening_concurrency() -> void:
+	var world = _world(base + "/save_concurrent")
+	world.now_override = 3000.0
+	var a = _sign_in(world, 1, "concurrent@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "partner@example.com", "correct horse", "Wren")
+	var a_id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	var b_id := String(world.rules.players.get("Wren", {}).get("character", ""))
+	if a_id.is_empty() or b_id.is_empty():
+		_fail("the save concurrency test did not get two characters: " + str(b.login_result))
+		world.queue_free()
+		return
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.rules.trade.set_inventory("Rook", ["item-might"])
+	world.rules.trade.set_inventory("Wren", [])
+	a.submit_command("trade Wren item-might")
+	if world.rules.trade.offer_id_for("Rook").is_empty():
+		_fail("the save concurrency test could not open a trade: " + a.last_refusal)
+	# A server save while the trade is open writes both complete characters.
+	world.rules.save_all()
+	var a_file: String = world.store.character_path(a_id)
+	var b_file: String = world.store.character_path(b_id)
+	var open_a: Variant = JSON.parse_string(FileAccess.get_file_as_string(a_file))
+	var open_b: Variant = JSON.parse_string(FileAccess.get_file_as_string(b_file))
+	if typeof(open_a) != TYPE_DICTIONARY or typeof(open_b) != TYPE_DICTIONARY:
+		_fail("a save while a trade was open wrote broken JSON")
+	else:
+		var doc_a: Dictionary = open_a
+		var doc_b: Dictionary = open_b
+		if String(doc_a.get("id", "")) != a_id or String(doc_b.get("id", "")) != b_id:
+			_fail("a save while a trade was open wrote the wrong character")
+		if doc_a.get("inventory", []) != ["item-might"]:
+			_fail("a save while a trade was open dropped the offered item: " + str(doc_a.get("inventory", [])))
+		if not doc_a.has("party") or not doc_a.has("wallet") or not doc_a.has("map"):
+			_fail("a save while a trade was open is incomplete")
+	b.submit_command("trade accept")
+	a.submit_command("trade accept")
+	var done_a: Variant = JSON.parse_string(FileAccess.get_file_as_string(a_file))
+	var done_b: Variant = JSON.parse_string(FileAccess.get_file_as_string(b_file))
+	if typeof(done_a) != TYPE_DICTIONARY or typeof(done_b) != TYPE_DICTIONARY:
+		_fail("a save after a trade wrote broken JSON")
+	else:
+		if (done_a as Dictionary).get("inventory", []) != []:
+			_fail("the offerer inventory after the trade was not saved: " + str((done_a as Dictionary).get("inventory", [])))
+		if (done_b as Dictionary).get("inventory", []) != ["item-might"]:
+			_fail("the partner inventory after the trade was not saved: " + str((done_b as Dictionary).get("inventory", [])))
+	# Two saves of one character in the same tick keep the last complete state.
+	var first: Dictionary = world.store.load_character(a_id)
+	first["wallet"] = 11
+	if not world.store.save_character(first):
+		_fail("the first same-tick character save failed")
+	var second: Dictionary = world.store.load_character(a_id)
+	second["wallet"] = 22
+	if not world.store.save_character(second):
+		_fail("the second same-tick character save failed")
+	var main_doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(a_file))
+	if typeof(main_doc) != TYPE_DICTIONARY or int((main_doc as Dictionary).get("wallet", -1)) != 22:
+		_fail("two saves in one tick did not keep the last state")
+	var bak_doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(a_file + ".bak"))
+	if typeof(bak_doc) != TYPE_DICTIONARY or int((bak_doc as Dictionary).get("wallet", -1)) != 11:
+		_fail("two saves in one tick did not keep the earlier complete state in .bak")
+	if FileAccess.file_exists(a_file + ".tmp"):
+		_fail("two saves in one tick left a temporary file")
+	world.queue_free()
+
+
+func _test_save_hardening_path_safety() -> void:
+	var path := base + "/save_paths"
+	var world = _world(path)
+	var accounts_dir: String = world.store.root.path_join(StoreScript.ACCOUNTS)
+	var chars_dir: String = world.store.root.path_join(StoreScript.CHARACTERS)
+	var crafted := [
+		"../../escape@example.com",
+		"..\\..\\escape@example.com",
+		"/etc/passwd@example.com",
+		"a/../../escape@example.com",
+		"..@example.com",
+	]
+	for email: String in crafted:
+		var file: String = world.store.account_path(email)
+		if file.is_empty() or file.get_base_dir() != accounts_dir:
+			_fail("a crafted email named a path outside the accounts folder: " + email + " -> " + file)
+			continue
+		var name := file.get_file()
+		if name.length() != 69 or not name.ends_with(".json"):
+			_fail("an account path is not a hashed file name: " + name)
+		if name.contains("..") or name.contains("/") or name.contains("\\"):
+			_fail("an account path holds a path step: " + name)
+		if not world.store.load_account(email).is_empty():
+			_fail("a crafted email loaded an account from outside the folder: " + email)
+	var outside := path.get_base_dir().path_join("escape@example.com")
+	if FileAccess.file_exists(outside):
+		_fail("the path safety test target already exists")
+	if not world.store.save_account({"id": "acct-safe", "email": crafted[0]}):
+		_fail("a hashed account save for a crafted email failed")
+	var safe_file: String = world.store.account_path(crafted[0])
+	if safe_file.get_base_dir() != accounts_dir or not FileAccess.file_exists(safe_file):
+		_fail("a crafted email did not write inside the accounts folder")
+	if FileAccess.file_exists(outside):
+		_fail("a crafted email wrote outside the save folder")
+	var probe = _client(world, 1)
+	probe.send("login", {"email": crafted[0], "password": "wrong horse"})
+	if bool(probe.login_result.get("ok", false)):
+		_fail("a crafted login succeeded without a valid hash")
+	for bad_id: String in [
+		"../accounts/leak",
+		"../../escape",
+		"char-../../escape",
+		"char-123",
+		"char-gggggggggggggggg",
+		"char-1234567890abcdef/..",
+	]:
+		if not world.store.character_path(bad_id).is_empty():
+			_fail("a crafted character id named a path: " + bad_id)
+		if not world.store.load_character(bad_id).is_empty():
+			_fail("a crafted character id loaded a file: " + bad_id)
+		if world.store.save_character({"id": bad_id, "name": "Bad"}):
+			_fail("a crafted character id saved a file: " + bad_id)
+	var c = _client(world, 2)
+	c.send("create_account", {"email": "names@example.com", "password": "correct horse"})
+	c.send("create_character", {"name": "../../escape"})
+	if bool(c.login_result.get("ok", false)):
+		_fail("a crafted character name was accepted")
+	if FileAccess.file_exists(path.path_join("escape")) or FileAccess.file_exists(world.store.root.path_join("escape")):
+		_fail("a crafted character name wrote a file outside the save folder")
+	for file: String in DirAccess.get_files_at(chars_dir):
+		if not file.ends_with(".json") or file.length() != 26:
+			_fail("a character folder holds an unexpected file: " + file)
+	world.queue_free()
+
+
+func _test_save_hardening_restart_after_crash() -> void:
+	var path := base + "/save_crash"
+	var world = _world(path)
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "crash@example.com", "correct horse", "Rook")
+	var id := String(world.rules.players.get("Rook", {}).get("character", ""))
+	if id.is_empty():
+		_fail("the unclean stop test did not get a character: " + str(a.login_result))
+		world.queue_free()
+		return
+	a.send("advance", {})
+	var beat_before := String(world.rules.beat_id)
+	var file: String = world.store.character_path(id)
+	var old_text := FileAccess.get_file_as_string(file)
+	world.store.fail_before_rename = true
+	a.send("advance", {})
+	if String(world.rules.beat_id) == beat_before:
+		_fail("the unclean stop test did not reach a new state before the failed save")
+	if FileAccess.get_file_as_string(file) != old_text:
+		_fail("an unclean stop save changed the last complete file")
+	if not FileAccess.file_exists(file + ".tmp"):
+		_fail("an unclean stop before rename left no temporary file")
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	var expected := "ignored half save: " + file.get_file() + ".tmp"
+	if _event_count(again, expected) != 1:
+		_fail("restart after an unclean stop did not log one plain line: " + str(again.events))
+	if FileAccess.file_exists(file + ".tmp"):
+		_fail("restart after an unclean stop did not remove the temporary file")
+	var back = _client(again, 2)
+	back.send("login", {"email": "crash@example.com", "password": "correct horse"})
+	back.send("enter", {"character": id})
+	if not bool(back.login_result.get("ok", false)):
+		_fail(
+			"the last complete save did not load after an unclean stop: "
+			+ String(back.login_result.get("line", ""))
+		)
+	if String(again.rules.beat_id) != beat_before:
+		_fail(
+			"an unclean stop loaded the wrong state: "
+			+ String(again.rules.beat_id)
+			+ " not "
+			+ beat_before
+		)
 	again.queue_free()
 
 
