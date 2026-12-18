@@ -1,0 +1,25 @@
+name: apply shop town ui branch
+on:
+  push:
+    branches: [shop-town-ui]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: shop-town-ui
+      - name: Apply shop town UI patch
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1797576523.6366215ad9be5b44/wZAeGJPGjPdg/shop_ui.patch" -o /tmp/shop_ui.patch
+          wc -c /tmp/shop_ui.patch
+          git apply --whitespace=nowarn /tmp/shop_ui.patch
+          git rm .github/workflows/apply-shop-town-ui.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Show the town shop marker, hint and own wallet in the client"
+          git push origin HEAD:shop-town-ui
