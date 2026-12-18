@@ -1,0 +1,188 @@
+extends RefCounted
+## Server-owned town shop wallet and shop view text.
+##
+## The shop sits at the existing shop tile 27, 13 in town and uses the existing
+## server shop stock in server/world_life.gd. The currency name, starting wallet
+## amount and every buy and sell price live only in game/world/shop.json, so
+## Jermont can tune them without touching this script. A character can trade
+## within the same 4-tile reach as trade (sum of the x and y gaps).
+##
+## Each character owns one wallet amount. It is saved with the character under
+## `wallet` beside `inventory` and `bank`, and it survives relog and restart.
+## The shop stock is world state like the rest of town life and is not saved
+## with a character. A client never sets a wallet, a price or a stock count.
+
+const CONFIG_PATH := "res://world/shop.json"
+const SHOP_DISTANCE := 4
+const NO_SHOP_LINE := "not near the shop"
+const NOT_ENOUGH_MONEY_LINE := "not enough money"
+const NO_STOCK_LINE := "shop has none in stock"
+const NO_ITEM_LINE := "you do not carry that"
+const UNKNOWN_ITEM_LINE := "unknown item"
+const FIELD := "wallet"
+
+## character name -> whole wallet amount
+var wallets: Dictionary = {}
+## The wallet amount a character with no saved wallet starts with.
+var default_wallet := 0
+
+
+static func load_config(path := CONFIG_PATH) -> Dictionary:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		return {}
+	var data: Variant = JSON.parse_string(text)
+	if typeof(data) != TYPE_DICTIONARY:
+		return {}
+	return data
+
+
+## A whole number from JSON, or -1 when the value is not a whole number.
+static func _whole(raw: Variant) -> int:
+	if typeof(raw) == TYPE_INT:
+		return int(raw)
+	if typeof(raw) == TYPE_FLOAT:
+		var number := float(raw)
+		if is_finite(number) and number == floor(number):
+			return int(number)
+	return -1
+
+
+static func currency_name(config: Dictionary) -> String:
+	return String(config.get("currency_name", ""))
+
+
+static func starting_wallet(config: Dictionary) -> int:
+	return maxi(0, _whole(config.get("starting_wallet", 0)))
+
+
+static func items_table(config: Dictionary) -> Dictionary:
+	var raw: Variant = config.get("items", {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	return raw
+
+
+static func item_ids(config: Dictionary) -> Array:
+	return items_table(config).keys()
+
+
+static func has_item(config: Dictionary, item_id: String) -> bool:
+	return not item_id.is_empty() and items_table(config).has(item_id)
+
+
+static func buy_price(config: Dictionary, item_id: String) -> int:
+	var row: Variant = items_table(config).get(item_id, {})
+	if typeof(row) != TYPE_DICTIONARY:
+		return 0
+	return maxi(0, _whole((row as Dictionary).get("buy", 0)))
+
+
+static func sell_price(config: Dictionary, item_id: String) -> int:
+	var row: Variant = items_table(config).get(item_id, {})
+	if typeof(row) != TYPE_DICTIONARY:
+		return 0
+	return maxi(0, _whole((row as Dictionary).get("sell", 0)))
+
+
+## What is wrong with the data file. An empty list means the file can be used.
+static func validate(config: Dictionary, items: Dictionary) -> Array:
+	var errors: Array = []
+	if config.is_empty():
+		errors.append("shop config is missing or invalid: " + CONFIG_PATH)
+		return errors
+	if not String(config.get("note", "")).begins_with("PLACEHOLDER:"):
+		errors.append("shop config note is not a placeholder")
+	if currency_name(config).is_empty():
+		errors.append("shop config has no currency_name")
+	if not config.has("starting_wallet") or _whole(config.get("starting_wallet", -1)) < 0:
+		errors.append("shop config has a bad starting_wallet")
+	var table := items_table(config)
+	if table.is_empty():
+		errors.append("shop config has no items")
+	for raw_id: Variant in items:
+		var item_id := String(raw_id)
+		if not table.has(item_id):
+			errors.append("shop config has no price for item: " + item_id)
+	for raw_id: Variant in table:
+		var item_id := String(raw_id)
+		if not items.has(item_id):
+			errors.append("shop config names an unknown item: " + item_id)
+		var raw_row: Variant = table[raw_id]
+		if typeof(raw_row) != TYPE_DICTIONARY:
+			errors.append("shop config item row is not a dictionary: " + item_id)
+			continue
+		var row: Dictionary = raw_row
+		for side: String in ["buy", "sell"]:
+			if not row.has(side) or _whole(row.get(side, -1)) < 0:
+				errors.append("shop config has a bad " + side + " price for item: " + item_id)
+	return errors
+
+
+func setup(starting := 0) -> void:
+	wallets = {}
+	default_wallet = maxi(0, starting)
+
+
+## The wallet amount of one character. Missing entries start at the configured
+## starting amount, so an old save with no wallet gets the placeholder start.
+func wallet_of(name: String) -> int:
+	if not wallets.has(name):
+		wallets[name] = default_wallet
+	return int(wallets[name])
+
+
+## Replaces one character's wallet amount with a server-cleaned nonnegative one.
+func set_wallet(name: String, amount: int) -> void:
+	wallets[name] = maxi(0, amount)
+
+
+## Adds a signed whole amount to one wallet and returns the new amount.
+func add_wallet(name: String, delta: int) -> int:
+	var next := maxi(0, wallet_of(name) + delta)
+	wallets[name] = next
+	return next
+
+
+## Restores a saved wallet amount from a character document, or starts at the
+## configured default when the save is old or malformed.
+func load_wallet(name: String, raw: Variant) -> void:
+	var amount := _whole(raw)
+	if amount < 0:
+		amount = default_wallet
+	wallets[name] = amount
+
+
+## The small shop view for one viewing player: shop state and that player's own
+## wallet only. No other player's wallet can ever be placed here.
+static func build_view(
+	wallet: int, currency: String, stock: int, max_stock: int, config: Dictionary
+) -> Dictionary:
+	var rows: Array = []
+	var lines: Array = []
+	lines.append("Wallet: " + str(wallet) + " " + currency + ".")
+	lines.append("Shop stock: " + str(stock) + " of " + str(max_stock) + ".")
+	for raw_id: Variant in item_ids(config):
+		var item_id := String(raw_id)
+		var buy := buy_price(config, item_id)
+		var sell := sell_price(config, item_id)
+		var line := item_id + ": buy " + str(buy) + ", sell " + str(sell) + "."
+		rows.append({"item": item_id, "buy": buy, "sell": sell, "line": line})
+		lines.append(line)
+	return {
+		"currency": currency,
+		"wallet": wallet,
+		"stock": stock,
+		"max_stock": max_stock,
+		"rows": rows,
+		"lines": lines,
+		"text": "\n".join(PackedStringArray(lines)),
+	}
+
+
+static func buy_line(item_id: String, price: int, currency: String) -> String:
+	return "you buy " + item_id + " for " + str(price) + " " + currency
+
+
+static func sell_line(item_id: String, price: int, currency: String) -> String:
+	return "you sell " + item_id + " for " + str(price) + " " + currency
