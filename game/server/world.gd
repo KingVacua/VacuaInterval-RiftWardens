@@ -587,6 +587,8 @@ func _finish_hash_job() -> void:
 	var action := _job_action
 	var job := _job
 	_job = {}
+	_job_peer = 0
+	_job_action = ""
 	if _gone_peers.has(peer):
 		_gone_peers.erase(peer)
 	else:
@@ -1280,6 +1282,8 @@ func _drop_peer(peer: int) -> bool:
 		_command_times.erase(key)
 		_rate_notice_at.erase(key)
 		_flood_notice_at.erase(key)
+	if limits != null:
+		limits.forget_peer(peer)
 	var kept: Array = []
 	for entry: Dictionary in _jobs:
 		if int(entry.get("peer", 0)) != peer:
