@@ -1,5 +1,5 @@
 {
-  "game": "Rift Wardens",
+  "game": "Unacceptable Online",
   "status": "prototype",
   "status_note": "The server gate validates role, rate and payload size only. The fight engine and server own fights, moves, ring choices, percents and logs.",
   "players": {"min": 2, "max": 4},

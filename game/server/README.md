@@ -43,7 +43,8 @@ godot --headless --path game res://server/world.tscn --port=7777 \\
   --tls-cert=/etc/rift/fullchain.pem --tls-key=/etc/rift/privkey.pem
 ```
 
-Or set `RIFT_TLS_CERT` and `RIFT_TLS_KEY` in the environment. With both loaded,
+Or set `RIFT_TLS_CERT` and `RIFT_TLS_KEY` in the environment. The `RIFT_`
+prefix on environment variables stays for existing deployments. With both loaded,
 the server prints `WORLD TLS on` and serves `wss://`. If TLS is asked for but
 the certificate or the key cannot be loaded, the server stops instead of
 falling back to a plain listen.
@@ -54,7 +55,7 @@ default: `POST https://api.resend.com/emails` with a bearer key and
 of tracked files and out of the process list:
 
 ```sh
-RIFT_MAIL_KEY=... RIFT_MAIL_FROM='Rift Wardens <no-reply@example.com>' \\
+RIFT_MAIL_KEY=... RIFT_MAIL_FROM='Unacceptable Online <no-reply@example.com>' \\
   godot --headless --path game res://server/world.tscn --port=7777
 ```
 
