@@ -28,12 +28,15 @@ const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const NetScript := preload("res://server/net.gd")
 const TownView := preload("res://world/town_view.gd")
+const ControlsScript := preload("res://controls/controls.gd")
 const KEEP_ALIVE_SECONDS := 20.0
 
 @export var address := ""
 @export var port := 7777
 ## One extra certificate file to trust for `wss://`. Empty uses the system store.
 var ca_path := ""
+## Empty uses the normal controls save file. Tests set a temporary one.
+var controls_path := ""
 
 ## The last view the server sent. Nothing here is computed.
 var view: Dictionary = {}
@@ -67,6 +70,10 @@ var last_trade_line := ""
 var last_fight_lines: Array = []
 ## The open fight challenge from the server that names this player, or {}.
 var challenge: Dictionary = {}
+## The controls manager: loaded bindings, device label and InputMap install.
+var controls
+var _sheet_hidden := false
+var _map_open := false
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -127,13 +134,16 @@ var _keep_alive_time := 0.0
 @onready var _town = $Margin/Rows/Main/Town
 @onready var _town_line: Label = $Margin/Rows/Main/TownLine
 @onready var _shop_line: Label = $Margin/Rows/Main/ShopLine
+@onready var _map_line: Label = $Margin/Rows/Main/MapLine
 @onready var _command: LineEdit = $Margin/Rows/Main/Command
 @onready var _command_status: Label = $Margin/Rows/Main/CommandStatus
 @onready var _talk_line: Label = $Margin/Rows/Main/TalkLine
 @onready var _trade_label: Label = $Margin/Rows/Main/TradeLine
 @onready var _back: Button = $Margin/Rows/Main/Game/Back
 @onready var _fight = $Margin/Rows/Main/Fight
+@onready var _device_line: Label = $Margin/Rows/Main/InputDeviceLine
 @onready var _log_out: Button = $Margin/Rows/Main/LogOut
+@onready var _options = $Options
 
 
 func _ready() -> void:
@@ -141,6 +151,10 @@ func _ready() -> void:
 	items = Rules.load_items()
 	traits = Method.load_traits()
 	skills = Skills.load_skills()
+	controls = ControlsScript.new(controls_path)
+	controls.device_changed.connect(_on_device_changed)
+	_options.setup(controls)
+	_refresh_device_line()
 	_net.handshake_received.connect(receive_handshake)
 	_net.view_received.connect(receive_view)
 	_net.login_received.connect(receive_login)
@@ -746,6 +760,10 @@ func reflection_text() -> String:
 
 func _show_login() -> void:
 	_show_command_ui(false)
+	_map_open = false
+	_sheet_hidden = false
+	_map_line.hide()
+	_sheet.show()
 	_login.show()
 	_login_form.show()
 	_reset_form.hide()
@@ -761,6 +779,10 @@ func _show_login() -> void:
 
 func _show_characters() -> void:
 	_show_command_ui(false)
+	_map_open = false
+	_sheet_hidden = false
+	_map_line.hide()
+	_sheet.show()
 	_login.hide()
 	_characters.show()
 	_log_out.show()
@@ -812,7 +834,9 @@ func _show_view() -> void:
 	var shop_text := shop_panel_text()
 	_shop_line.text = shop_text
 	_shop_line.visible = not page and not in_fight and not shop_text.is_empty()
-	_sheet.visible = not in_fight
+	_map_line.text = map_panel_text()
+	_map_line.visible = not page and not in_fight and _map_open
+	_sheet.visible = not in_fight and not _sheet_hidden
 	if in_fight:
 		_fight.show_server_message(view)
 		return
@@ -977,15 +1001,204 @@ func _clear() -> void:
 		child.queue_free()
 
 
+func _input(event: InputEvent) -> void:
+	if controls != null:
+		controls.note_event(event)
+
+
+func _on_device_changed(_device: String) -> void:
+	_refresh_device_line()
+
+
+func _refresh_device_line() -> void:
+	if _device_line != null and controls != null:
+		_device_line.text = controls.device_line_text()
+
+
+## The plain map line shown by the Map action. It reads only the view fields.
+func map_panel_text() -> String:
+	var map_id := String(view.get("map", ""))
+	if map_id.is_empty():
+		map_id = "town"
+	var line := "Map: " + map_id + "."
+	var you_raw: Variant = view.get("you", null)
+	if typeof(you_raw) == TYPE_DICTIONARY:
+		var you: Dictionary = you_raw
+		if typeof(you.get("x", null)) == TYPE_INT and typeof(you.get("y", null)) == TYPE_INT:
+			line += " You are at " + str(int(you.get("x", 0))) + ", " + str(int(you.get("y", 0))) + "."
+	return line
+
+
+func input_device_text() -> String:
+	if controls != null:
+		return controls.device_line_text()
+	return _device_line.text if _device_line != null else ""
+
+
+func options_open() -> bool:
+	return _options != null and _options.is_open()
+
+
+func _control_contexts() -> Array:
+	if _options != null and _options.is_open():
+		return ["menu"]
+	if _fight != null and _fight.visible:
+		return ["fight"]
+	if _town != null and _town.visible:
+		return ["town"]
+	return ["menu"]
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey) or not event.pressed or event.echo:
+	if controls == null:
 		return
-	if event.keycode == KEY_E and _town.visible:
-		send("press", {})
+	controls.note_event(event)
+	if _options != null and _options.is_open():
+		var menu_action: String = controls.action_for_event(event, ["menu"])
+		if menu_action == "options" or menu_action == "cancel":
+			_options.close()
+			get_viewport().set_input_as_handled()
+		return
+	var action: String = controls.action_for_event(event, _control_contexts())
+	if action.is_empty():
+		return
+	if _handle_control_action(action, event):
 		get_viewport().set_input_as_handled()
-	elif event.keycode == KEY_F and _town.visible:
-		send("start_fight", {})
-		get_viewport().set_input_as_handled()
+
+
+func _handle_control_action(action: String, event: InputEvent) -> bool:
+	if action == "options":
+		if _options == null:
+			return false
+		_options.open()
+		return true
+	if _town != null and _town.visible:
+		return _handle_town_action(action, event)
+	if _fight != null and _fight.visible:
+		return _handle_fight_action(action)
+	return _handle_menu_action(action)
+
+
+func _handle_town_action(action: String, event: InputEvent) -> bool:
+	match action:
+		"move_up":
+			return _walk_step(Vector2i(0, -1))
+		"move_down":
+			return _walk_step(Vector2i(0, 1))
+		"move_left":
+			return _walk_step(Vector2i(-1, 0))
+		"move_right":
+			return _walk_step(Vector2i(1, 0))
+		"interact":
+			send("press", {})
+			return true
+		"pick":
+			if event is InputEventMouseButton:
+				return false
+			send("press", {})
+			return true
+		"attack":
+			send("start_fight", {})
+			return true
+		"talk":
+			_focus_command(true)
+			return true
+		"chat":
+			_focus_command(false)
+			return true
+		"inventory":
+			_toggle_bag()
+			return true
+		"character":
+			_open_character()
+			return true
+		"map":
+			_toggle_map()
+			return true
+		"shop":
+			send("shop", {})
+			return true
+		"bank":
+			send("bank", {})
+			return true
+		"work":
+			send("work", {})
+			return true
+		"rest":
+			send("rest", {})
+			return true
+		"cancel":
+			_on_town_cancel()
+			return true
+	return false
+
+
+func _handle_fight_action(action: String) -> bool:
+	if action.begins_with("fight_move_"):
+		var number := int(action.trim_prefix("fight_move_"))
+		return _fight.trigger_number(number)
+	if action == "fight_parry":
+		return _fight.try_parry()
+	if action == "confirm":
+		return _fight.trigger_number(1)
+	if action == "cancel":
+		_on_fight_close()
+		return true
+	return false
+
+
+func _handle_menu_action(action: String) -> bool:
+	if action == "cancel" and _game.visible:
+		send("close", {})
+		return true
+	return false
+
+
+func _walk_step(step: Vector2i) -> bool:
+	var tile := Vector2i(-1, -1)
+	var you_raw: Variant = view.get("you", null)
+	if typeof(you_raw) == TYPE_DICTIONARY:
+		var you: Dictionary = you_raw
+		tile = Vector2i(int(you.get("x", -1)), int(you.get("y", -1)))
+	if tile.x < 0 or tile.y < 0:
+		tile = _town.you
+	if tile.x < 0 or tile.y < 0:
+		return false
+	var target := tile + step
+	send("walk", {"to": {"x": target.x, "y": target.y}})
+	return true
+
+
+func _focus_command(talk_mode: bool) -> void:
+	if _command == null:
+		return
+	_command.show()
+	if talk_mode and _command.text.strip_edges().is_empty():
+		_command.text = "say "
+	_command.grab_focus()
+	if talk_mode:
+		_command.caret_column = _command.text.length()
+
+
+func _toggle_bag() -> void:
+	_sheet_hidden = not _sheet_hidden
+	if _sheet != null:
+		_sheet.visible = not _fight.visible and not _sheet_hidden
+
+
+func _open_character() -> void:
+	_sheet_hidden = false
+	if _sheet != null:
+		_sheet.visible = not _fight.visible
+	send("skills", {})
+
+
+func _toggle_map() -> void:
+	_map_open = not _map_open
+	if _map_line != null:
+		_map_line.text = map_panel_text()
+		_map_line.visible = _map_open and _town.visible
+
 
 
 func _on_fight_pick(id: String) -> void:

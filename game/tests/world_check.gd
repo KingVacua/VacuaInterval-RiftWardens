@@ -37,6 +37,7 @@ const PathFinder := preload("res://world/path.gd")
 const TownScene := preload("res://world/town.tscn")
 const TownViewScene := preload("res://world/town_view.tscn")
 const TownViewScript := preload("res://world/town_view.gd")
+const ControlsSelfTest := preload("res://controls/controls_selftest.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN := "res://world/maps/town.txt"
 const WILD := "res://world/maps/wild.txt"
@@ -50,6 +51,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await process_frame
+	ControlsSelfTest.run(root, Callable(self, "_fail"))
 	_test_the_palette_loads_and_holds_every_name()
 	_test_a_map_loads_with_its_size()
 	_test_an_unknown_tile_is_reported_once_and_drawn_as_void()

@@ -15,6 +15,7 @@ const Fight := preload("res://fight/fight.gd")
 const FightViewScene := preload("res://fight/fight_view.tscn")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
+const ControlsScript := preload("res://controls/controls.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 const STEP_TIME := 0.12
@@ -22,6 +23,8 @@ const STEP_TIME := 0.12
 ## Empty means the hour the map names. "dusk" overrides it.
 @export var hour := ""
 @export var start := Vector2i(16, 14)
+## Empty uses the normal controls save file. Tests set a temporary one.
+var controls_path := ""
 
 var map
 var you := Vector2i(-1, -1)
@@ -32,15 +35,22 @@ var _step := 0.0
 var _runner: Control
 var _fight_view: Control
 var _fight
+var controls
 
 @onready var _view = $TownView
 @onready var _holder: Control = $Runner
 @onready var _line: Label = $Bar/Row/Line
+@onready var _device_line: Label = $Bar/Row/DeviceLine
 @onready var _back: Button = $Bar/Row/Back
+@onready var _options = $Options
 
 
 func _ready() -> void:
 	hour = _arg("--time=", hour)
+	controls = ControlsScript.new(controls_path)
+	controls.device_changed.connect(_on_device_changed)
+	_options.setup(controls)
+	_refresh_device_line()
 	_view.hour = hour
 	_view.load_town()
 	map = _view.map
@@ -64,17 +74,75 @@ func _process(delta: float) -> void:
 	_refresh()
 
 
+func _input(event: InputEvent) -> void:
+	if controls != null:
+		controls.note_event(event)
+
+
+func _on_device_changed(_device: String) -> void:
+	_refresh_device_line()
+
+
+func _refresh_device_line() -> void:
+	if _device_line != null and controls != null:
+		_device_line.text = controls.device_line_text()
+
+
+func input_device_text() -> String:
+	if controls != null:
+		return controls.device_line_text()
+	return _device_line.text if _device_line != null else ""
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey) or not event.pressed or event.echo:
+	if controls == null:
 		return
-	if event.keycode == KEY_E:
-		press()
+	controls.note_event(event)
+	if _options != null and _options.is_open():
+		var menu_action: String = controls.action_for_event(event, ["menu"])
+		if menu_action == "options" or menu_action == "cancel":
+			_options.close()
+			get_viewport().set_input_as_handled()
+		return
+	var contexts: Array = ["menu"] if _runner != null else ["town"]
+	var action: String = controls.action_for_event(event, contexts)
+	if action.is_empty():
+		return
+	var handled := true
+	match action:
+		"options":
+			if _options != null:
+				_options.open()
+			else:
+				handled = false
+		"move_up":
+			handled = _walk_step(Vector2i(0, -1))
+		"move_down":
+			handled = _walk_step(Vector2i(0, 1))
+		"move_left":
+			handled = _walk_step(Vector2i(-1, 0))
+		"move_right":
+			handled = _walk_step(Vector2i(1, 0))
+		"interact":
+			press()
+		"pick":
+			if event is InputEventMouseButton:
+				return
+			press()
+		"attack":
+			start_fight()
+		"cancel":
+			stop()
+		_:
+			handled = false
+	if handled:
 		get_viewport().set_input_as_handled()
-	elif event.keycode == KEY_F:
-		start_fight()
-		get_viewport().set_input_as_handled()
-	elif event.keycode == KEY_ESCAPE:
-		stop()
+
+
+func _walk_step(step: Vector2i) -> bool:
+	if map == null or _runner != null or _fight_view != null:
+		return false
+	return walk_to(you + step)
 
 
 ## Walks to a tile over walkable tiles. A blocked tile is refused, and a new
