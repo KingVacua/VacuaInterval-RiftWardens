@@ -44,6 +44,7 @@ const WorldInteractives := preload("res://server/world_interactives.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
+const MAX_TRADE_ITEM := 64
 const TOWN := "res://world/maps/town.txt"
 const WILD := "res://world/maps/wild.txt"
 const TOWN_MAP := "town"
@@ -521,7 +522,7 @@ func start(path: String, save_path := "") -> bool:
 ## A player joins, or comes back with the same name. The role and the character
 ## stay in the world, so a reconnect gets the same character.
 func join(name: String, peer := 0) -> Dictionary:
-	var clean := name.strip_edges().substr(0, MAX_NAME)
+	var clean := _clean_plain(name).substr(0, MAX_NAME)
 	if clean.is_empty():
 		return {}
 	if players.has(clean):
@@ -1353,26 +1354,25 @@ func step() -> bool:
 ## so a client never says where its character is.
 func _walk(name: String, payload: Dictionary) -> Dictionary:
 	_end_rest(name)
-	var left_fight := false
-	if _in_fight(name):
-		left_fight = _end_fight_state(name, _fight_left_line(name, "walked away"))
 	if map == null:
-		return {"view": view(name), "changed": left_fight, "ignored": "no map"}
+		return {"view": view(name), "changed": false, "ignored": "no map"}
 	var p: Dictionary = players[name]
 	if bool(p.get("page", false)):
-		return {"view": view(name), "changed": left_fight, "ignored": "the chapter is open"}
+		return {"view": view(name), "changed": false, "ignored": "the chapter is open"}
 	var to := _tile_of(payload.get("to", {}))
 	if to.x < 0:
-		return {"view": view(name), "changed": left_fight, "ignored": "no tile"}
+		return {"view": view(name), "changed": false, "ignored": "no tile"}
 	var player_map = _map_of(_map_of_player(name))
 	if player_map == null:
-		return {"view": view(name), "changed": left_fight, "ignored": "no map"}
+		return {"view": view(name), "changed": false, "ignored": "no map"}
 	if not player_map.walkable(to.x, to.y):
-		return {"view": view(name), "changed": left_fight, "ignored": "that tile is blocked"}
+		return {"view": view(name), "changed": false, "ignored": "that tile is blocked"}
 	var from := Vector2i(int(p["x"]), int(p["y"]))
 	var route: Array = PathFinder.find(player_map, from, to)
 	if route.is_empty():
-		return {"view": view(name), "changed": left_fight, "ignored": "no way there"}
+		return {"view": view(name), "changed": false, "ignored": "no way there"}
+	if _in_fight(name):
+		_end_fight_state(name, _fight_left_line(name, "walked away"))
 	p["path"] = route
 	p["line"] = ""
 	return {"view": view(name), "changed": true}
@@ -2619,9 +2619,10 @@ func _trade_items_from_payload(payload: Dictionary) -> Array:
 	for entry: Variant in raw:
 		if typeof(entry) != TYPE_STRING:
 			return []
-		var id := String(entry).strip_edges()
-		if not id.is_empty():
-			out.append(id)
+		var id := _clean_plain(String(entry))
+		if id.is_empty() or id.length() > MAX_TRADE_ITEM:
+			return []
+		out.append(id)
 	return out
 
 
@@ -2629,7 +2630,9 @@ func _trade_items_from_payload(payload: Dictionary) -> Array:
 func _trade_offer(name: String, payload: Dictionary) -> Dictionary:
 	var target := ""
 	if typeof(payload.get("target", null)) == TYPE_STRING:
-		target = String(payload.get("target", "")).strip_edges()
+		target = _clean_plain(String(payload.get("target", "")))
+	if target.length() > MAX_NAME:
+		return _no_change(name, WorldTrade.NO_PLAYER_LINE)
 	if target.is_empty() or target == name:
 		return _no_change(
 			name, WorldTrade.SELF_LINE if target == name else WorldTrade.NO_PLAYER_LINE
@@ -3562,6 +3565,14 @@ func current_beat() -> Dictionary:
 	return beats.get(beat_id, {})
 
 
+## Cleans one plain identifier or message with the talk cleaner. Used for
+## names, trade targets and trade item strings so unsafe text never gets in.
+func _clean_plain(raw: String) -> String:
+	if talk != null:
+		return talk.clean_text(raw)
+	return raw.strip_edges()
+
+
 func _no_change(name: String, why: String) -> Dictionary:
 	return {"view": view(name), "changed": false, "ignored": why}
 
@@ -4006,11 +4017,19 @@ func _use_item(name: String, payload: Dictionary) -> Dictionary:
 	if not had_party:
 		party["items"].append(item_id)
 	var role := String(players[name]["role"])
+	var had_log := party.has("log")
+	var log_before: Variant = (
+		(party.get("log", []) as Array).duplicate() if had_log else []
+	)
 	var answer := Rules.use_item(party, items, item_id, role)
 	if not bool(answer.get("ok", false)):
 		if not had_party and (party.get("items", []) as Array).has(item_id):
 			(party["items"] as Array).erase(item_id)
-		return {"view": view(name), "changed": true, "ignored": String(answer.get("line", ""))}
+		if had_log:
+			party["log"] = log_before
+		else:
+			party.erase("log")
+		return {"view": view(name), "changed": false, "ignored": String(answer.get("line", ""))}
 	trade.remove_items(name, [item_id])
 	var deliver := _cancel_trade_for_player(name, WorldTrade.INVENTORY_LINE, false)
 	var out := view(name)

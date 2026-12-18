@@ -61,13 +61,24 @@ func state() -> Dictionary:
 	}
 
 
-## Strips every control character and trims the edges. The caller checks blank
-## and length after this, so a control-only line becomes blank and is refused.
+## Strips control characters, Unicode line and paragraph separators, bidi and
+## zero-width format marks, and box-drawing or block-element characters, then
+## trims the edges. The caller checks blank and length after this, so an unsafe
+## only line becomes blank and is refused.
 func clean_text(raw: String) -> String:
 	var kept := ""
 	for i in raw.length():
 		var code := raw.unicode_at(i)
 		if code < 0x20 or (code >= 0x7F and code <= 0x9F):
+			continue
+		if (
+			code == 0x061C
+			or (code >= 0x200B and code <= 0x200F)
+			or (code >= 0x2028 and code <= 0x202E)
+			or (code >= 0x2060 and code <= 0x2069)
+			or (code >= 0x2500 and code <= 0x259F)
+			or code == 0xFEFF
+		):
 			continue
 		kept += raw[i]
 	return kept.strip_edges()

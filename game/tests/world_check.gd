@@ -157,6 +157,11 @@ func _run() -> void:
 	_test_interactives_malformed_config_refuses_start()
 	_test_interactives_client_command_and_panel()
 	_test_hardening_audit()
+	_test_command_hardening_identity_and_amounts()
+	_test_command_hardening_text_and_identity()
+	_test_command_hardening_refusals_change_nothing()
+	_test_command_hardening_privacy()
+	_test_command_hardening_races()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -8099,6 +8104,769 @@ func _test_hardening_event_phase_no_double_apply() -> void:
 	var next_spawn: Dictionary = rules3.creatures.by_id(creature_id)
 	if next_spawn.is_empty() or not bool(next_spawn.get("alive", false)):
 		_fail("a large clock jump skipped the next weekly event occurrence")
+
+
+func _plain_problem(text: String) -> String:
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if code < 0x20 or (code >= 0x7F and code <= 0x9F):
+			return "control U+" + str(code)
+		if (
+			code == 0x061C
+			or (code >= 0x200B and code <= 0x200F)
+			or (code >= 0x2028 and code <= 0x202E)
+			or (code >= 0x2060 and code <= 0x2069)
+			or (code >= 0x2500 and code <= 0x259F)
+			or code == 0xFEFF
+		):
+			return "unsafe text U+" + str(code)
+	return ""
+
+
+func _test_command_hardening_identity_and_amounts() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.bank.set_bank("ann", [])
+	rules.bank.set_bank("bob", ["item-rest"])
+	rules.shop.set_wallet("ann", 200)
+	rules.shop.set_wallet("bob", 300)
+	var bob_start := JSON.stringify(
+		[
+			rules.shop.wallet_of("bob"),
+			rules.trade.inventory_of("bob"),
+			rules.bank.bank_of("bob"),
+		]
+	)
+	# Speech signs the session name, never payload names.
+	var said: Dictionary = rules.handle(
+		"ann", "say", {"text": "mine", "from": "bob", "name": "bob"}, 0
+	)
+	var events: Array = said.get("deliver", {}).get("ann", {}).get("events", [])
+	if events.size() != 1 or String(events[0].get("from", "")) != "ann":
+		_fail("speech was shown as another player: " + str(events))
+	# Trade extra keys cannot set the other side, accepts or wallet.
+	var totals := _trade_item_totals(rules, ["ann", "bob"])
+	var offered: Dictionary = rules.handle(
+		"ann",
+		"trade_offer",
+		{
+			"target": "bob",
+			"items": ["item-might"],
+			"from": "bob",
+			"to": "ann",
+			"give": ["item-wits"],
+			"from_accepted": true,
+			"wallet": 0,
+		},
+		0
+	)
+	if String(offered.get("ignored", "")) != "":
+		_fail("a clean trade offer with extra keys was refused: " + str(offered.get("ignored", "")))
+	var state: Dictionary = offered.get("view", {}).get("trade", {})
+	if (
+		String(state.get("from", "")) != "ann"
+		or String(state.get("to", "")) != "bob"
+		or state.get("give", []) != ["item-might"]
+		or bool(state.get("from_accepted", false))
+		or bool(state.get("to_accepted", false))
+	):
+		_fail("trade extra keys changed the offer: " + str(state))
+	if JSON.stringify([rules.shop.wallet_of("bob"), rules.trade.inventory_of("bob"), rules.bank.bank_of("bob")]) != bob_start:
+		_fail("a trade offer changed the other player's wallet, items or bank")
+	if _trade_item_totals(rules, ["ann", "bob"]) != totals:
+		_fail("a trade offer changed item totals")
+	rules.handle("bob", "trade_decline", {}, 0)
+	# Bank count and name payloads only act on the caller's own items.
+	rules.players["ann"]["x"] = WorldBank.BANK_TILE.x
+	rules.players["ann"]["y"] = WorldBank.BANK_TILE.y
+	var bad_amount: Dictionary = rules.handle(
+		"ann",
+		"bank_deposit",
+		{"item": "item-rest", "count": -5, "name": "bob", "wallet": 300},
+		0
+	)
+	if String(bad_amount.get("ignored", "")) != WorldBank.NOT_NUMBER_LINE:
+		_fail("a negative bank count was not refused: " + str(bad_amount.get("ignored", "")))
+	var own_deposit: Dictionary = rules.handle(
+		"ann", "bank_deposit", {"item": "item-rest", "count": 1, "name": "bob"}, 0
+	)
+	if String(own_deposit.get("ignored", "")) != "":
+		_fail("a bank deposit with an extra name was refused: " + str(own_deposit.get("ignored", "")))
+	if rules.bank.count_item("ann", "item-rest") != 1 or JSON.stringify([rules.shop.wallet_of("bob"), rules.trade.inventory_of("bob"), rules.bank.bank_of("bob")]) != bob_start:
+		_fail("a bank deposit acted on another player's data")
+	# Shop extra wallet, price or name keys are refused and touch no one.
+	rules.players["ann"]["x"] = rules.shop_tile().x
+	rules.players["ann"]["y"] = rules.shop_tile().y
+	var ann_wallet: int = rules.shop.wallet_of("ann")
+	var shop_spoof: Dictionary = rules.handle(
+		"ann",
+		"buy",
+		{"item": "item-might", "wallet": 9999, "price": 0, "name": "bob"},
+		0
+	)
+	if String(shop_spoof.get("ignored", "")) != Fight.SERVER_OWNS:
+		_fail("a shop buy with wallet or price keys was not refused: " + str(shop_spoof.get("ignored", "")))
+	if rules.shop.wallet_of("ann") != ann_wallet or JSON.stringify([rules.shop.wallet_of("bob"), rules.trade.inventory_of("bob"), rules.bank.bank_of("bob")]) != bob_start:
+		_fail("a shop buy with forged keys changed a wallet or item")
+	# Negative ground counts are refused and move nothing.
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	var before_items := JSON.stringify(rules.trade.inventory_of("ann"))
+	for action: String in ["drop", "take"]:
+		var bad_ground: Dictionary = rules.handle(
+			"ann", action, {"item": "item-might", "count": -1}, 0
+		)
+		if String(bad_ground.get("ignored", "")) != WorldGround.NOT_NUMBER_LINE:
+			_fail("a negative " + action + " count was not refused: " + str(bad_ground.get("ignored", "")))
+	if JSON.stringify(rules.trade.inventory_of("ann")) != before_items or not rules.ground.view_list().is_empty():
+		_fail("a negative ground count changed items or piles")
+
+
+func _test_command_hardening_text_and_identity() -> void:
+	# A character name with newlines, box drawing, a bidi mark or extra length
+	# is cleaned to plain text and capped. A box-only name is refused.
+	var naming = _rules()
+	var raw_name := "eve\n\u2500\u2502\u202e\u200b" + "x".repeat(40)
+	var joined: Dictionary = naming.join(raw_name, 3)
+	var expected_name := ("eve" + "x".repeat(40)).substr(0, WorldRules.MAX_NAME)
+	if joined.is_empty() or String(joined.get("name", "")) != expected_name:
+		_fail("a joined name was not cleaned and capped: " + str(joined.get("name", "")))
+	if not naming.join("\u2500\u2502\u2028\n", 4).is_empty():
+		_fail("a name with only unsafe text joined the world")
+	if not naming.players.keys().has(expected_name):
+		_fail("the cleaned name did not match the seated player")
+	# Speech stays one plain line and keeps another player's name as text.
+	var rules = _trade_rules()
+	var raw_text := "hello\n\u2500\u2502\u250c\u2510\u2028\u2029\u202e\u200b bob: server line"
+	var said: Dictionary = rules.handle("ann", "say", {"text": raw_text}, 0)
+	if String(said.get("ignored", "")) != "":
+		_fail("plain speech was refused: " + str(said.get("ignored", "")))
+	var events: Array = said.get("deliver", {}).get("ann", {}).get("events", [])
+	if events.size() != 1:
+		_fail("plain speech did not deliver one event: " + str(events))
+	else:
+		var event: Dictionary = events[0]
+		var text := String(event.get("text", ""))
+		if String(event.get("from", "")) != "ann":
+			_fail("speech did not keep the sender name: " + str(event))
+		if _plain_problem(text) != "":
+			_fail("speech kept unsafe text: " + _plain_problem(text))
+		if text.find("bob: server line") < 0:
+			_fail("speech removed another player's name from the text: " + text)
+	var box_only: Dictionary = rules.handle(
+		"ann", "say", {"text": "\n\u2500\u2502\u2028\u202e\u200b"}, 0
+	)
+	if String(box_only.get("ignored", "")) != WorldTalk.SAY_BLANK_LINE:
+		_fail("a box-only line was not refused as blank: " + str(box_only.get("ignored", "")))
+	var capped: Dictionary = rules.handle(
+		"ann", "say", {"text": "a".repeat(WorldTalk.LINE_MAX) + "\u2500".repeat(400)}, 0
+	)
+	if String(capped.get("ignored", "")) != "":
+		_fail("a capped line with box drawing was refused: " + str(capped.get("ignored", "")))
+	if String(capped.get("deliver", {}).get("ann", {}).get("events", [{}])[0].get("text", "")) != "a".repeat(WorldTalk.LINE_MAX):
+		_fail("the capped line did not stay at the plain line limit")
+	var too_long: Dictionary = rules.handle(
+		"ann", "say", {"text": "a".repeat(WorldTalk.LINE_MAX + 1)}, 0
+	)
+	if String(too_long.get("ignored", "")) != WorldTalk.SAY_LONG_LINE:
+		_fail("an over-limit line was not refused: " + str(too_long.get("ignored", "")))
+	# Board notices are plain and capped too.
+	rules.owner_name = "ann"
+	var notice: Dictionary = rules.handle(
+		"ann", "board_add", {"text": "notice\n\u2500\u202e"}, 0
+	)
+	if String(notice.get("ignored", "")) != "" or rules.board_view().get("notices", []) != ["notice"]:
+		_fail("a board notice was not cleaned to plain text: " + str(rules.board_view()))
+	var blank_notice: Dictionary = rules.handle("ann", "board_add", {"text": "\u2500\u2028"}, 0)
+	if String(blank_notice.get("ignored", "")) != WorldTalk.BOARD_BLANK_LINE:
+		_fail("a box-only board notice was not refused as blank: " + str(blank_notice.get("ignored", "")))
+	# Trade target and item names are plain, capped and never echoed raw.
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	var offered: Dictionary = rules.handle(
+		"ann",
+		"trade_offer",
+		{"target": "bob\n\u2500\u202e", "items": ["item-might\u2500\n"]},
+		0
+	)
+	if String(offered.get("ignored", "")) != "":
+		_fail("a clean trade with unsafe text around the names was refused: " + str(offered.get("ignored", "")))
+	var trade_state: Dictionary = offered.get("view", {}).get("trade", {})
+	if String(trade_state.get("to", "")) != "bob" or trade_state.get("give", []) != ["item-might"]:
+		_fail("the trade state kept unsafe text: " + str(trade_state))
+	var overlong_target: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "b" + "x".repeat(WorldRules.MAX_NAME), "items": ["item-might"]}, 0
+	)
+	if String(overlong_target.get("ignored", "")) != WorldTrade.NO_PLAYER_LINE:
+		_fail("an overlong trade target was not refused: " + str(overlong_target.get("ignored", "")))
+
+
+func _command_state(rules, names: Array) -> String:
+	var state := {
+		"party": rules.party.duplicate(true),
+		"ground": rules.ground.view_list(),
+		"trade": rules.trade.offers.duplicate(true),
+		"challenges": rules.challenges.duplicate(true),
+		"interactives": rules.interactives.snapshot(),
+		"stock": rules.life.shop_stock,
+		"players": {},
+		"wallets": {},
+		"inventories": {},
+		"banks": {},
+	}
+	for raw_name: Variant in names:
+		var who := String(raw_name)
+		var p: Dictionary = rules.players.get(who, {})
+		state["players"][who] = {
+			"map": String(p.get("map", "")),
+			"x": int(p.get("x", -1)),
+			"y": int(p.get("y", -1)),
+			"path": rules._tiles_json(p.get("path", [])),
+			"page": bool(p.get("page", false)),
+			"resting": bool(p.get("resting", false)),
+			"work": p.get("work", {}),
+			"taken": p.get("interactive_taken", {}),
+			"fight_id": String(p.get("fight_id", "")),
+			"seq": int(p.get("seq", 0)),
+			"online": bool(p.get("online", false)),
+			"line": String(p.get("line", "")),
+		}
+		state["wallets"][who] = rules.shop.wallet_of(who)
+		state["inventories"][who] = rules.trade.inventory_of(who).duplicate()
+		state["banks"][who] = rules.bank.bank_of(who).duplicate()
+	return JSON.stringify(state)
+
+
+func _refusal_case(
+	rules,
+	store,
+	who: String,
+	action: String,
+	payload: Dictionary,
+	expected: String,
+	label: String
+) -> void:
+	var before := _command_state(rules, ["ann", "bob"])
+	var grants_before := _grant_lines(store)
+	var answer: Dictionary = rules.handle(who, action, payload, 0)
+	if String(answer.get("ignored", "")) != expected:
+		_fail(
+			label + " gave the wrong refusal: "
+			+ str(answer.get("ignored", ""))
+			+ " expected "
+			+ expected
+		)
+	if bool(answer.get("changed", false)):
+		_fail(label + " marked a change on refusal")
+	if _command_state(rules, ["ann", "bob"]) != before:
+		_fail(label + " changed state on refusal")
+	if _grant_lines(store) != grants_before:
+		_fail(label + " wrote a grant line on refusal")
+
+
+func _test_command_hardening_refusals_change_nothing() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = WorldRules.new()
+	rules.store = store
+	if not rules.start(CHAPTER):
+		_fail("the refusal test rules did not start: " + str(rules.errors))
+		return
+	rules.now_time = 1000.0
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["bob"]["x"] = 17
+	rules.players["bob"]["y"] = 14
+	rules.trade.set_inventory("ann", ["item-might", "item-rest", "item-nope"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.bank.set_bank("ann", ["item-wits"])
+	rules.bank.set_bank("bob", ["item-rest"])
+	rules.shop.set_wallet("ann", 200)
+	rules.shop.set_wallet("bob", 300)
+	rules.party["items"] = ["item-might", "item-rest", "item-nope"]
+	rules.ground.add_items(Vector2i(16, 14), "item-rest", 2)
+	rules.life.shop_stock = 4
+	rules.owner_name = "ann"
+	# Speech and movement.
+	_refusal_case(
+		rules, store, "ann", "say", {"text": "\n\u2500\u2028"}, WorldTalk.SAY_BLANK_LINE, "blank say"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"say",
+		{"text": "a".repeat(WorldTalk.LINE_MAX + 1)},
+		WorldTalk.SAY_LONG_LINE,
+		"long say"
+	)
+	_refusal_case(
+		rules, store, "ann", "walk", {"to": {"x": 6, "y": 5}}, "that tile is blocked", "blocked walk"
+	)
+	# Board ownership and limits.
+	_refusal_case(
+		rules, store, "bob", "board_add", {"text": "no"}, WorldTalk.OWNER_ONLY_LINE, "non-owner board add"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"board_add",
+		{"text": "n".repeat(WorldTalk.BOARD_LINE_MAX + 1)},
+		WorldTalk.BOARD_LONG_LINE,
+		"long board notice"
+	)
+	# Item use refusal keeps the party log and grant log still.
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"use_item",
+		{"item": "item-nope"},
+		"There is no item called item-nope.",
+		"unknown held item use"
+	)
+	# Bank refusals away from the bank and at the bank tile.
+	rules.players["ann"]["x"] = 2
+	rules.players["ann"]["y"] = 25
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"bank_deposit",
+		{"item": "item-might", "count": 1},
+		WorldBank.NO_BANK_LINE,
+		"bank away"
+	)
+	rules.players["ann"]["x"] = WorldBank.BANK_TILE.x
+	rules.players["ann"]["y"] = WorldBank.BANK_TILE.y
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"bank_deposit",
+		{"item": "item-might", "count": 0},
+		WorldBank.NOT_NUMBER_LINE,
+		"bank zero count"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"bank_deposit",
+		{"item": "item-wits", "count": 1},
+		WorldBank.NO_ITEM_LINE,
+		"bank unheld item"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"bank_withdraw",
+		{"item": "item-might", "count": 1},
+		WorldBank.BANK_NO_ITEM_LINE,
+		"bank withdraw absent item"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"bank_withdraw",
+		{"item": "item-wits", "count": 99},
+		WorldBank.BANK_NO_ITEM_LINE,
+		"bank withdraw too many"
+	)
+	# Work away and on cooldown.
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	_refusal_case(
+		rules, store, "ann", "work", {}, WorldWork.NO_WORK_LINE, "work away"
+	)
+	rules.players["ann"]["x"] = rules.work_tile().x
+	rules.players["ann"]["y"] = rules.work_tile().y
+	rules.players["ann"]["work"] = {"last": rules.now_time}
+	_refusal_case(
+		rules, store, "ann", "work", {}, WorldWork.TOO_SOON_LINE, "work too soon"
+	)
+	rules.players["ann"]["work"] = {}
+	# Shop refusals.
+	rules.players["ann"]["x"] = rules.shop_tile().x
+	rules.players["ann"]["y"] = rules.shop_tile().y
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"buy",
+		{"item": "item-nope"},
+		WorldShop.UNKNOWN_ITEM_LINE,
+		"buy unknown item"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"sell",
+		{"item": "item-wits"},
+		WorldShop.NO_ITEM_LINE,
+		"sell unheld item"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"sell",
+		{"item": "item-nope"},
+		WorldShop.UNKNOWN_ITEM_LINE,
+		"sell unknown item"
+	)
+	rules.life.shop_stock = 0
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"buy",
+		{"item": "item-might"},
+		WorldShop.NO_STOCK_LINE,
+		"buy empty stock"
+	)
+	rules.life.shop_stock = 4
+	rules.shop.set_wallet("ann", 0)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"buy",
+		{"item": "item-might"},
+		WorldShop.NOT_ENOUGH_MONEY_LINE,
+		"buy short money"
+	)
+	rules.shop.set_wallet("ann", 200)
+	# Ground drop and take refusals.
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"drop",
+		{"item": "item-might", "count": 0},
+		WorldGround.NOT_NUMBER_LINE,
+		"drop zero count"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"drop",
+		{"item": "item-wits", "count": 1},
+		WorldGround.NO_ITEM_LINE,
+		"drop unheld item"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"take",
+		{"item": "item-wits", "count": 1},
+		WorldGround.NOTHING_LINE,
+		"take absent pile"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"take",
+		{"item": "item-rest", "count": 0},
+		WorldGround.NOT_NUMBER_LINE,
+		"take zero count"
+	)
+	var packed: Array = []
+	for i in WorldGround.MAX_HELD_ITEMS:
+		packed.append("item-might")
+	rules.trade.set_inventory("ann", packed)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"take",
+		{"item": "item-rest", "count": 1},
+		WorldGround.NO_ROOM_LINE,
+		"take with full hands"
+	)
+	rules.trade.set_inventory("ann", ["item-might", "item-rest", "item-nope"])
+	for i in WorldGround.MAX_PILES_PER_TILE:
+		rules.ground.add_items(Vector2i(16, 14), "pile-" + str(i), 1)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"drop",
+		{"item": "item-might", "count": 1},
+		WorldGround.TILE_FULL_LINE,
+		"drop on full tile"
+	)
+	# Rest refusals away, busy and at full health.
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	_refusal_case(
+		rules, store, "ann", "rest", {}, WorldRest.NO_REST_LINE, "rest away"
+	)
+	rules.players["ann"]["x"] = rules.rest_tile().x
+	rules.players["ann"]["y"] = rules.rest_tile().y
+	rules.players["ann"]["page"] = true
+	_refusal_case(
+		rules, store, "ann", "rest", {}, "the chapter is open", "rest with chapter open"
+	)
+	rules.players["ann"]["page"] = false
+	var role := String(rules.players["ann"]["role"])
+	var saved_health := int(rules.party["health"][role])
+	rules.party["health"][role] = rules._full_health("ann")
+	_refusal_case(
+		rules, store, "ann", "rest", {}, WorldRest.FULL_HEALTH_LINE, "rest at full health"
+	)
+	rules.party["health"][role] = saved_health
+	# Trade and challenge refusals.
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["bob"]["x"] = 17
+	rules.players["bob"]["y"] = 14
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"trade_offer",
+		{"target": "ann", "items": ["item-might"]},
+		WorldTrade.SELF_LINE,
+		"trade self"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"trade_offer",
+		{"target": "bob", "items": ["item-wits"]},
+		WorldTrade.NO_ITEM_LINE,
+		"trade unheld item"
+	)
+	_refusal_case(
+		rules, store, "ann", "trade_accept", {}, WorldTrade.SAY_ACCEPT_LINE, "trade accept without answer"
+	)
+	_refusal_case(
+		rules, store, "ann", "trade_decline", {}, WorldTrade.NOT_OPEN_LINE, "trade decline without offer"
+	)
+	_refusal_case(
+		rules, store, "ann", "trade_change", {"items": ["item-might"]}, WorldTrade.NOT_OPEN_LINE, "trade change without offer"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"fight_challenge",
+		{"target": "ann"},
+		"you cannot challenge yourself",
+		"challenge self"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"fight_challenge",
+		{"target": "nobody"},
+		"no such player",
+		"challenge unknown player"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"fight_challenge",
+		{"target": "bob", "power": 99},
+		Fight.SERVER_OWNS,
+		"challenge extra number"
+	)
+	rules.players["bob"]["x"] = 21
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"fight_challenge",
+		{"target": "bob"},
+		"too far to fight",
+		"challenge far player"
+	)
+	rules.players["bob"]["x"] = 17
+	# Creature, interactive and exit refusals.
+	_refusal_case(
+		rules, store, "ann", "fight_creature", {}, WorldRules.NO_CREATURE_LINE, "creature fight in town"
+	)
+	_refusal_case(
+		rules, store, "ann", "start_fight", {"target": "npc", "health": 99}, Fight.SERVER_OWNS, "training fight extra number"
+	)
+	_refusal_case(
+		rules, store, "ann", "use", {"id": "missing"}, WorldInteractives.BAD_TARGET_LINE, "use missing interactive"
+	)
+	_refusal_case(
+		rules,
+		store,
+		"ann",
+		"use",
+		{"id": "a", "target": "b"},
+		WorldInteractives.SERVER_OWNS_LINE,
+		"use with two targets"
+	)
+	_refusal_case(
+		rules, store, "ann", "use_exit", {"to": "wild"}, WorldRules.SERVER_OWNS_AREAS, "use_exit with payload"
+	)
+	# A refused walk does not end an open fight for either player.
+	var open = _trade_rules()
+	open.handle("ann", "fight_challenge", {"target": "bob"}, 0)
+	open.handle("bob", "fight_answer", {"accept": true}, 0)
+	var fight_before := String(open.players["ann"].get("fight_id", ""))
+	if fight_before.is_empty():
+		_fail("the open-fight refusal test could not start a fight")
+	else:
+		var bad_walk: Dictionary = open.handle("ann", "walk", {"to": {"x": 6, "y": 5}}, 0)
+		if String(bad_walk.get("ignored", "")) != "that tile is blocked":
+			_fail("the blocked fight walk was not refused: " + str(bad_walk.get("ignored", "")))
+		if (
+			String(open.players["ann"].get("fight_id", "")) != fight_before
+			or String(open.players["bob"].get("fight_id", "")) != fight_before
+		):
+			_fail("a refused walk ended the open fight")
+	store._remove_tree(ProjectSettings.globalize_path(String(made.get("dir", ""))))
+
+
+func _test_command_hardening_privacy() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.bank.set_bank("bob", ["BANK-SECRET-ITEM-42"])
+	rules.shop.set_wallet("ann", 12345)
+	rules.shop.set_wallet("bob", 987654321)
+	rules.players["bob"]["account"] = "ACCOUNT-SECRET-7731"
+	rules.players["bob"]["email"] = "bob-secret@example.test"
+	rules.players["bob"]["token"] = "TOKEN-SECRET-9911"
+	var secrets := [
+		"ACCOUNT-SECRET-7731",
+		"bob-secret@example.test",
+		"TOKEN-SECRET-9911",
+		"987654321",
+		"BANK-SECRET-ITEM-42",
+	]
+	var ann_view := rules.view("ann")
+	var ann_json := JSON.stringify(ann_view)
+	if int(ann_view.get("wallet", -1)) != 12345 or int(ann_view.get("shop", {}).get("wallet", -1)) != 12345:
+		_fail("the private view did not show the viewer's own wallet: " + str(ann_view.get("wallet", -1)))
+	for secret: String in secrets:
+		if ann_json.find(secret) >= 0:
+			_fail("a view exposed another player's private data: " + secret)
+	var say: Dictionary = rules.handle("ann", "say", {"text": "hello nearby"}, 0)
+	for target: String in say.get("deliver", {}):
+		var payload := JSON.stringify(say["deliver"][target])
+		for secret: String in secrets:
+			if payload.find(secret) >= 0:
+				_fail("a chat line exposed private data to " + target + ": " + secret)
+	rules.owner_name = "ann"
+	var board: Dictionary = rules.handle("ann", "board_add", {"text": "plain notice"}, 0)
+	for target: String in board.get("deliver", {}):
+		var payload := JSON.stringify(board["deliver"][target])
+		for secret: String in secrets:
+			if payload.find(secret) >= 0:
+				_fail("a board update exposed private data to " + target + ": " + secret)
+	var offered: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	for target: String in offered.get("deliver", {}):
+		var payload := JSON.stringify(offered["deliver"][target])
+		for secret: String in secrets:
+			if payload.find(secret) >= 0:
+				_fail("a trade update exposed private data to " + target + ": " + secret)
+	rules.handle("bob", "trade_decline", {}, 0)
+	var challenged: Dictionary = rules.handle("ann", "fight_challenge", {"target": "bob"}, 0)
+	var challenge_json := JSON.stringify(challenged.get("view", {}))
+	for secret: String in secrets:
+		if challenge_json.find(secret) >= 0:
+			_fail("a challenge view exposed private data: " + secret)
+	rules.handle("bob", "fight_answer", {"accept": true}, 0)
+	var ann_fight_json := JSON.stringify(rules.view("ann"))
+	for secret: String in secrets:
+		if ann_fight_json.find(secret) >= 0:
+			_fail("a fight view exposed private data for ann: " + secret)
+	var bob_fight_json := JSON.stringify(rules.view("bob"))
+	for secret: String in [
+		"ACCOUNT-SECRET-7731", "bob-secret@example.test", "TOKEN-SECRET-9911", "12345", "BANK-SECRET-ITEM-42"
+	]:
+		if bob_fight_json.find(secret) >= 0:
+			_fail("a fight view exposed private data for bob: " + secret)
+	rules.handle("ann", "fight_leave", {}, 0)
+
+
+func _test_command_hardening_races() -> void:
+	# Two players take the same pile in the same tick: one winner, one refusal.
+	var rules = _ground_rules()
+	var tile := Vector2i(16, 14)
+	rules.ground.add_items(tile, "item-rest", 1)
+	var totals := _ground_totals(rules, ["ann", "bob"])
+	var first: Dictionary = rules.handle("ann", "take", {"item": "item-rest", "count": 1}, 0)
+	var second: Dictionary = rules.handle("bob", "take", {"item": "item-rest", "count": 1}, 0)
+	if String(first.get("ignored", "")) != "":
+		_fail("the first same-tick take was refused: " + str(first.get("ignored", "")))
+	if String(second.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("the second same-tick take was not refused plainly: " + str(second.get("ignored", "")))
+	if rules.trade.count_item("ann", "item-rest") != 1 or rules.trade.count_item("bob", "item-rest") != 0:
+		_fail("the same-tick take gave the wrong winner")
+	if rules.ground.count_at(tile, "item-rest") != 0 or _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("the same-tick take duplicated or lost an item")
+	# Two full-pile takes in one tick also move the pile once.
+	rules.trade.set_inventory("ann", [])
+	rules.trade.set_inventory("bob", [])
+	rules.ground.add_items(tile, "item-rest", 2)
+	totals = _ground_totals(rules, ["ann", "bob"])
+	var full_first: Dictionary = rules.handle("ann", "take", {"item": "item-rest", "count": 2}, 0)
+	var full_second: Dictionary = rules.handle("bob", "take", {"item": "item-rest", "count": 2}, 0)
+	if String(full_first.get("ignored", "")) != "" or String(full_second.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("the full-pile same-tick take did not have one winner")
+	if rules.trade.count_item("ann", "item-rest") != 2 or rules.trade.count_item("bob", "item-rest") != 0:
+		_fail("the full-pile same-tick take moved the wrong count")
+	if _ground_totals(rules, ["ann", "bob"]) != totals:
+		_fail("the full-pile same-tick take changed totals")
+	# Two players offer to each other in the same tick: one offer opens.
+	var trade_rules = _trade_rules()
+	trade_rules.trade.set_inventory("ann", ["item-might"])
+	trade_rules.trade.set_inventory("bob", ["item-wits"])
+	var trade_totals := _trade_item_totals(trade_rules, ["ann", "bob"])
+	var ann_offer: Dictionary = trade_rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0
+	)
+	var bob_offer: Dictionary = trade_rules.handle(
+		"bob", "trade_offer", {"target": "ann", "items": ["item-wits"]}, 0
+	)
+	if String(ann_offer.get("ignored", "")) != "" or String(bob_offer.get("ignored", "")) != WorldTrade.ALREADY_OPEN_LINE:
+		_fail("two same-tick offers did not resolve to one offer: " + str(bob_offer.get("ignored", "")))
+	if trade_rules.trade.offers.size() != 1:
+		_fail("two same-tick offers opened more than one trade: " + str(trade_rules.trade.offers.keys()))
+	trade_rules.handle("bob", "trade_change", {"items": ["item-wits"]}, 0)
+	trade_rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	var bob_accept: Dictionary = trade_rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	var duplicate_accept: Dictionary = trade_rules.handle(
+		"ann", "trade_accept", {"accept": true}, 0
+	)
+	if String(bob_accept.get("ignored", "")) != "":
+		_fail("the second accept of the same-tick trade was refused: " + str(bob_accept.get("ignored", "")))
+	if String(duplicate_accept.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail("a duplicate accept after completion was not refused plainly: " + str(duplicate_accept.get("ignored", "")))
+	if (
+		trade_rules.trade.inventory_of("ann") != ["item-wits"]
+		or trade_rules.trade.inventory_of("bob") != ["item-might"]
+	):
+		_fail("the same-tick trade moved the wrong items")
+	if _trade_item_totals(trade_rules, ["ann", "bob"]) != trade_totals:
+		_fail("the same-tick trade changed totals")
+	if not trade_rules.trade.offers.is_empty():
+		_fail("the finished same-tick trade stayed open")
 
 
 func _test_solo_play_is_unchanged() -> void:
