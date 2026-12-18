@@ -1,0 +1,129 @@
+# Player guide
+
+This short guide tells you how to play **Unacceptable Online** in the living world.
+All names, places, prices and schedules here are current placeholders. Jermont
+will replace them with the final names later.
+
+## Move
+
+- Click a free tile to walk there. The server finds the path and moves you one
+  tile at a time.
+- Or use `W`, `A`, `S`, `D` on the keyboard, or the left stick on a controller.
+- Press `Escape` or right click to stop walking.
+- Press `M` or `Back` to open the map panel.
+
+## Read the map panel
+
+The map panel shows what the server tells your game, in plain words:
+
+- The map name and map id, such as `PLACEHOLDER: Town (town)`.
+- Where you stand, such as `You are at 16, 13.`.
+- Each exit and its tile, such as `PLACEHOLDER: Wilds at 19, 29`.
+- Nearby things you can use, with their state, such as
+  `PLACEHOLDER: Town Sign (ready)` or `PLACEHOLDER: Town House Door (open)`.
+
+The server owns the clock, weather, exits and the state of every object. The
+map panel only shows what the server sends.
+
+## Travel between the five areas
+
+There are five areas at present. These are current placeholder names:
+
+- `PLACEHOLDER: Town` (`town`): the safe home area with the chapter mark, rest
+  spot, work spot, shop, door and chest.
+- `PLACEHOLDER: Wilds` (`wild`): the first wild area with creatures.
+- `PLACEHOLDER: Market Lane` (`market_lane`): the market, well, sign and gate.
+- `PLACEHOLDER: The Wood` (`wood`): the wood with a chest, lever and campfire.
+- `PLACEHOLDER: The Shore` (`shore`): the shore with a gate, lever and campfire.
+
+Walk onto an exit tile to travel to the next area. You arrive at the matching
+return exit tile. Two players cannot arrive on the same return tile at the same
+moment; wait a moment and try again if the exit is blocked. Here is one full
+route from the current placeholder data:
+
+1. In Town, walk to `19, 29` to enter the Wilds.
+2. In the Wilds, walk to `23, 8` to enter The Wood.
+3. In The Wood, walk to `0, 8` to enter The Shore.
+4. In The Shore, walk to `12, 13` to return to Town.
+5. In Town, walk to `1, 15` to enter Market Lane.
+6. In Market Lane, walk to `24, 7` to return to Town.
+
+From Town, `38, 15` also goes to The Shore, and `11, 0` in the Wilds returns to
+Town. In The Wood, `12, 17` returns to the Wilds. In The Shore, `25, 7` returns
+to The Wood. These coordinates are current placeholders and may change.
+
+## Use things
+
+Stand near an object, within four tiles by the sum of the row and column gaps.
+The object then appears under Nearby in the map panel. Type `use <id>` or
+`interact <id>`, or press `E` on the object's tile when the client offers it.
+Current placeholder kinds:
+
+- **Sign**: read a short line. Signs work for every player and repeat.
+- **Chest**: take its item once for your own character. Another character can
+  still take the same chest once. After that, it says `taken` for you.
+- **Door, gate and lever**: change a shared open or closed state. Every player
+  near the object sees the same state, and it stays that way until someone
+  changes it or the server restarts.
+- **Campfire or well**: some give back health; the wood campfire can be lit.
+  A lit campfire stays lit for everyone and is saved with the world.
+- **Rest spot**: the town rest spot at `14, 14` lets you rest.
+
+## Rest
+
+Stand on the town rest tile and type `rest` or press `R`. The server heals you
+a little at a time while you rest. Rest stops when you are at full health or
+when you move, type another command, trade, bank or work. Rest only works in
+Town and does not raise skills.
+
+## Work
+
+Walk near the town work spot, within four tiles of tile `26, 13`. Type `work`
+or press `G`. One work act raises the existing `PLACEHOLDER: Repair` skill by
+one use under the normal skill cap rules. There is a short wait between work
+acts, and the server remembers the wait when you log in again. You can work
+again after the wait.
+
+## Trade with the shop
+
+Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
+`P` to see your wallet, the shop stock and each price in the placeholder money
+`PLACEHOLDER: Coin`. Then:
+
+- Type `buy <item>` to buy one item if the shop has stock and you can pay.
+- Type `sell <item>` to sell one held item for the sell price.
+- The shop stock starts low, restocks at the set hours, and is shared by every
+  player. Your wallet and inventory belong to your character alone.
+
+## Fight
+
+- Press `F` or `X` next to the training partner in Town for a practice fight.
+- In a wild area, stand next to a creature and type `fight creature` to start
+  a fight with it.
+- Type `fight <name>` to challenge a nearby player. The other player types
+  `fight accept` or `fight decline`.
+- In a fight, use moves `1` to `0` on the keyboard (or the controller buttons)
+  and press `Space` to parry. The server rolls every result.
+- If you lose a creature fight, you return to your last safe town tile. Your
+  health stays saved until you rest or use something that gives health.
+
+## Event schedule
+
+The server has a repeating event schedule. Your game receives the events that
+are active now, the next event, and how early its notice appears. Current
+placeholder events:
+
+- `PLACEHOLDER: Market Evening Hours` (`PLACEHOLDER market evening`): every
+  game day from 18:00 to 20:00. The town market stays open late.
+- `PLACEHOLDER: Evening Rest Bonus` (`PLACEHOLDER rest evening`): every day
+  from 19:00 to 22:00. Rest gives extra health.
+- `PLACEHOLDER: Morning Work Bonus` (`PLACEHOLDER work morning`): every day
+  from 12:00 to 14:00. The wait between work acts is shorter.
+- `PLACEHOLDER: Wild Creature Surge` (`PLACEHOLDER wild surge`): day 6 of each
+  week from 12:00 to 15:00. One extra wild creature appears.
+- `PLACEHOLDER: Town Gather Node` (`PLACEHOLDER gather day`): day 5 only from
+  10:00 to 12:00. A small gather pile appears in Town.
+
+The server clock starts at day 1, 6:40 and moves one game minute per real
+second. Event names, hours and effects are placeholder data in
+`game/world/events.json` and can change without code edits.
