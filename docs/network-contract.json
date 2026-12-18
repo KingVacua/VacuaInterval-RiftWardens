@@ -25,7 +25,8 @@
     "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly",
     "grant_log": "server appends one plain line to owner-only grants.log in the data folder for each change it grants to a character (skills, skill progress, experience, items, wallet, health, traits, chapter position, map and tile position, a creature drop or a creature discovery) with time, character name, what changed, amount and reason; the file rolls over to grants.log.1 at 256 KiB and is never sent to clients; the grant log itself changed no view field or protocol version (it came at protocol 17, current protocol is 19 with the shop and wallet fields); refusals, no-op actions, repeated messages and lost connections write nothing and no game result changes",
     "discoveries": "server owns each character's own wild creature discoveries and the discoveries command; a character records one discovery per creature kind when it first starts a real fight with that kind (seen) and when it first wins against it (beaten); each first event gives one small reward through the existing fight skill experience path only, from game/progress/discoveries.json, once per kind and never on every kill; refused starts, repeated meetings and repeated wins give no reward or discovery, discoveries are saved on the character under discoveries, and nothing is shared between players; the discoveries command prints one plain line per discovered kind and one line for what is still unknown, works in town and wild, is refused with pick your moves first during a fight round that waits for a move pick and follows the rest rule; the top-level discoveries view fields hold only the viewing player's own rows, unknown names, lines and text; these fields make protocol 18",
-    "shop": "server owns each character's own wallet, the existing town shop stock and every buy and sell price; the currency name, starting wallet amount and item buy and sell prices live only in game/world/shop.json with PLACEHOLDER values for Jermont to tune; the shop sits at the existing town shop tile 27, 13 and uses the existing world_life shop stock, restock hours and drain; shop, buy and sell work within 4 tiles of the shop tile in town and never on wild; buying takes money and stock and gives one held item; selling takes one held item, pays the sell price and raises stock up to SHOP_MAX; refusals leave money, items and stock unchanged; clients cannot set a wallet, price or stock directly; the wallet is saved top-level on the character under wallet beside inventory and bank and is never shared in the party; the top-level wallet and shop view fields hold only the viewing player's own wallet, shop stock and prices; these fields make protocol 19"
+    "shop": "server owns each character's own wallet, the existing town shop stock and every buy and sell price; the currency name, starting wallet amount and item buy and sell prices live only in game/world/shop.json with PLACEHOLDER values for Jermont to tune; the shop sits at the existing town shop tile 27, 13 and uses the existing world_life shop stock, restock hours and drain; shop, buy and sell work within 4 tiles of the shop tile in town and never on wild; buying takes money and stock and gives one held item; selling takes one held item, pays the sell price and raises stock up to SHOP_MAX; refusals leave money, items and stock unchanged; clients cannot set a wallet, price or stock directly; the wallet is saved top-level on the character under wallet beside inventory and bank and is never shared in the party; the top-level wallet and shop view fields hold only the viewing player's own wallet, shop stock and prices; these fields make protocol 19",
+    "events": "server owns the recurring world event schedule in game/world/events.json and reads it through game/server/world_events.gd; events follow the injectable server clock only, so an event never runs outside its own window, overlapping events all apply, and a restart restores the right active and next state from the clock alone; event announcements go through the existing say/chat event delivery path before and at start; the top-level events view field carries only general schedule data, with no per-player progress; malformed events.json or an invalid effect target stops server start with clear errors"
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
@@ -472,6 +473,46 @@
     "grant_log": "each wallet change writes one plain grant line with the wallet old to new amount and reason shop; buy and sell item changes use the existing inventory grant lines; refused actions write no grant line",
     "client": "the client command line takes shop with no argument, buy <item> and sell <item>; bad arguments are refused with Use shop. or Use buy <item> or sell <item>.; the town view draws a plain shop marker on tile 27, 13 and shows the short hint shop: type shop to buy or sell within 4 tiles on town; the client shows a plain line for the viewing player only with Wallet: N <currency>. Shop stock: N of M. from the view wallet and shop fields, never another player's wallet",
     "tests": "game/tests/world_check.gd and game/tests/account_check.gd cover shop.json placeholder values, validation and start refusal, tuned config prices, buy taking money and stock and giving the item, sell taking the item and paying and raising stock up to SHOP_MAX, refusals leaving money, items and stock unchanged with no grant line, busy and fight refusals, direct action and extra payload refusals, wallet and stock bounds, a negative saved wallet loading at 0, the last-item two-player race, multi-player carried party items, wallet, held items and stock across relog and server restart, another player's wallet never in a view, the shop tile drift check, the service marker and 4-tile hint in range and out of range, the client wallet and stock line with no other player's wallet, grant log lines, and the client commands"
+  },
+  "events": {
+    "owner": "server",
+    "config": "game/world/events.json",
+    "clock": {
+      "source": "server world clock in total minutes from day 1, 00:00",
+      "injectable": "WorldRules.env_override with WorldEnv.set_time or WorldEnv.set_total_minutes for deterministic server and headless tests",
+      "days": "day 1 is weekday 1 for weekly windows"
+    },
+    "placeholders": "every event id, name, description and tuning number in events.json is PLACEHOLDER for Jermont to tune",
+    "windows": {
+      "daily": "HH:MM start to HH:MM end on every game day",
+      "weekly": "day 1 to 7 plus HH:MM start to end on that weekday every 7 game days",
+      "one_off": "game day from 1 plus HH:MM start to end once",
+      "rule": "an event is active only when the server clock minute is at or after start and before end; it never runs outside its window"
+    },
+    "effects": {
+      "market_extra_hours": "while active town_life.market_open is true and crowd_size is at least 1 outside the base 9:00 to 17:00 hours",
+      "extra_creature_spawn": "while active adds one event creature of creature_kind on the configured walkable wild tile and removes it at window end; restart rebuilds it from the clock",
+      "rest_bonus": "while active adds health_per_tick to each server rest tick gain",
+      "work_bonus": "while active cuts work cooldown_seconds by cooldown_cut_seconds down to 0",
+      "gather_node": "while active adds an item pile of count on the configured walkable town tile and removes the remaining event pile at window end; restart rebuilds it from the clock"
+    },
+    "announcements": {
+      "path": "existing say/chat event delivery: one-shot events array with type say and from world, never stored in the regular view",
+      "lead_minutes": "announce_before_minutes from events.json",
+      "before": "plain line naming the event and its start clock before the event starts",
+      "start": "plain line naming the event and its place description at start",
+      "overlap": "each active event has its own announcement once per occurrence",
+      "restart": "prime marks current active starts and already-due notices as sent so restart does not repeat old announcements"
+    },
+    "rules": "overlapping events stay separate and all their effects apply; restart restores active, next and effect state from the clock alone; malformed events.json or an invalid effect target stops server start with clear errors instead of half-loading",
+    "fields": {
+      "view": "top-level events object in every view: general schedule data only, no per-player progress",
+      "events.active[]": "currently active events: id, name, description, kind, effects and active spans",
+      "events.next": "next future event with id, name, description, kind, start_day, start_minute, starts_at and in_minutes; {} when none",
+      "events.announce_before_minutes": "configured lead time for schedule announcements",
+      "one_shot": "events[] array in a one-shot delivery is the existing say event path and is not kept in the regular view"
+    },
+    "tests": "game/tests/world_check.gd covers the contract drift check, active inside window, inactive outside and at end, daily and weekly rollover, one-off, overlapping effects, restart mid-event, malformed config refusal, announcement say lines, and view contents only for the viewing schedule"
   },
   "fight": {
     "owner": "server",

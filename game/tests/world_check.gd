@@ -22,6 +22,7 @@ const WorldSkills := preload("res://server/world_skills.gd")
 const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const WorldShop := preload("res://server/world_shop.gd")
+const WorldEvents := preload("res://server/world_events.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
 const RpgMethod := preload("res://rpg/method.gd")
@@ -134,6 +135,13 @@ func _run() -> void:
 	_test_shop_hardening_config_and_validation()
 	_test_grant_log_records_grants_only()
 	_test_grant_log_rotation_and_privacy()
+	_test_events_config_and_contract_drift()
+	_test_event_active_inside_outside_and_view()
+	_test_event_rollover_one_off_and_boundaries()
+	_test_event_overlapping_effects_apply()
+	_test_event_restart_mid_event_restores_clock_state()
+	_test_event_announcements_use_chat_path()
+	_test_event_malformed_config_refuses_start()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -971,12 +979,12 @@ func _test_speech_reaches_only_nearby_players() -> void:
 	var spoof_events: Array = spoof.get("deliver", {}).get("ann", {}).get("events", [])
 	if spoof_events.size() != 1 or String(spoof_events[0].get("from", "")) != "near":
 		_fail("a line was shown as another name: " + str(spoof_events))
-	if rules.view("far").has("events"):
+	if not _has_no_say_events(rules.view("far")):
 		_fail("the far player view held a speech event")
 	if JSON.stringify(rules.view("far")).find("hello there") >= 0:
 		_fail("the far player view held a line that was not heard")
 	rules.advance_world(1.0)
-	if rules.view("near").has("events") or JSON.stringify(rules.view("near")).find("mine") >= 0:
+	if not _has_no_say_events(rules.view("near")) or JSON.stringify(rules.view("near")).find("mine") >= 0:
 		_fail("speech stayed in the regular view after the event")
 
 
@@ -6149,6 +6157,369 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	if NetScript.PROTOCOL_VERSION != 19:
 		_fail("the shop view did not make protocol 19: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
+
+
+## True when the view's general schedule field holds no one-shot say event.
+func _has_no_say_events(view: Dictionary) -> bool:
+	var raw: Variant = view.get("events", null)
+	if typeof(raw) != TYPE_DICTIONARY:
+		return false
+	var events: Dictionary = raw
+	if events.has("type"):
+		return false
+	return events.has("active") and events.has("next")
+
+
+func _event_ids(events: Array) -> Array:
+	var out: Array = []
+	for entry: Dictionary in events:
+		out.append(String(entry.get("id", "")))
+	return out
+
+
+func _test_events_config_and_contract_drift() -> void:
+	var events = WorldEvents.new()
+	if not events.setup("res://world/events.json"):
+		_fail("events.json did not load: " + str(events.errors))
+		return
+	if events.entries.size() < 5:
+		_fail("events.json does not hold the five example events: " + str(events.entries.size()))
+	var kinds: Dictionary = {}
+	for entry: Dictionary in events.entries:
+		if not String(entry.get("name", "")).begins_with("PLACEHOLDER:"):
+			_fail("an event name is not a PLACEHOLDER: " + String(entry.get("id", "")))
+		if not String(entry.get("description", "")).begins_with("PLACEHOLDER:"):
+			_fail("an event description is not a PLACEHOLDER: " + String(entry.get("id", "")))
+		for effect: Dictionary in entry.get("effects", []):
+			kinds[String(effect.get("kind", ""))] = true
+	for wanted: String in [
+		"market_extra_hours",
+		"extra_creature_spawn",
+		"rest_bonus",
+		"work_bonus",
+		"gather_node",
+	]:
+		if not kinds.has(wanted):
+			_fail("events.json has no effect of kind " + wanted)
+	var contract_path := ProjectSettings.globalize_path("res://").path_join("../docs/network-contract.json")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(contract_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("docs/network-contract.json did not parse for the events drift check")
+		return
+	var contract: Dictionary = parsed
+	if not contract.has("events") or typeof(contract["events"]) != TYPE_DICTIONARY:
+		_fail("the network contract has no top-level events entry")
+		return
+	var contract_events: Dictionary = contract["events"]
+	if String(contract_events.get("config", "")) != "game/world/events.json":
+		_fail("the contract events config path drifted: " + String(contract_events.get("config", "")))
+	if not contract.get("authority", {}).has("events"):
+		_fail("the contract authority has no events owner entry")
+	var fields: Dictionary = contract_events.get("fields", {})
+	for field_name: String in ["view", "events.active[]", "events.next", "events.announce_before_minutes"]:
+		if not fields.has(field_name):
+			_fail("the contract events fields have no " + field_name)
+	if int(contract.get("protocol_version", 0)) != NetScript.PROTOCOL_VERSION:
+		_fail("the contract protocol version and server protocol differ")
+
+
+func _test_event_active_inside_outside_and_view() -> void:
+	var env = WorldEnv.new()
+	env.set_time(1, 18 * 60 + 30)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the event rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	var view: Dictionary = rules.view("ann")
+	var schedule: Dictionary = view.get("events", {})
+	if not _has_no_say_events(view):
+		_fail("the regular view events field is not the general schedule: " + str(schedule))
+	var ids := _event_ids(schedule.get("active", []))
+	if not ids.has("PLACEHOLDER market evening") or ids.has("PLACEHOLDER rest evening"):
+		_fail("the active events inside the window are wrong: " + str(ids))
+	var next: Dictionary = schedule.get("next", {})
+	if String(next.get("id", "")) != "PLACEHOLDER rest evening" or int(next.get("in_minutes", -1)) != 30:
+		_fail("the next event or its time is wrong: " + str(next))
+	if not bool(view.get("town_life", {}).get("market_open", false)):
+		_fail("the market extra hours event did not open the market at 18:30")
+	var raw_view := JSON.stringify(view)
+	if raw_view.find("PLACEHOLDER gather day") >= 0:
+		_fail("an inactive one-off event appeared in the view")
+	if String(schedule.get("next", {}).get("starts_at", "")) != "day 1, 19:00":
+		_fail("the next event clock text is wrong: " + str(next))
+	# Outside the window: no active event and no forced market open.
+	var env_out = WorldEnv.new()
+	env_out.set_time(1, 8 * 60)
+	var out_rules = WorldRules.new()
+	out_rules.env_override = env_out
+	if not out_rules.start(CHAPTER):
+		_fail("the outside-window rules did not start: " + str(out_rules.errors))
+		return
+	out_rules.join("ann", 1)
+	var out_view: Dictionary = out_rules.view("ann")
+	if not (out_view.get("events", {}).get("active", []) as Array).is_empty():
+		_fail("an event was active outside its window: " + str(out_view.get("events", {})))
+	if bool(out_view.get("town_life", {}).get("market_open", true)):
+		_fail("the market opened at 8:00 without an active event")
+	if String(out_view.get("events", {}).get("next", {}).get("id", "")) != "PLACEHOLDER work morning":
+		_fail("the next event from 8:00 is wrong: " + str(out_view.get("events", {}).get("next", {})))
+
+
+func _test_event_rollover_one_off_and_boundaries() -> void:
+	var events = WorldEvents.new()
+	if not events.setup("res://world/events.json"):
+		_fail("event rollover setup failed: " + str(events.errors))
+		return
+	# Window boundaries: start included, end excluded.
+	if not events.active_events(17 * 60 + 59).is_empty():
+		_fail("an event ran before its window")
+	if not _event_ids(events.active_events(18 * 60)).has("PLACEHOLDER market evening"):
+		_fail("an event was not active at its start time")
+	if not _event_ids(events.active_events(19 * 60 + 59)).has("PLACEHOLDER market evening"):
+		_fail("an event stopped before its end time")
+	if _event_ids(events.active_events(20 * 60)).has("PLACEHOLDER market evening"):
+		_fail("an event ran at its end time")
+	# Daily rollover: same event active on day 1 and day 2.
+	var day_one := 18 * 60 + 30
+	var day_two := day_one + WorldEvents.MINUTES_PER_DAY
+	if not _event_ids(events.active_events(day_one)).has("PLACEHOLDER market evening"):
+		_fail("the daily event was not active on day 1")
+	if not _event_ids(events.active_events(day_two)).has("PLACEHOLDER market evening"):
+		_fail("the daily event did not roll over to day 2")
+	# Weekly rollover: day 6 weekday 6, then day 13.
+	var weekly := 5 * WorldEvents.MINUTES_PER_DAY + 12 * 60 + 30
+	if not _event_ids(events.active_events(weekly)).has("PLACEHOLDER wild surge"):
+		_fail("the weekly event was not active on day 6")
+	if _event_ids(events.active_events(weekly - WorldEvents.MINUTES_PER_DAY)).has("PLACEHOLDER wild surge"):
+		_fail("the weekly event ran on day 5")
+	if not _event_ids(events.active_events(weekly + 7 * WorldEvents.MINUTES_PER_DAY)).has("PLACEHOLDER wild surge"):
+		_fail("the weekly event did not roll over after 7 days")
+	# One-off: only on day 5, not day 6.
+	var one_off := 4 * WorldEvents.MINUTES_PER_DAY + 10 * 60 + 30
+	if not _event_ids(events.active_events(one_off)).has("PLACEHOLDER gather day"):
+		_fail("the one-off event was not active on day 5")
+	if _event_ids(events.active_events(one_off + WorldEvents.MINUTES_PER_DAY)).has("PLACEHOLDER gather day"):
+		_fail("the one-off event ran again on day 6")
+	if String(events.next_event(day_one).get("id", "")) != "PLACEHOLDER rest evening":
+		_fail("the next event after 18:30 is wrong: " + str(events.next_event(day_one)))
+
+
+func _test_event_overlapping_effects_apply() -> void:
+	var env = WorldEnv.new()
+	env.set_time(1, 19 * 60 + 30)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the overlap rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	var ids := _event_ids(rules.view("ann").get("events", {}).get("active", []))
+	if not ids.has("PLACEHOLDER market evening") or not ids.has("PLACEHOLDER rest evening"):
+		_fail("overlapping events were not both active: " + str(ids))
+	if not bool(rules.view("ann").get("town_life", {}).get("market_open", false)):
+		_fail("the market effect did not apply during overlapping events")
+	# Rest bonus: base 1 plus event 1 gives 2 health in one tick.
+	var role := String(rules.players["ann"]["role"])
+	rules.party["health"][role] = 1
+	rules.players["ann"]["x"] = WorldRest.REST_TILE.x
+	rules.players["ann"]["y"] = WorldRest.REST_TILE.y
+	var rested: Dictionary = rules.handle("ann", "rest", {}, 0)
+	if String(rested.get("ignored", "")) != "":
+		_fail("the overlapping rest event refused rest: " + str(rested.get("ignored", "")))
+	rules.advance_rest(1.0)
+	if int(rules.party["health"].get(role, 0)) != 3:
+		_fail("the rest bonus did not add to the tick gain: " + str(rules.party["health"].get(role, 0)))
+	# Work bonus: cooldown 3 minus 1.5 lets a 1.5 second wait through.
+	var work_env = WorldEnv.new()
+	work_env.set_time(1, 12 * 60 + 30)
+	var work_rules = WorldRules.new()
+	work_rules.env_override = work_env
+	if not work_rules.start(CHAPTER):
+		_fail("the work event rules did not start: " + str(work_rules.errors))
+		return
+	work_rules.join("ann", 1)
+	work_rules.now_time = 10.0
+	work_rules.players["ann"]["x"] = WorldWork.WORK_TILE.x
+	work_rules.players["ann"]["y"] = WorldWork.WORK_TILE.y
+	work_rules.players["ann"]["work"] = {"last": 8.5}
+	var worked: Dictionary = work_rules.handle("ann", "work", {}, 0)
+	if String(worked.get("ignored", "")) != "":
+		_fail("the work bonus did not cut the cooldown: " + str(worked.get("ignored", "")))
+
+
+func _test_event_restart_mid_event_restores_clock_state() -> void:
+	# Restart mid-overlap: active events and market effect come back from the clock.
+	var env_one = WorldEnv.new()
+	env_one.set_time(1, 19 * 60 + 30)
+	var first = WorldRules.new()
+	first.env_override = env_one
+	if not first.start(CHAPTER):
+		_fail("the first restart rules did not start: " + str(first.errors))
+		return
+	first.join("ann", 1)
+	var before_ids := _event_ids(first.view("ann").get("events", {}).get("active", []))
+	var env_two = WorldEnv.new()
+	env_two.set_time(1, 19 * 60 + 30)
+	var second = WorldRules.new()
+	second.env_override = env_two
+	if not second.start(CHAPTER):
+		_fail("the restart rules mid-event did not start: " + str(second.errors))
+		return
+	second.join("ann", 1)
+	var after_ids := _event_ids(second.view("ann").get("events", {}).get("active", []))
+	if before_ids != after_ids:
+		_fail("restart changed the active events: " + str(before_ids) + " to " + str(after_ids))
+	if not bool(second.view("ann").get("town_life", {}).get("market_open", false)):
+		_fail("restart mid-event lost the market effect")
+	if not second.take_event_announcements().is_empty():
+		_fail("restart repeated an old event announcement")
+	# Restart mid one-off restores its gather pile and event creature state.
+	var gather_env = WorldEnv.new()
+	gather_env.set_total_minutes(4 * WorldEvents.MINUTES_PER_DAY + 10 * 60 + 30)
+	var gather_first = WorldRules.new()
+	gather_first.env_override = gather_env
+	if not gather_first.start(CHAPTER):
+		_fail("the gather restart rules did not start: " + str(gather_first.errors))
+		return
+	gather_first.join("ann", 1)
+	if gather_first.ground.count_at(Vector2i(16, 14), "item-might", WorldRules.TOWN_MAP) != 1:
+		_fail("the gather node event did not add its town pile")
+	var gather_again = WorldRules.new()
+	var gather_env_two = WorldEnv.new()
+	gather_env_two.set_total_minutes(4 * WorldEvents.MINUTES_PER_DAY + 10 * 60 + 30)
+	gather_again.env_override = gather_env_two
+	if not gather_again.start(CHAPTER):
+		_fail("the gather restart rules second start failed: " + str(gather_again.errors))
+		return
+	if gather_again.ground.count_at(Vector2i(16, 14), "item-might", WorldRules.TOWN_MAP) != 1:
+		_fail("restart mid-event lost the gather pile")
+	if not _event_ids(gather_again.world_events.active_events(gather_again.env.total_minutes())).has("PLACEHOLDER gather day"):
+		_fail("restart mid-event lost the one-off active event")
+	# Wild surge: restart mid-event puts the extra creature back on wild.
+	var surge_env = WorldEnv.new()
+	surge_env.set_total_minutes(5 * WorldEvents.MINUTES_PER_DAY + 12 * 60 + 30)
+	var surge_rules = WorldRules.new()
+	surge_rules.env_override = surge_env
+	if not surge_rules.start(CHAPTER):
+		_fail("the surge restart rules did not start: " + str(surge_rules.errors))
+		return
+	var surge_again = WorldRules.new()
+	var surge_env_two = WorldEnv.new()
+	surge_env_two.set_total_minutes(5 * WorldEvents.MINUTES_PER_DAY + 12 * 60 + 30)
+	surge_again.env_override = surge_env_two
+	if not surge_again.start(CHAPTER):
+		_fail("the surge rules second start failed: " + str(surge_again.errors))
+		return
+	if surge_again.creatures.by_id("event:PLACEHOLDER wild surge@2,2").is_empty():
+		_fail("restart mid-event did not put back the event creature")
+	if surge_rules.creatures.by_id("event:PLACEHOLDER wild surge@2,2").is_empty():
+		_fail("the wild surge event did not add its extra creature")
+
+
+func _test_event_announcements_use_chat_path() -> void:
+	var env = WorldEnv.new()
+	env.set_time(1, 17 * 60)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the announcement rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	rules.take_event_announcements()
+	rules.advance_world(29.0)
+	if not rules.take_event_announcements().is_empty():
+		_fail("the schedule line came before the lead time")
+	rules.advance_world(1.0)
+	var before_lines: Array = rules.take_event_announcements()
+	if before_lines.size() != 1:
+		_fail("the schedule line before the event is missing: " + str(before_lines))
+	else:
+		var before: Dictionary = before_lines[0]
+		if String(before.get("type", "")) != "say" or String(before.get("from", "")) != "world":
+			_fail("the schedule line is not a world say event: " + str(before))
+		if String(before.get("text", "")).find("PLACEHOLDER: Market Evening Hours") < 0:
+			_fail("the schedule line does not name the event: " + str(before))
+		if String(before.get("text", "")).find("day 1, 18:00") < 0:
+			_fail("the schedule line has no start time: " + str(before))
+	rules.advance_world(29.0)
+	if not rules.take_event_announcements().is_empty():
+		_fail("the start line came before the start time")
+	rules.advance_world(1.0)
+	var start_lines: Array = rules.take_event_announcements()
+	if start_lines.size() != 1:
+		_fail("the event start line is missing: " + str(start_lines))
+	else:
+		var started: Dictionary = start_lines[0]
+		if String(started.get("type", "")) != "say" or String(started.get("from", "")) != "world":
+			_fail("the start line is not a world say event: " + str(started))
+		if String(started.get("text", "")).find("has started") < 0:
+			_fail("the start line does not say the event started: " + str(started))
+	rules.advance_world(1.0)
+	if not rules.take_event_announcements().is_empty():
+		_fail("the start line repeated on the next minute")
+
+
+func _write_temp_events(text: String) -> String:
+	var path := "user://events_bad_" + str(Time.get_ticks_usec()) + ".json"
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	if handle != null:
+		handle.store_string(text)
+		handle.close()
+	return path
+
+
+func _test_event_malformed_config_refuses_start() -> void:
+	var base_text := FileAccess.get_file_as_string("res://world/events.json")
+	var parsed: Variant = JSON.parse_string(base_text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("events.json did not parse for the malformed test")
+		return
+	var valid: Dictionary = parsed
+	var cases: Array = []
+	cases.append(["broken json", "{"])
+	var bad: Dictionary = valid.duplicate(true)
+	bad["note"] = "not marked"
+	cases.append(["non-placeholder note", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	(bad["events"] as Array).clear()
+	cases.append(["no events", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["name"] = "Not a placeholder"
+	cases.append(["non-placeholder name", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["windows"] = [{"type": "daily", "start": "20:00", "end": "19:00"}]
+	cases.append(["bad window order", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["windows"] = [{"type": "monthly", "start": "18:00", "end": "20:00"}]
+	cases.append(["unknown window type", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["effects"] = [{"kind": "unknown_effect"}]
+	cases.append(["unknown effect kind", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[3] as Dictionary)["effects"] = [{"kind": "extra_creature_spawn", "creature_kind": "missing creature", "x": 2, "y": 2}]
+	cases.append(["unknown creature kind", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["events"] as Array)[4] as Dictionary)["effects"] = [{"kind": "gather_node", "item": "item-might", "count": 1, "x": 999, "y": 999}]
+	cases.append(["blocked gather tile", JSON.stringify(bad)])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _write_temp_events(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.events_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		if started:
+			_fail("malformed events config started the server: " + String(entry[0]))
+		elif rules.errors.is_empty():
+			_fail("malformed events config stopped start with no clear error: " + String(entry[0]))
+		else:
+			var joined := ""
+			for item: Variant in rules.errors:
+				joined += String(item) + " "
+			if joined.find("event") < 0 and String(entry[0]) != "broken json":
+				_fail("the malformed events error does not name the event: " + joined)
 
 
 func _test_solo_play_is_unchanged() -> void:

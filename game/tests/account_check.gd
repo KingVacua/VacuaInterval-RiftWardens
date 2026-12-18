@@ -2327,7 +2327,7 @@ func _test_talk_and_board_between_two_clients() -> void:
 	if not c.speech.is_empty():
 		_fail("a far player saw a nearby line: " + str(c.speech))
 	for v: Dictionary in far_views:
-		if v.has("events"):
+		if typeof(v.get("events", null)) != TYPE_DICTIONARY or (v.get("events", {}) as Dictionary).has("type"):
 			_fail("a far player got a speech event in a view")
 	a.speech.clear()
 	b.speech.clear()
@@ -2342,8 +2342,9 @@ func _test_talk_and_board_between_two_clients() -> void:
 		_fail("a far player saw the spoofed line: " + str(c.speech))
 	var speech_count: int = a.speech.size()
 	world.advance_world(1.0)
-	if a.view.has("events") or b.view.has("events") or c.view.has("events"):
-		_fail("speech stayed in the regular view on a clock tick")
+	for v: Dictionary in [a.view, b.view, c.view]:
+		if typeof(v.get("events", null)) != TYPE_DICTIONARY or (v.get("events", {}) as Dictionary).has("type"):
+			_fail("speech stayed in the regular view on a clock tick")
 	if a.speech.size() != speech_count or not c.speech.is_empty():
 		_fail("a clock tick sent speech again")
 	far_views.clear()

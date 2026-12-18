@@ -38,6 +38,7 @@ const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const WorldShop := preload("res://server/world_shop.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
+const WorldEvents := preload("res://server/world_events.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -274,6 +275,15 @@ var map_name := "town"
 var maps: Dictionary = {}
 ## The server world clock and weather, shared by every player in the world.
 var env
+## Tests or a deterministic server inject one clock before start.
+var env_override = null
+## The recurring world event schedule from game/world/events.json.
+var world_events
+## The event data path; tests can point it at a temporary file.
+var events_path := WorldEvents.CONFIG_PATH
+var _event_announcements: Array = []
+var _event_ground: Dictionary = {}
+var _event_spawn_sig := ""
 ## The townspeople and their daily plan, owned by the server.
 var people
 ## The market, shop stock, crowd and night street count, owned by the server.
@@ -347,7 +357,11 @@ func start(path: String, save_path := "") -> bool:
 	fight_seq = 0
 	challenges = {}
 	challenge_seq = 0
-	env = WorldEnv.new()
+	env = env_override if env_override != null else WorldEnv.new()
+	world_events = WorldEvents.new()
+	if not world_events.setup(events_path):
+		errors.append_array(world_events.errors)
+		return false
 	people = WorldPeople.new()
 	people.setup(map, env.minute)
 	life = WorldLife.new()
@@ -363,6 +377,10 @@ func start(path: String, save_path := "") -> bool:
 	creatures = WorldCreatures.new()
 	if not creatures.setup(maps.get(WILD_MAP, null)):
 		errors.append_array(creatures.errors)
+	var event_error_count := errors.size()
+	_validate_event_effects()
+	if errors.size() > event_error_count:
+		return false
 	shop_config = WorldShop.load_config(shop_config_path)
 	var shop_errors: Array = WorldShop.validate(shop_config, items)
 	if not shop_errors.is_empty():
@@ -384,6 +402,11 @@ func start(path: String, save_path := "") -> bool:
 	_trade_pending = {}
 	_expired_trade_names = {}
 	_board_cleared = false
+	_event_announcements = []
+	_event_ground = {}
+	_event_spawn_sig = ""
+	world_events.prime(env.total_minutes())
+	_sync_event_world()
 	return true
 
 
@@ -479,6 +502,8 @@ func view(name: String) -> Dictionary:
 		"wallet": wallet,
 		"shop": shop_facts,
 		"world": env.state() if env != null else {},
+		"events":
+		world_events.view(env.total_minutes()) if world_events != null and env != null else {},
 		"townspeople": people.state() if people != null and player_map == TOWN_MAP else [],
 		"town_life": town_life() if player_map == TOWN_MAP else {},
 		"page": bool(p.get("page", false)),
@@ -525,6 +550,9 @@ func town_life() -> Dictionary:
 	if env == null:
 		return {}
 	var out: Dictionary = life.state(env.minute) if life != null else {}
+	if not _event_effects("market_extra_hours").is_empty():
+		out["market_open"] = true
+		out["crowd_size"] = maxi(int(out.get("crowd_size", 0)), 1)
 	if out.has("shop_stock"):
 		out["shop_stock"] = clampi(int(out.get("shop_stock", 0)), 0, WorldLife.SHOP_MAX)
 	out["people_out"] = people.out_count() if people != null else 0
@@ -558,10 +586,149 @@ func advance_world(delta: float) -> bool:
 		changed = true
 	if creatures != null and creatures.advance(delta):
 		changed = true
+	if world_events != null:
+		var announced: Array = world_events.advance(env.total_minutes())
+		if not announced.is_empty():
+			_event_announcements.append_array(announced)
+			changed = true
+	if _sync_event_world():
+		changed = true
 	if advance_rest(delta):
 		save_all()
 		changed = true
 	return changed
+
+
+## Returns and clears event announcement say events for the server to deliver
+## to every online player through the existing chat path.
+func take_event_announcements() -> Array:
+	var out := _event_announcements.duplicate(true)
+	_event_announcements = []
+	return out
+
+
+## One effect kind from every event active at the server clock minute.
+func _event_effects(effect_kind: String) -> Array:
+	if world_events == null or env == null:
+		return []
+	return world_events.active_effects(env.total_minutes(), effect_kind)
+
+
+## Checks event effect targets against the loaded maps, items and creatures so
+## a bad event file refuses server start instead of applying a broken effect.
+func _validate_event_effects() -> void:
+	if world_events == null:
+		return
+	var wild_map = maps.get(WILD_MAP, null)
+	var used_wild: Dictionary = {}
+	if creatures != null:
+		for creature: Dictionary in creatures.creatures:
+			used_wild[Vector2i(int(creature.get("x", 0)), int(creature.get("y", 0)))] = true
+	for entry: Dictionary in world_events.all_effects():
+		var event_id := String(entry.get("event_id", ""))
+		var effect: Dictionary = entry.get("effect", {})
+		var effect_kind := String(effect.get("kind", ""))
+		if effect_kind == "extra_creature_spawn":
+			var kind_id := String(effect.get("creature_kind", ""))
+			if creatures == null or not creatures.kinds.has(kind_id):
+				errors.append("event extra_creature_spawn has unknown creature kind: " + event_id + " " + kind_id)
+			var tile := Vector2i(int(effect.get("x", -1)), int(effect.get("y", -1)))
+			if wild_map == null or not wild_map.walkable(tile.x, tile.y):
+				errors.append("event extra_creature_spawn tile is not walkable wild: " + event_id)
+			elif wild_map.gate.x >= 0 and tile == wild_map.gate:
+				errors.append("event extra_creature_spawn tile is on the wild gate: " + event_id)
+			elif used_wild.has(tile):
+				errors.append("event extra_creature_spawn tile is already in use: " + event_id)
+			used_wild[tile] = true
+		elif effect_kind == "gather_node":
+			var item_id := String(effect.get("item", ""))
+			if not items.has(item_id):
+				errors.append("event gather_node has unknown item: " + event_id + " " + item_id)
+			var tile := Vector2i(int(effect.get("x", -1)), int(effect.get("y", -1)))
+			if map == null or not map.walkable(tile.x, tile.y):
+				errors.append("event gather_node tile is not walkable town: " + event_id)
+
+
+## Keeps event-only wild creatures and gather piles in step with the active
+## events. Called at start and whenever the server clock moves.
+func _sync_event_world() -> bool:
+	if world_events == null or env == null:
+		return false
+	var changed := false
+	var spawn_entries: Array = []
+	var wanted_ground: Dictionary = {}
+	for event: Dictionary in world_events.active_events(env.total_minutes()):
+		var event_id := String(event.get("id", ""))
+		for raw_effect: Variant in event.get("effects", []):
+			if typeof(raw_effect) != TYPE_DICTIONARY:
+				continue
+			var effect: Dictionary = raw_effect
+			var effect_kind := String(effect.get("kind", ""))
+			if effect_kind == "extra_creature_spawn":
+				spawn_entries.append(
+					{
+						"event": event_id,
+						"creature_kind": String(effect.get("creature_kind", "")),
+						"x": int(effect.get("x", 0)),
+						"y": int(effect.get("y", 0)),
+					}
+				)
+			elif effect_kind == "gather_node":
+				var x := int(effect.get("x", 0))
+				var y := int(effect.get("y", 0))
+				var item_id := String(effect.get("item", ""))
+				var key := event_id + "|" + str(x) + "," + str(y) + "|" + item_id
+				wanted_ground[key] = {
+					"x": x,
+					"y": y,
+					"item": item_id,
+					"count": maxi(1, int(effect.get("count", 1))),
+				}
+	var spawn_sig := JSON.stringify(spawn_entries)
+	if spawn_sig != _event_spawn_sig:
+		_event_spawn_sig = spawn_sig
+		if creatures != null:
+			creatures.set_event_creatures(spawn_entries)
+		changed = true
+	for key: Variant in _event_ground.keys():
+		if wanted_ground.has(key):
+			continue
+		var old: Dictionary = _event_ground[key]
+		if ground != null:
+			var old_left := int(old.get("left", 0))
+			if old_left > 0:
+				ground.remove_items(
+					Vector2i(int(old.get("x", 0)), int(old.get("y", 0))),
+					String(old.get("item", "")),
+					old_left,
+					TOWN_MAP
+				)
+		_event_ground.erase(key)
+		changed = true
+	for key: Variant in wanted_ground:
+		if _event_ground.has(key):
+			continue
+		var node: Dictionary = wanted_ground[key]
+		var tile := Vector2i(int(node.get("x", 0)), int(node.get("y", 0)))
+		if ground != null and ground.add_items(
+			tile, String(node.get("item", "")), int(node.get("count", 1)), TOWN_MAP
+		):
+			_event_ground[key] = {
+				"x": tile.x,
+				"y": tile.y,
+				"item": String(node.get("item", "")),
+				"left": int(node.get("count", 1)),
+			}
+			changed = true
+	return changed
+
+
+## Work wait after any active work_bonus effects, never below zero.
+func _work_cooldown_seconds() -> float:
+	var cut := 0.0
+	for effect: Dictionary in _event_effects("work_bonus"):
+		cut += maxf(0.0, float(effect.get("cooldown_cut_seconds", 0.0)))
+	return maxf(0.0, WorldWork.WORK_COOLDOWN_SECONDS - cut)
 
 
 ## The refusal line for a client action that tries to change town life.
@@ -2730,7 +2897,7 @@ func _work(name: String) -> Dictionary:
 		return _no_change(name, WorldWork.NO_WORK_LINE)
 	var p: Dictionary = players[name]
 	var last := WorldWork.last_of(p.get("work", {}))
-	if last >= 0.0 and now_time - last < WorldWork.WORK_COOLDOWN_SECONDS:
+	if last >= 0.0 and now_time - last < _work_cooldown_seconds():
 		return _no_change(name, WorldWork.TOO_SOON_LINE)
 	var role := String(p["role"])
 	var character := Method.character(party, role)
@@ -3494,7 +3661,7 @@ func _town_busy_line(name: String) -> String:
 	var last := WorldWork.last_of(p.get("work", {}))
 	if (
 		bool(p.get("working", false))
-		or (last >= 0.0 and now_time - last < WorldWork.WORK_COOLDOWN_SECONDS)
+		or (last >= 0.0 and now_time - last < _work_cooldown_seconds())
 	):
 		return CREATURE_WORKING_LINE
 	return ""
@@ -3539,6 +3706,8 @@ func advance_rest(delta: float) -> bool:
 		return false
 	var step := WorldRest.seconds_per_tick(rest_config)
 	var gain := WorldRest.health_per_tick(rest_config)
+	for effect: Dictionary in _event_effects("rest_bonus"):
+		gain += maxi(0, int(effect.get("health_per_tick", 0)))
 	if step <= 0.0 or gain <= 0:
 		return false
 	var grant_active := store != null

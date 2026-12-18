@@ -52,6 +52,24 @@ func advance(delta: float) -> bool:
 	return day != before_day or minute != before_minute or weather != before_weather
 
 
+## Sets the clock to one exact game day and minute for a deterministic server
+## or a headless test. Total minutes reset to that day at midnight.
+func set_time(day_value: int, minute_value: int) -> void:
+	var clean_day := maxi(1, day_value)
+	var clean_minute := posmod(minute_value, MINUTES_PER_DAY)
+	_total = (clean_day - START_DAY) * MINUTES_PER_DAY + clean_minute
+	day = START_DAY + _total / MINUTES_PER_DAY
+	minute = _total % MINUTES_PER_DAY
+	_carry = 0.0
+	_sync_weather()
+
+
+## Sets the clock from total minutes from day 1, 00:00.
+func set_total_minutes(total_minutes: int) -> void:
+	var total := maxi(0, total_minutes)
+	set_time(total / MINUTES_PER_DAY + START_DAY, total % MINUTES_PER_DAY)
+
+
 ## The current state as the server sends it to a client.
 func state() -> Dictionary:
 	return {"day": day, "minute": minute, "clock": clock_text(), "weather": weather}
