@@ -1,12 +1,14 @@
 {
-  "note": "PLACEHOLDER: One wild creature for Jermont to rename and tune. The server owns every spawn from the wild map # creature: lines; this file holds the display name, health, wind-up, active, recovery, damage range, palette colour, drop and the small fixed intent set with a clear tell and a vague tell for each intent. Every number a player sees lives here. Rename the id, name, tells and drop freely. The reading skill and its tuning numbers live in game/fight/reading.json.",
+  "note": "PLACEHOLDER: Two wild creatures for Jermont to rename and tune. The server owns every spawn from the wild map # creature: lines; this file holds each kind's display name, description, health, respawn delay, wind-up, active, recovery, damage range, palette colour, drop, drop count and the small fixed intent set with a clear tell and a vague tell for each intent. Every number a player sees lives here. Rename the ids, names, descriptions, tells and drops freely. The reading skill and its tuning numbers live in game/fight/reading.json.",
   "respawn_seconds": 45.0,
   "creatures": [
     {
       "id": "wild creature 1",
       "name": "PLACEHOLDER: Wild Creature 1",
+      "description": "PLACEHOLDER: First wild creature description. Replace this line with the creature text from Canon.",
       "colour": "cipher",
       "health": 6,
+      "respawn_seconds": 45.0,
       "timing": {"windup": 4, "active": 3, "recovery": 4},
       "damage": {"min": 1, "max": 2},
       "drop": "item-might",
@@ -38,6 +40,47 @@
           "tell": "it gives ground",
           "vague_tell": "it moves to strike",
           "line": "A backward step. Beaten by hold."
+        }
+      ]
+    },
+    {
+      "id": "wild creature 2",
+      "name": "PLACEHOLDER: Wild Creature 2",
+      "description": "PLACEHOLDER: Second wild creature description. Replace this line with the creature text from Canon.",
+      "colour": "weaver",
+      "health": 8,
+      "respawn_seconds": 60.0,
+      "timing": {"windup": 5, "active": 3, "recovery": 5},
+      "damage": {"min": 2, "max": 3},
+      "drop": "item-wits",
+      "drop_count": 1,
+      "intents": [
+        {
+          "id": "give_ground_step",
+          "label": "step back",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it steps back",
+          "vague_tell": "it watches and shifts",
+          "line": "A backward step. Beaten by hold."
+        },
+        {
+          "id": "give_ground_slip",
+          "label": "slip away",
+          "kind": "give_ground",
+          "aim": "body",
+          "tell": "it slips away",
+          "vague_tell": "it watches and shifts",
+          "line": "A quick slip away. Beaten by hold."
+        },
+        {
+          "id": "hold_brace",
+          "label": "brace low",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it braces low",
+          "vague_tell": "it watches and shifts",
+          "line": "A low brace. Beaten by press."
         }
       ]
     }

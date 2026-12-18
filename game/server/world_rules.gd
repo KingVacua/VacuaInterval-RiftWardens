@@ -86,8 +86,9 @@ const TRAINER_TARGETS := [
 	"PLACEHOLDER: Training Partner",
 	"PLACEHOLDER: Foe",
 ]
-## Wild creature lines and target names. The display name lives in
-## game/world/creatures.json; these names only route a plain command.
+## Wild creature lines and generic target names. Every kind id and display
+## name lives in game/world/creatures.json and is checked against the loaded
+## kinds, so no creature kind is hardcoded here.
 const NO_CREATURE_LINE := "no creature here"
 const CREATURE_BUSY_LINE := "the creature is already in a fight"
 const CREATURE_WIN_LINE := "you win the fight"
@@ -98,9 +99,7 @@ const CREATURE_WORKING_LINE := "you are working"
 const CREATURE_TARGETS := [
 	"creature",
 	"wild creature",
-	"wild creature 1",
 	"wild",
-	"PLACEHOLDER: Wild Creature 1",
 ]
 ## The line a client gets when it tries to set the time or the weather.
 const SERVER_OWNS_CLOCK := "the server owns the time"
@@ -1054,9 +1053,11 @@ func _close(name: String) -> Dictionary:
 
 
 func _is_creature_target(target: String) -> bool:
-	if CREATURE_TARGETS.has(target):
+	if target.is_empty():
+		return false
+	if CREATURE_TARGETS.has(target.to_lower()):
 		return true
-	return target.to_lower() in ["creature", "wild creature", "wild creature 1", "wild"]
+	return creatures != null and creatures.matches_target(target)
 
 
 ## Plain refusal when the player is in the middle of another wild action.

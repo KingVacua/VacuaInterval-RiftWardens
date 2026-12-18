@@ -99,6 +99,7 @@ func _run() -> void:
 	_test_training_fight_ends_cleanly()
 	_test_training_server_leave_win_lose_and_refusals()
 	_test_wild_creature_engine_and_config()
+	_test_creature_spawn_drift_checks()
 	_test_wild_creature_tells_and_shared_path()
 	_test_wild_creature_reading_skill()
 	_test_fight_skill_config_and_curve()
@@ -6572,6 +6573,41 @@ func _test_fight_skills_server_save_and_login() -> void:
 	await process_frame
 
 
+func _counter_ring_for(kind: String) -> String:
+	for ring: String in Fight.RING_CHOICES:
+		if String(Fight.RING_BEATS.get(ring, "")) == kind:
+			return ring
+	return ""
+
+
+func _check_creature_kind(cfg: Dictionary, label: String) -> void:
+	if String(cfg.get("id", "")).is_empty():
+		_fail("a wild creature kind has no id: " + label)
+	if not String(cfg.get("name", "")).begins_with("PLACEHOLDER:"):
+		_fail("a wild creature name is not a placeholder: " + label)
+	if not String(cfg.get("description", "")).begins_with("PLACEHOLDER:"):
+		_fail("a wild creature description is not a placeholder: " + label)
+	var palette = Palette.new()
+	palette.load_file()
+	if not palette.has(String(cfg.get("colour", ""))):
+		_fail("a wild creature colour is not in the palette: " + label)
+	if int(cfg.get("health", 0)) <= 0:
+		_fail("a wild creature has no health: " + label)
+	if float(cfg.get("respawn_seconds", 0.0)) <= 0.0 or float(cfg.get("respawn_seconds", 0.0)) > 120.0:
+		_fail("a wild creature has no clear respawn delay: " + label)
+	var timing: Dictionary = cfg.get("timing", {})
+	for key: String in ["windup", "active", "recovery"]:
+		if int(timing.get(key, 0)) <= 0:
+			_fail("a wild creature has no " + key + " timing: " + label)
+	var damage: Dictionary = cfg.get("damage", {})
+	if int(damage.get("min", 0)) <= 0 or int(damage.get("max", 0)) < int(damage.get("min", 1)):
+		_fail("a wild creature damage range is not plain numbers: " + label + " " + str(damage))
+	if not Rules.load_items().has(String(cfg.get("drop", ""))):
+		_fail("a wild creature drop is not one of the game's items: " + label + " " + String(cfg.get("drop", "")))
+	if int(cfg.get("drop_count", 0)) <= 0:
+		_fail("a wild creature drop count is not positive: " + label)
+
+
 func _test_wild_creature_engine_and_config() -> void:
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/creatures.json"))
 	if typeof(data) != TYPE_DICTIONARY:
@@ -6583,65 +6619,175 @@ func _test_wild_creature_engine_and_config() -> void:
 	if float(doc.get("respawn_seconds", 0.0)) <= 0.0:
 		_fail("creatures.json has no clear respawn delay")
 	var kinds: Array = doc.get("creatures", [])
-	if kinds.size() != 1 or typeof(kinds[0]) != TYPE_DICTIONARY:
-		_fail("creatures.json does not hold exactly one creature kind: " + str(kinds.size()))
+	if kinds.size() != 2 or typeof(kinds[0]) != TYPE_DICTIONARY or typeof(kinds[1]) != TYPE_DICTIONARY:
+		_fail("creatures.json does not hold two creature kinds: " + str(kinds.size()))
 		return
-	var cfg: Dictionary = kinds[0]
-	if String(cfg.get("id", "")) != "wild creature 1":
-		_fail("the wild creature id changed: " + String(cfg.get("id", "")))
-	if not String(cfg.get("name", "")).begins_with("PLACEHOLDER:"):
-		_fail("the wild creature name is not a placeholder: " + String(cfg.get("name", "")))
-	var palette = Palette.new()
-	palette.load_file()
-	if not palette.has(String(cfg.get("colour", ""))):
-		_fail("the wild creature colour is not in the palette: " + String(cfg.get("colour", "")))
-	if int(cfg.get("health", 0)) <= 0:
-		_fail("the wild creature has no health")
-	var timing: Dictionary = cfg.get("timing", {})
-	for key: String in ["windup", "active", "recovery"]:
-		if int(timing.get(key, 0)) <= 0:
-			_fail("the wild creature has no " + key + " timing")
-	var damage: Dictionary = cfg.get("damage", {})
-	if int(damage.get("min", 0)) <= 0 or int(damage.get("max", 0)) < int(damage.get("min", 1)):
-		_fail("the wild creature damage range is not plain numbers: " + str(damage))
-	if not Rules.load_items().has(String(cfg.get("drop", ""))):
-		_fail("the wild creature drop is not one of the game's items: " + String(cfg.get("drop", "")))
-	var intents: Array = cfg.get("intents", [])
-	var kinds_seen := {}
-	for raw: Variant in intents:
+	var first: Dictionary = kinds[0]
+	var second: Dictionary = kinds[1]
+	_check_creature_kind(first, "first")
+	_check_creature_kind(second, "second")
+	# Keep the first creature's id and numbers unchanged.
+	if String(first.get("id", "")) != "wild creature 1":
+		_fail("the first wild creature id changed: " + String(first.get("id", "")))
+	if String(first.get("name", "")) != "PLACEHOLDER: Wild Creature 1":
+		_fail("the first wild creature name changed: " + String(first.get("name", "")))
+	if String(first.get("colour", "")) != "cipher" or int(first.get("health", 0)) != 6:
+		_fail("the first wild creature colour or health changed: " + str(first))
+	if float(first.get("respawn_seconds", 0.0)) != 45.0:
+		_fail("the first wild creature respawn delay changed: " + str(first.get("respawn_seconds", 0.0)))
+	var first_timing: Dictionary = first.get("timing", {})
+	var first_damage: Dictionary = first.get("damage", {})
+	if int(first_timing.get("windup", 0)) != 4 or int(first_timing.get("active", 0)) != 3 or int(first_timing.get("recovery", 0)) != 4:
+		_fail("the first wild creature timing changed: " + str(first_timing))
+	if int(first_damage.get("min", 0)) != 1 or int(first_damage.get("max", 0)) != 2:
+		_fail("the first wild creature damage changed: " + str(first_damage))
+	if String(first.get("drop", "")) != "item-might" or int(first.get("drop_count", 0)) != 1:
+		_fail("the first wild creature drop changed: " + str(first))
+	# The second kind has its own id, name, description, numbers, delay, drop and tells.
+	var second_id := String(second.get("id", ""))
+	if second_id.is_empty() or second_id == String(first.get("id", "")):
+		_fail("the second wild creature has no own id: " + second_id)
+	if String(second.get("name", "")) != "PLACEHOLDER: Wild Creature 2":
+		_fail("the second wild creature has the wrong placeholder name: " + String(second.get("name", "")))
+	if String(second.get("colour", "")) == String(first.get("colour", "")):
+		_fail("the second wild creature has no own colour: " + String(second.get("colour", "")))
+	if int(second.get("health", 0)) != 8 or float(second.get("respawn_seconds", 0.0)) != 60.0:
+		_fail("the second wild creature health or respawn is not the chosen near number: " + str(second))
+	var second_timing: Dictionary = second.get("timing", {})
+	var second_damage: Dictionary = second.get("damage", {})
+	if int(second_timing.get("windup", 0)) != 5 or int(second_timing.get("active", 0)) != 3 or int(second_timing.get("recovery", 0)) != 5:
+		_fail("the second wild creature timing is not the chosen near number: " + str(second_timing))
+	if int(second_damage.get("min", 0)) != 2 or int(second_damage.get("max", 0)) != 3:
+		_fail("the second wild creature damage is not the chosen near number: " + str(second_damage))
+	if String(second.get("drop", "")) != "item-wits" or int(second.get("drop_count", 0)) != 1:
+		_fail("the second wild creature drop is not the chosen different item: " + str(second))
+	# Every tell of both kinds follows the shared ring rule, and the second kind
+	# leans on give ground so its right answer differs from the first mix.
+	var first_kinds := {}
+	var first_answers := {}
+	var first_vagues := {}
+	var first_tells := {}
+	for raw: Variant in first.get("intents", []):
 		if typeof(raw) != TYPE_DICTIONARY:
-			_fail("a wild creature intent is not an object")
+			_fail("a first creature intent is not an object")
 			continue
 		var intent: Dictionary = raw
 		var kind := String(intent.get("kind", ""))
 		if not Fight.RING_CHOICES.has(kind):
-			_fail("a wild creature intent has no ring kind: " + str(intent))
-		kinds_seen[kind] = true
+			_fail("a first creature intent has no ring kind: " + str(intent))
+			continue
 		var tell := String(intent.get("tell", ""))
 		if tell.is_empty() or tell != tell.to_lower():
-			_fail("a wild creature tell is not plain words: " + tell)
-	if kinds_seen.size() != 3:
-		_fail("the wild creature intent set is not press, hold and give ground: " + str(kinds_seen))
-	for path: String in ["res://README.md", "res://server/README.md"]:
-		var text := FileAccess.get_file_as_string(path)
-		if not text.contains("PLACEHOLDER: Wild Creature 1") or not text.contains("Jermont"):
-			_fail("a README does not mark the wild creature placeholder for Jermont: " + path)
+			_fail("a first creature tell is not plain words: " + tell)
+		first_tells[tell] = true
+		var vague := String(intent.get("vague_tell", ""))
+		if vague.is_empty():
+			_fail("a first creature intent has no vague tell: " + str(intent))
+		first_vagues[vague] = true
+		var answer := _counter_ring_for(kind)
+		if answer.is_empty():
+			_fail("a first creature tell has no right answer in the ring rule: " + kind)
+		first_kinds[kind] = true
+		first_answers[answer] = int(first_answers.get(answer, 0)) + 1
+	if first_kinds.size() != 3 or first_answers.size() != 3:
+		_fail("the first creature is not the mix of press, hold and give ground tells: " + str(first_kinds))
+	var second_kinds := {}
+	var second_answers := {}
+	var second_vagues := {}
+	var second_tells := {}
+	for raw2: Variant in second.get("intents", []):
+		if typeof(raw2) != TYPE_DICTIONARY:
+			_fail("a second creature intent is not an object")
+			continue
+		var intent2: Dictionary = raw2
+		var kind2 := String(intent2.get("kind", ""))
+		if not Fight.RING_CHOICES.has(kind2):
+			_fail("a second creature intent has no ring kind: " + str(intent2))
+			continue
+		var tell2 := String(intent2.get("tell", ""))
+		if tell2.is_empty() or tell2 != tell2.to_lower():
+			_fail("a second creature tell is not plain words: " + tell2)
+		if first_tells.has(tell2):
+			_fail("the second creature reuses a first creature tell: " + tell2)
+		second_tells[tell2] = true
+		var vague2 := String(intent2.get("vague_tell", ""))
+		if vague2.is_empty():
+			_fail("a second creature intent has no vague tell: " + str(intent2))
+		second_vagues[vague2] = true
+		var answer2 := _counter_ring_for(kind2)
+		if answer2.is_empty():
+			_fail("a second creature tell has no right answer in the ring rule: " + kind2)
+		second_kinds[kind2] = int(second_kinds.get(kind2, 0)) + 1
+		second_answers[answer2] = int(second_answers.get(answer2, 0)) + 1
+	if int(second_kinds.get("give_ground", 0)) < 2 or second_kinds.size() >= first_kinds.size():
+		_fail("the second creature does not lean on give ground: " + str(second_kinds))
+	if int(second_answers.get("hold", 0)) < 2:
+		_fail("the second creature's leaning answer is not hold: " + str(second_answers))
+	if first_answers.has("give_ground") == second_answers.has("give_ground"):
+		_fail("the second creature right answer set does not differ from the first: " + str(second_answers))
+	if second_vagues.size() != 1 or first_vagues.has(second_vagues.keys()[0]):
+		_fail("the second creature does not keep one own vague tell phrase: " + str(second_vagues))
+	# Every rule pair holds for every tell of both kinds.
+	if String(Fight.RING_RULE) != "press beats hold, hold beats give ground, give ground beats press":
+		_fail("the shared ring rule text changed: " + String(Fight.RING_RULE))
+	var expected_answers := {"press": "give_ground", "hold": "press", "give_ground": "hold"}
+	for raw3: Variant in first.get("intents", []) + second.get("intents", []):
+		var intent3: Dictionary = raw3
+		var kind3 := String(intent3.get("kind", ""))
+		var answer3 := _counter_ring_for(kind3)
+		if answer3 != String(expected_answers.get(kind3, "")):
+			_fail("a creature tell does not map to the shared ring rule: " + kind3 + " -> " + answer3)
+	# Neither production code path hardcodes a kind id or display name.
+	for path: String in [
+		"res://server/world_creatures.gd",
+		"res://server/world_rules.gd",
+		"res://server/client.gd",
+		"res://server/world_ground.gd",
+		"res://fight/fight.gd",
+		"res://world/map.gd",
+		"res://world/town_view.gd",
+	]:
+		var source := FileAccess.get_file_as_string(path)
+		for raw_kind: Variant in kinds:
+			var cfg_kind: Dictionary = raw_kind
+			if source.find(String(cfg_kind.get("id", ""))) >= 0:
+				_fail("hardcoded creature id in " + path + ": " + String(cfg_kind.get("id", "")))
+			if source.find(String(cfg_kind.get("name", ""))) >= 0:
+				_fail("hardcoded creature name in " + path + ": " + String(cfg_kind.get("name", "")))
+	for path2: String in ["res://README.md", "res://server/README.md"]:
+		var text := FileAccess.get_file_as_string(path2)
+		if not text.contains("PLACEHOLDER: Wild Creature 1") or not text.contains("PLACEHOLDER: Wild Creature 2") or not text.contains("Jermont"):
+			_fail("a README does not mark both wild creature placeholders for Jermont: " + path2)
+	# Both kinds spawn from the wild map lines on free tiles away from the gate.
 	var wild = MapLoader.new()
 	if not wild.load_file("res://world/maps/wild.txt"):
 		_fail("the wild map did not load for the creature test: " + str(wild.errors))
-	if wild.creature_spawns.size() < 1:
-		_fail("the wild map has no # creature: spawn lines")
-	for raw: Variant in wild.creature_spawns:
-		var tile: Vector2i = raw
+	if wild.creature_spawns.size() != 6:
+		_fail("the wild map does not have six # creature: spawn lines: " + str(wild.creature_spawns.size()))
+	var spawns_by_kind := {}
+	for raw_spawn: Variant in wild.creature_spawns:
+		var spawn: Dictionary = raw_spawn
+		var tile := Vector2i(int(spawn.get("x", -1)), int(spawn.get("y", -1)))
 		if not wild.walkable(tile.x, tile.y) or tile == wild.gate:
 			_fail("a wild creature spawn is blocked or on the gate: " + str(tile))
+		if absi(tile.x - wild.gate.x) + absi(tile.y - wild.gate.y) < 3:
+			_fail("a wild creature spawn is on or next to the gate: " + str(tile))
+		var spawn_kind := String(spawn.get("kind", ""))
+		if spawn_kind.is_empty():
+			spawn_kind = String(first.get("id", ""))
+		spawns_by_kind[spawn_kind] = int(spawns_by_kind.get(spawn_kind, 0)) + 1
+	if int(spawns_by_kind.get(String(first.get("id", "")), 0)) != 3:
+		_fail("the first wild creature does not have three spawn lines: " + str(spawns_by_kind))
+	if int(spawns_by_kind.get(second_id, 0)) != 3:
+		_fail("the second wild creature does not have three spawn lines: " + str(spawns_by_kind))
 	var town = MapLoader.new()
 	town.load_file("res://world/maps/town.txt")
 	if not town.creature_spawns.is_empty():
 		_fail("the town map has creature spawn lines: " + str(town.creature_spawns))
+	# The first kind starts a fight with its own data.
 	var f := Fight.new()
-	if not f.start_creature(7, "you", "vanguard", _party(), roles, rpg_skills, {}, "wild creature 1"):
-		_fail("the wild creature fight did not start")
+	if not f.start_creature(7, "you", "vanguard", _party(), roles, rpg_skills, {}, String(first.get("id", ""))):
+		_fail("the first wild creature fight did not start")
 		return
 	if f.mode != "creature" or not f.creature_mode:
 		_fail("the wild creature fight is not in creature mode: " + f.mode)
@@ -6659,9 +6805,9 @@ func _test_wild_creature_engine_and_config() -> void:
 			_fail("the creature fight state has no plain field " + key)
 	if int(creature.get("health", 0)) <= 0 or int(creature.get("health_max", 0)) <= 0:
 		_fail("the creature state has no health: " + str(creature))
-	if int(creature.get("windup", 0)) != int(timing.get("windup", 0)):
+	if int(creature.get("windup", 0)) != int(first_timing.get("windup", 0)):
 		_fail("the creature state timing differs from creatures.json")
-	if int(creature.get("damage_min", 0)) != int(damage.get("min", 0)) or int(creature.get("damage_max", 0)) != int(damage.get("max", 0)):
+	if int(creature.get("damage_min", 0)) != int(first_damage.get("min", 0)) or int(creature.get("damage_max", 0)) != int(first_damage.get("max", 0)):
 		_fail("the creature state damage range differs from creatures.json")
 	var tells: Dictionary = state.get("tells", {})
 	if String(tells.get("left", "x")) != "":
@@ -6675,53 +6821,65 @@ func _test_wild_creature_engine_and_config() -> void:
 		_fail("the creature tell state is not clear or vague: " + tell_state)
 	if bool(creature.get("tell_clear", false)) != (tell_state == "clear"):
 		_fail("the creature tell_clear flag does not match tell_state: " + str(creature))
+	var first_vague := String(first_vagues.keys()[0]) if first_vagues.size() > 0 else ""
 	if tell_state == "clear":
 		if not ["press", "hold", "give_ground"].has(String(creature.get("intent", ""))):
 			_fail("the creature intent is outside its fixed set: " + String(creature.get("intent", "")))
 	else:
 		if String(creature.get("intent", "")) != "unknown":
 			_fail("a vague tell leaked the creature direction: " + str(creature))
-		if String(creature.get("tell", "")) != "it moves to strike":
-			_fail("a vague tell is not the directionless line: " + String(creature.get("tell", "")))
-	var reading_now: Dictionary = state.get("reading", {})
-	if String(reading_now.get("skill", "")) != "guarding" or String(reading_now.get("tell", "x")) != String(creature.get("tell", "")):
-		_fail("the creature reading state does not carry the plain tell and skill: " + str(reading_now))
-	if String(reading_now.get("tell_state", "x")) != tell_state:
-		_fail("the creature reading state tell_state differs from the creature state")
-	var buttons: Array = state.get("buttons", [])
-	if buttons.size() != 10:
-		_fail("a creature fight must offer the ten existing moves only: " + str(buttons.size()))
-	for raw: Variant in buttons:
-		var button: Dictionary = raw
-		var bid := String(button.get("id", ""))
-		if not bid.begins_with("table:") or not Fight.RING_CHOICES.has(String(button.get("kind", ""))):
-			_fail("a creature fight offered a move outside the ten table moves: " + bid)
-		var pct: Dictionary = button.get("percents", {})
-		if not pct.has("hit") or not pct.has("block"):
-			_fail("a creature move button has no land and block percent: " + bid)
-		var line := String(button.get("percent_line", ""))
-		if not line.contains("Hit ") or not line.contains("block "):
-			_fail("a creature move button has no plain percent line: " + bid + " " + line)
-	var pct_now: Dictionary = state.get("percent", {})
-	var shared = f._percent_core("left", f._action_info("left", "table:m1"))
-	if int(pct_now.get("hit", -1)) != int(shared.get("hit", -2)) or int(pct_now.get("block", -1)) != int(shared.get("block", -2)):
-		_fail("the creature fight shown percent is not the shared percent path: " + str(pct_now) + " vs " + str(shared))
-	if buttons.size() > 0:
-		var first: Dictionary = buttons[0]
-		if int(first.get("percents", {}).get("hit", -1)) != int(shared.get("hit", -2)) or int(first.get("percents", {}).get("block", -1)) != int(shared.get("block", -2)):
-			_fail("the first creature move button percent differs from the shared path")
-	if int(reading_now.get("shown_hit", -1)) != int(pct_now.get("hit", -2)) or int(reading_now.get("shown_block", -1)) != int(pct_now.get("block", -2)):
-		_fail("the creature reading shown percents differ from the shown percent: " + str(reading_now))
-	if int(creature.get("shown_hit", -1)) != int(pct_now.get("hit", -2)) or int(creature.get("shown_block", -1)) != int(pct_now.get("block", -2)):
-		_fail("the creature shown percents differ from the shown percent: " + str(creature))
-	var ring_lines := false
-	for raw: Variant in shared.get("lines", []):
-		if String(raw).find("ring ") >= 0:
-			ring_lines = true
-	if not ring_lines:
-		_fail("the creature fight percent does not use the shared ring triangle: " + str(shared.get("lines", [])))
-	if String(state.get("ring", {}).get("rule", "")) != Fight.RING_RULE:
-		_fail("the creature fight does not show the shared ring rule")
+		if String(creature.get("tell", "")) != first_vague:
+			_fail("a vague tell is not the first creature directionless line: " + String(creature.get("tell", "")))
+	# The second kind starts a fight with its own data and shows its own plain kind.
+	var second_fight := Fight.new()
+	if not second_fight.start_creature(7, "you", "vanguard", _party(), roles, rpg_skills, {}, second_id):
+		_fail("the second wild creature fight did not start")
+		return
+	var second_state: Dictionary = second_fight.state_for("you")
+	var second_creature: Dictionary = second_state.get("creature", {})
+	if String(second_creature.get("id", "")) != second_id or String(second_creature.get("name", "")) != String(second.get("name", "")):
+		_fail("the second creature fight does not name its own kind and placeholder: " + str(second_creature))
+	if int(second_creature.get("health", 0)) != 8 or int(second_creature.get("health_max", 0)) != 8:
+		_fail("the second creature fight does not use its own health: " + str(second_creature))
+	if int(second_creature.get("windup", 0)) != 5 or int(second_creature.get("active", 0)) != 3 or int(second_creature.get("recovery", 0)) != 5:
+		_fail("the second creature fight does not use its own timing: " + str(second_creature))
+	if int(second_creature.get("damage_min", 0)) != 2 or int(second_creature.get("damage_max", 0)) != 3:
+		_fail("the second creature fight does not use its own damage range: " + str(second_creature))
+	if String(second_creature.get("colour", "")) != String(second.get("colour", "")):
+		_fail("the second creature fight does not use its own colour: " + str(second_creature))
+
+
+func _write_temp_map(path: String, text: String) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_fail("could not write the temp map " + path)
+		return false
+	file.store_string(text)
+	file.close()
+	return true
+
+
+func _test_creature_spawn_drift_checks() -> void:
+	var blocked_path := "user://creature_drift_blocked.txt"
+	if _write_temp_map(blocked_path, "# name: wild\n# gate: 1 0\n# creature: wild creature 2 1 1\n# legend: g grass\n# legend: ~ water\n# map\ngg\n~~\n"):
+		var blocked = MapLoader.new()
+		if blocked.load_file(blocked_path):
+			_fail("a creature spawn on a blocked tile loaded clean")
+		else:
+			var joined := " ".join(PackedStringArray(blocked.errors))
+			if joined.find("blocked") < 0:
+				_fail("a blocked creature spawn error does not name the blocked tile: " + joined)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(blocked_path))
+	var town_path := "user://creature_drift_town.txt"
+	if _write_temp_map(town_path, "# name: town\n# creature: wild creature 2 1 0\n# legend: g grass\n# map\ngg\ngg\n"):
+		var wrong_map = MapLoader.new()
+		if wrong_map.load_file(town_path):
+			_fail("a creature spawn on the town map loaded clean")
+		else:
+			var joined2 := " ".join(PackedStringArray(wrong_map.errors))
+			if joined2.find("non-wild") < 0:
+				_fail("a town creature spawn error does not name the wrong map: " + joined2)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(town_path))
 
 
 func _test_wild_creature_tells_and_shared_path() -> void:
@@ -6830,7 +6988,17 @@ func _creature_fight_started(f: Fight, seed_in: int, guarding_level: int) -> boo
 
 
 func _creature_clear_tells() -> Array:
-	return ["it presses forward", "it holds its ground", "it gives ground"]
+	var out: Array = []
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/creatures.json"))
+	if typeof(data) != TYPE_DICTIONARY:
+		return out
+	var kinds: Array = (data as Dictionary).get("creatures", [])
+	if kinds.is_empty() or typeof(kinds[0]) != TYPE_DICTIONARY:
+		return out
+	for raw: Variant in (kinds[0] as Dictionary).get("intents", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			out.append(String((raw as Dictionary).get("tell", "")))
+	return out
 
 
 func _test_wild_creature_reading_skill() -> void:
@@ -6853,10 +7021,15 @@ func _test_wild_creature_reading_skill() -> void:
 	if kinds.is_empty() or typeof(kinds[0]) != TYPE_DICTIONARY:
 		_fail("creatures.json has no creature for reading")
 		return
-	for raw_intent: Variant in (kinds[0] as Dictionary).get("intents", []):
-		var intent: Dictionary = raw_intent
-		if String(intent.get("tell", "")).is_empty() or String(intent.get("vague_tell", "")).is_empty():
-			_fail("a creature intent does not have both a clear and a vague tell: " + str(intent))
+	for raw_kind: Variant in kinds:
+		if typeof(raw_kind) != TYPE_DICTIONARY:
+			continue
+		for raw_intent: Variant in (raw_kind as Dictionary).get("intents", []):
+			if typeof(raw_intent) != TYPE_DICTIONARY:
+				continue
+			var intent: Dictionary = raw_intent
+			if String(intent.get("tell", "")).is_empty() or String(intent.get("vague_tell", "")).is_empty():
+				_fail("a creature intent does not have both a clear and a vague tell: " + str(intent))
 	var low := Fight.new()
 	if not _creature_fight_started(low, 7, 1):
 		_fail("the level 1 reading fight did not start")

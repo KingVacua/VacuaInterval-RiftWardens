@@ -4,6 +4,9 @@
 # creature: 12 2
 # creature: 8 8
 # creature: 13 12
+# creature: wild creature 2 18 4
+# creature: wild creature 2 6 14
+# creature: wild creature 2 17 15
 # legend: g grass
 # legend: . ground
 # legend: ~ water
