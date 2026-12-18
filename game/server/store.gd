@@ -34,6 +34,10 @@ const LOCK_NAME := "server.lock"
 const BACKUP_DIR := "backups"
 const KEEP_BACKUPS := 5
 const AUDIT_NAME := "audit.log"
+const INTERACTIVE_STATE_NAME := "interactive_state.json"
+## Saved JSON files read through this store are capped so a huge or corrupt
+## file cannot exhaust memory before the fallback check.
+const MAX_JSON_BYTES := 1048576
 ## Plain server event lines: joins, leaves, saves, refused lines and trades.
 const EVENTS_NAME := "events.log"
 ## The audit file rolls over to `audit.log.1` at this size.
@@ -105,7 +109,11 @@ func backup() -> String:
 		for file: String in DirAccess.get_files_at(path):
 			if file.ends_with(".json"):
 				files.append(path.path_join(file))
-	if files.is_empty():
+	var state_files: Array = []
+	for state_name: String in ["limits.json", INTERACTIVE_STATE_NAME]:
+		if FileAccess.file_exists(root.path_join(state_name)):
+			state_files.append(state_name)
+	if files.is_empty() and state_files.is_empty():
 		return ""
 	var base := root.path_join(BACKUP_DIR)
 	DirAccess.make_dir_recursive_absolute(base)
@@ -132,10 +140,10 @@ func backup() -> String:
 		var to := into.path_join(file.get_file())
 		DirAccess.copy_absolute(file, to)
 		_restrict(to, FILE_MODE)
-	var limits_path := root.path_join("limits.json")
-	if FileAccess.file_exists(limits_path):
-		var to := target.path_join("limits.json")
-		DirAccess.copy_absolute(limits_path, to)
+	for state_name: String in state_files:
+		var state_path := root.path_join(state_name)
+		var to := target.path_join(state_name)
+		DirAccess.copy_absolute(state_path, to)
 		_restrict(to, FILE_MODE)
 	_restrict(target, DIR_MODE)
 	_restrict(accounts_dir, DIR_MODE)
@@ -242,11 +250,38 @@ func read_json(path: String) -> Dictionary:
 func _parse_json_file(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
 		return null
-	var text := FileAccess.get_file_as_string(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return null
+	if file.get_length() <= 0 or file.get_length() > MAX_JSON_BYTES:
+		file.close()
+		return null
+	var text := file.get_as_text()
+	file.close()
 	var parser := JSON.new()
 	if parser.parse(text) != OK:
 		return null
 	return parser.data
+
+
+## Clears a leftover temporary file and an unreadable root state file at start,
+## so the last good `.bak` stays available and a later save cannot copy a
+## broken main file over it. Logs one plain line with the file name only.
+func recover_state_file(name: String) -> void:
+	if root.is_empty() or name.is_empty() or name.get_file() != name:
+		return
+	var path := root.path_join(name)
+	if not path.begins_with(root.path_join("")):
+		return
+	var temp := path + ".tmp"
+	if FileAccess.file_exists(temp):
+		DirAccess.remove_absolute(temp)
+		event("ignored half save: " + name + ".tmp")
+	if not FileAccess.file_exists(path):
+		return
+	if typeof(_parse_json_file(path)) != TYPE_DICTIONARY:
+		DirAccess.remove_absolute(path)
+		event("ignored half save: " + name)
 
 
 ## On start, ignores a half-written character file or a leftover temporary
@@ -254,6 +289,7 @@ func _parse_json_file(path: String) -> Variant:
 ## load. A broken main file is removed so the next save cannot copy it over
 ## the good `.bak` file.
 func _recover_half_files() -> void:
+	recover_state_file(INTERACTIVE_STATE_NAME)
 	var folder := root.path_join(CHARACTERS)
 	if not DirAccess.dir_exists_absolute(folder):
 		return
@@ -309,7 +345,7 @@ func write_json(path: String, data: Dictionary) -> bool:
 	_restrict(temp, FILE_MODE)
 	if fail_before_rename:
 		return false
-	if FileAccess.file_exists(path):
+	if FileAccess.file_exists(path) and typeof(_parse_json_file(path)) == TYPE_DICTIONARY:
 		var old := path + ".bak"
 		DirAccess.copy_absolute(path, old)
 		_restrict(old, FILE_MODE)
@@ -434,6 +470,9 @@ func clear() -> void:
 	for name: String in [
 		"limits.json",
 		"limits.json.bak",
+		INTERACTIVE_STATE_NAME,
+		INTERACTIVE_STATE_NAME + ".bak",
+		INTERACTIVE_STATE_NAME + ".tmp",
 		AUDIT_NAME,
 		AUDIT_NAME + ".1",
 		EVENTS_NAME,

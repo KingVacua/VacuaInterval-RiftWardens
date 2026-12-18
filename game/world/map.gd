@@ -22,6 +22,9 @@ extends RefCounted
 ## void.
 
 const WALKABLE := ["ground", "road", "pavement", "grass", "door"]
+const MAX_FILE_BYTES := 131072
+const MAX_ROWS := 128
+const MAX_WIDTH := 128
 
 var name := ""
 var time := "day"
@@ -59,8 +62,18 @@ func load_file(path: String) -> bool:
 	if not FileAccess.file_exists(path):
 		errors.append("no map at " + path)
 		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		errors.append("cannot read map at " + path)
+		return false
+	if file.get_length() <= 0 or file.get_length() > MAX_FILE_BYTES:
+		file.close()
+		errors.append("map is empty or too large at " + path)
+		return false
+	var text := file.get_as_text()
+	file.close()
 	var rows: Array = []
-	for raw: String in FileAccess.get_file_as_string(path).split("\n"):
+	for raw: String in text.split("\n"):
 		var line := raw.trim_suffix("\r")
 		if line.begins_with("#"):
 			_read_header(line.trim_prefix("#").strip_edges())
@@ -77,6 +90,15 @@ func load_file(path: String) -> bool:
 	width = 0
 	for row: String in rows:
 		width = maxi(width, row.length())
+	if height > MAX_ROWS or width > MAX_WIDTH:
+		errors.append("the map is too big at " + path + ": " + str(width) + "x" + str(height))
+		return false
+	if mark.x >= 0 or mark.y >= 0:
+		if mark.x < 0 or mark.y < 0 or mark.x >= width or mark.y >= height:
+			errors.append("mark tile out of bounds at " + str(mark.x) + "," + str(mark.y))
+	if gate.x >= 0 or gate.y >= 0:
+		if gate.x < 0 or gate.y < 0 or gate.x >= width or gate.y >= height:
+			errors.append("gate tile out of bounds at " + str(gate.x) + "," + str(gate.y))
 	for y in height:
 		var row := String(rows[y])
 		var line: Array = []
@@ -112,15 +134,19 @@ func _read_header(line: String) -> void:
 		time = line.trim_prefix("time:").strip_edges()
 	elif line.begins_with("mark:"):
 		var parts := line.trim_prefix("mark:").strip_edges().split(" ", false)
-		if parts.size() == 2:
+		if parts.size() == 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
 			mark = Vector2i(int(parts[0]), int(parts[1]))
+		else:
+			errors.append("bad mark line: " + line)
 	elif line.begins_with("gate:"):
 		var parts := line.trim_prefix("gate:").strip_edges().split(" ", false)
-		if parts.size() == 2:
+		if parts.size() == 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
 			gate = Vector2i(int(parts[0]), int(parts[1]))
+		else:
+			errors.append("bad gate line: " + line)
 	elif line.begins_with("rest:"):
 		var parts := line.trim_prefix("rest:").strip_edges().split(" ", false)
-		if parts.size() == 2:
+		if parts.size() == 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
 			rest = Vector2i(int(parts[0]), int(parts[1]))
 		else:
 			errors.append("bad rest line: " + line)

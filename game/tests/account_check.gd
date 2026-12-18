@@ -3726,7 +3726,7 @@ func _test_shop_wallet_items_and_stock_relog_restart() -> void:
 		_fail("the client view did not show the new wallet and stock")
 	if a.own_inventory != [buy_item]:
 		_fail("the client did not show the bought item in held items: " + str(a.own_inventory))
-	if a._shop_line.text.isEmpty():
+	if a._shop_line.text.is_empty():
 		_fail("the client shop line stayed empty after a buy")
 	elif not a._shop_line.text.contains("Wallet: " + str(after_buy_wallet) + " "):
 		_fail("the client shop line did not show the player's own wallet: " + a._shop_line.text)

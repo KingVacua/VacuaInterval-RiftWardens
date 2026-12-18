@@ -12,6 +12,30 @@ extends RefCounted
 ## progress in this piece.
 
 const CONFIG_PATH := "res://world/events.json"
+const MAX_FILE_BYTES := 262144
+const MAX_EVENTS := 128
+const MAX_WINDOWS := 32
+const MAX_EFFECTS := 16
+const MAX_ID_LENGTH := 80
+const MAX_NAME_LENGTH := 200
+const MAX_DESCRIPTION_LENGTH := 1000
+const MAX_LEAD_MINUTES := 10080
+const MAX_EVENT_DAY := 36500
+const MAX_HEALTH_PER_TICK := 1000
+const MAX_COOLDOWN_CUT_SECONDS := 3600.0
+const MAX_GATHER_COUNT := 999
+const MAX_TILE_COORDINATE := 1023
+const MAX_WHOLE := 1000000000
+const TOP_KEYS := ["note", "announce_before_minutes", "events"]
+const EVENT_KEYS := ["id", "name", "description", "kind", "windows", "effects"]
+const WINDOW_KEYS := ["type", "start", "end", "day"]
+const EFFECT_KEYS := {
+	"market_extra_hours": ["kind"],
+	"rest_bonus": ["kind", "health_per_tick"],
+	"work_bonus": ["kind", "cooldown_cut_seconds"],
+	"extra_creature_spawn": ["kind", "creature_kind", "x", "y"],
+	"gather_node": ["kind", "item", "count", "x", "y"],
+}
 const MINUTES_PER_DAY := 1440
 const DEFAULT_ANNOUNCE_BEFORE_MINUTES := 30
 const ANNOUNCE_FROM := "world"
@@ -44,7 +68,16 @@ func setup(path := CONFIG_PATH) -> bool:
 	if not FileAccess.file_exists(path):
 		errors.append("no event schedule data at " + path)
 		return false
-	var text := FileAccess.get_file_as_string(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		errors.append("cannot read event schedule data at " + path)
+		return false
+	if file.get_length() > MAX_FILE_BYTES:
+		file.close()
+		errors.append("event schedule data at " + path + " is too large")
+		return false
+	var text := file.get_as_text()
+	file.close()
 	if text.is_empty():
 		errors.append("no event schedule data at " + path)
 		return false
@@ -57,11 +90,13 @@ func setup(path := CONFIG_PATH) -> bool:
 		errors.append("event schedule data at " + path + " is not a JSON object")
 		return false
 	config = parsed
-	if not String(config.get("note", "")).begins_with("PLACEHOLDER:"):
+	_check_keys(config, TOP_KEYS, "event schedule")
+	var raw_note: Variant = config.get("note", null)
+	if typeof(raw_note) != TYPE_STRING or String(raw_note).length() > 4000 or not String(raw_note).begins_with("PLACEHOLDER:"):
 		errors.append("the event schedule note is not a PLACEHOLDER line")
 	var lead_raw: Variant = config.get("announce_before_minutes", null)
-	if not _is_whole_number(lead_raw) or int(lead_raw) <= 0:
-		errors.append("announce_before_minutes must be a positive whole number")
+	if not _is_whole_in_range(lead_raw, 1, MAX_LEAD_MINUTES):
+		errors.append("event schedule announce_before_minutes must be a positive whole number up to " + str(MAX_LEAD_MINUTES))
 	else:
 		announce_before_minutes = int(lead_raw)
 	var raw_events: Variant = config.get("events", null)
@@ -72,35 +107,49 @@ func setup(path := CONFIG_PATH) -> bool:
 	if list.is_empty():
 		errors.append("event schedule data has no event entries")
 		return false
+	if list.size() > MAX_EVENTS:
+		errors.append("event schedule data has too many event entries: " + str(list.size()))
 	var seen_ids: Dictionary = {}
 	for raw_event: Variant in list:
 		if typeof(raw_event) != TYPE_DICTIONARY:
 			errors.append("an event entry is not an object")
 			continue
 		var event: Dictionary = raw_event
-		var event_id := String(event.get("id", "")).strip_edges()
-		if event_id.is_empty():
-			errors.append("an event entry has no id")
+		var raw_id: Variant = event.get("id", null)
+		if typeof(raw_id) != TYPE_STRING:
+			errors.append("an event entry has a bad id")
+			continue
+		var event_id := String(raw_id).strip_edges()
+		if event_id.is_empty() or not _plain_text(event_id, MAX_ID_LENGTH):
+			errors.append("an event entry has a bad id")
 			continue
 		if seen_ids.has(event_id):
 			errors.append("the event id is repeated: " + event_id)
 			continue
 		seen_ids[event_id] = true
-		if not String(event.get("name", "")).begins_with("PLACEHOLDER:"):
+		_check_keys(event, EVENT_KEYS, "event " + event_id)
+		var raw_name: Variant = event.get("name", null)
+		if typeof(raw_name) != TYPE_STRING or not _plain_text(String(raw_name), MAX_NAME_LENGTH) or not String(raw_name).begins_with("PLACEHOLDER:"):
 			errors.append("the event name is not a placeholder: " + event_id)
-		if not String(event.get("description", "")).begins_with("PLACEHOLDER:"):
+		var raw_description: Variant = event.get("description", null)
+		if typeof(raw_description) != TYPE_STRING or not _plain_text(String(raw_description), MAX_DESCRIPTION_LENGTH) or not String(raw_description).begins_with("PLACEHOLDER:"):
 			errors.append("the event description is not a placeholder: " + event_id)
-		if String(event.get("kind", "")).strip_edges().is_empty():
+		var raw_kind: Variant = event.get("kind", null)
+		if typeof(raw_kind) != TYPE_STRING or String(raw_kind).strip_edges().is_empty() or not _plain_text(String(raw_kind).strip_edges(), 64):
 			errors.append("the event entry has no kind: " + event_id)
 		var windows: Variant = event.get("windows", null)
 		if typeof(windows) != TYPE_ARRAY or (windows as Array).is_empty():
 			errors.append("the event entry has no windows: " + event_id)
+		elif (windows as Array).size() > MAX_WINDOWS:
+			errors.append("the event entry has too many windows: " + event_id)
 		else:
 			for raw_window: Variant in windows:
 				_validate_window(event_id, raw_window)
 		var effects: Variant = event.get("effects", null)
 		if typeof(effects) != TYPE_ARRAY or (effects as Array).is_empty():
 			errors.append("the event entry has no effects: " + event_id)
+		elif (effects as Array).size() > MAX_EFFECTS:
+			errors.append("the event entry has too many effects: " + event_id)
 		else:
 			for raw_effect: Variant in effects:
 				_validate_effect(event_id, raw_effect)
@@ -115,13 +164,34 @@ func setup(path := CONFIG_PATH) -> bool:
 	return true
 
 
-func _is_whole_number(raw: Variant) -> bool:
+func _check_keys(data: Dictionary, allowed: Array, context: String) -> void:
+	for raw_key: Variant in data:
+		var key := String(raw_key)
+		if not allowed.has(key):
+			errors.append("unknown " + context + " key: " + key)
+
+
+func _plain_text(text: String, max_length: int) -> bool:
+	if text.is_empty() or text.length() > max_length:
+		return false
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if code < 32 or code == 127:
+			return false
+	return true
+
+
+func _is_whole_in_range(raw: Variant, low: int, high: int) -> bool:
 	if typeof(raw) == TYPE_INT:
-		return true
+		return int(raw) >= low and int(raw) <= high
 	if typeof(raw) == TYPE_FLOAT:
 		var value := float(raw)
-		return value == floorf(value)
+		return is_finite(value) and value == floorf(value) and value >= float(low) and value <= float(high)
 	return false
+
+
+func _is_whole_number(raw: Variant) -> bool:
+	return _is_whole_in_range(raw, -MAX_WHOLE, MAX_WHOLE)
 
 
 func _parse_time(raw: Variant) -> int:
@@ -144,7 +214,9 @@ func _validate_window(event_id: String, raw_window: Variant) -> void:
 		errors.append("an event window is not an object: " + event_id)
 		return
 	var window: Dictionary = raw_window
-	var window_kind := String(window.get("type", "")).strip_edges()
+	_check_keys(window, WINDOW_KEYS, "event window " + event_id)
+	var raw_kind: Variant = window.get("type", null)
+	var window_kind := String(raw_kind).strip_edges() if typeof(raw_kind) == TYPE_STRING else ""
 	if not WINDOW_KINDS.has(window_kind):
 		errors.append("the event window type is unknown: " + event_id + " " + window_kind)
 		return
@@ -158,12 +230,14 @@ func _validate_window(event_id: String, raw_window: Variant) -> void:
 		errors.append("the event window end must be after start: " + event_id)
 	if window_kind == "weekly":
 		var day_raw: Variant = window.get("day", null)
-		if not _is_whole_number(day_raw) or int(day_raw) < 1 or int(day_raw) > 7:
+		if not _is_whole_in_range(day_raw, 1, 7):
 			errors.append("the weekly event window needs a day from 1 to 7: " + event_id)
-	if window_kind == "one_off":
+	elif window_kind == "one_off":
 		var day_raw: Variant = window.get("day", null)
-		if not _is_whole_number(day_raw) or int(day_raw) < 1:
-			errors.append("the one_off event window needs a game day from 1: " + event_id)
+		if not _is_whole_in_range(day_raw, 1, MAX_EVENT_DAY):
+			errors.append("the one_off event window needs a game day from 1 to " + str(MAX_EVENT_DAY) + ": " + event_id)
+	elif window.has("day"):
+		errors.append("a daily event window takes no day: " + event_id)
 
 
 func _validate_effect(event_id: String, raw_effect: Variant) -> void:
@@ -171,37 +245,41 @@ func _validate_effect(event_id: String, raw_effect: Variant) -> void:
 		errors.append("an event effect is not an object: " + event_id)
 		return
 	var effect: Dictionary = raw_effect
-	var effect_kind := String(effect.get("kind", "")).strip_edges()
+	var raw_kind: Variant = effect.get("kind", null)
+	var effect_kind := String(raw_kind).strip_edges() if typeof(raw_kind) == TYPE_STRING else ""
 	if not EFFECT_KINDS.has(effect_kind):
 		errors.append("the event effect kind is unknown: " + event_id + " " + effect_kind)
 		return
+	_check_keys(effect, EFFECT_KEYS[effect_kind], "event effect " + event_id)
 	match effect_kind:
 		"rest_bonus":
-			if not _is_whole_number(effect.get("health_per_tick", null)) or int(effect.get("health_per_tick", 0)) <= 0:
-				errors.append("rest_bonus needs a positive whole health_per_tick: " + event_id)
+			if not _is_whole_in_range(effect.get("health_per_tick", null), 1, MAX_HEALTH_PER_TICK):
+				errors.append("event rest_bonus needs a positive whole health_per_tick up to " + str(MAX_HEALTH_PER_TICK) + ": " + event_id)
 		"work_bonus":
 			var cut: Variant = effect.get("cooldown_cut_seconds", null)
 			if typeof(cut) != TYPE_INT and typeof(cut) != TYPE_FLOAT:
-				errors.append("work_bonus needs a cooldown_cut_seconds number: " + event_id)
-			elif float(cut) < 0.0:
-				errors.append("work_bonus cooldown_cut_seconds cannot be negative: " + event_id)
+				errors.append("event work_bonus needs a cooldown_cut_seconds number: " + event_id)
+			elif not is_finite(float(cut)) or float(cut) < 0.0 or float(cut) > MAX_COOLDOWN_CUT_SECONDS:
+				errors.append("event work_bonus cooldown_cut_seconds must be from 0 to " + str(MAX_COOLDOWN_CUT_SECONDS) + ": " + event_id)
 		"extra_creature_spawn":
-			if String(effect.get("creature_kind", "")).strip_edges().is_empty():
-				errors.append("extra_creature_spawn needs a creature_kind: " + event_id)
+			var raw_creature: Variant = effect.get("creature_kind", null)
+			if typeof(raw_creature) != TYPE_STRING or String(raw_creature).strip_edges().is_empty() or not _plain_text(String(raw_creature).strip_edges(), MAX_ID_LENGTH):
+				errors.append("event extra_creature_spawn needs a creature_kind: " + event_id)
 			_validate_tile(event_id, effect, "extra_creature_spawn")
 		"gather_node":
-			if String(effect.get("item", "")).strip_edges().is_empty():
-				errors.append("gather_node needs an item: " + event_id)
-			if not _is_whole_number(effect.get("count", null)) or int(effect.get("count", 0)) <= 0:
-				errors.append("gather_node needs a positive whole count: " + event_id)
+			var raw_item: Variant = effect.get("item", null)
+			if typeof(raw_item) != TYPE_STRING or String(raw_item).strip_edges().is_empty() or not _plain_text(String(raw_item).strip_edges(), MAX_ID_LENGTH):
+				errors.append("event gather_node needs an item: " + event_id)
+			if not _is_whole_in_range(effect.get("count", null), 1, MAX_GATHER_COUNT):
+				errors.append("event gather_node needs a positive whole count up to " + str(MAX_GATHER_COUNT) + ": " + event_id)
 			_validate_tile(event_id, effect, "gather_node")
 
 
 func _validate_tile(event_id: String, effect: Dictionary, effect_kind: String) -> void:
-	if not _is_whole_number(effect.get("x", null)) or int(effect.get("x", -1)) < 0:
-		errors.append(effect_kind + " needs a whole x tile 0 or more: " + event_id)
-	if not _is_whole_number(effect.get("y", null)) or int(effect.get("y", -1)) < 0:
-		errors.append(effect_kind + " needs a whole y tile 0 or more: " + event_id)
+	if not _is_whole_in_range(effect.get("x", null), 0, MAX_TILE_COORDINATE):
+		errors.append("event " + effect_kind + " needs a whole x tile 0 or more: " + event_id)
+	if not _is_whole_in_range(effect.get("y", null), 0, MAX_TILE_COORDINATE):
+		errors.append("event " + effect_kind + " needs a whole y tile 0 or more: " + event_id)
 
 
 ## Marks the current active starts and already-due schedule notices as sent, so

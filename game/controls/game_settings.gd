@@ -13,6 +13,8 @@ signal setting_changed(setting_id: String, value: Variant)
 
 const SAVE_PATH := "user://options.json"
 const SAVE_VERSION := 1
+const MAX_SAVE_BYTES := 65536
+const MAX_WHOLE := 1000000000
 const TABS := ["Controls", "Display", "Graphics", "Performance"]
 const DISPLAY_WARNING := (
 	"Changing window mode or window size may resize or restart the display."
@@ -371,7 +373,16 @@ func load_from_disk() -> void:
 	if not FileAccess.file_exists(save_path):
 		load_status = "missing"
 		return
-	var text := FileAccess.get_file_as_string(save_path)
+	var file := FileAccess.open(save_path, FileAccess.READ)
+	if file == null:
+		load_status = "broken"
+		return
+	if file.get_length() <= 0 or file.get_length() > MAX_SAVE_BYTES:
+		file.close()
+		load_status = "broken"
+		return
+	var text := file.get_as_text()
+	file.close()
 	var parser := JSON.new()
 	if text.is_empty() or parser.parse(text) != OK:
 		load_status = "broken"
@@ -404,11 +415,15 @@ func save_to_disk() -> bool:
 	if not save_enabled or save_path.is_empty():
 		return false
 	var data := {"version": SAVE_VERSION, "values": values}
-	var file := FileAccess.open(save_path, FileAccess.WRITE)
+	var temp := save_path + ".tmp"
+	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
 		return false
 	file.store_string(JSON.stringify(data, "  "))
 	file.close()
+	if DirAccess.rename_absolute(temp, save_path) != OK:
+		DirAccess.remove_absolute(temp)
+		return false
 	return true
 
 
@@ -501,10 +516,11 @@ static func _values_equal(a: Variant, b: Variant) -> bool:
 
 static func _whole(raw: Variant) -> int:
 	if typeof(raw) == TYPE_INT:
-		return int(raw)
+		var whole := int(raw)
+		return whole if whole >= -MAX_WHOLE and whole <= MAX_WHOLE else -1
 	if typeof(raw) == TYPE_FLOAT:
 		var number := float(raw)
-		if is_finite(number) and number == floor(number):
+		if is_finite(number) and number == floor(number) and number >= -float(MAX_WHOLE) and number <= float(MAX_WHOLE):
 			return int(number)
 	return -1
 

@@ -12,6 +12,7 @@ extends SceneTree
 
 const WorldScene := preload("res://server/world.tscn")
 const WorldScript := preload("res://server/world.gd")
+const WorldScriptWorld := preload("res://server/world_rules.gd")
 const ClientScene := preload("res://server/client.tscn")
 const NetScript := preload("res://server/net.gd")
 const WorldTradeScript := preload("res://server/world_trade.gd")
@@ -32,6 +33,7 @@ func _run() -> void:
 	_test_a_repeated_message_changes_nothing()
 	_test_a_choice_out_of_turn_changes_nothing()
 	_test_rate_limit_drops_and_reports()
+	_test_new_actions_follow_existing_rate_limit()
 	_test_flood_of_commands_closes_with_a_line()
 	_test_connection_cap_closes_the_extra()
 	_test_bad_lines_are_refused_without_hurting_others()
@@ -143,6 +145,37 @@ func _test_rate_limit_drops_and_reports() -> void:
 		_fail("the connection did not work after the rate window")
 	if int(world.rules.players["A"].get("seq", 0)) != 100:
 		_fail("the server did not take a command after the rate window")
+	a.queue_free()
+	world.queue_free()
+
+
+func _test_new_actions_follow_existing_rate_limit() -> void:
+	var world = _world()
+	world.now_override = 1500.0
+	var a = _join_peer(world, 5, "A")
+	var seen: Array = []
+	world.links["A"] = func(view: Dictionary) -> void:
+		seen.append(view)
+		a.receive_view(view)
+	seen.clear()
+	world.events.clear()
+	var limit: int = WorldScript.COMMAND_RATE_LIMIT
+	for i: int in limit + 3:
+		world.request(5, {"action": "use", "payload": {"id": "missing"}, "seq": i + 1})
+	if seen.size() != limit + 1:
+		_fail("use spam bypassed the command rate limit: " + str(seen.size()))
+	if a.last_refusal != WorldScript.RATE_LIMIT_LINE:
+		_fail("use spam did not get the existing rate line: " + a.last_refusal)
+	if int(world.rules.players["A"].get("seq", 0)) != limit:
+		_fail("use spam was not dropped after the limit: " + str(world.rules.players["A"].get("seq", 0)))
+	if world.events.size() > limit + 1:
+		_fail("use spam flooded the event log: " + str(world.events.size()))
+	if not world._connections.has(5) or world.closed_peers.has(5):
+		_fail("use spam below the flood limit closed the connection")
+	world.now_override += 1.1
+	var exit_answer: Dictionary = world.request(5, {"action": "use_exit", "payload": {"to": "wild"}, "seq": 100})
+	if String(exit_answer.get("ignored", "")) != WorldScriptWorld.SERVER_OWNS_AREAS:
+		_fail("use_exit spam with a forged destination was not refused: " + str(exit_answer.get("ignored", "")))
 	a.queue_free()
 	world.queue_free()
 

@@ -144,6 +144,94 @@ const SERVER_OWNS_SHOP := "the server restocks the shop"
 const SERVER_OWNS_WALLET := "the server owns the wallet"
 const SERVER_OWNS_CROWD := "the server sets the crowd"
 const SERVER_OWNS_NIGHT_OUT := "the server sets who is out"
+const SERVER_OWNS_AREAS := "the server owns the maps"
+const SERVER_OWNS_EVENTS := "the server owns the event schedule"
+const AREA_SET_ACTIONS := [
+	"set_map",
+	"set_player_map",
+	"change_map",
+	"set_area",
+	"set_areas",
+	"set_exit",
+	"set_exits",
+	"open_exit",
+	"close_exit",
+	"map_result",
+	"area_result",
+	"map_change",
+	"travel_to",
+	"warp",
+	"set_map_id",
+	"leave_map",
+	"enter_map",
+	"set_map_position",
+	"set_location",
+	"teleport_to",
+	"go_to",
+	"travel_map",
+	"set_player_position",
+]
+const EVENT_SET_ACTIONS := [
+	"trigger_event",
+	"start_event",
+	"stop_event",
+	"end_event",
+	"set_event",
+	"set_events",
+	"set_event_phase",
+	"set_event_schedule",
+	"set_event_active",
+	"advance_event",
+	"event_result",
+	"set_event_effect",
+	"apply_event_effect",
+	"trigger_effect",
+	"activate_event",
+	"deactivate_event",
+	"force_event",
+	"run_event",
+	"set_event_time",
+	"set_phase",
+]
+const INTERACTIVE_SET_ACTIONS := [
+	"set_interactive_state",
+	"set_interactive",
+	"set_interactives",
+	"interactive_result",
+	"reset_interactives",
+	"clear_interactives",
+	"open_interactive",
+	"close_interactive",
+	"toggle_interactive",
+	"set_door",
+	"open_door",
+	"close_door",
+	"set_gate",
+	"set_lever",
+	"set_light",
+	"light",
+	"set_chest",
+	"take_chest",
+	"claim_chest",
+	"claim_reward",
+	"pick_reward",
+	"give_reward",
+	"set_interactive_taken",
+	"clear_interactive_taken",
+	"set_open",
+	"set_lit",
+	"set_door_state",
+	"set_gate_state",
+	"set_lever_state",
+	"set_chest_state",
+	"set_light_state",
+	"interact_state",
+	"interactive_set",
+	"open_gate",
+	"close_gate",
+	"open_chest",
+	"take_reward",
+]
 const MARKET_ACTIONS := ["open_market", "close_market", "set_market", "set_market_open", "market"]
 const SHOP_ACTIONS := [
 	"restock_shop",
@@ -688,6 +776,14 @@ func _sync_event_world() -> bool:
 	var wanted_ground: Dictionary = {}
 	for event: Dictionary in world_events.active_events(env.total_minutes()):
 		var event_id := String(event.get("id", ""))
+		var occurrence_start := -1
+		for raw_span: Variant in event.get("spans", []):
+			if typeof(raw_span) != TYPE_DICTIONARY:
+				continue
+			var span_from := int((raw_span as Dictionary).get("from", 0))
+			if occurrence_start < 0 or span_from < occurrence_start:
+				occurrence_start = span_from
+		var occurrence := event_id + "|" + str(occurrence_start)
 		for raw_effect: Variant in event.get("effects", []):
 			if typeof(raw_effect) != TYPE_DICTIONARY:
 				continue
@@ -697,6 +793,7 @@ func _sync_event_world() -> bool:
 				spawn_entries.append(
 					{
 						"event": event_id,
+						"occurrence": occurrence,
 						"creature_kind": String(effect.get("creature_kind", "")),
 						"x": int(effect.get("x", 0)),
 						"y": int(effect.get("y", 0)),
@@ -706,7 +803,7 @@ func _sync_event_world() -> bool:
 				var x := int(effect.get("x", 0))
 				var y := int(effect.get("y", 0))
 				var item_id := String(effect.get("item", ""))
-				var key := event_id + "|" + str(x) + "," + str(y) + "|" + item_id
+				var key := occurrence + "|" + str(x) + "," + str(y) + "|" + item_id
 				wanted_ground[key] = {
 					"x": x,
 					"y": y,
@@ -1008,6 +1105,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		refusal = SERVER_OWNS_CLOCK
 	elif action in PEOPLE_ACTIONS:
 		refusal = SERVER_MOVES_PEOPLE
+	elif action in EVENT_SET_ACTIONS:
+		refusal = SERVER_OWNS_EVENTS
+	elif action in AREA_SET_ACTIONS:
+		refusal = SERVER_OWNS_AREAS
+	elif action in INTERACTIVE_SET_ACTIONS:
+		refusal = WorldInteractives.SERVER_OWNS_LINE
 	elif action in BOARD_SET_ACTIONS:
 		refusal = WorldTalk.SERVER_OWNS_BOARD
 	elif action in TRADE_SET_ACTIONS:
@@ -1151,7 +1254,7 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		"walk":
 			answer = _walk(name, payload)
 		"use_exit", "exit", "travel":
-			answer = _use_exit(name)
+			answer = _use_exit(name, payload)
 		"stop":
 			answer = _stop(name)
 		"press":
@@ -2336,6 +2439,7 @@ func _interactive_taken_of(p: Dictionary) -> Dictionary:
 func _load_interactive_world_state() -> void:
 	if store == null or interactives == null or String(store.root).is_empty():
 		return
+	store.recover_state_file(WorldInteractives.STATE_NAME)
 	var path := String(store.root).path_join(WorldInteractives.STATE_NAME)
 	var data: Dictionary = store.read_json(path)
 	if data.is_empty():
@@ -2981,14 +3085,17 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 	if not players.has(name):
 		return _no_change(name, "unknown player")
 	var target := ""
+	if payload.is_empty():
+		return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
 	for raw_key: Variant in payload:
 		var key := String(raw_key)
 		if key != "id" and key != "target":
 			return _no_change(name, WorldInteractives.SERVER_OWNS_LINE)
 		if typeof(payload[raw_key]) != TYPE_STRING:
 			return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
-		if target.is_empty():
-			target = String(payload[raw_key]).strip_edges()
+		if not target.is_empty():
+			return _no_change(name, WorldInteractives.SERVER_OWNS_LINE)
+		target = String(payload[raw_key]).strip_edges()
 	if target.is_empty():
 		return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
 	if interactives == null:
@@ -3026,7 +3133,6 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 			if desired == current:
 				return _no_change(name, WorldInteractives.ALREADY_OPEN_LINE if current else WorldInteractives.ALREADY_CLOSED_LINE)
 			interactives.set_open(target, desired)
-			_save_interactive_world_state()
 			line = ("you open the " if desired else "you close the ") + label
 			changed = true
 		"take_once":
@@ -3063,7 +3169,6 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 			if interactives.is_lit(target):
 				return _no_change(name, WorldInteractives.ALREADY_LIT_LINE)
 			interactives.set_lit(target, true)
-			_save_interactive_world_state()
 			line = "you light the " + label
 			changed = true
 		_:
@@ -3072,6 +3177,24 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 	var out := view(name)
 	out["line"] = line
 	return {"view": out, "changed": changed, "ignored": ""}
+
+
+## Reduces the event-owned share left on a tile after a character takes from
+## a ground pile, so event cleanup never removes a player's own dropped items.
+func _note_event_ground_taken(map_id: String, tile: Vector2i, item_id: String, amount: int) -> void:
+	if map_id != TOWN_MAP or amount <= 0:
+		return
+	var remaining := amount
+	for key: Variant in _event_ground:
+		if remaining <= 0:
+			break
+		var node: Dictionary = _event_ground[key]
+		if int(node.get("x", -1)) != tile.x or int(node.get("y", -1)) != tile.y or String(node.get("item", "")) != item_id:
+			continue
+		var left := int(node.get("left", 0))
+		var used := mini(left, remaining)
+		node["left"] = left - used
+		remaining -= used
 
 
 ## The work tile, in one place for tests and server data.
@@ -3172,6 +3295,7 @@ func _take_ground(name: String, payload: Dictionary) -> Dictionary:
 	if trade.inventory_of(name).size() + amount > WorldGround.MAX_HELD_ITEMS:
 		return _no_change(name, WorldGround.NO_ROOM_LINE)
 	ground.remove_items(here, item_id, amount, map_id)
+	_note_event_ground_taken(map_id, here, item_id, amount)
 	var moving: Array = []
 	for i in amount:
 		moving.append(item_id)
@@ -3317,9 +3441,11 @@ func _travel_exit(name: String, from_id: String, exit: Dictionary) -> bool:
 
 
 ## Uses the exit tile the player stands on. Plain action for a safe move.
-func _use_exit(name: String) -> Dictionary:
+func _use_exit(name: String, payload: Dictionary) -> Dictionary:
 	if not players.has(name):
 		return _no_change(name, "unknown player")
+	if not payload.is_empty():
+		return _no_change(name, SERVER_OWNS_AREAS)
 	var p: Dictionary = players[name]
 	var map_id := _map_of_player(name)
 	var here := Vector2i(int(p.get("x", -1)), int(p.get("y", -1)))

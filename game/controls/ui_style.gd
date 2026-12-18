@@ -16,12 +16,23 @@ const BUTTON_COLOR_NAMES := ["font_hover_color", "font_pressed_color", "font_foc
 
 
 static func text_size_multiplier(values: Dictionary) -> float:
-	var size := String(values.get("text_size", "normal"))
-	return float(TEXT_MULTIPLIER.get(size, 1.0))
+	var raw: Variant = values.get("text_size", "normal")
+	if typeof(raw) != TYPE_STRING:
+		return 1.0
+	var multiplier := float(TEXT_MULTIPLIER.get(String(raw), 1.0))
+	if not is_finite(multiplier):
+		return 1.0
+	return clampf(multiplier, 0.85, 1.4)
 
 
 static func interface_scale(values: Dictionary) -> float:
-	return clampf(float(values.get("interface_scale", 1.0)), 0.75, 1.5)
+	var raw: Variant = values.get("interface_scale", 1.0)
+	if typeof(raw) != TYPE_INT and typeof(raw) != TYPE_FLOAT:
+		return 1.0
+	var scale := float(raw)
+	if not is_finite(scale):
+		return 1.0
+	return clampf(scale, 0.75, 1.5)
 
 
 static func font_multiplier(values: Dictionary) -> float:
@@ -33,7 +44,8 @@ static func apply_tree(root: Node, values: Dictionary) -> void:
 		return
 	var font_mult := font_multiplier(values)
 	var space_mult := interface_scale(values)
-	var high_contrast := bool(values.get("high_contrast", false))
+	var raw_contrast: Variant = values.get("high_contrast", false)
+	var high_contrast := typeof(raw_contrast) == TYPE_BOOL and bool(raw_contrast)
 	_apply_node(root, font_mult, space_mult, high_contrast)
 	for child: Node in root.get_children():
 		apply_tree(child, values)
