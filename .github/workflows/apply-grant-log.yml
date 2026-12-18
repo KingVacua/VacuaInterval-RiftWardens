@@ -1,6 +1,7 @@
 name: apply-grant-log
 on:
-  workflow_dispatch:
+  push:
+    branches: [grant-log]
 permissions:
   contents: write
 jobs:
