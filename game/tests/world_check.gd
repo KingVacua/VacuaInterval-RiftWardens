@@ -124,6 +124,7 @@ func _run() -> void:
 	_test_shop_config_prices_and_view()
 	_test_shop_buy_sell_limits_refusals_and_grant()
 	_test_shop_client_commands_and_isolation()
+	_test_shop_client_panel_and_hint()
 	_test_shop_hardening_server_owned_and_bounds()
 	_test_shop_hardening_refusals_and_last_item()
 	_test_shop_hardening_config_and_validation()
@@ -2340,9 +2341,27 @@ func _test_service_tile_constants_match_server() -> void:
 			+ " vs "
 			+ str(WorldRest.REST_TILE)
 		)
+	if TownViewScript.SHOP_TILE != WorldLife.SHOP_TILE:
+		_fail(
+			"the client shop tile drifted from the server: "
+			+ str(TownViewScript.SHOP_TILE)
+			+ " vs "
+			+ str(WorldLife.SHOP_TILE)
+		)
+	if TownViewScript.SHOP_TILE != Vector2i(27, 13):
+		_fail("the shop tile is not the fixed 27, 13 tile: " + str(TownViewScript.SHOP_TILE))
+	if TownViewScript.SHOP_HINT_DISTANCE != WorldShop.SHOP_DISTANCE:
+		_fail(
+			"the client shop hint reach drifted from the server shop reach: "
+			+ str(TownViewScript.SHOP_HINT_DISTANCE)
+			+ " vs "
+			+ str(WorldShop.SHOP_DISTANCE)
+		)
 	var rules = _rules()
 	if rules.rest_tile() != WorldRest.REST_TILE:
 		_fail("the server rest tile does not match the rest module: " + str(rules.rest_tile()))
+	if rules.shop_tile() != WorldLife.SHOP_TILE:
+		_fail("the server shop tile does not match the shop module: " + str(rules.shop_tile()))
 	var map = MapLoader.new()
 	if not map.load_file(TOWN):
 		_fail("the town map does not load for the rest drift check: " + str(map.errors))
@@ -2361,7 +2380,10 @@ func _test_service_markers_and_hints() -> void:
 	var palette = Palette.new()
 	palette.load_file()
 	for tile: Vector2i in [
-		TownViewScript.BANK_TILE, TownViewScript.WORK_TILE, TownViewScript.REST_TILE
+		TownViewScript.BANK_TILE,
+		TownViewScript.WORK_TILE,
+		TownViewScript.REST_TILE,
+		TownViewScript.SHOP_TILE,
 	]:
 		if not map.walkable(tile.x, tile.y):
 			_fail("a service spot tile is blocked: " + str(tile))
@@ -2399,6 +2421,16 @@ func _test_service_markers_and_hints() -> void:
 		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.WORK_TILE))
 	):
 		_fail("the rest spot marker is not different from the bank and work spot markers")
+	if (
+		TownViewScript.service_marker_shapes(TownViewScript.SHOP_TILE).is_empty()
+		or JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.SHOP_TILE))
+		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.BANK_TILE))
+		or JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.SHOP_TILE))
+		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.WORK_TILE))
+		or JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.SHOP_TILE))
+		== JSON.stringify(TownViewScript.service_marker_shapes(TownViewScript.REST_TILE))
+	):
+		_fail("the shop marker is not different from the bank, work and rest spot markers")
 	var view_text := FileAccess.get_file_as_string("res://world/town_view.gd")
 	var draw_start := view_text.find("func _draw() -> void:")
 	if draw_start < 0:
@@ -2471,6 +2503,36 @@ func _test_service_markers_and_hints() -> void:
 	)
 	if view_node.service_hint() != TownViewScript.REST_HINT:
 		_fail("the rest hint did not show within one tile: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {"x": TownViewScript.SHOP_TILE.x, "y": TownViewScript.SHOP_TILE.y},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.SHOP_HINT:
+		_fail("the shop hint did not show on the shop tile: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {
+				"x": TownViewScript.SHOP_TILE.x + TownViewScript.SHOP_HINT_DISTANCE,
+				"y": TownViewScript.SHOP_TILE.y,
+			},
+		}
+	)
+	if view_node.service_hint() != TownViewScript.SHOP_HINT:
+		_fail("the shop hint did not show at 4 tiles: " + view_node.service_hint())
+	view_node.set_view(
+		{
+			"world": clock,
+			"you": {
+				"x": TownViewScript.SHOP_TILE.x + TownViewScript.SHOP_HINT_DISTANCE + 1,
+				"y": TownViewScript.SHOP_TILE.y,
+			},
+		}
+	)
+	if not view_node.service_hint().is_empty():
+		_fail("the shop hint showed at 5 tiles: " + view_node.service_hint())
 	view_node.set_view({"world": clock, "you": {"x": 16, "y": 14}})
 	if not view_node.service_hint().is_empty():
 		_fail("a service hint showed away from every spot: " + view_node.service_hint())
@@ -3603,10 +3665,11 @@ func _test_client_view_loads_named_map_and_draws_gates() -> void:
 		_fail("the client town map has no gate at 19, 29: " + str(view_node.map.gate))
 	var marker_tiles: Array = view_node.service_marker_tiles()
 	if (
-		marker_tiles.size() != 3
+		marker_tiles.size() != 4
 		or not marker_tiles.has(TownViewScript.BANK_TILE)
 		or not marker_tiles.has(TownViewScript.WORK_TILE)
 		or not marker_tiles.has(TownViewScript.REST_TILE)
+		or not marker_tiles.has(TownViewScript.SHOP_TILE)
 	):
 		_fail("the town map does not draw every service marker: " + str(marker_tiles))
 	if view_node.service_hint() != TownViewScript.BANK_HINT:
@@ -3621,6 +3684,99 @@ func _test_client_view_loads_named_map_and_draws_gates() -> void:
 	if source.find("res://world/maps/wild.txt") < 0 or source.find("func _draw_gate") < 0:
 		_fail("the town view has no wild map load or gate draw")
 	view_node.queue_free()
+
+
+func _test_shop_client_panel_and_hint() -> void:
+	var rules = _shop_test_rules()
+	var cfg: Dictionary = rules.shop_config
+	var currency := WorldShop.currency_name(cfg)
+	var start_wallet := WorldShop.starting_wallet(cfg)
+	var item := "item-might"
+	var buy := WorldShop.buy_price(cfg, item)
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	rules.players["bob"]["x"] = 16
+	rules.players["bob"]["y"] = 14
+	var bought: Dictionary = rules.handle("ann", "buy", {"item": item}, 0)
+	if String(bought.get("ignored", "")) != "":
+		_fail("the shop client panel buy was refused: " + str(bought.get("ignored", "")))
+		rules.shop.set_wallet("ann", start_wallet - buy)
+		rules.life.shop_stock -= 1
+	rules.players["ann"]["line"] = ""
+	rules.players["bob"]["line"] = ""
+	var ann_wallet: int = rules.shop.wallet_of("ann")
+	var bob_wallet: int = rules.shop.wallet_of("bob")
+	if ann_wallet == bob_wallet:
+		_fail("the shop client panel test did not give the players different wallets")
+	var stock: int = rules.life.shop_stock
+	var expected_ann := (
+		"Wallet: "
+		+ str(ann_wallet)
+		+ " "
+		+ currency
+		+ ". Shop stock: "
+		+ str(stock)
+		+ " of "
+		+ str(WorldLife.SHOP_MAX)
+		+ "."
+	)
+	var expected_bob := (
+		"Wallet: "
+		+ str(bob_wallet)
+		+ " "
+		+ currency
+		+ ". Shop stock: "
+		+ str(stock)
+		+ " of "
+		+ str(WorldLife.SHOP_MAX)
+		+ "."
+	)
+	var ann_client = ClientScene.instantiate()
+	ann_client.address = ""
+	root.add_child(ann_client)
+	ann_client.link = func(_message: Dictionary) -> void: pass
+	ann_client.receive_view(rules.view("ann"))
+	if ann_client._shop_line.text != expected_ann:
+		_fail("the client shop line did not show the player's own wallet and stock: " + ann_client._shop_line.text)
+	if not ann_client._shop_line.visible:
+		_fail("the client shop line was hidden in town")
+	if not ann_client._town_line.text.contains(TownViewScript.SHOP_HINT):
+		_fail("the shop hint did not show in the town line near the shop: " + ann_client._town_line.text)
+	var bob_client = ClientScene.instantiate()
+	bob_client.address = ""
+	root.add_child(bob_client)
+	bob_client.link = func(_message: Dictionary) -> void: pass
+	bob_client.receive_view(rules.view("bob"))
+	if bob_client._town_line.text.contains(TownViewScript.SHOP_HINT):
+		_fail("the shop hint showed for another player out of range: " + bob_client._town_line.text)
+	if bob_client._shop_line.text != expected_bob:
+		_fail("another player's client did not show that player's own wallet and stock: " + bob_client._shop_line.text)
+	if bob_client._shop_line.text.find("Wallet: " + str(ann_wallet) + " ") >= 0:
+		_fail("another player's client showed the first player's wallet: " + bob_client._shop_line.text)
+	# Another player near the shop sees the hint and still only their own wallet.
+	rules.players["bob"]["x"] = WorldLife.SHOP_TILE.x + WorldShop.SHOP_DISTANCE
+	rules.players["bob"]["y"] = WorldLife.SHOP_TILE.y
+	bob_client.receive_view(rules.view("bob"))
+	if not bob_client._town_line.text.contains(TownViewScript.SHOP_HINT):
+		_fail("the shop hint did not show for another player in range: " + bob_client._town_line.text)
+	if bob_client._shop_line.text != expected_bob:
+		_fail("another player's shop line changed near the shop: " + bob_client._shop_line.text)
+	# A stray wallet on another nearby player never enters the viewing player's line.
+	var poisoned: Dictionary = rules.view("bob").duplicate(true)
+	poisoned["players_at"] = [
+		{"name": "ann", "role": "vanguard", "x": rules.players["ann"]["x"], "y": rules.players["ann"]["y"], "now": false, "wallet": 4242}
+	]
+	bob_client.receive_view(poisoned)
+	if bob_client._shop_line.text != expected_bob or bob_client._shop_line.text.find("4242") >= 0:
+		_fail("another player's stray wallet changed the shop line: " + bob_client._shop_line.text)
+	# A view without the shop object shows no invented wallet or stock line.
+	var missing: Dictionary = rules.view("bob").duplicate(true)
+	missing.erase("shop")
+	bob_client.receive_view(missing)
+	if bob_client._shop_line.visible or not bob_client._shop_line.text.is_empty():
+		_fail("the client showed a shop line without shop view fields: " + bob_client._shop_line.text)
+	ann_client.queue_free()
+	bob_client.queue_free()
 
 
 func _open_adjacent_to_spawn(rules, spawn: Vector2i) -> Vector2i:

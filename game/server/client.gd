@@ -126,6 +126,7 @@ var _keep_alive_time := 0.0
 @onready var _reflection: Control = $Margin/Rows/Main/Game/Reflection
 @onready var _town = $Margin/Rows/Main/Town
 @onready var _town_line: Label = $Margin/Rows/Main/TownLine
+@onready var _shop_line: Label = $Margin/Rows/Main/ShopLine
 @onready var _command: LineEdit = $Margin/Rows/Main/Command
 @onready var _command_status: Label = $Margin/Rows/Main/CommandStatus
 @onready var _talk_line: Label = $Margin/Rows/Main/TalkLine
@@ -754,6 +755,7 @@ func _show_login() -> void:
 	_game.hide()
 	_town.hide()
 	_town_line.hide()
+	_shop_line.hide()
 	_fight.hide()
 
 
@@ -765,6 +767,7 @@ func _show_characters() -> void:
 	_game.hide()
 	_town.hide()
 	_town_line.hide()
+	_shop_line.hide()
 	_fight.hide()
 	_character_status.text = "Pick a character, or make one."
 	for child: Node in _list.get_children():
@@ -806,6 +809,9 @@ func _show_view() -> void:
 	_game.visible = page and not in_fight
 	_town.visible = not page and not in_fight
 	_town_line.visible = not page and not in_fight
+	var shop_text := shop_panel_text()
+	_shop_line.text = shop_text
+	_shop_line.visible = not page and not in_fight and not shop_text.is_empty()
 	_sheet.visible = not in_fight
 	if in_fight:
 		_fight.show_server_message(view)
@@ -888,6 +894,50 @@ func _show_command_ui(show_it: bool) -> void:
 		_talk_line.visible = show_it
 	if _trade_label != null:
 		_trade_label.visible = show_it
+
+
+## The plain line for the viewing player's own wallet and the current shop
+## stock, built only from the server view fields. Empty until a valid view has
+## both fields. It never reads another player's wallet.
+func shop_panel_text() -> String:
+	var shop_raw: Variant = view.get("shop", null)
+	if typeof(shop_raw) != TYPE_DICTIONARY:
+		return ""
+	var shop: Dictionary = shop_raw
+	for key: String in ["currency", "stock", "max_stock"]:
+		if not shop.has(key):
+			return ""
+	if typeof(shop.get("currency", null)) != TYPE_STRING:
+		return ""
+	var stock_raw: Variant = shop.get("stock", null)
+	var max_raw: Variant = shop.get("max_stock", null)
+	if (
+		(typeof(stock_raw) != TYPE_INT and typeof(stock_raw) != TYPE_FLOAT)
+		or (typeof(max_raw) != TYPE_INT and typeof(max_raw) != TYPE_FLOAT)
+	):
+		return ""
+	var wallet_raw: Variant = view.get("wallet", null)
+	if typeof(wallet_raw) == TYPE_NIL:
+		wallet_raw = shop.get("wallet", null)
+	if typeof(wallet_raw) != TYPE_INT and typeof(wallet_raw) != TYPE_FLOAT:
+		return ""
+	var currency := String(shop.get("currency", ""))
+	var wallet := int(wallet_raw)
+	var stock := int(stock_raw)
+	var maximum := int(max_raw)
+	if currency.is_empty() or wallet < 0 or stock < 0 or maximum < 0 or stock > maximum:
+		return ""
+	return (
+		"Wallet: "
+		+ str(wallet)
+		+ " "
+		+ currency
+		+ ". Shop stock: "
+		+ str(stock)
+		+ " of "
+		+ str(maximum)
+		+ "."
+	)
 
 
 func _status_line() -> String:
