@@ -16,7 +16,7 @@ jobs:
           persist-credentials: true
       - name: Apply patch
         env:
-          PATCH_PAGE: https://tmpfiles.org/whAABadK18RF/net_patch.diff
+          PATCH_PAGE: https://tmpfiles.org/wlAiBddCIAyw/net_patch_nowf.diff
         run: |
           python3 - <<'PY'
           import os, re, urllib.request
@@ -32,9 +32,8 @@ jobs:
           print("patch bytes", len(data))
           PY
           git apply --binary /tmp/net_patch.diff
-          git rm .github/workflows/apply-net-hardening.yml
           git config user.name "KingVacua"
           git config user.email "powellmonty13@gmail.com"
-          git add -A
+          git add game/server/README.md game/server/net.gd game/server/world.gd game/server/world_rules.gd docs/audits/net-hardening.md game/tests/net_check.gd
           git commit -m "Apply network layer hardening audit and fixes"
           git push
