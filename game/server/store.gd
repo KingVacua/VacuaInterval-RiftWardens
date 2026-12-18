@@ -51,9 +51,13 @@ var root := ""
 ## A test sets this to true to stop a write just before the rename, as a crash
 ## would. The old file then stays exactly as it was.
 var fail_before_rename := false
+## A test sets this to true to make a write fail before the file closes, as a
+## full disk would. The temp file is removed and the old file stays intact.
+var fail_write := false
 ## Plain event lines for this server run, shared with world.gd.
 var events: Array = []
 var _lock_held := false
+var _bad_reported: Dictionary = {}
 
 
 func _init(path: String) -> void:
@@ -238,13 +242,27 @@ func character_path(id: String) -> String:
 func read_json(path: String) -> Dictionary:
 	if path.is_empty():
 		return {}
-	var data: Variant = _parse_json_file(path)
-	if typeof(data) == TYPE_DICTIONARY:
-		return data
-	var old: Variant = _parse_json_file(path + ".bak")
-	if typeof(old) == TYPE_DICTIONARY:
-		return old
+	if FileAccess.file_exists(path):
+		var data: Variant = _parse_json_file(path)
+		if typeof(data) == TYPE_DICTIONARY:
+			return data
+		_report_half_save(path.get_file())
+	var old_path := path + ".bak"
+	if FileAccess.file_exists(old_path):
+		var old: Variant = _parse_json_file(old_path)
+		if typeof(old) == TYPE_DICTIONARY:
+			return old
+		_report_half_save(old_path.get_file())
 	return {}
+
+
+## One plain error line for a bad saved file, naming only the file. Repeated
+## reads of the same bad file do not repeat the line.
+func _report_half_save(name: String) -> void:
+	if name.is_empty() or _bad_reported.has(name):
+		return
+	_bad_reported[name] = true
+	event("ignored half save: " + name)
 
 
 func _parse_json_file(path: String) -> Variant:
@@ -276,35 +294,40 @@ func recover_state_file(name: String) -> void:
 	var temp := path + ".tmp"
 	if FileAccess.file_exists(temp):
 		DirAccess.remove_absolute(temp)
-		event("ignored half save: " + name + ".tmp")
+		_report_half_save(name + ".tmp")
 	if not FileAccess.file_exists(path):
 		return
 	if typeof(_parse_json_file(path)) != TYPE_DICTIONARY:
 		DirAccess.remove_absolute(path)
-		event("ignored half save: " + name)
+		_report_half_save(name)
 
 
-## On start, ignores a half-written character file or a leftover temporary
-## file, logs one plain line with the file name, and lets the last good save
-## load. A broken main file is removed so the next save cannot copy it over
-## the good `.bak` file.
+## On start, ignores a half-written account, character or root state file, or a
+## leftover temporary file, logs one plain line with the file name, and lets the
+## last good save load. A broken main file is removed so the next save cannot
+## copy it over the good `.bak` file.
 func _recover_half_files() -> void:
+	recover_state_file("limits.json")
 	recover_state_file(INTERACTIVE_STATE_NAME)
-	var folder := root.path_join(CHARACTERS)
+	_recover_folder(root.path_join(ACCOUNTS))
+	_recover_folder(root.path_join(CHARACTERS))
+
+
+func _recover_folder(folder: String) -> void:
 	if not DirAccess.dir_exists_absolute(folder):
 		return
 	for file: String in DirAccess.get_files_at(folder):
 		var path := folder.path_join(file)
 		if file.ends_with(".tmp"):
 			DirAccess.remove_absolute(path)
-			event("ignored half save: " + file)
+			_report_half_save(file)
 			continue
 		if not file.ends_with(".json"):
 			continue
 		var data: Variant = _parse_json_file(path)
 		if typeof(data) != TYPE_DICTIONARY:
 			DirAccess.remove_absolute(path)
-			event("ignored half save: " + file)
+			_report_half_save(file)
 
 
 ## Adds one plain event line with no account name, email or private path. The
@@ -341,6 +364,11 @@ func write_json(path: String, data: Dictionary) -> bool:
 	if file == null:
 		return false
 	file.store_string(JSON.stringify(data, "  "))
+	file.flush()
+	if fail_write or file.get_error() != OK:
+		file.close()
+		DirAccess.remove_absolute(temp)
+		return false
 	file.close()
 	_restrict(temp, FILE_MODE)
 	if fail_before_rename:
@@ -349,7 +377,10 @@ func write_json(path: String, data: Dictionary) -> bool:
 		var old := path + ".bak"
 		DirAccess.copy_absolute(path, old)
 		_restrict(old, FILE_MODE)
-	return DirAccess.rename_absolute(temp, path) == OK
+	if DirAccess.rename_absolute(temp, path) != OK:
+		DirAccess.remove_absolute(temp)
+		return false
+	return true
 
 
 func load_account(email: String) -> Dictionary:
@@ -470,6 +501,7 @@ func clear() -> void:
 	for name: String in [
 		"limits.json",
 		"limits.json.bak",
+		"limits.json.tmp",
 		INTERACTIVE_STATE_NAME,
 		INTERACTIVE_STATE_NAME + ".bak",
 		INTERACTIVE_STATE_NAME + ".tmp",
@@ -482,6 +514,7 @@ func clear() -> void:
 		var path := root.path_join(name)
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
+	_bad_reported.clear()
 	var backups := root.path_join(BACKUP_DIR)
 	if DirAccess.dir_exists_absolute(backups):
 		_remove_tree(backups)
