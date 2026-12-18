@@ -18,6 +18,9 @@ const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
 const MAP_FILES := {
 	"town": "res://world/maps/town.txt",
 	"wild": "res://world/maps/wild.txt",
+	"market_lane": "res://world/maps/market_lane.txt",
+	"wood": "res://world/maps/wood.txt",
+	"shore": "res://world/maps/shore.txt",
 }
 ## The fixed map tiles for the market and the shop. The server owns their
 ## state; these tiles only place the palette drawing. The shop tile matches
@@ -54,6 +57,8 @@ var townspeople: Array = []
 var ground_piles: Array = []
 ## Wild creatures from the server view: plain fields only. Empty on town.
 var creatures: Array = []
+## Exits from the server view: plain x, y, to and to_name fields.
+var exits: Array = []
 var you := Vector2i(-1, -1)
 var path: Array = []
 var marked := Vector2i(-1, -1)
@@ -173,7 +178,8 @@ func set_view(view: Dictionary) -> void:
 		)
 	townspeople = _people_list(view.get("townspeople", null))
 	ground_piles = _ground_piles_list(view.get("ground_piles", null))
-	creatures = [] if _is_town() else _creatures_list(view.get("creatures", null))
+	creatures = _creatures_list(view.get("creatures", null))
+	exits = _exits_list(view.get("exits", null))
 	apply_town_life(view.get("town_life", null))
 	queue_redraw()
 
@@ -350,6 +356,7 @@ func _draw() -> void:
 	_draw_tiles(origin)
 	_draw_objects(origin)
 	_draw_gate(origin)
+	_draw_exits(origin)
 	_draw_mark(origin)
 	_draw_light(origin)
 	_draw_town_life(origin)
@@ -510,7 +517,25 @@ func _draw_mark(origin: Vector2) -> void:
 func _draw_gate(origin: Vector2) -> void:
 	if map == null or map.gate.x < 0 or map.gate.y < 0:
 		return
-	var r := _rect(origin, map.gate.x, map.gate.y)
+	_draw_exit_marker(origin, map.gate)
+
+
+## Draws every server exit on this map, skipping the legacy gate header tile
+## already drawn by _draw_gate.
+func _draw_exits(origin: Vector2) -> void:
+	if map == null or exits.is_empty():
+		return
+	for entry: Dictionary in exits:
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if tile.x < 0 or tile.y < 0:
+			continue
+		if map.gate.x >= 0 and tile == map.gate:
+			continue
+		_draw_exit_marker(origin, tile)
+
+
+func _draw_exit_marker(origin: Vector2, tile: Vector2i) -> void:
+	var r := _rect(origin, tile.x, tile.y)
 	var t := r.size.x
 	for raw: Variant in gate_marker_shapes():
 		var shape: Dictionary = raw
@@ -518,6 +543,28 @@ func _draw_gate(origin: Vector2) -> void:
 		var box := Rect2(r.position + bounds.position * t, bounds.size * t)
 		draw_rect(box, palette.color(String(shape["color"])))
 		draw_rect(box, palette.color("outline"), false, 1.0)
+
+
+## Reads plain exit entries from the server view. Anything malformed is ignored.
+func _exits_list(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry: Variant in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var data: Dictionary = entry
+		if not data.has("x") or not data.has("y"):
+			continue
+		out.append(
+			{
+				"x": int(data.get("x", 0)),
+				"y": int(data.get("y", 0)),
+				"to": String(data.get("to", "")),
+				"to_name": String(data.get("to_name", data.get("to", ""))),
+			}
+		)
+	return out
 
 
 func _draw_light(origin: Vector2) -> void:

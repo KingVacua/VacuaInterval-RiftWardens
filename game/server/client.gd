@@ -454,6 +454,12 @@ func submit_command(line: String) -> void:
 	if key == "fight":
 		_fight_command(rest)
 		return
+	if key == "exit" or key == "travel" or key == "use_exit":
+		if not rest.is_empty():
+			_refuse_command("Use exit.")
+			return
+		send("use_exit", {})
+		return
 	_refuse_command(
 		(
 			"Unknown command. Use say <text>, who, board, board add <text>, "
@@ -924,10 +930,11 @@ func _show_view() -> void:
 				var hint: String = _town.service_hint()
 				if not hint.is_empty():
 					tip = hint
-				elif String(view.get("map", "")) == "wild":
+				elif String(view.get("map", "")) in ["wild", "wood", "shore"]:
 					tip = (
 						"PLACEHOLDER: Click the ground to walk. "
 						+ "Type fight creature next to a wild creature. "
+						+ "Step on an exit to travel. "
 						+ "Type fight <name> to challenge a nearby player."
 					)
 				else:
@@ -1087,12 +1094,35 @@ func map_panel_text() -> String:
 	var map_id := String(view.get("map", ""))
 	if map_id.is_empty():
 		map_id = "town"
-	var line := "Map: " + map_id + "."
+	var map_name := String(view.get("map_name", ""))
+	if map_name.is_empty():
+		map_name = map_id
+	var line := "Map: " + map_name + " (" + map_id + ")."
 	var you_raw: Variant = view.get("you", null)
 	if typeof(you_raw) == TYPE_DICTIONARY:
 		var you: Dictionary = you_raw
 		if typeof(you.get("x", null)) == TYPE_INT and typeof(you.get("y", null)) == TYPE_INT:
 			line += " You are at " + str(int(you.get("x", 0))) + ", " + str(int(you.get("y", 0))) + "."
+	var exits_raw: Variant = view.get("exits", null)
+	if typeof(exits_raw) == TYPE_ARRAY and not (exits_raw as Array).is_empty():
+		var parts := PackedStringArray()
+		for raw_entry: Variant in exits_raw:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw_entry
+			var to_id := String(entry.get("to", ""))
+			var to_name := String(entry.get("to_name", to_id))
+			if to_name.is_empty():
+				to_name = to_id
+			parts.append(
+				to_name
+				+ " at "
+				+ str(int(entry.get("x", 0)))
+				+ ", "
+				+ str(int(entry.get("y", 0)))
+			)
+		if not parts.is_empty():
+			line += " Exits: " + "; ".join(parts) + "."
 	return line
 
 

@@ -1,0 +1,79 @@
+{
+  "note": "PLACEHOLDER: Playable area list for Jermont to rename and tune. Every display name, map size, creature spawn and exit tile here is placeholder data. Each area points to one plain map text file with the same legend format as town.txt and wild.txt. safe true means no creatures; safe false means wild and creatures may spawn from creature_spawns. Every exit tile must be walkable and must have a matching return exit in the destination area.",
+  "areas": [
+    {
+      "id": "town",
+      "name": "PLACEHOLDER: Town",
+      "safe": true,
+      "size": {"width": 40, "height": 30},
+      "file": "res://world/maps/town.txt",
+      "creature_spawns": [],
+      "exits": [
+        {"x": 19, "y": 29, "to": "wild"},
+        {"x": 1, "y": 15, "to": "market_lane"},
+        {"x": 38, "y": 15, "to": "shore"}
+      ]
+    },
+    {
+      "id": "wild",
+      "name": "PLACEHOLDER: Wilds",
+      "safe": false,
+      "size": {"width": 24, "height": 18},
+      "file": "res://world/maps/wild.txt",
+      "creature_spawns": [
+        {"kind": "wild creature 1", "x": 12, "y": 2},
+        {"kind": "wild creature 1", "x": 8, "y": 8},
+        {"kind": "wild creature 1", "x": 13, "y": 12},
+        {"kind": "wild creature 2", "x": 18, "y": 4},
+        {"kind": "wild creature 2", "x": 6, "y": 14},
+        {"kind": "wild creature 2", "x": 17, "y": 15}
+      ],
+      "exits": [
+        {"x": 11, "y": 0, "to": "town"},
+        {"x": 23, "y": 8, "to": "wood"}
+      ]
+    },
+    {
+      "id": "market_lane",
+      "name": "PLACEHOLDER: Market Lane",
+      "safe": true,
+      "size": {"width": 28, "height": 16},
+      "file": "res://world/maps/market_lane.txt",
+      "creature_spawns": [],
+      "exits": [
+        {"x": 24, "y": 7, "to": "town"}
+      ]
+    },
+    {
+      "id": "wood",
+      "name": "PLACEHOLDER: The Wood",
+      "safe": false,
+      "size": {"width": 24, "height": 18},
+      "file": "res://world/maps/wood.txt",
+      "creature_spawns": [
+        {"kind": "wild creature 1", "x": 12, "y": 5},
+        {"kind": "wild creature 2", "x": 15, "y": 10},
+        {"kind": "wild creature 1", "x": 4, "y": 14}
+      ],
+      "exits": [
+        {"x": 12, "y": 17, "to": "wild"},
+        {"x": 0, "y": 8, "to": "shore"}
+      ]
+    },
+    {
+      "id": "shore",
+      "name": "PLACEHOLDER: The Shore",
+      "safe": false,
+      "size": {"width": 26, "height": 14},
+      "file": "res://world/maps/shore.txt",
+      "creature_spawns": [
+        {"kind": "wild creature 1", "x": 10, "y": 5},
+        {"kind": "wild creature 2", "x": 20, "y": 7}
+      ],
+      "exits": [
+        {"x": 12, "y": 13, "to": "town"},
+        {"x": 25, "y": 7, "to": "wood"}
+      ]
+    }
+  ]
+}

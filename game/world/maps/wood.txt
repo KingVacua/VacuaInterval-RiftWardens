@@ -1,0 +1,24 @@
+# name: wood
+# time: day
+# legend: g grass
+# legend: . ground
+# legend: ~ water
+# map
+gggggggggggggggggggggggg
+gggggggggggggggggggggggg
+ggggg~~~~ggggggggggggggg
+gggg~~~~~~gggggggggggggg
+ggggg~~~~gggg..ggggggggg
+gggggggggggg..ggg..ggggg
+ggggggggggg..gggg..ggggg
+gggggggggg....gggg..gggg
+..gggggggg....gggg..gggg
+ggggggggg....ggggggggggg
+ggggggggg..ggggggggggggg
+gggg..ggg..ggggggggggggg
+ggggggggggg..ggggggggggg
+ggggggggggg..ggggggggggg
+gggg..ggggg..ggggggggggg
+ggggggggggg..ggggggggggg
+ggggggggggg..ggggggggggg
+ggggggggggg..ggggggggggg

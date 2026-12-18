@@ -112,6 +112,12 @@ func _run() -> void:
 	_test_skills_cap_line_hourly_and_daily_reset()
 	_test_skills_wild_rest_and_fight_block()
 	_test_wild_map_has_path_and_gates()
+	_test_area_exits_move_both_ways()
+	_test_area_exit_refusals_and_bounds()
+	_test_area_save_restore_relog_and_restart()
+	_test_area_wild_safe_creatures_and_crowd_limit()
+	_test_areas_malformed_config_refuses_start()
+	_test_areas_config_contract_and_view()
 	_test_gate_moves_out_and_back_with_lines()
 	_test_gate_refusals_change_nothing()
 	_test_fight_ends_before_gate_move()
@@ -3300,6 +3306,550 @@ func _test_wild_map_has_path_and_gates() -> void:
 	for tile: Vector2i in wild_route:
 		if not wild.walkable(tile.x, tile.y):
 			_fail("a step of the wild path is blocked: " + str(tile))
+
+
+func _area_free_tile(rules, area_id: String, avoid_exits := true) -> Vector2i:
+	var current = rules._map_of(area_id)
+	if current == null:
+		return Vector2i(-1, -1)
+	for y in int(current.height):
+		for x in int(current.width):
+			var tile := Vector2i(x, y)
+			if not current.walkable(tile.x, tile.y) or current.tile_at(tile.x, tile.y) == "void":
+				continue
+			if avoid_exits and not rules.areas.exit_at(area_id, tile).is_empty():
+				continue
+			if rules._tile_occupied(area_id, tile, "__nobody__"):
+				continue
+			return tile
+	return Vector2i(-1, -1)
+
+
+func _area_free_adjacent(rules, area_id: String, tile: Vector2i) -> Vector2i:
+	var current = rules._map_of(area_id)
+	if current == null:
+		return Vector2i(-1, -1)
+	for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var spot := tile + step
+		if not current.walkable(spot.x, spot.y) or current.tile_at(spot.x, spot.y) == "void":
+			continue
+		if not rules.areas.exit_at(area_id, spot).is_empty():
+			continue
+		if rules._tile_occupied(area_id, spot, "ann"):
+			continue
+		return spot
+	return Vector2i(-1, -1)
+
+
+func _area_exit_line(rules, from_id: String, to_id: String) -> String:
+	if from_id == WorldRules.TOWN_MAP and to_id == WorldRules.WILD_MAP:
+		return WorldRules.GATE_OUT_LINE
+	if from_id == WorldRules.WILD_MAP and to_id == WorldRules.TOWN_MAP:
+		return WorldRules.GATE_IN_LINE
+	return WorldRules.EXIT_LINE_PREFIX + rules.areas.display_name(to_id)
+
+
+func _test_area_exits_move_both_ways() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var seq := 0
+	var checked := 0
+	for raw_area: Variant in rules.areas.all_areas():
+		var area: Dictionary = raw_area
+		var from_id := String(area.get("id", ""))
+		var exits: Array = area.get("exits", [])
+		if exits.is_empty():
+			_fail("an area has no exits: " + from_id)
+		for raw_exit: Variant in exits:
+			var exit: Dictionary = raw_exit
+			var to_id := String(exit.get("to", ""))
+			var exit_tile := Vector2i(int(exit.get("x", -1)), int(exit.get("y", -1)))
+			var back: Dictionary = rules.areas.return_exit(to_id, from_id)
+			if back.is_empty():
+				_fail("an exit has no matching return exit: " + from_id + " -> " + to_id)
+				continue
+			var back_tile := Vector2i(int(back.get("x", -1)), int(back.get("y", -1)))
+			var dest = rules._map_of(to_id)
+			if dest == null or not dest.walkable(back_tile.x, back_tile.y):
+				_fail("an exit return tile is blocked: " + from_id + " -> " + to_id + " " + str(back_tile))
+				continue
+			# Use the exit action while standing on the exit tile.
+			rules.players["ann"]["map"] = from_id
+			rules.players["ann"]["x"] = exit_tile.x
+			rules.players["ann"]["y"] = exit_tile.y
+			rules.players["ann"]["path"] = []
+			seq += 1
+			var used: Dictionary = rules.handle("ann", "use_exit", {}, seq)
+			var used_view: Dictionary = rules.view("ann")
+			var used_you: Dictionary = used_view.get("you", {})
+			if String(used.get("ignored", "")) != "" or String(used_view.get("map", "")) != to_id:
+				_fail("use_exit did not move " + from_id + " -> " + to_id + ": " + str(used.get("ignored", "")))
+				continue
+			if int(used_you.get("x", -1)) != back_tile.x or int(used_you.get("y", -1)) != back_tile.y:
+				_fail("use_exit did not land on the return exit " + str(back_tile) + ": " + str(used_you))
+			if not (used_view.get("path", []) as Array).is_empty():
+				_fail("use_exit did not clear the path: " + str(used_view.get("path", [])))
+			if String(used_view.get("line", "")) != _area_exit_line(rules, from_id, to_id):
+				_fail("use_exit line is wrong for " + from_id + " -> " + to_id + ": " + String(used_view.get("line", "")))
+			if String(used_view.get("map_name", "")) != rules.areas.display_name(to_id):
+				_fail("the view map_name is wrong after an exit: " + String(used_view.get("map_name", "")))
+			var shown_exits: Array = used_view.get("exits", [])
+			if shown_exits.size() != (rules.areas.exits_of(to_id) as Array).size():
+				_fail("the view exits do not match the area exits on " + to_id + ": " + str(shown_exits))
+			for raw_shown: Variant in shown_exits:
+				var shown: Dictionary = raw_shown
+				for key: String in ["x", "y", "to", "to_name"]:
+					if not shown.has(key):
+						_fail("a view exit is missing " + key + ": " + str(shown))
+				if String(shown.get("to_name", "")) != rules.areas.display_name(String(shown.get("to", ""))):
+					_fail("a view exit destination name drifted: " + str(shown))
+			var here_map = rules._map_of(to_id)
+			if used_you.get("x", -1) < 0 or used_you.get("y", -1) < 0 or int(used_you.get("x", -1)) >= int(here_map.width) or int(used_you.get("y", -1)) >= int(here_map.height):
+				_fail("an exit placed the player outside map bounds on " + to_id + ": " + str(used_you))
+			# Walk onto the exit tile from an adjacent tile.
+			var spot := _area_free_adjacent(rules, from_id, exit_tile)
+			if spot.x < 0:
+				_fail("no free adjacent tile to walk onto an exit: " + from_id + " " + str(exit_tile))
+				continue
+			rules.players["ann"]["map"] = from_id
+			rules.players["ann"]["x"] = spot.x
+			rules.players["ann"]["y"] = spot.y
+			rules.players["ann"]["path"] = []
+			seq += 1
+			var walked: Dictionary = rules.handle("ann", "walk", {"to": {"x": exit_tile.x, "y": exit_tile.y}}, seq)
+			if not bool(walked.get("changed", false)):
+				_fail("walk onto an exit was refused: " + str(walked.get("ignored", "")))
+				continue
+			var guard := 0
+			while String(rules.view("ann").get("map", "")) == from_id and guard < 12:
+				rules.step()
+				guard += 1
+			var stepped: Dictionary = rules.view("ann")
+			var stepped_you: Dictionary = stepped.get("you", {})
+			if String(stepped.get("map", "")) != to_id:
+				_fail("stepping onto an exit did not move " + from_id + " -> " + to_id)
+				continue
+			if int(stepped_you.get("x", -1)) != back_tile.x or int(stepped_you.get("y", -1)) != back_tile.y:
+				_fail("stepping onto an exit did not land on the return exit: " + str(stepped_you))
+			if String(stepped.get("line", "")) != _area_exit_line(rules, from_id, to_id):
+				_fail("exit step line is wrong for " + from_id + " -> " + to_id + ": " + String(stepped.get("line", "")))
+			checked += 1
+	if checked < 8:
+		_fail("not every exit was checked both ways: " + str(checked))
+	# Plain client exit command sends the server action.
+	var sent: Array = []
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(message: Dictionary) -> void: sent.append(message.duplicate(true))
+	client.submit_command("exit")
+	if sent.is_empty() or String(sent[sent.size() - 1].get("action", "")) != "use_exit":
+		_fail("the plain exit command did not send use_exit: " + str(sent))
+	client.queue_free()
+
+
+func _test_area_exit_refusals_and_bounds() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	var market = rules._map_of("market_lane")
+	if market == null:
+		_fail("the market lane map did not load for the refusal test")
+		return
+	var free := _area_free_tile(rules, "market_lane")
+	rules.players["ann"]["map"] = "market_lane"
+	rules.players["ann"]["x"] = free.x
+	rules.players["ann"]["y"] = free.y
+	rules.players["ann"]["path"] = []
+	var before_blocked := _gate_state(rules.players["ann"])
+	var wall := Vector2i(10, 3)
+	if market.walkable(wall.x, wall.y):
+		_fail("the market wall tile is walkable for the blocked test")
+	var blocked: Dictionary = rules.handle("ann", "walk", {"to": {"x": wall.x, "y": wall.y}}, 1)
+	if String(blocked.get("ignored", "")) != "that tile is blocked":
+		_fail("a walk into a market wall was not refused: " + str(blocked.get("ignored", "")))
+	if _gate_state(rules.players["ann"]) != before_blocked:
+		_fail("a blocked market walk changed the map, tile or path")
+	var out_walk: Dictionary = rules.handle("ann", "walk", {"to": {"x": -5, "y": 999}}, 2)
+	if String(out_walk.get("ignored", "")) == "":
+		_fail("an out-of-bounds walk was not refused: " + str(out_walk.get("ignored", "")))
+	if _gate_state(rules.players["ann"]) != before_blocked:
+		_fail("an out-of-bounds walk changed the map, tile or path")
+	# Another player standing on the return exit refuses the move.
+	var town_exit := Vector2i(1, 15)
+	var market_return := Vector2i(24, 7)
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = town_exit.x
+	rules.players["ann"]["y"] = town_exit.y
+	rules.players["ann"]["path"] = []
+	rules.players["bob"]["map"] = "market_lane"
+	rules.players["bob"]["x"] = market_return.x
+	rules.players["bob"]["y"] = market_return.y
+	rules.players["bob"]["path"] = []
+	var occupied_before := _gate_state(rules.players["bob"])
+	var occupied: Dictionary = rules.handle("ann", "use_exit", {}, 3)
+	if String(occupied.get("ignored", "")) != WorldRules.EXIT_BLOCKED_LINE:
+		_fail("an occupied return exit was not refused: " + str(occupied.get("ignored", "")))
+	if String(rules.players["ann"].get("map", "")) != WorldRules.TOWN_MAP or int(rules.players["ann"].get("x", -1)) != town_exit.x:
+		_fail("an occupied exit moved the player: " + _gate_state(rules.players["ann"]))
+	if String(rules.players["ann"].get("line", "")) != WorldRules.EXIT_BLOCKED_LINE:
+		_fail("an occupied exit gave no blocked line: " + String(rules.players["ann"].get("line", "")))
+	if _gate_state(rules.players["bob"]) != occupied_before:
+		_fail("an occupied exit moved the player standing on it")
+	# The same refusal when walking onto the exit.
+	var town_spot := _area_free_adjacent(rules, WorldRules.TOWN_MAP, town_exit)
+	if town_spot.x >= 0:
+		rules.players["ann"]["x"] = town_spot.x
+		rules.players["ann"]["y"] = town_spot.y
+		rules.players["ann"]["path"] = []
+		rules.handle("ann", "walk", {"to": {"x": town_exit.x, "y": town_exit.y}}, 4)
+		rules.step()
+		if String(rules.players["ann"].get("map", "")) != WorldRules.TOWN_MAP or int(rules.players["ann"].get("x", -1)) != town_spot.x:
+			_fail("walking onto an occupied exit moved the player: " + _gate_state(rules.players["ann"]))
+	# Clear the person, but block, void or push the return exit out of bounds.
+	var refusal_seq := 5
+	for case_name: String in ["blocked", "out_of_bounds"]:
+		refusal_seq += 1
+		rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+		rules.players["ann"]["x"] = town_exit.x
+		rules.players["ann"]["y"] = town_exit.y
+		rules.players["ann"]["path"] = []
+		rules.players["bob"]["map"] = "market_lane"
+		rules.players["bob"]["x"] = 1
+		rules.players["bob"]["y"] = 1
+		var saved_return: Array = (rules.areas.areas["market_lane"]["exits"] as Array).duplicate(true)
+		if case_name == "blocked":
+			rules.areas.areas["market_lane"]["exits"][0]["x"] = wall.x
+			rules.areas.areas["market_lane"]["exits"][0]["y"] = wall.y
+		else:
+			rules.areas.areas["market_lane"]["exits"][0]["x"] = 999
+			rules.areas.areas["market_lane"]["exits"][0]["y"] = 999
+		var unsafe: Dictionary = rules.handle("ann", "use_exit", {}, refusal_seq)
+		if String(unsafe.get("ignored", "")) != WorldRules.EXIT_BLOCKED_LINE or String(rules.players["ann"].get("map", "")) != WorldRules.TOWN_MAP:
+			_fail("an unsafe " + case_name + " return exit allowed a move: " + str(unsafe.get("ignored", "")))
+		rules.areas.areas["market_lane"]["exits"] = saved_return
+	# Invalid saved tiles fall back to town, never out of bounds or into void.
+	var fallback := Vector2i(11, 0)
+	var bad_place: Dictionary = rules._saved_place({"map": "market_lane", "x": 999, "y": 999}, fallback)
+	if String(bad_place.get("map", "")) != WorldRules.TOWN_MAP or (bad_place.get("tile", Vector2i(-1, -1)) as Vector2i) != fallback:
+		_fail("an out-of-bounds saved tile did not fall back to town: " + str(bad_place))
+	var wall_place: Dictionary = rules._saved_place({"map": "market_lane", "x": wall.x, "y": wall.y}, fallback)
+	if String(wall_place.get("map", "")) != WorldRules.TOWN_MAP:
+		_fail("a blocked saved tile did not fall back to town: " + str(wall_place))
+	for raw_area: Variant in rules.areas.all_areas():
+		var area: Dictionary = raw_area
+		var area_id := String(area.get("id", ""))
+		var current = rules._map_of(area_id)
+		for y in int(current.height):
+			for x in int(current.width):
+				if current.tile_at(x, y) == "void" and current.walkable(x, y):
+					_fail("a void tile is walkable on " + area_id + " " + str(Vector2i(x, y)))
+					break
+
+
+func _test_area_save_restore_relog_and_restart() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var rules = _rules()
+	rules.store = store
+	rules.join("ann", 1)
+	rules.players["ann"]["character"] = "char-0000000000000001"
+	# Use a real exit move and a walk off the exit so the saved tile is a plain tile.
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = 1
+	rules.players["ann"]["y"] = 15
+	rules.players["ann"]["path"] = []
+	var moved: Dictionary = rules.handle("ann", "use_exit", {}, 1)
+	if String(moved.get("ignored", "")) != "" or String(rules.view("ann").get("map", "")) != "market_lane":
+		_fail("the save test exit did not reach market_lane: " + str(moved.get("ignored", "")))
+	var off := _area_free_adjacent(rules, "market_lane", Vector2i(24, 7))
+	if off.x >= 0:
+		rules.handle("ann", "walk", {"to": {"x": off.x, "y": off.y}}, 2)
+		rules.step()
+	var saved_tile := Vector2i(int(rules.players["ann"]["x"]), int(rules.players["ann"]["y"]))
+	rules.save_all()
+	var doc: Dictionary = store.load_character("char-0000000000000001")
+	if String(doc.get("map", "")) != "market_lane" or int(doc.get("x", -1)) != saved_tile.x or int(doc.get("y", -1)) != saved_tile.y:
+		_fail("the saved character did not keep the area map and tile: " + str(doc.get("map", "")) + " " + str(doc.get("x", -1)) + "," + str(doc.get("y", -1)))
+	# Relog keeps the same map and position.
+	rules.leave("ann")
+	rules.join("ann", 4)
+	var relog_view: Dictionary = rules.view("ann")
+	var relog_you: Dictionary = relog_view.get("you", {})
+	if String(relog_view.get("map", "")) != "market_lane" or int(relog_you.get("x", -1)) != saved_tile.x or int(relog_you.get("y", -1)) != saved_tile.y:
+		_fail("relog did not restore the map and position: " + str(relog_view.get("map", "")) + " " + str(relog_you))
+	# Restart with a fresh rules object restores the same map and position.
+	var doc_again: Dictionary = store.load_character("char-0000000000000001")
+	var restarted = WorldRules.new()
+	restarted.store = store
+	if not restarted.start(CHAPTER):
+		_fail("the restarted world did not start for the area save test: " + str(restarted.errors))
+		return
+	var resumed: Dictionary = restarted.resume(doc_again, 5)
+	if resumed.is_empty():
+		_fail("the restarted world refused the saved character")
+		return
+	var resumed_you: Dictionary = resumed.get("you", {})
+	if String(resumed.get("map", "")) != "market_lane" or int(resumed_you.get("x", -1)) != saved_tile.x or int(resumed_you.get("y", -1)) != saved_tile.y:
+		_fail("restart did not restore the map and position: " + str(resumed.get("map", "")) + " " + str(resumed_you))
+	if String(resumed.get("map_name", "")) != restarted.areas.display_name("market_lane"):
+		_fail("restart did not restore the map display name: " + String(resumed.get("map_name", "")))
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _test_area_wild_safe_creatures_and_crowd_limit() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var checked_safe := 0
+	var checked_wild := 0
+	var seq := 0
+	for raw_area: Variant in rules.areas.all_areas():
+		var area: Dictionary = raw_area
+		var area_id := String(area.get("id", ""))
+		var tile := _area_free_tile(rules, area_id)
+		if tile.x < 0:
+			_fail("no free tile on area " + area_id)
+			continue
+		rules.players["ann"]["map"] = area_id
+		rules.players["ann"]["x"] = tile.x
+		rules.players["ann"]["y"] = tile.y
+		rules.players["ann"]["path"] = []
+		var view: Dictionary = rules.view("ann")
+		var listed: Array = view.get("creatures", [])
+		var life: Dictionary = view.get("town_life", {})
+		if bool(area.get("safe", true)):
+			checked_safe += 1
+			if not listed.is_empty():
+				_fail("a safe area showed creatures: " + area_id + " " + str(listed))
+			if rules._is_wild_map(area_id):
+				_fail("a safe area is marked wild: " + area_id)
+			if area_id != WorldRules.TOWN_MAP:
+				if not life.is_empty() or not (view.get("townspeople", []) as Array).is_empty():
+					_fail("a non-town safe area showed town crowd or people: " + area_id)
+				seq += 1
+				var refused: Dictionary = rules.handle("ann", "fight_creature", {}, seq)
+				if String(refused.get("ignored", "")) != WorldRules.NO_CREATURE_LINE:
+					_fail("a safe area allowed a creature fight: " + area_id + " " + str(refused.get("ignored", "")))
+		else:
+			checked_wild += 1
+			var spawns: Array = area.get("creature_spawns", [])
+			if not rules._is_wild_map(area_id):
+				_fail("a wild area is not marked wild: " + area_id)
+			if listed.size() != spawns.size() or listed.is_empty():
+				_fail("a wild area has the wrong creature list: " + area_id + " " + str(listed.size()) + " vs " + str(spawns.size()))
+			var on_map: Array = rules.creatures.view_list(area_id)
+			if on_map.size() != spawns.size():
+				_fail("the creature table does not hold the wild area spawns: " + area_id + " " + str(on_map.size()))
+			for raw_spawn: Variant in spawns:
+				var spawn: Dictionary = raw_spawn
+				var spot := Vector2i(int(spawn.get("x", -1)), int(spawn.get("y", -1)))
+				if rules.creatures.at_or_adjacent(area_id, spot.x, spot.y).is_empty():
+					_fail("a wild area spawn has no creature: " + area_id + " " + str(spot))
+			if not life.is_empty():
+				_fail("a wild area showed town crowd: " + area_id + " " + str(life))
+		# Crowd limit per map: only town carries crowd and never above MAX_CROWD.
+		if int(life.get("crowd_size", 0)) > int(WorldLife.MAX_CROWD):
+			_fail("a map crowd passed the existing limit: " + area_id + " " + str(life.get("crowd_size", 0)))
+		if area_id == WorldRules.TOWN_MAP and not life.has("crowd_size"):
+			_fail("the town view lost its crowd size")
+	if int((rules.view("ann").get("town_life", {}) as Dictionary).get("crowd_size", 0)) > 0:
+		_fail("a non-town view kept a crowd after moving from town")
+	for minute in [400, 600, 700, 1000]:
+		rules.env.minute = minute
+		var crowd := int(rules.town_life().get("crowd_size", 0))
+		if crowd < 0 or crowd > int(WorldLife.MAX_CROWD):
+			_fail("the town crowd passed the limit at minute " + str(minute) + ": " + str(crowd))
+	if checked_safe < 2 or checked_wild < 3:
+		_fail("the area safe or wild checks did not cover every area: " + str(checked_safe) + "/" + str(checked_wild))
+
+
+func _test_areas_malformed_config_refuses_start() -> void:
+	var base_text := FileAccess.get_file_as_string("res://world/areas.json")
+	var parsed: Variant = JSON.parse_string(base_text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("game/world/areas.json did not parse")
+		return
+	var valid: Dictionary = parsed
+	var cases: Array = []
+	cases.append(["broken json", "{\"areas\": ["])
+	var bad := valid.duplicate(true)
+	bad["note"] = "not marked"
+	cases.append(["non-placeholder note", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	bad["areas"] = "not a list"
+	cases.append(["no areas array", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["name"] = "Not a placeholder"
+	cases.append(["non-placeholder name", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[2] as Dictionary)["size"]["width"] = 99
+	cases.append(["wrong size", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][0] = {"x": 6, "y": 5, "to": "wild"}
+	cases.append(["blocked exit", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][1] = {"x": 999, "y": 999, "to": "market_lane"}
+	cases.append(["out-of-bounds exit", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][1] = {"x": 1, "y": 15, "to": "nowhere"}
+	cases.append(["unknown destination", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][2] = {"x": 1, "y": 15, "to": "market_lane"}
+	cases.append(["duplicate exit", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[4] as Dictionary)["exits"] = [{"x": 12, "y": 13, "to": "town"}]
+	cases.append(["exit with no return exit", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[2] as Dictionary)["creature_spawns"] = [{"kind": "wild creature 1", "x": 5, "y": 10}]
+	cases.append(["safe area spawn", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[3] as Dictionary)["creature_spawns"][0] = {"kind": "wild creature 1", "x": 5, "y": 2}
+	cases.append(["blocked wild spawn", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[3] as Dictionary)["creature_spawns"][0] = {"kind": "no such creature", "x": 12, "y": 5}
+	cases.append(["unknown creature kind", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[3] as Dictionary)["creature_spawns"][1] = {"kind": "wild creature 1", "x": 12, "y": 5}
+	cases.append(["duplicate spawn", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["areas"] as Array)[2] as Dictionary)["file"] = "res://world/maps/missing.txt"
+	cases.append(["missing map file", JSON.stringify(bad)])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _write_temp_events(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.areas_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		var case_name := String(entry[0])
+		if started:
+			_fail("malformed areas config started the server: " + case_name)
+		elif rules.errors.is_empty():
+			_fail("malformed areas config stopped start with no clear error: " + case_name)
+		else:
+			var joined := ""
+			for item: Variant in rules.errors:
+				joined += String(item) + " "
+			if joined.find("area") < 0 and joined.find("creature") < 0:
+				_fail("the malformed areas error is not clear for " + case_name + ": " + joined)
+
+
+func _test_areas_config_contract_and_view() -> void:
+	var config_path := "res://world/areas.json"
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(config_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("game/world/areas.json is not a JSON object")
+		return
+	var config: Dictionary = parsed
+	var contract_path := ProjectSettings.globalize_path("res://").path_join("../docs/network-contract.json")
+	var contract_parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(contract_path))
+	if typeof(contract_parsed) != TYPE_DICTIONARY:
+		_fail("docs/network-contract.json did not parse for the areas drift check")
+		return
+	var contract: Dictionary = contract_parsed
+	if not contract.has("maps") or typeof(contract["maps"]) != TYPE_DICTIONARY:
+		_fail("the network contract has no top-level maps entry")
+		return
+	var maps_contract: Dictionary = contract["maps"]
+	if String(maps_contract.get("areas_config", "")) != "game/world/areas.json":
+		_fail("the contract areas config path drifted: " + String(maps_contract.get("areas_config", "")))
+	if not contract.get("authority", {}).has("maps"):
+		_fail("the contract authority has no maps owner entry")
+	var auth_text := String(contract.get("authority", {}).get("maps", ""))
+	for needle: String in ["areas.json", "map_name", "exits", "safe", "wild"]:
+		if auth_text.find(needle) < 0:
+			_fail("the contract authority maps text has no " + needle)
+	var view_fields := String((maps_contract.get("fields", {}) as Dictionary).get("view", ""))
+	for needle: String in ["map_name", "exits", "to_name"]:
+		if view_fields.find(needle) < 0:
+			_fail("the contract maps view fields have no " + needle)
+	if String(maps_contract.get("saved", "")).find("every area") < 0:
+		_fail("the contract saved text does not cover every area")
+	var area_ids: Array = []
+	for raw_area: Variant in config.get("areas", []):
+		area_ids.append(String((raw_area as Dictionary).get("id", "")))
+	if JSON.stringify(maps_contract.get("ids", [])) != JSON.stringify(area_ids):
+		_fail("the contract map ids drifted from areas.json: " + str(maps_contract.get("ids", [])) + " vs " + str(area_ids))
+	var contract_areas: Array = maps_contract.get("areas", [])
+	var contract_ids := {}
+	for raw_contract_area: Variant in contract_areas:
+		var entry: Dictionary = raw_contract_area
+		contract_ids[String(entry.get("id", ""))] = true
+		var area_id := String(entry.get("id", ""))
+		var found := {}
+		for raw_area: Variant in config.get("areas", []):
+			if String((raw_area as Dictionary).get("id", "")) == area_id:
+				found = raw_area
+		if found.is_empty():
+			_fail("the contract names an area absent from areas.json: " + area_id)
+			continue
+		if String(entry.get("name", "")) != String(found.get("name", "")):
+			_fail("the contract area name drifted for " + area_id)
+		if int(entry.get("size", {}).get("width", 0)) != int(found.get("size", {}).get("width", -1)) or int(entry.get("size", {}).get("height", 0)) != int(found.get("size", {}).get("height", -1)):
+			_fail("the contract area size drifted for " + area_id)
+		if bool(entry.get("safe", false)) != bool(found.get("safe", false)):
+			_fail("the contract area safe rule drifted for " + area_id)
+		if JSON.stringify(entry.get("exits", [])) != JSON.stringify(found.get("exits", [])):
+			_fail("the contract area exits drifted for " + area_id)
+		if JSON.stringify(entry.get("creature_spawns", [])) != JSON.stringify(found.get("creature_spawns", [])):
+			_fail("the contract area spawns drifted for " + area_id)
+	var rules = _rules()
+	rules.join("ann", 1)
+	for area_id: String in area_ids:
+		if not contract_ids.has(area_id) and area_id != "town" and area_id != "wild":
+			_fail("the contract has no area entry for " + area_id)
+		var tile := _area_free_tile(rules, area_id)
+		rules.players["ann"]["map"] = area_id
+		rules.players["ann"]["x"] = tile.x
+		rules.players["ann"]["y"] = tile.y
+		var view: Dictionary = rules.view("ann")
+		if String(view.get("map_name", "")) != rules.areas.display_name(area_id):
+			_fail("the view map_name drifted for " + area_id + ": " + String(view.get("map_name", "")))
+		if not view.has("exits") or typeof(view.get("exits")) != TYPE_ARRAY:
+			_fail("the view has no exits array for " + area_id)
+			continue
+		var view_exits: Array = view.get("exits", [])
+		if view_exits.size() != (rules.areas.exits_of(area_id) as Array).size():
+			_fail("the view exits count drifted for " + area_id)
+		for raw_exit: Variant in view_exits:
+			var exit: Dictionary = raw_exit
+			var allowed := {"x": true, "y": true, "to": true, "to_name": true}
+			if exit.size() != allowed.size():
+				_fail("a view exit has more than the plain fields: " + str(exit))
+			for key: Variant in exit:
+				if not allowed.has(String(key)):
+					_fail("a view exit has an unexpected field: " + String(key))
+		var map_file := String(rules.areas.area(area_id).get("file", ""))
+		var client = ClientScene.instantiate()
+		client.address = ""
+		root.add_child(client)
+		client.view = view
+		var panel: String = String(client.map_panel_text())
+		if panel.find(rules.areas.display_name(area_id)) < 0:
+			_fail("the client map panel does not show the map name for " + area_id + ": " + panel)
+		for raw_exit: Variant in view_exits:
+			var exit: Dictionary = raw_exit
+			var to_name := String(exit.get("to_name", exit.get("to", "")))
+			if panel.find(to_name) < 0:
+				_fail("the client map panel does not show an exit destination for " + area_id + ": " + panel)
+				break
+		client.queue_free()
+		var map_source := FileAccess.get_file_as_string("res://world/town_view.gd")
+		if map_source.find(map_file) < 0 and area_id != "town" and area_id != "wild":
+			_fail("the client town view has no map file entry for " + area_id + ": " + map_file)
+	if FileAccess.get_file_as_string("res://world/town_view.gd").find("func _draw_exits") < 0:
+		_fail("the client town view has no exit drawing function")
+	# Every new map loads in the client view and keeps its server exits.
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	for area_id: String in ["market_lane", "wood", "shore"]:
+		rules.players["ann"]["map"] = area_id
+		view_node.set_view(rules.view("ann"))
+		if view_node.map == null or String(view_node.map.name) != area_id:
+			_fail("the client view did not load the new map " + area_id)
+		if view_node.exits.size() != (rules.areas.exits_of(area_id) as Array).size():
+			_fail("the client view did not keep the exits for " + area_id + ": " + str(view_node.exits))
+	view_node.queue_free()
 
 
 func _test_gate_moves_out_and_back_with_lines() -> void:
