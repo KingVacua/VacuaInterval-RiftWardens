@@ -1,5 +1,5 @@
 extends RefCounted
-## The one input map for Rift Wardens. Every action the game uses lives here:
+## The one input map for Unacceptable Online. Every action the game uses lives here:
 ## its plain name, its short description, its keyboard and mouse defaults and
 ## its controller defaults. The options panel, the manuals and the headless
 ## checks all read this same list.

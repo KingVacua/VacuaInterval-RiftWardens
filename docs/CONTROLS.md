@@ -1,6 +1,6 @@
 # Controls
 
-You can play Rift Wardens with a keyboard and mouse, or with a controller.
+You can play Unacceptable Online with a keyboard and mouse, or with a controller.
 The game shows the input it last saw on the line `Input: Keyboard and mouse` or
 `Input: Controller`, so you always know which one is active.
 
