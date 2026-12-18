@@ -19,12 +19,14 @@ const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
 const WorldRest := preload("res://server/world_rest.gd")
 const WorldSkills := preload("res://server/world_skills.gd")
+const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
 const RpgMethod := preload("res://rpg/method.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Progress := preload("res://progress/skills.gd")
+const Discoveries := preload("res://progress/discoveries.gd")
 const ClientScene := preload("res://server/client.tscn")
 const Fight := preload("res://fight/fight.gd")
 const Palette := preload("res://world/palette.gd")
@@ -116,6 +118,8 @@ func _run() -> void:
 	_test_wild_creature_loss_and_refusals()
 	_test_second_wild_creature_end_to_end()
 	_test_wild_creature_gate_isolation_and_client()
+	_test_discoveries_config_rewards_and_placeholders()
+	_test_discoveries_record_view_and_isolation()
 	_test_grant_log_records_grants_only()
 	_test_grant_log_rotation_and_privacy()
 	_test_players_are_drawn_from_the_palette()
@@ -3912,6 +3916,9 @@ func _test_wild_creature_loss_and_refusals() -> void:
 	if String(rules.players["ann"].get("fight_id", "")) == "":
 		_fail("the loss creature fight did not start: " + str(started.get("ignored", "")))
 		return
+	var after_meet_skill := _skill_score(rules)
+	if after_meet_skill <= before_skill:
+		_fail("the first creature meet did not give its discovery reward")
 	var guard := 0
 	while guard < 60:
 		guard += 1
@@ -3944,8 +3951,8 @@ func _test_wild_creature_loss_and_refusals() -> void:
 		_fail("a lost creature fight changed banked items")
 	if JSON.stringify(rules.party.get("items", [])) != before_party_items:
 		_fail("a lost creature fight changed party items")
-	if _skill_score(rules) != before_skill:
-		_fail("a lost creature fight changed fight skills: " + str(before_skill) + " to " + str(_skill_score(rules)))
+	if _skill_score(rules) != after_meet_skill:
+		_fail("a lost creature fight changed fight skills: " + str(after_meet_skill) + " to " + str(_skill_score(rules)))
 	if (lost_view.get("creatures", [1]) as Array).size() != 0:
 		_fail("the wild creature list was not hidden after the loss return to town")
 	if (rules.creatures.creatures as Array).size() != 6 or not bool(rules.creatures.creatures[0].get("alive", false)):
@@ -4336,6 +4343,296 @@ func _grant_has(lines: Array, name: String, reason: String, needle := "") -> boo
 	return false
 
 
+func _win_creature_fight(rules, name: String) -> bool:
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var now: Dictionary = rules.view(name).get("fight", {})
+		if now.is_empty():
+			return false
+		if bool(now.get("finished", false)):
+			return String(now.get("result", {}).get("winner", "")) == "left"
+		var tell := String(now.get("tells", {}).get("right", ""))
+		var pick := "table:m1"
+		if tell.contains("gives ground"):
+			pick = "table:m2"
+		elif tell.contains("presses"):
+			pick = "table:m3"
+		var played: Dictionary = rules.handle(name, "fight_move", {"id": pick}, 0)
+		if String(played.get("ignored", "")) != "":
+			return false
+	return false
+
+
+func _test_discoveries_config_rewards_and_placeholders() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://progress/discoveries.json"))
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("discoveries.json did not parse")
+		return
+	var config: Dictionary = raw
+	if not String(config.get("note", "")).begins_with("PLACEHOLDER:"):
+		_fail("discoveries.json does not mark its names and numbers as placeholders")
+	for key: String in ["first_seen_reward", "first_win_reward", "reward_cap"]:
+		if not config.has(key) or int(config.get(key, -1)) < 0:
+			_fail("discoveries.json has no plain " + key)
+	var reward_skill := String(config.get("reward_skill", ""))
+	if Progress.entry_of(reward_skill, Progress.load_config()).is_empty():
+		_fail("discoveries.json reward_skill is not a fight skill: " + reward_skill)
+	var rules = _rules()
+	var config_errors: Array = Discoveries.validate(rules.discoveries_config, rules.progress_config)
+	if not config_errors.is_empty():
+		_fail("the server did not accept the discoveries.json values: " + str(config_errors))
+	for key: String in ["first_seen_reward", "first_win_reward", "reward_cap"]:
+		if int(rules.discoveries_config.get(key, -1)) != int(config.get(key, -2)):
+			_fail("the server did not read " + key + " from discoveries.json")
+	if String(rules.discoveries_config.get("reward_skill", "")) != reward_skill:
+		_fail("the server did not read reward_skill from discoveries.json")
+	var first_seen := int(config.get("first_seen_reward", -1))
+	var first_win := int(config.get("first_win_reward", -1))
+	if first_seen <= 0 or first_win <= 0:
+		_fail("the placeholder discovery rewards should be positive for the tests: " + str(config))
+	var cap_value := int(config.get("reward_cap", 0))
+	# The default json numbers are the ones the first meet and first win use.
+	var default_rules = _wild_creature_rules()
+	var default_start: Dictionary = default_rules.handle("ann", "fight_creature", {}, 0)
+	if String(default_start.get("ignored", "")) != "":
+		_fail("the default discoveries fight did not start: " + str(default_start.get("ignored", "")))
+	else:
+		var default_role := String(default_rules.players["ann"].get("role", ""))
+		var default_char := RpgMethod.character(default_rules.party, default_role)
+		var default_state := Discoveries.state_of(default_char)
+		var kind_id := String((default_rules.creatures.creatures[0] as Dictionary).get("kind", ""))
+		var seen_row: Dictionary = default_state.get(kind_id, {})
+		if not bool(seen_row.get("seen", false)):
+			_fail("the first real encounter did not record seen: " + str(default_state))
+		var expected_seen := maxi(0, first_seen)
+		if cap_value > 0:
+			expected_seen = mini(expected_seen, cap_value)
+		if int(seen_row.get("reward", 0)) != expected_seen or Discoveries.rewarded_total(default_char) != expected_seen:
+			_fail("the first meet reward did not use the discoveries.json number: " + str(default_state))
+		_win_creature_fight(default_rules, "ann")
+		var win_state := Discoveries.state_of(default_char)
+		if not bool(win_state.get(kind_id, {}).get("beaten", false)):
+			_fail("the first win did not record beaten: " + str(win_state))
+		var expected_total := expected_seen + maxi(0, first_win)
+		if cap_value > 0:
+			expected_total = mini(expected_total, cap_value)
+		if Discoveries.rewarded_total(default_char) != expected_total:
+			_fail("the first win reward did not use the discoveries.json number or cap: " + str(win_state))
+	# Tuned numbers from the config replace the json values with no code change.
+	var tuned = _wild_creature_rules()
+	tuned.discoveries_config = {
+		"note": "PLACEHOLDER: tuned discoveries for the test",
+		"reward_skill": "guarding",
+		"first_seen_reward": 3,
+		"first_win_reward": 2,
+		"reward_cap": 4,
+	}
+	var tuned_start: Dictionary = tuned.handle("ann", "fight_creature", {}, 0)
+	if String(tuned_start.get("ignored", "")) != "":
+		_fail("the tuned discoveries fight did not start: " + str(tuned_start.get("ignored", "")))
+		return
+	var tuned_role := String(tuned.players["ann"].get("role", ""))
+	var tuned_char := RpgMethod.character(tuned.party, tuned_role)
+	var tuned_kind := String((tuned.creatures.creatures[0] as Dictionary).get("kind", ""))
+	var tuned_seen: Dictionary = Discoveries.state_of(tuned_char).get(tuned_kind, {})
+	if int(tuned_seen.get("reward", 0)) != 3:
+		_fail("the tuned first meet reward was not read from the config: " + str(tuned_seen))
+	var expected_holder := {}
+	Progress.award(expected_holder, "guarding", 3, tuned.progress_config)
+	if (
+		Progress.level_of(tuned_char, "guarding", tuned.progress_config) != Progress.level_of(expected_holder, "guarding", tuned.progress_config)
+		or Progress.experience_of(tuned_char, "guarding", tuned.progress_config) != Progress.experience_of(expected_holder, "guarding", tuned.progress_config)
+	):
+		_fail("the tuned discovery reward did not go through the existing fight skill path: " + str(Progress.skills_of(tuned_char, tuned.progress_config)))
+	_win_creature_fight(tuned, "ann")
+	var tuned_state: Dictionary = Discoveries.state_of(tuned_char).get(tuned_kind, {})
+	if int(tuned_state.get("reward", 0)) != 4 or Discoveries.rewarded_total(tuned_char) != 4:
+		_fail("the tuned first win reward did not respect first_win_reward and reward_cap: " + str(tuned_state))
+	var capped_holder := {}
+	Progress.award(capped_holder, "guarding", 4, tuned.progress_config)
+	if (
+		Progress.level_of(tuned_char, "guarding", tuned.progress_config) != Progress.level_of(capped_holder, "guarding", tuned.progress_config)
+		or Progress.experience_of(tuned_char, "guarding", tuned.progress_config) != Progress.experience_of(capped_holder, "guarding", tuned.progress_config)
+	):
+		_fail("the capped discovery reward did not go through the existing fight skill path: " + str(Progress.skills_of(tuned_char, tuned.progress_config)))
+
+
+func _test_discoveries_record_view_and_isolation() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _rules()
+	rules.store = store
+	rules.fixed_fight_seed = 7
+	rules.now_time = 1000.0
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	var kinds: Array = rules.creatures.plain_kinds()
+	if kinds.size() != 2:
+		_fail("the discoveries test did not load two wild creature kinds")
+	var town_before := _grant_lines(store).size()
+	var town_cmd: Dictionary = rules.handle("ann", "discoveries", {}, 0)
+	if String(town_cmd.get("ignored", "")) != "" or bool(town_cmd.get("changed", true)):
+		_fail("the discoveries command in town was not a plain read answer: " + str(town_cmd.get("ignored", "")))
+	var town_facts: Dictionary = town_cmd.get("view", {}).get("discoveries", {})
+	if (town_facts.get("rows", []) as Array).size() != 0:
+		_fail("a new character had a discovered kind in town: " + str(town_facts))
+	var town_lines: Array = town_facts.get("lines", [])
+	if town_lines.size() != 1 or not String(town_lines[0]).begins_with(WorldDiscoveries.UNKNOWN_PREFIX):
+		_fail("the town discoveries command did not print one line for what is still unknown: " + str(town_lines))
+	for entry: Dictionary in kinds:
+		if not String(town_lines[0]).contains(String(entry.get("name", ""))):
+			_fail("the unknown discoveries line misses a creature kind: " + str(town_lines))
+	if String(town_cmd.get("view", {}).get("line", "")) != String(town_facts.get("text", "")):
+		_fail("the discoveries command line does not match the plain view fields")
+	if _grant_lines(store).size() != town_before:
+		_fail("reading discoveries wrote a grant line")
+	var town_fight: Dictionary = rules.handle("ann", "fight_creature", {}, 0)
+	if String(town_fight.get("ignored", "")) != WorldRules.NO_CREATURE_LINE:
+		_fail("the town discoveries refusal test was not refused: " + str(town_fight.get("ignored", "")))
+	var ann_role := String(rules.players["ann"].get("role", ""))
+	var bob_role := String(rules.players["bob"].get("role", ""))
+	var ann_char := RpgMethod.character(rules.party, ann_role)
+	var bob_char := RpgMethod.character(rules.party, bob_role)
+	if not Discoveries.state_of(ann_char).is_empty() or not Discoveries.state_of(bob_char).is_empty():
+		_fail("a refused encounter recorded a discovery")
+	var direct: Dictionary = rules.handle("ann", "set_discoveries", {"wild creature 1": true}, 0)
+	if String(direct.get("ignored", "")) != Fight.SERVER_OWNS:
+		_fail("a direct discovery set was not refused: " + str(direct.get("ignored", "")))
+	if not Discoveries.state_of(ann_char).is_empty():
+		_fail("a refused direct discovery set changed the character")
+	var sent: Array = []
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(message: Dictionary) -> void: sent.append(message.duplicate(true))
+	client.submit_command("discoveries")
+	if sent.is_empty() or String(sent[sent.size() - 1].get("action", "")) != "discoveries" or not (sent[sent.size() - 1].get("payload", {}) as Dictionary).is_empty():
+		_fail("the plain command discoveries did not send discoveries with an empty payload: " + str(sent))
+	client.submit_command("discoveries extra")
+	if client.last_refusal != "Use discoveries.":
+		_fail("the client accepted an argument on discoveries: " + client.last_refusal)
+	client.queue_free()
+	var first: Dictionary = rules.creatures.creatures[0]
+	var spawn := Vector2i(int(first.get("x", 0)), int(first.get("y", 0)))
+	var kind_id := String(first.get("kind", ""))
+	var spot := _open_adjacent_to_spawn(rules, spawn)
+	if spot.x < 0:
+		_fail("the discoveries test found no tile next to the first creature")
+		store.clear()
+		return
+	for who: String in ["ann", "bob"]:
+		rules.players[who]["map"] = WorldRules.WILD_MAP
+		rules.players[who]["x"] = spot.x
+		rules.players[who]["y"] = spot.y
+		rules.players[who]["path"] = []
+		_rules_hold_town_safe(rules, who)
+	var before := _grant_lines(store).size()
+	var started: Dictionary = rules.handle("ann", "fight_creature", {}, 0)
+	if String(started.get("ignored", "")) != "" or String(rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the discoveries creature fight did not start: " + str(started.get("ignored", "")))
+		store.clear()
+		return
+	var seen_state := Discoveries.state_of(ann_char)
+	if not bool(seen_state.get(kind_id, {}).get("seen", false)) or bool(seen_state.get(kind_id, {}).get("beaten", true)):
+		_fail("the first meet did not record seen only: " + str(seen_state))
+	if not Discoveries.state_of(bob_char).is_empty():
+		_fail("one character's discovery was shared with another player: " + str(Discoveries.state_of(bob_char)))
+	var seen_total := Discoveries.rewarded_total(ann_char)
+	if seen_total <= 0:
+		_fail("the first meet gave no reward: " + str(seen_state))
+	var new_lines := _grant_new(store, before)
+	if new_lines.size() != 2:
+		_fail("the first meet did not write one discovery line and one reward line: " + str(new_lines))
+	if not _grant_has(new_lines, "ann", "creature discovery", "discovery " + kind_id + " seen"):
+		_fail("the first meet grant line has wrong name, change or reason: " + str(new_lines))
+	for raw_line: Variant in new_lines:
+		if String(raw_line).find("grant bob:") >= 0:
+			_fail("the first meet wrote a grant line for another player: " + String(raw_line))
+	var blocked: Dictionary = rules.handle("ann", "discoveries", {}, 0)
+	if String(blocked.get("ignored", "")) != WorldSkills.FIGHT_PICK_LINE:
+		_fail("a fight pick round did not refuse discoveries like skills: " + str(blocked.get("ignored", "")))
+	var ann_facts: Dictionary = rules.handle("ann", "discoveries", {}, 0).get("view", {}).get("discoveries", {})
+	var bob_facts: Dictionary = rules.handle("bob", "discoveries", {}, 0).get("view", {}).get("discoveries", {})
+	if (ann_facts.get("rows", []) as Array).size() != 1 or not String(ann_facts.get("text", "")).contains(String(first.get("name", ""))):
+		_fail("the discovering player does not see its own discovered kind: " + str(ann_facts))
+	if (bob_facts.get("rows", []) as Array).size() != 0 or String(bob_facts.get("text", "")) == String(ann_facts.get("text", "")):
+		_fail("another player saw someone else's discovery: " + str(bob_facts))
+	if JSON.stringify(rules.view("bob").get("discoveries", {})).find(kind_id) >= 0:
+		_fail("the other player's view carries the discovered kind id")
+	rules.handle("ann", "fight_leave", {}, 0)
+	var reward_before_repeat := Discoveries.rewarded_total(ann_char)
+	var state_before_repeat := JSON.stringify(Discoveries.state_of(ann_char))
+	before = _grant_lines(store).size()
+	var again: Dictionary = rules.handle("ann", "fight_creature", {}, 0)
+	if String(again.get("ignored", "")) != "":
+		_fail("the repeated encounter did not start: " + str(again.get("ignored", "")))
+	if not _grant_new(store, before).is_empty():
+		_fail("a repeated meet of an already seen kind wrote a grant line: " + str(_grant_new(store, before)))
+	if Discoveries.rewarded_total(ann_char) != reward_before_repeat or JSON.stringify(Discoveries.state_of(ann_char)) != state_before_repeat:
+		_fail("a repeated meet of an already seen kind recorded or rewarded again")
+	if not _win_creature_fight(rules, "ann"):
+		_fail("the discoveries test could not win the first creature fight")
+	else:
+		var won_state := Discoveries.state_of(ann_char)
+		if not bool(won_state.get(kind_id, {}).get("beaten", false)):
+			_fail("the first win did not record beaten: " + str(won_state))
+		var won_total := Discoveries.rewarded_total(ann_char)
+		var want_win := Discoveries.first_win_reward(rules.discoveries_config)
+		if int((won_state.get(kind_id, {}) as Dictionary).get("reward", 0)) - int((seen_state.get(kind_id, {}) as Dictionary).get("reward", 0)) != want_win or won_total <= seen_total:
+			_fail("the first win did not give the first win reward once: " + str(won_state))
+		var win_lines := _grant_new(store, before)
+		if not _grant_has(win_lines, "ann", "creature discovery", "discovery " + kind_id + " beaten"):
+			_fail("the first win grant log has no beaten discovery line: " + str(win_lines))
+		if not _grant_has(win_lines, "ann", "creature drop", "creature drop"):
+			_fail("the first win grant log lost its creature drop line: " + str(win_lines))
+		var won_facts: Dictionary = rules.handle("ann", "discoveries", {}, 0).get("view", {}).get("discoveries", {})
+		var won_text := String(won_facts.get("text", ""))
+		if won_text.find("met and beaten") < 0 or not won_text.contains(WorldDiscoveries.UNKNOWN_PREFIX):
+			_fail("the discoveries command after a win has no beaten line or unknown line: " + won_text)
+		rules.handle("ann", "fight_close", {}, 0)
+		rules.advance_world(float(first.get("respawn_seconds", 0.0)) + 0.5)
+		rules.party["health"][ann_role] = int(rules._full_health("ann"))
+		var total_before_second := Discoveries.rewarded_total(ann_char)
+		var state_before_second := JSON.stringify(Discoveries.state_of(ann_char))
+		before = _grant_lines(store).size()
+		var second_start: Dictionary = rules.handle("ann", "fight_creature", {}, 0)
+		if String(second_start.get("ignored", "")) != "":
+			_fail("the second creature fight did not start after respawn: " + str(second_start.get("ignored", "")))
+		if not _grant_new(store, before).is_empty():
+			_fail("a second meet after a win wrote a grant line: " + str(_grant_new(store, before)))
+		if _win_creature_fight(rules, "ann"):
+			var second_lines := _grant_new(store, before)
+			if _grant_has(second_lines, "ann", "creature discovery", ""):
+				_fail("a second win of the same kind wrote a discovery grant line: " + str(second_lines))
+			if Discoveries.rewarded_total(ann_char) != total_before_second or JSON.stringify(Discoveries.state_of(ann_char)) != state_before_second:
+				_fail("a second win of the same kind recorded or rewarded again: " + str(Discoveries.state_of(ann_char)))
+		else:
+			_fail("the discoveries test could not win the second fight")
+		rules.handle("ann", "fight_close", {}, 0)
+	rules.advance_world(float(first.get("respawn_seconds", 0.0)) + 0.5)
+	var ann_total_before_bob := Discoveries.rewarded_total(ann_char)
+	var bob_start: Dictionary = rules.handle("bob", "fight_creature", {}, 0)
+	if String(bob_start.get("ignored", "")) != "":
+		_fail("the other character could not start its own creature fight: " + str(bob_start.get("ignored", "")))
+	else:
+		if not bool(Discoveries.state_of(bob_char).get(kind_id, {}).get("seen", false)):
+			_fail("the other character did not record its own first meet: " + str(Discoveries.state_of(bob_char)))
+		if Discoveries.rewarded_total(bob_char) <= 0:
+			_fail("the other character got no own discovery reward")
+		if Discoveries.rewarded_total(ann_char) != ann_total_before_bob:
+			_fail("another character's discovery changed ann's reward total")
+		var bob_facts_view: Dictionary = rules.view("bob").get("discoveries", {})
+		var bob_rows: Array = bob_facts_view.get("rows", [])
+		if bob_rows.size() != 1:
+			_fail("the other character's own view did not show its own discovery: " + str(bob_rows))
+		rules.handle("bob", "fight_leave", {}, 0)
+	var wild_cmd: Dictionary = rules.handle("bob", "discoveries", {}, 0)
+	if String(wild_cmd.get("ignored", "")) != "" or String(wild_cmd.get("view", {}).get("line", "")) != String(wild_cmd.get("view", {}).get("discoveries", {}).get("text", "")):
+		_fail("the discoveries command did not work on wild: " + str(wild_cmd.get("ignored", "")))
+	store.clear()
+
+
 func _test_grant_log_records_grants_only() -> void:
 	var made := _grant_temp_store()
 	var store = made["store"]
@@ -4595,10 +4892,14 @@ func _test_grant_log_records_grants_only() -> void:
 	if String(started.get("ignored", "")) != "" or String(win_rules.players["ann"].get("fight_id", "")) == "":
 		_fail("the creature win grant fight did not start: " + str(started.get("ignored", "")))
 		return
+	var meet_lines := _grant_new(store, before)
+	if meet_lines.size() != 2 or not _grant_has(meet_lines, "ann", "creature discovery", "discovery wild creature 1 seen"):
+		_fail("a first creature meet did not write discovery and reward grant lines: " + str(meet_lines))
+	var before_move := _grant_lines(store).size()
 	var fake_move: Dictionary = win_rules.handle("ann", "fight_move", {"id": "table:m1", "percent": 99}, 0)
 	if String(fake_move.get("ignored", "")) != Fight.SERVER_OWNS:
 		_fail("a fake creature move number was not refused")
-	if _grant_lines(store).size() != before:
+	if _grant_lines(store).size() != before_move:
 		_fail("a refused creature fight move wrote a grant line")
 	var guard := 0
 	while guard < 40:
@@ -4620,9 +4921,11 @@ func _test_grant_log_records_grants_only() -> void:
 	if not bool(won.get("finished", false)) or String(won.get("result", {}).get("winner", "")) != "left":
 		_fail("the creature grant fight did not end in a win: " + str(won.get("result", {})))
 		return
-	new_lines = _grant_new(store, before)
-	if new_lines.size() != 2:
-		_fail("a creature win did not write one fight line and one drop line: " + str(new_lines))
+	new_lines = _grant_new(store, before_move)
+	if new_lines.size() != 3:
+		_fail("a first creature win did not write discovery, drop and fight lines: " + str(new_lines))
+	if not _grant_has(new_lines, "ann", "creature discovery", "discovery wild creature 1 beaten"):
+		_fail("the creature win grant lines have no first win discovery line: " + str(new_lines))
 	if not _grant_has(new_lines, "ann", "fight win", "skill progress"):
 		_fail("the creature win grant line has no fight win skill progress: " + str(new_lines))
 	if (
@@ -4654,9 +4957,11 @@ func _test_grant_log_records_grants_only() -> void:
 		_fail("the creature loss grant fight did not end in a loss: " + str(lost.get("result", {})))
 		return
 	new_lines = _grant_new(store, before)
-	if new_lines.size() != 1:
-		_fail("a creature loss did not write exactly one return grant line: " + str(new_lines))
-	elif (
+	if new_lines.size() != 3:
+		_fail("a first creature loss did not write meet, reward and return grant lines: " + str(new_lines))
+	if not _grant_has(new_lines, "ann", "creature discovery", "discovery wild creature 1 seen"):
+		_fail("the first creature loss grant lines have no first meet discovery line: " + str(new_lines))
+	if (
 		not _grant_has(new_lines, "ann", "fight loss", "position wild")
 		or not _grant_has(new_lines, "ann", "fight loss", "health 1 to 10")
 	):
@@ -4700,8 +5005,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 17:
-		_fail("the grant log changed the protocol version: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 18:
+		_fail("the discoveries view did not make protocol 18: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
