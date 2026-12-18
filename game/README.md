@@ -79,6 +79,19 @@ The town command line takes `skills` anywhere in town or wild. It prints one sho
 
 The command is refused with `pick your moves first` during an open fight round that waits for a move pick. It follows the rest rule: as an other command it ends rest at once with no recovery for the interrupted tick. No `sheet` command was added; the existing sheet panel draws the same skill lines from the view fields when they are present. Every view carries a top-level `skills` object for the viewing player only (`nothing_risen`, `cap_reached`, `cap_line`, `experience`, `rows`, `lines` and `text`). Another player's skills never appear in this object, and it holds no seeds, raw saved fields or use counts. These fields make the current protocol 17. Headless checks cover a new character, two used skills matching the saved values after relog and restart, hourly and daily caps and their reset, the fight pick block, wild use, the rest rule, other-player isolation and the view fields matching the command output.
 
+## Grant log
+
+Every change the server grants to a character is written to one append-only
+plain log, `grants.log`, beside `server_data`. A line has the server time, the
+character name, what changed with old and new values or amount, and the reason
+(for example `fight win`, `creature drop`, `rest tick`, `work`, `bank`, `trade`
+or `chapter choice`). The file is owner-only, rolls over to `grants.log.1` at
+256 KiB, and never goes to a client. The view and protocol are unchanged
+(protocol 17). Refusals, no-op actions, repeated messages and lost connections
+write nothing, and the log never changes a game result. The engine reads the
+character's previous state before and after each accepted action and server
+tick, so one granted change writes exactly one line.
+
 ## Moves
 
 The ten starting moves live in `game/fight/moves.json`. The names are placeholders for Jermont to rename. The kinds keep the triangle press beats hold, hold beats ground, ground beats press: press has 4 moves, hold has 3, and give_ground has 3, so each kind has at least one move and no kind has more than 4. The player's move list shows all ten moves in a compact two-column grid with single-line rows, so ten moves show without a scroll and each row fits a phone. Each move's plain line is in its tooltip, in this table, and in the fight log when the move begins.

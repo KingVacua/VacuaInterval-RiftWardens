@@ -239,6 +239,8 @@ var owner_name := ""
 var _trade_pending: Dictionary = {}
 var _expired_trade_names: Dictionary = {}
 var _board_cleared := false
+## Per-request grant reason overrides set by a finished fight.
+var _grant_reasons: Dictionary = {}
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -363,6 +365,7 @@ func join(name: String, peer := 0) -> Dictionary:
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
 		_enter(String(chapter["start"]))
+	_note_start_grant(clean, "join")
 	return view(clean)
 
 
@@ -503,6 +506,8 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 			active_fight.server_now = now_time
 	var expired_deliver := expire_trades()
 	var answer := {"view": view(name), "changed": false, "ignored": ""}
+	var grant_before: Dictionary = {}
+	var grant_active := store != null
 	if seq > 0 and seq == int(p.get("seq", 0)):
 		answer["ignored"] = "repeat"
 	elif seq > 0 and seq < int(p.get("seq", 0)):
@@ -511,11 +516,17 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 		if seq > 0:
 			p["seq"] = seq
 		var was_resting := bool(p.get("resting", false))
+		if grant_active:
+			grant_before = _grant_snapshot()
+			_grant_reasons = {}
 		answer = _dispatch(name, action, payload)
 		if was_resting and not bool(p.get("resting", false)) and not bool(answer.get("changed", false)):
 			answer["changed"] = true
 		if bool(answer.get("changed", false)):
 			save_all()
+		if grant_active:
+			_grant_record(grant_before, _grant_snapshot(), name, _grant_reason(action))
+			_grant_reasons = {}
 	if not expired_deliver.is_empty():
 		answer = _merge_trade_deliver(answer, expired_deliver)
 	return answer
@@ -616,6 +627,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
 		_enter(String(chapter["start"]))
+	_note_start_grant(name, "join")
 	return view(name)
 
 
@@ -878,6 +890,11 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 ## asked for a tile. Returns true when anyone moved.
 func step() -> bool:
 	var moved := false
+	var grant_active := store != null
+	var grant_before: Dictionary = {}
+	if grant_active:
+		grant_before = _grant_snapshot()
+		_grant_reasons = {}
 	for name: String in players:
 		var p: Dictionary = players[name]
 		var route: Array = p.get("path", [])
@@ -901,14 +918,21 @@ func step() -> bool:
 				p["line"] = GATE_OUT_LINE if dest_map == WILD_MAP else GATE_IN_LINE
 				if dest_map == TOWN_MAP:
 					_remember_safe_town(name, Vector2i(dest.gate.x, dest.gate.y))
+				if grant_active:
+					_grant_reasons[name] = "gate"
 				moved = true
 				continue
 		p["x"] = next.x
 		p["y"] = next.y
 		if map_id == TOWN_MAP:
 			_remember_safe_town(name, next)
+		if grant_active:
+			_grant_reasons[name] = "walk"
 		moved = true
 	_check_trades_after_step()
+	if grant_active and moved:
+		_grant_record(grant_before, _grant_snapshot(), "", "walk")
+		_grant_reasons = {}
 	return moved
 
 
@@ -1624,6 +1648,13 @@ func _record_fight(fight) -> void:
 		result_copy["health"] = health
 		if String(fight.mode) == "creature":
 			_apply_creature_outcome(fight, owner, result_copy)
+			_grant_reasons[owner] = (
+				"fight win" if String(fight.result.get("winner", "")) == "left" else "fight loss"
+			)
+		elif pvp:
+			_grant_reasons[owner] = "fight win" if owner == winner_owner else "fight loss"
+		else:
+			_grant_reasons[owner] = "training fight"
 		players[owner]["last_fight"] = result_copy
 		if pvp:
 			# The fight health becomes the character's saved health, side by side.
@@ -1672,7 +1703,18 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 				if not item.is_empty():
 					var tile := Vector2i(int(creature.get("x", 0)), int(creature.get("y", 0)))
 					if ground.can_add(tile, item, WILD_MAP):
-						ground.add_items(tile, item, count, WILD_MAP)
+						var added: bool = ground.add_items(tile, item, count, WILD_MAP)
+						if added:
+							_write_grant(
+								owner,
+								[
+									(
+										"creature drop %s x%d on tile %d,%d"
+										% [item, count, tile.x, tile.y]
+									)
+								],
+								"creature drop"
+							)
 		if not role.is_empty():
 			var saved: Dictionary = party.get("health", {})
 			var left_health := int((result_copy.get("health", {}) as Dictionary).get(fid, 1))
@@ -2612,6 +2654,351 @@ func _no_change(name: String, why: String) -> Dictionary:
 	return {"view": view(name), "changed": false, "ignored": why}
 
 
+## One plain line for each character whose granted state changed, with the time
+## added by the store, the character name, what changed, amount and reason.
+func _grant_record(
+	before: Dictionary, after: Dictionary, actor: String, default_reason: String
+) -> void:
+	if store == null:
+		return
+	for raw_name: Variant in after:
+		var name := String(raw_name)
+		if not before.has(name):
+			continue
+		var old_state: Dictionary = before[name]
+		var new_state: Dictionary = after[name]
+		var changes: Array = _grant_changes(old_state, new_state, name == actor)
+		if changes.is_empty():
+			continue
+		var reason := String(_grant_reasons.get(name, default_reason))
+		_write_grant(name, changes, reason)
+
+
+func _write_grant(name: String, changes: Array, reason: String) -> void:
+	if store == null or changes.is_empty():
+		return
+	var text := (
+		"grant "
+		+ name
+		+ ": "
+		+ ", ".join(PackedStringArray(changes))
+		+ "; reason: "
+		+ reason
+	)
+	store.grant(text)
+
+
+func _note_start_grant(name: String, reason: String) -> void:
+	if store == null:
+		return
+	var state: Dictionary = _grant_state_of(name)
+	if state.is_empty():
+		return
+	var bits: Array = [
+		"role " + String(state.get("role", "")),
+		(
+			"position %s %d,%d"
+			% [
+				String(state.get("map", "")),
+				int(state.get("x", 0)),
+				int(state.get("y", 0)),
+			]
+		),
+		"health " + str(int(state.get("health", 0))),
+	]
+	_write_grant(name, bits, reason)
+
+
+func _grant_snapshot() -> Dictionary:
+	var out: Dictionary = {}
+	for name: String in players:
+		var state: Dictionary = _grant_state_of(name)
+		if not state.is_empty():
+			out[name] = state
+	return out
+
+
+func _grant_state_of(name: String) -> Dictionary:
+	var p: Dictionary = players.get(name, {})
+	if p.is_empty():
+		return {}
+	var role := String(p.get("role", ""))
+	var character: Dictionary = {}
+	var all_characters: Variant = party.get("characters", {})
+	if typeof(all_characters) == TYPE_DICTIONARY:
+		var raw_character: Variant = (all_characters as Dictionary).get(role, {})
+		if typeof(raw_character) == TYPE_DICTIONARY:
+			character = raw_character
+	var skills_state: Dictionary = {}
+	var raw_skills: Variant = character.get("skills", {})
+	if typeof(raw_skills) == TYPE_DICTIONARY:
+		for sid: Variant in raw_skills:
+			var raw_row: Variant = (raw_skills as Dictionary)[sid]
+			if typeof(raw_row) == TYPE_DICTIONARY:
+				skills_state[String(sid)] = {
+					"uses": int((raw_row as Dictionary).get("uses", 0)),
+					"level": int((raw_row as Dictionary).get("level", 1)),
+				}
+	var progress_state: Dictionary = {}
+	if not character.is_empty() and not progress_config.is_empty():
+		progress_state = Progress.skills_of(character, progress_config).duplicate(true)
+	var traits_state: Dictionary = {}
+	for key: String in ["talents", "traits", "characteristics", "marks", "bonds"]:
+		var raw_list: Variant = character.get(key, [])
+		traits_state[key] = (raw_list as Array).duplicate() if typeof(raw_list) == TYPE_ARRAY else []
+	var stats_state: Dictionary = {}
+	var raw_stats: Variant = party.get("stats", {})
+	if typeof(raw_stats) == TYPE_DICTIONARY:
+		var role_stats: Variant = (raw_stats as Dictionary).get(role, {})
+		if typeof(role_stats) == TYPE_DICTIONARY:
+			for st: Variant in role_stats:
+				stats_state[String(st)] = int((role_stats as Dictionary)[st])
+	var party_items: Array = []
+	var raw_items: Variant = party.get("items", [])
+	if typeof(raw_items) == TYPE_ARRAY:
+		party_items = (raw_items as Array).duplicate()
+	var inventory: Array = []
+	if trade != null:
+		inventory = trade.inventory_of(name).duplicate()
+	var bank_list: Array = []
+	if bank != null:
+		bank_list = bank.bank_of(name).duplicate()
+	var safe: Dictionary = {}
+	var raw_safe: Variant = p.get("safe", {})
+	if typeof(raw_safe) == TYPE_DICTIONARY:
+		safe = (raw_safe as Dictionary).duplicate(true)
+	return {
+		"role": role,
+		"skills": skills_state.duplicate(true),
+		"progress": progress_state,
+		"traits": traits_state,
+		"experience": int(party.get("experience", 0)),
+		"total_experience": int(party.get("total_experience", 0)),
+		"health": Rules.health_of(party, role) if not role.is_empty() else 0,
+		"stats": stats_state,
+		"party_items": party_items,
+		"inventory": inventory,
+		"bank": bank_list,
+		"map": _map_of_player(name),
+		"x": int(p.get("x", 0)),
+		"y": int(p.get("y", 0)),
+		"safe": safe,
+		"page": bool(p.get("page", false)),
+		"beat": beat_id,
+		"finished": finished,
+	}
+
+
+func _grant_signed(amount: int) -> String:
+	if amount > 0:
+		return "+" + str(amount)
+	return str(amount)
+
+
+func _grant_key_union(a: Variant, b: Variant) -> Array:
+	var seen: Dictionary = {}
+	if typeof(a) == TYPE_DICTIONARY:
+		for key: Variant in a:
+			seen[String(key)] = true
+	if typeof(b) == TYPE_DICTIONARY:
+		for key: Variant in b:
+			seen[String(key)] = true
+	var out: Array = seen.keys()
+	out.sort()
+	return out
+
+
+func _grant_counts(list: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for entry: Variant in list:
+		var id := String(entry)
+		out[id] = int(out.get(id, 0)) + 1
+	return out
+
+
+func _grant_item_diff(label: String, old_list: Variant, new_list: Variant) -> Array:
+	var bits: Array = []
+	var old_counts := _grant_counts(old_list)
+	var new_counts := _grant_counts(new_list)
+	for raw: Variant in _grant_key_union(old_counts, new_counts):
+		var id := String(raw)
+		var delta: int = int(new_counts.get(id, 0)) - int(old_counts.get(id, 0))
+		if delta != 0:
+			bits.append("%s %s %s" % [label, id, _grant_signed(delta)])
+	return bits
+
+
+func _grant_changes(old_state: Dictionary, new_state: Dictionary, include_shared: bool) -> Array:
+	var bits: Array = []
+	var old_map := String(old_state.get("map", ""))
+	var new_map := String(new_state.get("map", ""))
+	var old_x := int(old_state.get("x", 0))
+	var new_x := int(new_state.get("x", 0))
+	var old_y := int(old_state.get("y", 0))
+	var new_y := int(new_state.get("y", 0))
+	if old_map != new_map or old_x != new_x or old_y != new_y:
+		bits.append(
+			"position %s %d,%d to %s %d,%d" % [old_map, old_x, old_y, new_map, new_x, new_y]
+		)
+	var old_safe: Dictionary = old_state.get("safe", {})
+	var new_safe: Dictionary = new_state.get("safe", {})
+	if old_safe != new_safe:
+		bits.append(
+			"safe %s %d,%d to %s %d,%d"
+			%
+			[
+				String(old_safe.get("map", "")),
+				int(old_safe.get("x", 0)),
+				int(old_safe.get("y", 0)),
+				String(new_safe.get("map", "")),
+				int(new_safe.get("x", 0)),
+				int(new_safe.get("y", 0)),
+			]
+		)
+	var old_health := int(old_state.get("health", 0))
+	var new_health := int(new_state.get("health", 0))
+	if old_health != new_health:
+		bits.append(
+			"health %d to %d (%s)" % [old_health, new_health, _grant_signed(new_health - old_health)]
+		)
+	bits.append_array(
+		_grant_item_diff("inventory", old_state.get("inventory", []), new_state.get("inventory", []))
+	)
+	bits.append_array(_grant_item_diff("bank", old_state.get("bank", []), new_state.get("bank", [])))
+	var old_skills: Dictionary = old_state.get("skills", {})
+	var new_skills: Dictionary = new_state.get("skills", {})
+	for raw_sid: Variant in _grant_key_union(old_skills, new_skills):
+		var sid := String(raw_sid)
+		var old_row: Dictionary = old_skills.get(sid, {})
+		var new_row: Dictionary = new_skills.get(sid, {})
+		var old_uses := int(old_row.get("uses", 0))
+		var new_uses := int(new_row.get("uses", 0))
+		var old_level := int(old_row.get("level", 1))
+		var new_level := int(new_row.get("level", 1))
+		if old_uses != new_uses:
+			bits.append("skill %s uses %s" % [sid, _grant_signed(new_uses - old_uses)])
+		if old_level != new_level:
+			bits.append("skill %s level %d to %d" % [sid, old_level, new_level])
+	var old_progress: Dictionary = old_state.get("progress", {})
+	var new_progress: Dictionary = new_state.get("progress", {})
+	for raw_pid: Variant in _grant_key_union(old_progress, new_progress):
+		var pid := String(raw_pid)
+		var old_p: Dictionary = old_progress.get(pid, {})
+		var new_p: Dictionary = new_progress.get(pid, {})
+		var old_pl := int(old_p.get("level", 1))
+		var new_pl := int(new_p.get("level", 1))
+		var old_pe := int(old_p.get("experience", 0))
+		var new_pe := int(new_p.get("experience", 0))
+		if old_pl != new_pl:
+			bits.append("skill progress %s level %d to %d" % [pid, old_pl, new_pl])
+		elif old_pe != new_pe:
+			bits.append("skill progress %s experience %s" % [pid, _grant_signed(new_pe - old_pe)])
+	var old_stats: Dictionary = old_state.get("stats", {})
+	var new_stats: Dictionary = new_state.get("stats", {})
+	for raw_stat: Variant in _grant_key_union(old_stats, new_stats):
+		var stat := String(raw_stat)
+		var old_value := int(old_stats.get(stat, 0))
+		var new_value := int(new_stats.get(stat, 0))
+		if old_value != new_value:
+			bits.append(
+				"stat %s %d to %d (%s)"
+				% [stat, old_value, new_value, _grant_signed(new_value - old_value)]
+			)
+	var old_traits: Dictionary = old_state.get("traits", {})
+	var new_traits: Dictionary = new_state.get("traits", {})
+	for kind: String in ["talents", "traits", "characteristics", "marks", "bonds"]:
+		bits.append_array(_grant_item_diff(kind, old_traits.get(kind, []), new_traits.get(kind, [])))
+	if bool(old_state.get("page", false)) != bool(new_state.get("page", false)):
+		bits.append(
+			"chapter page " + ("open" if bool(new_state.get("page", false)) else "closed")
+		)
+	if include_shared:
+		var old_exp := int(old_state.get("experience", 0))
+		var new_exp := int(new_state.get("experience", 0))
+		if old_exp != new_exp:
+			bits.append(
+				"experience %s (now %d)" % [_grant_signed(new_exp - old_exp), new_exp]
+			)
+		var old_total := int(old_state.get("total_experience", 0))
+		var new_total := int(new_state.get("total_experience", 0))
+		if old_total != new_total:
+			bits.append(
+				"total experience %s (now %d)" % [_grant_signed(new_total - old_total), new_total]
+			)
+		bits.append_array(
+			_grant_item_diff(
+				"chapter items",
+				old_state.get("party_items", []),
+				new_state.get("party_items", [])
+			)
+		)
+		var old_beat := String(old_state.get("beat", ""))
+		var new_beat := String(new_state.get("beat", ""))
+		if old_beat != new_beat:
+			bits.append(
+				"chapter beat %s to %s"
+				%
+				[
+					old_beat if not old_beat.is_empty() else "(none)",
+					new_beat if not new_beat.is_empty() else "(none)",
+				]
+			)
+		if bool(old_state.get("finished", false)) != bool(new_state.get("finished", false)):
+			bits.append(
+				"chapter finished " + ("yes" if bool(new_state.get("finished", false)) else "no")
+			)
+	return bits
+
+
+func _grant_reason(action: String) -> String:
+	match action:
+		"choose":
+			return "chapter choice"
+		"roll":
+			return "chapter check"
+		"advance":
+			return "chapter advance"
+		"use_item":
+			return "item use"
+		"act":
+			return "chapter act"
+		"press":
+			return "chapter open"
+		"close":
+			return "chapter close"
+		"take_offer", "pass_offer":
+			return "chapter offer"
+		"raise":
+			return "chapter raise"
+		"rest":
+			return "chapter rest"
+		"work":
+			return "work"
+		"bank_deposit", "bank_withdraw":
+			return "bank"
+		"drop", "drop_item":
+			return "drop"
+		"take":
+			return "take"
+		"trade_offer", "trade_answer", "trade_respond":
+			return "trade"
+		"trade_accept", "trade_decline", "trade_change":
+			return "trade"
+		"start_fight", "fight_action", "fight_pick", "fight_move", "fight_ring":
+			return "fight"
+		"fight_press", "fight_tick", "fight_close", "fight_leave", "leave_fight":
+			return "fight"
+		"walk_away", "fight_creature", "creature_fight":
+			return "fight"
+		"walk":
+			return "walk"
+		"stop":
+			return "stop"
+	return action
+
+
 func _choose(name: String, payload: Dictionary) -> Dictionary:
 	var beat := current_beat()
 	if String(beat.get("kind", "")) != "choice":
@@ -2819,6 +3206,11 @@ func advance_rest(delta: float) -> bool:
 	var gain := WorldRest.health_per_tick(rest_config)
 	if step <= 0.0 or gain <= 0:
 		return false
+	var grant_active := store != null
+	var grant_before: Dictionary = {}
+	if grant_active:
+		grant_before = _grant_snapshot()
+		_grant_reasons = {}
 	var changed := false
 	for name: String in order:
 		if not players.has(name):
@@ -2864,6 +3256,9 @@ func advance_rest(delta: float) -> bool:
 			changed = true
 		if bool(p.get("resting", false)):
 			p["rest_elapsed"] = elapsed
+	if grant_active and changed:
+		_grant_record(grant_before, _grant_snapshot(), "", "rest tick")
+		_grant_reasons = {}
 	return changed
 
 

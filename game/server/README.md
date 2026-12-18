@@ -472,6 +472,28 @@ The server owns a plain `skills` command for the viewing player's own growth. It
 
 Every view carries one top-level `skills` object for the viewing player only: `nothing_risen`, `cap_reached`, `cap_line`, `experience` (`name`, `to_spend`, `total`, `line`), `rows` (one per skill with `name`, `kind`, `level`, `to_next`, `progress_text`, `line`, and for fight skills `experience` and `experience_needed`), `lines` and `text`. It never includes another player's skills, seeds, raw saved fields or skill use counts. The `skills` command uses this same data for its line, and the client sheet draws the lines from the fields; these fields make protocol 17. Headless tests in `game/tests/world_check.gd` and `game/tests/account_check.gd` cover the new-character line, matching saved values after relog and restart, caps and reset, fight pick block, wild use, rest rule, isolation and matching output.
 
+## Grant log
+
+Each time the server changes a character's skills (chapter skill uses and
+levels), skill progress (fight skill level and experience), experience, items
+(inventory, bank or chapter items), health, traits, chapter position or map and
+tile position, it appends one plain line to `grants.log` in the server data
+folder through `game/server/store.gd`. Each line has the server time, the
+character name, what changed with old and new values or amount, and the reason,
+for example `2026-12-18 ... grant Mara: health 5 to 7 (+2); reason: rest tick`.
+Reasons include `fight win`, `fight loss`, `creature drop`, `rest tick`, `trade`,
+`work`, `bank`, `drop`, `take`, `item use`, `chapter choice`, `chapter check`,
+`chapter advance`, `chapter act`, `chapter raise`, `gate` and `walk`. A new
+character or seat writes one `join` line with role, position and health.
+
+The log is append-only and owner-only, rolls over to `grants.log.1` at 256 KiB,
+and is never sent to clients; no view field or protocol version changed
+(protocol stays 17). Refusals, no-op actions, repeated messages, lost
+connections and a client claiming state write nothing. Logging never changes a
+game result. A character's previous state is compared before and after each
+accepted action and each server tick, so a granted change writes exactly one
+line and a no-op writes none.
+
 ## The town
 
 A player joins the town at a free start tile next to the marked tile. Click the
@@ -808,11 +830,12 @@ a half-written character file is ignored with one `ignored half save: <file>`
 line, and the character loads the last good `.bak` file. A save happens at the
 end of every beat, on a clean disconnect and when the server stops. Plain events
 (join, leave, save wrote, save failed, refused line, trade completed) are also
-written to the owner-only `events.log`.
+written to the owner-only `events.log`. Server grant lines are written to the
+owner-only `grants.log` as described under Grant log.
 
 The data folder and its `accounts` and `characters` folders are made owner-only
-(0700) and every saved file, including `limits.json`, `audit.log`, `events.log`
-and `server.lock`, and every backup copy, is owner-only (0600) on a Unix system, so
+(0700) and every saved file, including `limits.json`, `audit.log`, `events.log`,
+`grants.log` and `server.lock`, and every backup copy, is owner-only (0600) on a Unix system, so
 another local user cannot read the hashes, the reset token hashes, the try
 counts or the character saves. Every save also keeps the old file as
 `<file>.bak`; a read whose main file is missing or broken falls back to it, and

@@ -8,6 +8,8 @@ extends SceneTree
 ## Prints "WORLD OK" and exits 0, or lists the failures and exits 1.
 
 const WorldRules := preload("res://server/world_rules.gd")
+const StoreScript := preload("res://server/store.gd")
+const NetScript := preload("res://server/net.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
 const WorldLife := preload("res://server/world_life.gd")
@@ -114,6 +116,8 @@ func _run() -> void:
 	_test_wild_creature_loss_and_refusals()
 	_test_second_wild_creature_end_to_end()
 	_test_wild_creature_gate_isolation_and_client()
+	_test_grant_log_records_grants_only()
+	_test_grant_log_rotation_and_privacy()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -4291,6 +4295,414 @@ func _test_wild_creature_gate_isolation_and_client() -> void:
 	if not (sent[sent.size() - 1].get("payload", {}) as Dictionary).is_empty():
 		_fail("the fight creature command sent numbers or extra fields: " + str(sent))
 	client.queue_free()
+
+
+func _grant_temp_store() -> Dictionary:
+	var dir := "user://grant_check_" + str(Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(dir)
+	return {"dir": dir, "store": StoreScript.new(dir)}
+
+
+func _grant_lines(store) -> Array:
+	var path: String = store.root.path_join(StoreScript.GRANT_NAME)
+	if not FileAccess.file_exists(path):
+		return []
+	var out: Array = []
+	for line: String in FileAccess.get_file_as_string(path).split("\n", false):
+		if not line.strip_edges().is_empty():
+			out.append(line)
+	return out
+
+
+func _grant_new(store, before: int) -> Array:
+	var all := _grant_lines(store)
+	var out: Array = []
+	var index := before
+	while index < all.size():
+		out.append(all[index])
+		index += 1
+	return out
+
+
+func _grant_has(lines: Array, name: String, reason: String, needle := "") -> bool:
+	for raw: Variant in lines:
+		var line := String(raw)
+		if line.find("grant " + name + ":") < 0:
+			continue
+		if line.find("reason: " + reason) < 0:
+			continue
+		if needle.is_empty() or line.find(needle) >= 0:
+			return true
+	return false
+
+
+func _test_grant_log_records_grants_only() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _rules()
+	rules.store = store
+	rules.now_time = 1000.0
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	var start_lines := _grant_lines(store)
+	if start_lines.size() != 2:
+		_fail("a new character start did not write one grant line each: " + str(start_lines))
+	if not _grant_has(start_lines, "ann", "join", "position town"):
+		_fail("the start grant line is missing name, position or reason: " + str(start_lines))
+	for raw: Variant in start_lines:
+		var line := String(raw)
+		if not line.substr(0, 4).is_valid_int() or line.find(" grant ") < 0:
+			_fail("a grant line has no time or plain style: " + line)
+	var ann_role := String(rules.players["ann"].get("role", ""))
+	# A rest start with no health change writes nothing; one tick writes one line.
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = WorldRest.REST_TILE.x
+	rules.players["ann"]["y"] = WorldRest.REST_TILE.y
+	rules.players["ann"]["path"] = []
+	rules.party["health"][ann_role] = 5
+	var before := _grant_lines(store).size()
+	var rest_start: Dictionary = rules.handle("ann", "rest", {}, 1)
+	if String(rest_start.get("ignored", "")) != "":
+		_fail("rest at the rest spot was refused: " + str(rest_start.get("ignored", "")))
+	if _grant_lines(store).size() != before:
+		_fail("starting rest with no health change wrote a grant line")
+	rules.advance_rest(2.0)
+	var new_lines := _grant_new(store, before)
+	if new_lines.size() != 1:
+		_fail("a rest tick did not write exactly one grant line: " + str(new_lines))
+	elif not _grant_has(new_lines, "ann", "rest tick", "health 5 to 7 (+2)"):
+		_fail("the rest tick grant line has wrong name, amount or reason: " + str(new_lines))
+	if int(rules.party["health"].get(ann_role, 0)) != 7:
+		_fail("the rest tick did not still restore health: " + str(rules.party["health"]))
+	before = _grant_lines(store).size()
+	rules.advance_rest(0.0)
+	if _grant_lines(store).size() != before:
+		_fail("a rest tick with no change wrote a grant line")
+	# One work act writes one skill line; a repeat and a refused act write none.
+	rules.players["ann"]["x"] = WorldWork.WORK_TILE.x
+	rules.players["ann"]["y"] = WorldWork.WORK_TILE.y
+	rules.players["ann"]["work"] = {}
+	rules.now_time = 1000.0
+	before = _grant_lines(store).size()
+	var worked: Dictionary = rules.handle("ann", "work", {}, 2)
+	if String(worked.get("ignored", "")) != "":
+		_fail("work at the work spot was refused: " + str(worked.get("ignored", "")))
+	new_lines = _grant_new(store, before)
+	if new_lines.size() != 1 or not _grant_has(new_lines, "ann", "work", "skill repair uses +1"):
+		_fail("a work act did not write exactly one skill grant line: " + str(new_lines))
+	var uses := RpgSkills.uses_of(rules.party["characters"][ann_role], "repair")
+	if uses != 1:
+		_fail("the work skill use did not behave the same: " + str(uses))
+	before = _grant_lines(store).size()
+	var repeat: Dictionary = rules.handle("ann", "work", {}, 2)
+	if String(repeat.get("ignored", "")) != "repeat":
+		_fail("a repeated work message was not ignored: " + str(repeat.get("ignored", "")))
+	if _grant_lines(store).size() != before:
+		_fail("a repeated work message wrote a grant line")
+	var too_soon: Dictionary = rules.handle("ann", "work", {}, 3)
+	if String(too_soon.get("ignored", "")) != WorldWork.TOO_SOON_LINE:
+		_fail("working again before the wait was not refused: " + str(too_soon.get("ignored", "")))
+	if _grant_lines(store).size() != before:
+		_fail("a refused work act wrote a grant line")
+	rules.players["ann"]["x"] = 0
+	rules.players["ann"]["y"] = 0
+	rules.now_time = 2000.0
+	var away: Dictionary = rules.handle("ann", "work", {}, 4)
+	if String(away.get("ignored", "")) != WorldWork.NO_WORK_LINE:
+		_fail("work away from the spot was not refused: " + str(away.get("ignored", "")))
+	if _grant_lines(store).size() != before:
+		_fail("a refused work away from the spot wrote a grant line")
+	# A bank deposit writes one line for both sides; refused acts write none.
+	rules.players["ann"]["x"] = WorldBank.BANK_TILE.x
+	rules.players["ann"]["y"] = WorldBank.BANK_TILE.y
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.party["items"] = []
+	rules.bank.set_bank("ann", [])
+	before = _grant_lines(store).size()
+	var deposited: Dictionary = rules.handle("ann", "bank_deposit", {"item": "item-might"}, 5)
+	if String(deposited.get("ignored", "")) != "":
+		_fail("bank deposit was refused: " + str(deposited.get("ignored", "")))
+	new_lines = _grant_new(store, before)
+	if (
+		new_lines.size() != 1
+		or not _grant_has(new_lines, "ann", "bank", "inventory item-might -1")
+		or not _grant_has(new_lines, "ann", "bank", "bank item-might +1")
+	):
+		_fail("a bank deposit did not write one correct grant line: " + str(new_lines))
+	if rules.trade.inventory_of("ann") != [] or rules.bank.bank_of("ann") != ["item-might"]:
+		_fail("a bank deposit did not behave the same")
+	before = _grant_lines(store).size()
+	var no_item: Dictionary = rules.handle("ann", "bank_deposit", {"item": "item-might"}, 6)
+	if String(no_item.get("ignored", "")) != WorldBank.NO_ITEM_LINE:
+		_fail("an empty bank deposit was not refused: " + str(no_item.get("ignored", "")))
+	var no_bank_item: Dictionary = rules.handle("ann", "bank_withdraw", {"item": "item-rest"}, 7)
+	if String(no_bank_item.get("ignored", "")) != WorldBank.BANK_NO_ITEM_LINE:
+		_fail("a missing bank withdraw was not refused: " + str(no_bank_item.get("ignored", "")))
+	if _grant_lines(store).size() != before:
+		_fail("a refused bank act wrote a grant line")
+	# A real server step writes one position line; a blocked walk writes none.
+	var town_map = rules._map_of(WorldRules.TOWN_MAP)
+	var here := Vector2i(16, 14)
+	var next := Vector2i(-1, -1)
+	for offset: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var tile := here + offset
+		if town_map != null and town_map.walkable(tile.x, tile.y):
+			next = tile
+			break
+	if next.x >= 0:
+		rules.players["ann"]["x"] = here.x
+		rules.players["ann"]["y"] = here.y
+		rules.players["ann"]["path"] = []
+		rules.players["ann"]["safe"] = {"map": WorldRules.TOWN_MAP, "x": here.x, "y": here.y}
+		before = _grant_lines(store).size()
+		var walk_out: Dictionary = rules.handle(
+			"ann", "walk", {"to": {"x": next.x, "y": next.y}}, 8
+		)
+		if String(walk_out.get("ignored", "")) != "":
+			_fail("a walk to an open tile was refused: " + str(walk_out.get("ignored", "")))
+		if _grant_lines(store).size() != before:
+			_fail("planning a walk wrote a grant line before the position changed")
+		rules.step()
+		new_lines = _grant_new(store, before)
+		if (
+			new_lines.size() != 1
+			or not _grant_has(
+				new_lines,
+				"ann",
+				"walk",
+				"position town 16,14 to town " + str(next.x) + "," + str(next.y)
+			)
+		):
+			_fail("a server walk step did not write one position grant line: " + str(new_lines))
+		var blocked := Vector2i(-1, -1)
+		var mh := int(town_map.height)
+		var mw := int(town_map.width)
+		for ty: int in mh:
+			for tx: int in mw:
+				if blocked.x < 0 and not town_map.walkable(tx, ty):
+					blocked = Vector2i(tx, ty)
+		if blocked.x >= 0:
+			before = _grant_lines(store).size()
+			var blocked_walk: Dictionary = rules.handle(
+				"ann", "walk", {"to": {"x": blocked.x, "y": blocked.y}}, 9
+			)
+			if String(blocked_walk.get("ignored", "")) != "that tile is blocked":
+				_fail("a walk to a blocked tile was not refused")
+			if _grant_lines(store).size() != before:
+				_fail("a refused walk wrote a grant line")
+	else:
+		_fail("no walkable neighbour was found for the grant walk test")
+	# A completed trade writes one line per character; earlier steps write none.
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = 16
+	rules.players["ann"]["y"] = 14
+	rules.players["bob"]["map"] = WorldRules.TOWN_MAP
+	rules.players["bob"]["x"] = 17
+	rules.players["bob"]["y"] = 14
+	rules.players["ann"]["path"] = []
+	rules.players["bob"]["path"] = []
+	before = _grant_lines(store).size()
+	var offer: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 10
+	)
+	if String(offer.get("ignored", "")) != "":
+		_fail("the trade offer for the grant test was refused: " + str(offer.get("ignored", "")))
+	var change: Dictionary = rules.handle(
+		"bob", "trade_change", {"items": ["item-wits"]}, 1
+	)
+	if String(change.get("ignored", "")) != "":
+		_fail("the trade change for the grant test was refused: " + str(change.get("ignored", "")))
+	var accept_a: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 11)
+	if String(accept_a.get("ignored", "")) != "":
+		_fail(
+			"the first trade accept for the grant test was refused: "
+			+ str(accept_a.get("ignored", ""))
+		)
+	if _grant_lines(store).size() != before:
+		_fail("a trade offer, change or first accept moved items or wrote a grant line")
+	var accept_b: Dictionary = rules.handle("bob", "trade_accept", {"accept": true}, 2)
+	if String(accept_b.get("ignored", "")) != "":
+		_fail(
+			"the second trade accept for the grant test was refused: "
+			+ str(accept_b.get("ignored", ""))
+		)
+	new_lines = _grant_new(store, before)
+	if new_lines.size() != 2:
+		_fail("a completed trade did not write one grant line per character: " + str(new_lines))
+	if (
+		not _grant_has(new_lines, "ann", "trade", "inventory item-might -1")
+		or not _grant_has(new_lines, "ann", "trade", "inventory item-wits +1")
+		or not _grant_has(new_lines, "bob", "trade", "inventory item-wits -1")
+		or not _grant_has(new_lines, "bob", "trade", "inventory item-might +1")
+	):
+		_fail("the trade grant lines have wrong changes or reason: " + str(new_lines))
+	if rules.trade.inventory_of("ann") != ["item-wits"]:
+		_fail("the grant test trade gave ann the wrong items: " + str(rules.trade.inventory_of("ann")))
+	if rules.trade.inventory_of("bob") != ["item-might"]:
+		_fail("the grant test trade gave bob the wrong items: " + str(rules.trade.inventory_of("bob")))
+	before = _grant_lines(store).size()
+	var refused_trade: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 12)
+	if String(refused_trade.get("ignored", "")) != WorldTrade.NOT_OPEN_LINE:
+		_fail("an accept with no trade open was not refused: " + str(refused_trade.get("ignored", "")))
+	if _grant_lines(store).size() != before:
+		_fail("a refused trade act wrote a grant line")
+	# A chapter choice writes one line for the actor with the beat, item and skill.
+	rules.party["items"] = []
+	rules.party["experience"] = 0
+	rules.party["total_experience"] = 0
+	rules.trade.set_inventory("ann", [])
+	rules.bank.set_bank("ann", [])
+	rules.beat_id = "beat-02"
+	rules.check = {}
+	rules.finished = false
+	rules.advanced_beat = ""
+	rules.players["ann"]["acted"] = ""
+	var role_ids: Array = rules.party.get("roles", [])
+	var turn_index := role_ids.find(ann_role)
+	if turn_index >= 0:
+		rules.party["turn"] = turn_index
+	before = _grant_lines(store).size()
+	var chosen: Dictionary = rules.handle("ann", "choose", {"index": 0}, 20)
+	if String(chosen.get("ignored", "")) != "":
+		_fail("the chapter choice for the grant test was refused: " + str(chosen.get("ignored", "")))
+	new_lines = _grant_new(store, before)
+	if new_lines.size() != 1:
+		_fail("a chapter choice did not write exactly one grant line: " + str(new_lines))
+	if (
+		not _grant_has(new_lines, "ann", "chapter choice", "chapter beat beat-02 to beat-03")
+		or not _grant_has(new_lines, "ann", "chapter choice", "inventory item-might +1")
+		or not _grant_has(new_lines, "ann", "chapter choice", "skill fight hand to hand uses +1")
+	):
+		_fail("the chapter choice grant line is missing change, amount or reason: " + str(new_lines))
+	before = _grant_lines(store).size()
+	var repeated_choice: Dictionary = rules.handle("ann", "choose", {"index": 0}, 20)
+	if String(repeated_choice.get("ignored", "")) != "repeat":
+		_fail("a repeated chapter choice was not ignored: " + str(repeated_choice.get("ignored", "")))
+	var refused_choice: Dictionary = rules.handle("ann", "choose", {"index": 0}, 21)
+	if String(refused_choice.get("ignored", "")) == "":
+		_fail("a refused chapter choice was accepted")
+	if _grant_lines(store).size() != before:
+		_fail("a repeated or refused chapter choice wrote a grant line")
+	# A creature win writes one fight line and one drop line; a loss writes one return line.
+	var win_rules = _wild_creature_rules()
+	win_rules.store = store
+	var first: Dictionary = win_rules.creatures.creatures[0]
+	var spawn := Vector2i(int(first.get("x", 0)), int(first.get("y", 0)))
+	before = _grant_lines(store).size()
+	var started: Dictionary = win_rules.handle("ann", "fight_creature", {"target": "creature"}, 0)
+	if String(started.get("ignored", "")) != "" or String(win_rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the creature win grant fight did not start: " + str(started.get("ignored", "")))
+		return
+	var fake_move: Dictionary = win_rules.handle("ann", "fight_move", {"id": "table:m1", "percent": 99}, 0)
+	if String(fake_move.get("ignored", "")) != Fight.SERVER_OWNS:
+		_fail("a fake creature move number was not refused")
+	if _grant_lines(store).size() != before:
+		_fail("a refused creature fight move wrote a grant line")
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var now: Dictionary = win_rules.view("ann").get("fight", {})
+		if now.is_empty() or bool(now.get("finished", false)):
+			break
+		var tell := String(now.get("tells", {}).get("right", ""))
+		var pick := "table:m1"
+		if tell.contains("gives ground"):
+			pick = "table:m2"
+		elif tell.contains("presses"):
+			pick = "table:m3"
+		var played: Dictionary = win_rules.handle("ann", "fight_move", {"id": pick}, 0)
+		if String(played.get("ignored", "")) != "":
+			_fail("a creature round for the grant test was refused: " + str(played.get("ignored", "")))
+			break
+	var won: Dictionary = win_rules.view("ann").get("fight", {})
+	if not bool(won.get("finished", false)) or String(won.get("result", {}).get("winner", "")) != "left":
+		_fail("the creature grant fight did not end in a win: " + str(won.get("result", {})))
+		return
+	new_lines = _grant_new(store, before)
+	if new_lines.size() != 2:
+		_fail("a creature win did not write one fight line and one drop line: " + str(new_lines))
+	if not _grant_has(new_lines, "ann", "fight win", "skill progress"):
+		_fail("the creature win grant line has no fight win skill progress: " + str(new_lines))
+	if (
+		not _grant_has(new_lines, "ann", "creature drop", "creature drop item-might x1 on tile")
+		or win_rules.ground.count_at(spawn, "item-might", WorldRules.WILD_MAP) != 1
+	):
+		_fail("the creature drop grant line or drop item is wrong: " + str(new_lines))
+	var loss_rules = _wild_creature_rules()
+	loss_rules.store = store
+	var loss_role := String(loss_rules.players["ann"].get("role", ""))
+	loss_rules.party["health"][loss_role] = 1
+	before = _grant_lines(store).size()
+	var loss_start: Dictionary = loss_rules.handle("ann", "fight_creature", {}, 0)
+	if String(loss_rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the creature loss grant fight did not start: " + str(loss_start.get("ignored", "")))
+		return
+	guard = 0
+	while guard < 60:
+		guard += 1
+		var now_loss: Dictionary = loss_rules.view("ann").get("fight", {})
+		if now_loss.is_empty() or bool(now_loss.get("finished", false)):
+			break
+		var lost_move: Dictionary = loss_rules.handle("ann", "fight_move", {"id": "table:m8"}, 0)
+		if String(lost_move.get("ignored", "")) != "":
+			_fail("a loss round for the grant test was refused: " + str(lost_move.get("ignored", "")))
+			break
+	var lost: Dictionary = loss_rules.view("ann").get("fight", {})
+	if not bool(lost.get("finished", false)) or String(lost.get("result", {}).get("winner", "")) != "right":
+		_fail("the creature loss grant fight did not end in a loss: " + str(lost.get("result", {})))
+		return
+	new_lines = _grant_new(store, before)
+	if new_lines.size() != 1:
+		_fail("a creature loss did not write exactly one return grant line: " + str(new_lines))
+	elif (
+		not _grant_has(new_lines, "ann", "fight loss", "position wild")
+		or not _grant_has(new_lines, "ann", "fight loss", "health 1 to 10")
+	):
+		_fail("the creature loss grant line has wrong position, health or reason: " + str(new_lines))
+	if int(loss_rules.party["health"].get(loss_role, 0)) != Rules.HEALTH_MAX:
+		_fail("the lost creature fight did not still restore full health")
+	store.clear()
+
+
+func _test_grant_log_rotation_and_privacy() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	store.grant("x".repeat(StoreScript.GRANT_MAX_BYTES))
+	store.grant("after rollover")
+	var path: String = store.root.path_join(StoreScript.GRANT_NAME)
+	if not FileAccess.file_exists(path):
+		_fail("the grant log file is missing")
+	else:
+		if not FileAccess.file_exists(path + ".1"):
+			_fail("the grant log did not roll over at its size cap")
+		else:
+			var current := FileAccess.get_file_as_string(path)
+			var old := FileAccess.get_file_as_string(path + ".1")
+			if not current.contains("after rollover") or current.contains("xxxxxxxx"):
+				_fail("the fresh grant log did not start clean after rollover")
+			if not old.contains("xxxxxxxx"):
+				_fail("the rolled grant log lost the old line")
+		var size := FileAccess.get_file_as_bytes(path).size()
+		if size > StoreScript.GRANT_MAX_BYTES:
+			_fail("the grant log is over its size cap after rollover: " + str(size))
+		if OS.get_name() != "Windows":
+			var mode: int = FileAccess.get_unix_permissions(path)
+			if mode & 63 != 0 or mode & 384 != 384:
+				_fail("the grant log is not owner-only: " + str(mode))
+	var rules = _rules()
+	rules.store = store
+	rules.join("ann", 1)
+	var view: Dictionary = rules.view("ann")
+	if view.has("grants") or view.has("grant_log") or view.has("grant"):
+		_fail("the view exposes a grant log field")
+	var text := JSON.stringify(view)
+	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
+		_fail("the view carries the grant log or its file name")
+	if NetScript.PROTOCOL_VERSION != 17:
+		_fail("the grant log changed the protocol version: " + str(NetScript.PROTOCOL_VERSION))
+	store.clear()
 
 
 func _test_solo_play_is_unchanged() -> void:

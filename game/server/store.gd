@@ -18,6 +18,8 @@ extends RefCounted
 ##
 ## Account events go to `audit.log`, an owner-only file that is capped and
 ## rotated to `audit.log.1`. It holds no password, no hash and no plain token.
+## Server grant lines go to `grants.log`, an owner-only append-only file that
+## rolls over to `grants.log.1` at GRANT_MAX_BYTES. It is never sent to a client.
 ##
 ## On a Unix system the data folder is owner-only (0700) and every file is
 ## owner-only (0600), so another local user cannot read the hashes, the reset
@@ -36,6 +38,10 @@ const AUDIT_NAME := "audit.log"
 const EVENTS_NAME := "events.log"
 ## The audit file rolls over to `audit.log.1` at this size.
 const AUDIT_MAX_BYTES := 262144
+## Plain grant lines: time, character name, what changed, amount and reason.
+const GRANT_NAME := "grants.log"
+## The grant file rolls over to `grants.log.1` at this size.
+const GRANT_MAX_BYTES := 262144
 
 var root := ""
 ## A test sets this to true to stop a write just before the rename, as a crash
@@ -161,13 +167,21 @@ func _remove_tree(path: String) -> void:
 ## Adds one line to the audit log with the server time. The file is owner-only
 ## and rolls over to `audit.log.1` when it reaches AUDIT_MAX_BYTES.
 func audit(line: String) -> void:
+	_append_capped_log(AUDIT_NAME, AUDIT_MAX_BYTES, line)
+
+
+## Adds one plain grant line with the server time. The file is owner-only,
+## append-only, never sent to clients, and rolls over to `grants.log.1` at
+## GRANT_MAX_BYTES so it cannot fill the disk.
+func grant(line: String) -> void:
+	_append_capped_log(GRANT_NAME, GRANT_MAX_BYTES, line)
+
+
+func _append_capped_log(name: String, max_bytes: int, line: String) -> void:
 	if line.is_empty() or root.is_empty():
 		return
-	var path := root.path_join(AUDIT_NAME)
-	if (
-		FileAccess.file_exists(path)
-		and FileAccess.get_file_as_bytes(path).size() >= AUDIT_MAX_BYTES
-	):
+	var path := root.path_join(name)
+	if FileAccess.file_exists(path) and FileAccess.get_file_as_bytes(path).size() >= max_bytes:
 		var old := path + ".1"
 		if FileAccess.file_exists(old):
 			DirAccess.remove_absolute(old)
@@ -418,7 +432,13 @@ func clear() -> void:
 		for file: String in DirAccess.get_files_at(path):
 			DirAccess.remove_absolute(path.path_join(file))
 	for name: String in [
-		"limits.json", "limits.json.bak", AUDIT_NAME, AUDIT_NAME + ".1", EVENTS_NAME
+		"limits.json",
+		"limits.json.bak",
+		AUDIT_NAME,
+		AUDIT_NAME + ".1",
+		EVENTS_NAME,
+		GRANT_NAME,
+		GRANT_NAME + ".1",
 	]:
 		var path := root.path_join(name)
 		if FileAccess.file_exists(path):

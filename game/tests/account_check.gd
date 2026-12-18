@@ -80,6 +80,7 @@ func _run() -> void:
 	_test_the_data_folder_is_locked_and_backed_up()
 	_test_an_old_client_is_refused()
 	_test_the_audit_log_is_private_and_complete()
+	_test_the_grant_log_stays_on_the_server()
 	_test_character_ids_and_tokens_are_checked()
 	_test_easy_passwords_are_refused()
 	_test_a_bad_save_falls_back_to_the_backup()
@@ -1867,6 +1868,34 @@ func _test_the_audit_log_is_private_and_complete() -> void:
 		var rolled := FileAccess.get_file_as_string(audit_path)
 		if not rolled.contains("after rollover") or rolled.contains("account created"):
 			_fail("the audit log did not start a fresh file after rollover")
+	world.queue_free()
+
+
+func _test_the_grant_log_stays_on_the_server() -> void:
+	var world = _world(base + "/grant")
+	world.now_override = 1000.0
+	var a = _sign_in(world, 1, "g@example.com", "correct horse", "Rook")
+	var grant_path: String = world.store.root.path_join(StoreScript.GRANT_NAME)
+	if not FileAccess.file_exists(grant_path):
+		_fail("the grant log is missing after a character entered")
+	else:
+		var text := FileAccess.get_file_as_string(grant_path)
+		if text.find("grant Rook:") < 0 or text.find("reason: join") < 0:
+			_fail("the grant log has no start line with name and reason: " + text)
+		if OS.get_name() != "Windows":
+			var mode: int = FileAccess.get_unix_permissions(grant_path)
+			if mode & 63 != 0 or mode & 384 != 384:
+				_fail("the grant log is not owner-only: " + str(mode))
+		for label: String in ["client view", "login answer"]:
+			var data: Dictionary = a.view if label == "client view" else a.login_result
+			var raw := JSON.stringify(data)
+			if raw.find("grant Rook:") >= 0 or raw.find("grants.log") >= 0:
+				_fail("the " + label + " received the grant log")
+			if data.has("grants") or data.has("grant_log") or data.has("grant"):
+				_fail("the " + label + " has a grant log field")
+	if NetScript.PROTOCOL_VERSION != 17:
+		_fail("the grant log changed the protocol version: " + str(NetScript.PROTOCOL_VERSION))
+	a.queue_free()
 	world.queue_free()
 
 

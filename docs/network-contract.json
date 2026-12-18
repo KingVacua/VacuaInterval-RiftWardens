@@ -22,7 +22,8 @@
     "skills_view": "server owns each character's own plain skills view and the skills command; the top-level skills fields hold only the viewing player's own chapter and fight skills, experience and cap line, built from rpg/skills.gd, progress/skills.gd and server/skill_caps.gd; the command is refused with pick your moves first during a fight round that waits for a move pick and follows the rest rule by ending rest; no sheet command is added",
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
     "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
-    "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly"
+    "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly",
+    "grant_log": "server appends one plain line to owner-only grants.log in the data folder for each change it grants to a character (skills, skill progress, experience, items, health, traits, chapter position, map and tile position, or a creature drop) with time, character name, what changed, amount and reason; the file rolls over to grants.log.1 at 256 KiB, is never sent to clients, and no view field or protocol version changed (protocol stays 17); refusals, no-op actions, repeated messages and lost connections write nothing and no game result changes"
   },
   "tick_rate_hz": 30,
   "send_rate_hz": 20,
@@ -617,7 +618,7 @@
     "password_hashing": "PBKDF2-HMAC-SHA256, 100000 rounds, on a worker thread in a listening server",
     "min_password": 8,
     "sessions_end_after_idle_seconds": 3600,
-    "data_folder": "owner-only files, server.lock, backups/, audit.log, per-file .bak fallback"
+    "data_folder": "owner-only files, server.lock, backups/, audit.log, grants.log, per-file .bak fallback"
   },
   "reconnect": "planned: 60s grace slot (not implemented)",
   "host_loss": "server-only; no host migration",
