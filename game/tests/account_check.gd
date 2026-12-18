@@ -105,6 +105,7 @@ func _run() -> void:
 	await _test_wild_creatures_restart_and_saved_character()
 	await _test_discoveries_survive_relog_and_restart()
 	await _test_shop_wallet_items_and_stock_relog_restart()
+	await _test_shop_hardening_ledger_relog_restart()
 	_test_the_client_waits_without_a_clock()
 	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
@@ -3819,6 +3820,184 @@ func _test_shop_wallet_items_and_stock_relog_restart() -> void:
 	):
 		_fail("the shop sell after restart wrote no plain wallet grant line: " + restart_grant)
 	again.queue_free()
+
+
+func _test_shop_hardening_ledger_relog_restart() -> void:
+	var path := base + "/shop_harden"
+	var world = _world(path)
+	world.now_override = 7100.0
+	var a = _sign_in(world, 1, "hard@example.com", "correct horse", "Hard")
+	world.links["Hard"] = a.receive_view
+	var id := String(world.rules.players.get("Hard", {}).get("character", ""))
+	if id.is_empty() or world.rules.shop == null:
+		_fail("the shop hardening test did not get a character and shop")
+		a.queue_free()
+		world.queue_free()
+		return
+	var cfg: Dictionary = world.rules.shop_config
+	var start_wallet := WorldShopScript.starting_wallet(cfg)
+	var item1 := "item-might"
+	var item2 := "item-wits"
+	var price1 := WorldShopScript.buy_price(cfg, item1)
+	var price2 := WorldShopScript.buy_price(cfg, item2)
+	var sell2 := WorldShopScript.sell_price(cfg, item2)
+	if start_wallet < price1 + price2:
+		_fail("the placeholder starting wallet is too low for the hardening ledger test")
+	world.rules.players["Hard"]["x"] = WorldLifeScript.SHOP_TILE.x
+	world.rules.players["Hard"]["y"] = WorldLifeScript.SHOP_TILE.y
+	world.rules.players["Hard"]["path"] = []
+	var wallet := start_wallet
+	var stock: int = world.rules.life.shop_stock
+	if stock != WorldLifeScript.START_STOCK:
+		_fail("the hardening ledger did not start at START_STOCK: " + str(stock))
+	a.last_refusal = ""
+	a.submit_command("buy " + item1)
+	if a.last_refusal != "":
+		_fail("the first hardening buy was refused: " + a.last_refusal)
+	wallet -= price1
+	stock -= 1
+	if (
+		world.rules.shop.wallet_of("Hard") != wallet
+		or world.rules.life.shop_stock != stock
+		or world.rules.trade.inventory_of("Hard") != [item1]
+	):
+		_fail("the first hardening buy left a wrong wallet, stock or held items")
+	a.last_refusal = ""
+	a.submit_command("buy " + item2)
+	if a.last_refusal != "":
+		_fail("the second hardening buy was refused: " + a.last_refusal)
+	wallet -= price2
+	stock -= 1
+	if (
+		world.rules.shop.wallet_of("Hard") != wallet
+		or world.rules.life.shop_stock != stock
+		or world.rules.trade.inventory_of("Hard") != [item1, item2]
+	):
+		_fail("the second hardening buy left a wrong wallet, stock or held items")
+	if wallet < 0 or stock < 0:
+		_fail("the hardening buys left a negative wallet or stock")
+	var saved: Dictionary = world.store.load_character(id)
+	if int(saved.get("wallet", -1)) != wallet or saved.get("inventory", []) != [item1, item2]:
+		_fail("the hardening buys were not saved with the character: " + str(saved))
+	var grant_path: String = world.store.root.path_join(StoreScript.GRANT_NAME)
+	var grant_before := (
+		FileAccess.get_file_as_string(grant_path) if FileAccess.file_exists(grant_path) else ""
+	)
+	if grant_before.find("reason: shop") < 0:
+		_fail("the hardening buys wrote no plain shop grant line: " + grant_before)
+	if stock != 0:
+		var before_refusal := JSON.stringify(
+			{"wallet": world.rules.shop.wallet_of("Hard"), "inventory": world.rules.trade.inventory_of("Hard"), "stock": world.rules.life.shop_stock}
+		)
+		a.last_refusal = ""
+		a.submit_command("buy item-rest")
+		if a.last_refusal != WorldShopScript.NO_STOCK_LINE:
+			_fail("buying from empty stock was not refused with shop has none in stock: " + a.last_refusal)
+		var after_refusal := JSON.stringify(
+			{"wallet": world.rules.shop.wallet_of("Hard"), "inventory": world.rules.trade.inventory_of("Hard"), "stock": world.rules.life.shop_stock}
+		)
+		if after_refusal != before_refusal:
+			_fail("the empty stock refusal changed wallet, held items or stock")
+		var grant_after := (
+			FileAccess.get_file_as_string(grant_path) if FileAccess.file_exists(grant_path) else ""
+		)
+		if grant_after != grant_before:
+			_fail("the empty stock refusal wrote a grant log line")
+	var before_sell_refusal := JSON.stringify(
+		{"wallet": world.rules.shop.wallet_of("Hard"), "inventory": world.rules.trade.inventory_of("Hard"), "stock": world.rules.life.shop_stock}
+	)
+	a.last_refusal = ""
+	a.submit_command("sell item-rest")
+	if a.last_refusal != WorldShopScript.NO_ITEM_LINE:
+		_fail("selling an item not carried was refused with a wrong line: " + a.last_refusal)
+	var after_sell_refusal := JSON.stringify(
+		{"wallet": world.rules.shop.wallet_of("Hard"), "inventory": world.rules.trade.inventory_of("Hard"), "stock": world.rules.life.shop_stock}
+	)
+	if after_sell_refusal != before_sell_refusal:
+		_fail("the not-carried sell refusal changed wallet, held items or stock")
+	var grant_after_sell := (
+		FileAccess.get_file_as_string(grant_path) if FileAccess.file_exists(grant_path) else ""
+	)
+	if grant_after_sell != grant_before:
+		_fail("the not-carried sell refusal wrote a grant log line")
+	a.send("logout", {})
+	a.send("login", {"email": "hard@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the hardening login after logout failed")
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the hardening character did not re-enter: " + String(a.login_result.get("line", "")))
+	else:
+		if world.rules.shop.wallet_of("Hard") != wallet:
+			_fail("the wallet changed across relog: " + str(world.rules.shop.wallet_of("Hard")))
+		if world.rules.trade.inventory_of("Hard") != [item1, item2]:
+			_fail("the held items changed across relog: " + str(world.rules.trade.inventory_of("Hard")))
+		if world.rules.life.shop_stock != stock:
+			_fail("the shop stock changed across relog: " + str(world.rules.life.shop_stock))
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	again.now_override = 7105.0
+	var b = _client(again, 2)
+	again.links["Hard"] = b.receive_view
+	b.send("login", {"email": "hard@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the hardening character did not come back: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if again.rules.shop.wallet_of("Hard") != wallet:
+		_fail("the wallet did not load after restart: " + str(again.rules.shop.wallet_of("Hard")))
+	if again.rules.trade.inventory_of("Hard") != [item1, item2]:
+		_fail("the held items did not load after restart: " + str(again.rules.trade.inventory_of("Hard")))
+	if again.rules.life.shop_stock != WorldLifeScript.START_STOCK:
+		_fail("the shop stock did not reset to START_STOCK after restart: " + str(again.rules.life.shop_stock))
+	b.last_refusal = ""
+	b.submit_command("sell " + item2)
+	if b.last_refusal != "":
+		_fail("the hardening sell after restart was refused: " + b.last_refusal)
+	var after_sell_wallet := wallet + sell2
+	var after_sell_stock := mini(WorldLifeScript.SHOP_MAX, WorldLifeScript.START_STOCK + 1)
+	if again.rules.shop.wallet_of("Hard") != after_sell_wallet:
+		_fail("the hardening sell after restart paid a wrong amount: " + str(again.rules.shop.wallet_of("Hard")))
+	if again.rules.trade.inventory_of("Hard") != [item1]:
+		_fail("the hardening sell after restart left wrong held items: " + str(again.rules.trade.inventory_of("Hard")))
+	if again.rules.life.shop_stock != after_sell_stock:
+		_fail("the hardening sell after restart left wrong stock: " + str(again.rules.life.shop_stock))
+	var after_sell_saved: Dictionary = again.store.load_character(id)
+	if (
+		int(after_sell_saved.get("wallet", -1)) != after_sell_wallet
+		or after_sell_saved.get("inventory", []) != [item1]
+	):
+		_fail("the hardening sell after restart was not saved: " + str(after_sell_saved))
+	var restart_grant := FileAccess.get_file_as_string(again.store.root.path_join(StoreScript.GRANT_NAME))
+	if (
+		restart_grant.find("reason: shop") < 0
+		or restart_grant.find("wallet " + str(wallet) + " to " + str(after_sell_wallet)) < 0
+	):
+		_fail("the hardening sell after restart wrote no plain wallet grant line: " + restart_grant)
+	# A negative saved wallet loads at zero, never negative and never as free starting money.
+	again.queue_free()
+	await process_frame
+	var third = _world(path)
+	third.now_override = 7110.0
+	var corrupt: Dictionary = third.store.load_character(id)
+	corrupt["wallet"] = -99
+	third.store.save_character(corrupt)
+	var c = _client(third, 3)
+	third.links["Hard"] = c.receive_view
+	c.send("login", {"email": "hard@example.com", "password": "correct horse"})
+	c.send("enter", {"character": id})
+	if not bool(c.login_result.get("ok", false)):
+		_fail("the character did not load with a negative saved wallet: " + String(c.login_result.get("line", "")))
+	elif (
+		third.rules.shop.wallet_of("Hard") != 0
+		or int(c.view.get("wallet", -1)) != 0
+		or third.rules.trade.inventory_of("Hard") != [item1]
+		or third.rules.life.shop_stock != WorldLifeScript.START_STOCK
+	):
+		_fail("a negative saved wallet did not clamp to zero or damaged items or stock")
+	third.queue_free()
 
 
 func _test_the_client_waits_without_a_clock() -> void:

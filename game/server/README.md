@@ -524,11 +524,17 @@ ids and item definitions are unchanged.
 Each character owns one wallet amount on the server, saved top-level on the
 character under `wallet` beside `inventory` and `bank`. It is never inside
 `party.characters`, never set by a client and never shown to another player. A
-new character starts with `starting_wallet`, and relog and server restart keep
-the wallet and held items. The shop stock is world state like the rest of town
-life: a relog keeps the server stock and a server restart resets it to
-`START_STOCK`. Direct client actions that try to set a wallet, price or stock
-are refused with `the server owns the wallet` or `the server restocks the shop`.
+new character or old save with no wallet starts with `starting_wallet`; a
+negative or malformed saved wallet loads at 0, so a damaged save never makes
+money or a negative wallet. Relog and server restart keep the wallet and held
+items. The shop stock is world state like the rest of town life: a relog keeps
+the server stock and a server restart resets it to `START_STOCK`. Wallet, stock
+and held items stay at or above zero; the server clamps stock views and actions
+to 0 through `SHOP_MAX`. If `shop.json` is missing or invalid, the server stops
+at start with a plain shop config error. Direct client actions that try to set
+a wallet, price or stock are refused with `the server owns the wallet` or `the
+server restocks the shop`, and extra payload keys on `shop`, `buy` or `sell`
+are refused with `the server rolls and keeps every number`.
 
 Within 4 tiles of the shop tile in town (the sum of the x and y gaps, the same
 reach as trade), the town command line takes `shop`, `buy <item>` and
@@ -541,7 +547,11 @@ at the cap it still pays and takes the item. The server refuses with plain
 lines: `not near the shop`, `not enough money`, `shop has none in stock`, `you
 do not carry that`, `unknown item`, and the same busy or fight lines other town
 commands use (`the chapter is open`, `you are trading`, `you are banking`, `you
-are working`, `the fight is open`). A refusal changes no money, item or stock.
+are working`, `the fight is open`). A refusal changes no money, item or stock
+and writes no grant line. Two players who act on the last stock item in the
+same tick cannot both get it: only the first buy succeeds, and the second is
+refused with `shop has none in stock`. Selling one player's copy never removes
+the carried party item while another player still holds it.
 
 The server loads the config and builds the plain view in
 `game/server/world_shop.gd`, and `game/server/world_rules.gd` owns the commands.
@@ -554,10 +564,13 @@ item changes use the ordinary inventory grant lines. The client command line
 takes `shop`, `buy <item>` and `sell <item>`, and bad arguments are refused with
 `Use shop.` or `Use buy <item> or sell <item>.`. Headless tests in
 `game/tests/world_check.gd` and `game/tests/account_check.gd` cover placeholder
-values from `shop.json` and tuned config values, buying, selling up to
-`SHOP_MAX`, refusals leaving money, items and stock unchanged, busy and fight
-refusals, relog and restart behavior, another player's wallet never appearing in
-a view, grant log lines and the client commands.
+values from `shop.json`, config validation and start refusal, tuned config
+values, buying, selling up to `SHOP_MAX`, refusals leaving money, items and
+stock unchanged with no grant line, busy and fight refusals, direct action and
+extra payload refusals, wallet and stock bounds, a negative saved wallet loading
+at 0, the last-item two-player race, multi-player carried party items, relog and
+restart behavior, another player's wallet never appearing in a view, grant log
+lines and the client commands.
 
 ## Grant log
 
