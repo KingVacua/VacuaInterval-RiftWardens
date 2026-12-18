@@ -39,6 +39,7 @@ const WorldGround := preload("res://server/world_ground.gd")
 const WorldShop := preload("res://server/world_shop.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
 const WorldEvents := preload("res://server/world_events.gd")
+const WorldAreas := preload("res://server/world_areas.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -49,6 +50,10 @@ const WILD_MAP := "wild"
 ## Plain lines on the two gate moves.
 const GATE_OUT_LINE := "you leave town through the gate"
 const GATE_IN_LINE := "you come back into town"
+## Plain lines on area exits.
+const EXIT_LINE_PREFIX := "you travel to "
+const NO_EXIT_LINE := "no exit here"
+const EXIT_BLOCKED_LINE := "the exit is blocked"
 ## Plain refusal for chapter actions outside the town map.
 const NO_CHAPTER_LINE := "no chapter here"
 const CHAPTER_ACTIONS := [
@@ -273,6 +278,10 @@ var map
 var map_name := "town"
 ## All loaded maps by id: "town" and "wild". Each has its own tiles and gate.
 var maps: Dictionary = {}
+## The playable area list from game/world/areas.json and its map table.
+var areas
+## The areas data file path; tests can point it at a temporary file.
+var areas_path := WorldAreas.CONFIG_PATH
 ## The server world clock and weather, shared by every player in the world.
 var env
 ## Tests or a deterministic server inject one clock before start.
@@ -332,19 +341,16 @@ func start(path: String, save_path := "") -> bool:
 	progress_config = Progress.load_config()
 	discoveries_config = Discoveries.load_config()
 	errors.append_array(Discoveries.validate(discoveries_config, progress_config))
-	maps = {}
-	map = MapLoader.new()
-	map_name = TOWN_MAP
-	if not map.load_file(TOWN):
-		errors.append_array(map.errors)
-	else:
-		map_name = String(map.name)
-	maps[TOWN_MAP] = map
-	var wild_map := MapLoader.new()
-	if not wild_map.load_file(WILD):
-		errors.append_array(wild_map.errors)
-	else:
-		maps[WILD_MAP] = wild_map
+	areas = WorldAreas.new()
+	if not areas.setup(areas_path):
+		errors.append_array(areas.errors)
+		return false
+	maps = areas.maps
+	map = maps.get(TOWN_MAP, null)
+	if map == null:
+		errors.append("areas data has no town map")
+		return false
+	map_name = String(map.name)
 	party = Rules.new_party([], roles, {})
 	party["save_path"] = save_path
 	beat_id = ""
@@ -375,8 +381,9 @@ func start(path: String, save_path := "") -> bool:
 	ground = WorldGround.new()
 	ground.setup()
 	creatures = WorldCreatures.new()
-	if not creatures.setup(maps.get(WILD_MAP, null)):
+	if not creatures.setup_areas(areas.all_areas(), maps):
 		errors.append_array(creatures.errors)
+		return false
 	var event_error_count := errors.size()
 	_validate_event_effects()
 	if errors.size() > event_error_count:
@@ -499,6 +506,8 @@ func view(name: String) -> Dictionary:
 		"name": name,
 		"role": role,
 		"map": player_map if here_map != null else map_name,
+		"map_name": areas.display_name(player_map) if areas != null else player_map,
+		"exits": _exits_view(player_map),
 		"wallet": wallet,
 		"shop": shop_facts,
 		"world": env.state() if env != null else {},
@@ -521,7 +530,7 @@ func view(name: String) -> Dictionary:
 		"players_at": _players_at(name),
 		"ground_piles": ground.view_list(player_map) if ground != null else [],
 		"creatures":
-		creatures.view_list(player_map) if creatures != null and player_map == WILD_MAP else [],
+		creatures.view_list(player_map) if creatures != null and _is_wild_map(player_map) else [],
 		"title": String(chapter.get("title", "")),
 		"notice": String(chapter.get("text_status", "")) == "placeholder",
 		"text": String(beat.get("text", "")),
@@ -553,6 +562,8 @@ func town_life() -> Dictionary:
 	if not _event_effects("market_extra_hours").is_empty():
 		out["market_open"] = true
 		out["crowd_size"] = maxi(int(out.get("crowd_size", 0)), 1)
+	if out.has("crowd_size"):
+		out["crowd_size"] = clampi(int(out.get("crowd_size", 0)), 0, WorldLife.MAX_CROWD)
 	if out.has("shop_stock"):
 		out["shop_stock"] = clampi(int(out.get("shop_stock", 0)), 0, WorldLife.SHOP_MAX)
 	out["people_out"] = people.out_count() if people != null else 0
@@ -1111,6 +1122,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _raise(name, payload)
 		"walk":
 			answer = _walk(name, payload)
+		"use_exit", "exit", "travel":
+			answer = _use_exit(name)
 		"stop":
 			answer = _stop(name)
 		"press":
@@ -1178,24 +1191,17 @@ func step() -> bool:
 		var next: Vector2i = route.pop_front()
 		p["path"] = route
 		var map_id := _map_of_player(name)
-		var current = _map_of(map_id)
-		if current != null and current.gate.x >= 0 and next == current.gate:
-			var dest_map := WILD_MAP if map_id == TOWN_MAP else TOWN_MAP
-			var dest = _map_of(dest_map)
-			if dest != null and dest.gate.x >= 0:
-				if _in_fight(name):
-					_end_fight_state(name, _fight_left_line(name, "walked away"))
-				p["map"] = dest_map
-				p["x"] = dest.gate.x
-				p["y"] = dest.gate.y
-				p["path"] = []
-				p["line"] = GATE_OUT_LINE if dest_map == WILD_MAP else GATE_IN_LINE
-				if dest_map == TOWN_MAP:
-					_remember_safe_town(name, Vector2i(dest.gate.x, dest.gate.y))
+		var exit: Dictionary = areas.exit_at(map_id, next) if areas != null else {}
+		if not exit.is_empty():
+			if _travel_exit(name, map_id, exit):
 				if grant_active:
 					_grant_reasons[name] = "gate"
 				moved = true
 				continue
+			p["path"] = []
+			p["line"] = EXIT_BLOCKED_LINE
+			moved = true
+			continue
 		p["x"] = next.x
 		p["y"] = next.y
 		if map_id == TOWN_MAP:
@@ -1332,10 +1338,11 @@ func _end_fight_state(name: String, line := "") -> bool:
 func _press(name: String) -> Dictionary:
 	var p: Dictionary = players[name]
 	var here := Vector2i(int(p["x"]), int(p["y"]))
-	var tile: String = map.tile_at(here.x, here.y) if map != null else ""
+	var current = _map_of(_map_of_player(name))
+	var tile: String = current.tile_at(here.x, here.y) if current != null else ""
 	if tile == "door":
 		p["line"] = "PLACEHOLDER: This is the door at " + str(here.x) + ", " + str(here.y) + "."
-	elif map != null and here == map.mark:
+	elif current != null and here == current.mark:
 		p["page"] = true
 		p["path"] = []
 		p["line"] = "PLACEHOLDER: The chapter opens."
@@ -1395,14 +1402,15 @@ func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
 		if _fight_finished(name):
 			return _no_change(name, FIGHT_OVER_LINE)
 		return _no_change(name, ALREADY_FIGHTING_LINE)
-	if _map_of_player(name) != WILD_MAP:
+	var map_id := _map_of_player(name)
+	if not _is_wild_map(map_id):
 		return _no_change(name, NO_CREATURE_LINE)
 	var busy := _creature_busy_line(name)
 	if not busy.is_empty():
 		return _no_change(name, busy)
 	var creature: Dictionary = {}
 	if creatures != null:
-		creature = creatures.at_or_adjacent(WILD_MAP, int(p["x"]), int(p["y"]))
+		creature = creatures.at_or_adjacent(map_id, int(p["x"]), int(p["y"]))
 	if creature.is_empty() or not bool(creature.get("alive", false)):
 		return _no_change(name, NO_CREATURE_LINE)
 	if bool(creature.get("engaged", false)):
@@ -2008,10 +2016,11 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 				var kind: Dictionary = creature.get("kind_def", {})
 				var item := String(kind.get("drop", ""))
 				var count := maxi(1, int(kind.get("drop_count", 1)))
+				var drop_map := String(creature.get("map", WILD_MAP))
 				if not item.is_empty():
 					var tile := Vector2i(int(creature.get("x", 0)), int(creature.get("y", 0)))
-					if ground.can_add(tile, item, WILD_MAP):
-						var added: bool = ground.add_items(tile, item, count, WILD_MAP)
+					if ground.can_add(tile, item, drop_map):
+						var added: bool = ground.add_items(tile, item, count, drop_map)
 						if added:
 							_write_grant(
 								owner,
@@ -3035,6 +3044,114 @@ func town_gate() -> Vector2i:
 
 func wild_gate() -> Vector2i:
 	return gate_of(WILD_MAP)
+
+
+## True when the map id is a loaded wild area that allows creatures.
+func _is_wild_map(map_id: String) -> bool:
+	if areas == null or areas.area(map_id).is_empty():
+		return false
+	return not bool(areas.is_safe(map_id))
+
+
+## Plain view entries for every exit on one map, with where each exit leads.
+func _exits_view(map_id: String) -> Array:
+	var out: Array = []
+	if areas == null:
+		return out
+	for raw_exit: Variant in areas.exits_of(map_id):
+		var exit: Dictionary = raw_exit
+		var to_id := String(exit.get("to", ""))
+		out.append(
+			{
+				"x": int(exit.get("x", 0)),
+				"y": int(exit.get("y", 0)),
+				"to": to_id,
+				"to_name": areas.display_name(to_id),
+			}
+		)
+	return out
+
+
+## True when one person or another online player already stands on a tile.
+func _tile_occupied(map_id: String, tile: Vector2i, except_name: String) -> bool:
+	if people != null and map_id == TOWN_MAP:
+		for entry: Dictionary in people.state():
+			if int(entry.get("x", -1)) == tile.x and int(entry.get("y", -1)) == tile.y:
+				return true
+	for other: String in players:
+		if other == except_name:
+			continue
+		if not bool(players[other].get("online", false)):
+			continue
+		if _map_of_player(other) != map_id:
+			continue
+		if int(players[other].get("x", -1)) == tile.x and int(players[other].get("y", -1)) == tile.y:
+			return true
+	return false
+
+
+## The plain line for one exit move.
+func _exit_line(from_id: String, to_id: String) -> String:
+	if from_id == TOWN_MAP and to_id == WILD_MAP:
+		return GATE_OUT_LINE
+	if from_id == WILD_MAP and to_id == TOWN_MAP:
+		return GATE_IN_LINE
+	return EXIT_LINE_PREFIX + areas.display_name(to_id)
+
+
+## Moves one player through an exit to the matching return exit in the next
+## area. A blocked, void, out-of-bounds or occupied tile refuses the move.
+func _travel_exit(name: String, from_id: String, exit: Dictionary) -> bool:
+	if areas == null or not players.has(name):
+		return false
+	var to_id := String(exit.get("to", ""))
+	if areas.area(to_id).is_empty():
+		return false
+	var back: Dictionary = areas.return_exit(to_id, from_id)
+	if back.is_empty():
+		return false
+	var dest = _map_of(to_id)
+	if dest == null:
+		return false
+	var tile := Vector2i(int(back.get("x", -1)), int(back.get("y", -1)))
+	if tile.x < 0 or tile.y < 0 or tile.x >= int(dest.width) or tile.y >= int(dest.height):
+		return false
+	if dest.tile_at(tile.x, tile.y) == "void" or not dest.walkable(tile.x, tile.y):
+		return false
+	if _tile_occupied(to_id, tile, name):
+		return false
+	if _in_fight(name):
+		_end_fight_state(name, _fight_left_line(name, "walked away"))
+	var p: Dictionary = players[name]
+	p["map"] = to_id
+	p["x"] = tile.x
+	p["y"] = tile.y
+	p["path"] = []
+	p["line"] = _exit_line(from_id, to_id)
+	if to_id == TOWN_MAP:
+		_remember_safe_town(name, tile)
+	return true
+
+
+## Uses the exit tile the player stands on. Plain action for a safe move.
+func _use_exit(name: String) -> Dictionary:
+	if not players.has(name):
+		return _no_change(name, "unknown player")
+	var p: Dictionary = players[name]
+	var map_id := _map_of_player(name)
+	var here := Vector2i(int(p.get("x", -1)), int(p.get("y", -1)))
+	var exit: Dictionary = areas.exit_at(map_id, here) if areas != null else {}
+	if exit.is_empty():
+		return _no_change(name, NO_EXIT_LINE)
+	if not _travel_exit(name, map_id, exit):
+		p["path"] = []
+		p["line"] = EXIT_BLOCKED_LINE
+		var out := view(name)
+		out["line"] = EXIT_BLOCKED_LINE
+		return {"view": out, "changed": true, "ignored": EXIT_BLOCKED_LINE}
+	var out := view(name)
+	out["line"] = String(p.get("line", ""))
+	return {"view": out, "changed": true, "ignored": ""}
 
 
 ## The map id a player is on. Old state or unknown ids read as town.

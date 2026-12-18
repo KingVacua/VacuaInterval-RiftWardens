@@ -11,7 +11,10 @@ const DEFAULT_RESPAWN_SECONDS := 45.0
 const RING_KINDS := ["press", "hold", "give_ground"]
 
 var config: Dictionary = {}
+## Kept as the original wild map creature list for existing callers.
 var creatures: Array = []
+## Creatures in the other wild areas (wood, shore and any later area).
+var extra_creatures: Array = []
 ## Default respawn delay from the top-level JSON field.
 var respawn_seconds := DEFAULT_RESPAWN_SECONDS
 ## Every configured kind by id, with its own respawn delay.
@@ -22,10 +25,29 @@ var map_id := WILD_MAP
 var errors: Array = []
 
 
-## Reads every creature kind and places one creature on each map spawn tile.
+## Old single-map entry point kept for callers that still pass one map.
 func setup(source_map) -> bool:
+	if source_map == null:
+		return setup_areas([], {})
+	var area_id := String(source_map.name)
+	return setup_areas(
+		[
+			{
+				"id": area_id,
+				"safe": false,
+				"creature_spawns": source_map.creature_spawns,
+			}
+		],
+		{area_id: source_map}
+	)
+
+
+## Reads every creature kind and places one creature on each spawn tile of
+## every wild area in the server area list. Safe areas never get creatures.
+func setup_areas(area_list: Array, map_table: Dictionary) -> bool:
 	config = {}
 	creatures = []
+	extra_creatures = []
 	kinds = {}
 	kind_order = []
 	errors = []
@@ -109,67 +131,94 @@ func setup(source_map) -> bool:
 	if kind_order.is_empty():
 		errors.append("creature data has no valid creature entry")
 		return false
-	if source_map == null:
-		errors.append("no wild map for creature spawns")
+	if area_list.is_empty():
+		errors.append("no areas for creature spawns")
 		return false
-	map_id = String(source_map.name)
-	if map_id.is_empty():
-		map_id = WILD_MAP
-	if map_id != WILD_MAP:
-		errors.append("wild creatures cannot spawn on map " + map_id)
-		return false
-	var spawns: Array = source_map.creature_spawns if source_map.get("creature_spawns") != null else []
-	var seen_tiles := {}
-	for raw_spawn: Variant in spawns:
-		var spawn: Dictionary = {}
-		if typeof(raw_spawn) == TYPE_DICTIONARY:
-			spawn = raw_spawn
-		elif typeof(raw_spawn) == TYPE_VECTOR2I:
-			var old_tile: Vector2i = raw_spawn
-			spawn = {"x": old_tile.x, "y": old_tile.y, "kind": ""}
-		else:
-			errors.append("a creature spawn entry is not a plain tile: " + str(raw_spawn))
+	for raw_area: Variant in area_list:
+		if typeof(raw_area) != TYPE_DICTIONARY:
+			errors.append("a creature area entry is not an object")
 			continue
-		var tile := Vector2i(int(spawn.get("x", 0)), int(spawn.get("y", 0)))
-		var kind_id := String(spawn.get("kind", "")).strip_edges()
-		if kind_id.is_empty():
-			kind_id = String(kind_order[0])
-		if not kinds.has(kind_id):
-			errors.append("unknown creature kind at " + str(tile.x) + "," + str(tile.y) + ": " + kind_id)
+		var area: Dictionary = raw_area
+		var area_id := String(area.get("id", "")).strip_edges()
+		if area_id.is_empty():
+			errors.append("a creature area entry has no id")
 			continue
-		if seen_tiles.has(tile):
-			errors.append("two creature spawns share tile " + str(tile.x) + "," + str(tile.y))
+		if bool(area.get("safe", true)):
 			continue
-		seen_tiles[tile] = true
-		if not source_map.walkable(tile.x, tile.y):
-			errors.append("creature spawn at " + str(tile.x) + "," + str(tile.y) + " is blocked")
+		var source_map = map_table.get(area_id, null)
+		if source_map == null:
+			errors.append("no wild map for creature spawns: " + area_id)
 			continue
-		if source_map.gate.x >= 0 and tile == source_map.gate:
-			errors.append("creature spawn at " + str(tile.x) + "," + str(tile.y) + " is on the gate")
-			continue
-		var entry: Dictionary = kinds[kind_id]
-		var kind: Dictionary = entry.get("def", {})
-		creatures.append(
-			{
-				"id": kind_id + "@" + str(tile.x) + "," + str(tile.y),
-				"kind": kind_id,
-				"name": String(kind.get("name", "")),
-				"colour": String(kind.get("colour", "")),
-				"x": tile.x,
-				"y": tile.y,
-				"spawn_x": tile.x,
-				"spawn_y": tile.y,
-				"health": maxi(1, int(kind.get("health", 1))),
-				"health_max": maxi(1, int(kind.get("health", 1))),
-				"respawn_seconds": float(entry.get("respawn_seconds", respawn_seconds)),
-				"alive": true,
-				"engaged": false,
-				"engaged_by": "",
+		var spawns: Array = area.get("creature_spawns", [])
+		var seen_tiles: Dictionary = {}
+		for raw_spawn: Variant in spawns:
+			if typeof(raw_spawn) != TYPE_DICTIONARY:
+				errors.append("a creature spawn entry is not an object on " + area_id)
+				continue
+			var spawn: Dictionary = raw_spawn
+			var tile := Vector2i(int(spawn.get("x", 0)), int(spawn.get("y", 0)))
+			var kind_id := String(spawn.get("kind", "")).strip_edges()
+			if kind_id.is_empty():
+				kind_id = String(kind_order[0])
+			if not kinds.has(kind_id):
+				errors.append(
+					"unknown creature kind at " + area_id + " " + str(tile.x) + "," + str(tile.y) + ": " + kind_id
+				)
+				continue
+			if seen_tiles.has(tile):
+				errors.append(
+					"two creature spawns share tile on " + area_id + ": " + str(tile.x) + "," + str(tile.y)
+				)
+				continue
+			seen_tiles[tile] = true
+			if not source_map.walkable(tile.x, tile.y):
+				errors.append(
+					"creature spawn at " + area_id + " " + str(tile.x) + "," + str(tile.y) + " is blocked"
+				)
+				continue
+			if source_map.gate.x >= 0 and tile == source_map.gate:
+				errors.append(
+					"creature spawn at " + area_id + " " + str(tile.x) + "," + str(tile.y) + " is on the gate"
+				)
+				continue
+			var entry: Dictionary = kinds[kind_id]
+			var kind: Dictionary = entry.get("def", {})
+			var creature_id := (
+				kind_id + "@" + str(tile.x) + "," + str(tile.y)
+				if area_id == WILD_MAP
+				else kind_id + "@" + area_id + ":" + str(tile.x) + "," + str(tile.y)
+			)
+			var record := {
+				"id": creature_id,
+				"map": area_id,
+					"kind": kind_id,
+					"name": String(kind.get("name", "")),
+					"colour": String(kind.get("colour", "")),
+					"x": tile.x,
+					"y": tile.y,
+					"spawn_x": tile.x,
+					"spawn_y": tile.y,
+					"health": maxi(1, int(kind.get("health", 1))),
+					"health_max": maxi(1, int(kind.get("health", 1))),
+					"respawn_seconds": float(entry.get("respawn_seconds", respawn_seconds)),
+					"alive": true,
+					"engaged": false,
+					"engaged_by": "",
 				"respawn_at": -1.0,
 				"kind_def": kind.duplicate(true),
 			}
-		)
+			if area_id == WILD_MAP:
+				creatures.append(record)
+			else:
+				extra_creatures.append(record)
 	return errors.is_empty()
+
+
+func _all_creatures() -> Array:
+	var out: Array = []
+	out.append_array(creatures)
+	out.append_array(extra_creatures)
+	return out
 
 
 ## Replaces the creatures added by active world events. Ids start with
@@ -195,6 +244,7 @@ func set_event_creatures(event_entries: Array) -> void:
 		creatures.append(
 			{
 				"id": "event:" + String(event_entry.get("event", kind_id)) + "@" + str(x) + "," + str(y),
+				"map": WILD_MAP,
 				"kind": kind_id,
 				"name": String(kind.get("name", "")),
 				"colour": String(kind.get("colour", "")),
@@ -250,7 +300,7 @@ func respawn_for_kind(kind_id: String) -> float:
 func advance(delta: float) -> bool:
 	elapsed += maxf(0.0, delta)
 	var changed := false
-	for creature: Dictionary in creatures:
+	for creature: Dictionary in _all_creatures():
 		if bool(creature.get("alive", true)):
 			continue
 		var when := float(creature.get("respawn_at", -1.0))
@@ -267,12 +317,13 @@ func advance(delta: float) -> bool:
 ## Plain list for the view: only creatures alive on the requested map.
 func view_list(wanted_map := "") -> Array:
 	var out: Array = []
-	if not wanted_map.is_empty() and wanted_map != map_id:
-		return out
-	if wanted_map.is_empty() and map_id != WILD_MAP:
-		return out
-	for creature: Dictionary in creatures:
+	for creature: Dictionary in _all_creatures():
 		if not bool(creature.get("alive", true)):
+			continue
+		var creature_map := String(creature.get("map", map_id))
+		if not wanted_map.is_empty() and creature_map != wanted_map:
+			continue
+		if wanted_map.is_empty() and creature_map != WILD_MAP:
 			continue
 		var kind: Dictionary = creature.get("kind_def", {})
 		var timing: Dictionary = kind.get("timing", {})
@@ -299,10 +350,10 @@ func view_list(wanted_map := "") -> Array:
 
 ## The living creature on this map tile or one adjacent tile, or {}.
 func at_or_adjacent(wanted_map: String, x: int, y: int) -> Dictionary:
-	if wanted_map != map_id:
-		return {}
-	for creature: Dictionary in creatures:
+	for creature: Dictionary in _all_creatures():
 		if not bool(creature.get("alive", true)):
+			continue
+		if String(creature.get("map", map_id)) != wanted_map:
 			continue
 		var gap := absi(int(creature.get("x", 0)) - x) + absi(int(creature.get("y", 0)) - y)
 		if gap <= 1:
@@ -311,7 +362,7 @@ func at_or_adjacent(wanted_map: String, x: int, y: int) -> Dictionary:
 
 
 func by_id(id: String) -> Dictionary:
-	for creature: Dictionary in creatures:
+	for creature: Dictionary in _all_creatures():
 		if String(creature.get("id", "")) == id:
 			return creature
 	return {}

@@ -1,0 +1,30 @@
+# name: market_lane
+# time: day
+# legend: g grass
+# legend: , road
+# legend: = pavement
+# legend: . ground
+# legend: # wall
+# legend: ^ wall_top
+# legend: + door
+# legend: b bench
+# legend: n bin
+# legend: | lamp
+# legend: s sign
+# map
+gggggggggggggggggggggggggggg
+gggggggggggggggggggggggggggg
+gg^^^^^^^^^^gg^^^^^^^^^^gggg
+gg##########gg##########gggg
+gg##+#######gg#######+##gggg
+gg##########gg##########gggg
+gg,,,,,,,,,,,,,,,,,,,,,,,,gg
+gg,,,,,,,,,,,,,,,,,,,,,,,,gg
+gg,,,,,,,,,,,,,,,,,,,,,,,,gg
+gg========================gg
+gg........................gg
+gg..b..n..|..,,,,..|..s...gg
+gg........................gg
+gg........................gg
+gg........................gg
+gggggggggggggggggggggggggggg

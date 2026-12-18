@@ -1,0 +1,20 @@
+# name: shore
+# time: day
+# legend: g grass
+# legend: . ground
+# legend: ~ water
+# map
+gggggggggggggggggggggggggg
+gggggggggggggggggggggggggg
+gg~~~~~~~~gggggggggggggggg
+gg~~~~~~~~~~~~gggggggggggg
+gggg~~~~~~~~gggggggggggggg
+gggggggg....gggggggggggggg
+gggggggg....gggggggggg..gg
+gggggggg....gggggggg..gggg
+gggggggggg..gggggggggggggg
+gggggg..gggg..gggggggggggg
+gggggggggg..gggggggggggggg
+gggggggggg....gggggggggggg
+ggggggggggg....ggggggggggg
+ggggggggggg....ggggggggggg
