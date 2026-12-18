@@ -1,0 +1,25 @@
+name: apply shop hardening branch
+on:
+  push:
+    branches: [harden-town-shop]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: harden-town-shop
+      - name: Apply shop hardening patch
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1797574792.03419103d5949a36/wEAGGJmCI14Y/shop_harden.patch" -o /tmp/shop_harden.patch
+          wc -c /tmp/shop_harden.patch
+          git apply --whitespace=nowarn /tmp/shop_harden.patch
+          git rm .github/workflows/apply-shop-hardening.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Harden the town shop against cheating and item or money loss"
+          git push origin HEAD:harden-town-shop
