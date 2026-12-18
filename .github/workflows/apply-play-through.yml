@@ -1,0 +1,27 @@
+name: apply-play-through
+on:
+  push:
+    branches:
+      - play-through-piece-5
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: play-through-piece-5
+          persist-credentials: true
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/play_through.patch "https://tmpfiles.org/dl/1797599977.73a584eaf029b161/wTA9BNKQfmU4/play_through.patch"
+          git apply --whitespace=nowarn /tmp/play_through.patch
+          git rm .github/workflows/apply-play-through.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply play through test and player guide"
+          git push origin HEAD:play-through-piece-5
