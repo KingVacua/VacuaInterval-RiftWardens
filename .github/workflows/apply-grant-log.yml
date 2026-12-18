@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o /tmp/grant.patch https://tmpfiles.org/dl/w3AKGuswYGDb/grant.patch
+          curl -fsSL --retry 3 -o /tmp/grant.patch https://tmpfiles.org/dl/1797564468.283a5d89ff94c42f/w3AKGuswYGDb/grant.patch
           git apply --check /tmp/grant.patch
           git apply /tmp/grant.patch
           rm -f .github/workflows/apply-grant-log.yml
