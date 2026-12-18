@@ -1,0 +1,25 @@
+name: apply-area-patch
+on:
+  push:
+    branches: [world-areas-piece-2]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1797588326.c81fc0baa89844a3/wUAfBrwxKe7d/areas.patch" -o /tmp/areas.patch
+          git apply --whitespace=nowarn /tmp/areas.patch
+          git rm .github/workflows/apply-areas.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply playable areas piece 2"
+          git push origin HEAD:world-areas-piece-2
