@@ -29,6 +29,8 @@ const Skills := preload("res://rpg/skills.gd")
 const NetScript := preload("res://server/net.gd")
 const TownView := preload("res://world/town_view.gd")
 const ControlsScript := preload("res://controls/controls.gd")
+const GameSettings := preload("res://controls/game_settings.gd")
+const UiStyle := preload("res://controls/ui_style.gd")
 const KEEP_ALIVE_SECONDS := 20.0
 
 @export var address := ""
@@ -37,6 +39,8 @@ const KEEP_ALIVE_SECONDS := 20.0
 var ca_path := ""
 ## Empty uses the normal controls save file. Tests set a temporary one.
 var controls_path := ""
+## Empty uses the normal options save file. Tests set a temporary one.
+var settings_path := ""
 
 ## The last view the server sent. Nothing here is computed.
 var view: Dictionary = {}
@@ -72,8 +76,11 @@ var last_fight_lines: Array = []
 var challenge: Dictionary = {}
 ## The controls manager: loaded bindings, device label and InputMap install.
 var controls
+## The options manager: UI, graphics and performance settings.
+var settings
 var _sheet_hidden := false
 var _map_open := false
+var _perf_readout_timer := 0.0
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -143,6 +150,7 @@ var _keep_alive_time := 0.0
 @onready var _fight = $Margin/Rows/Main/Fight
 @onready var _device_line: Label = $Margin/Rows/Main/InputDeviceLine
 @onready var _log_out: Button = $Margin/Rows/Main/LogOut
+@onready var _perf_readout: Label = $Margin/Rows/Main/PerfReadout
 @onready var _options = $Options
 
 
@@ -153,7 +161,11 @@ func _ready() -> void:
 	skills = Skills.load_skills()
 	controls = ControlsScript.new(controls_path)
 	controls.device_changed.connect(_on_device_changed)
-	_options.setup(controls)
+	settings = GameSettings.new(
+		GameSettings.SAVE_PATH if settings_path.is_empty() else settings_path
+	)
+	settings.changed.connect(_on_settings_changed)
+	_options.setup(controls, settings)
 	_refresh_device_line()
 	_net.handshake_received.connect(receive_handshake)
 	_net.view_received.connect(receive_view)
@@ -186,6 +198,7 @@ func _ready() -> void:
 	_town.awaiting_clock = true
 	_town.load_town()
 	_show_login()
+	_apply_settings()
 	address = _arg("--connect=", address)
 	ca_path = _arg("--ca=", ca_path)
 	if address.is_empty():
@@ -220,9 +233,57 @@ static func _server_url(given: String, default_port: int) -> String:
 	return "ws://" + given + ":" + str(default_port)
 
 
-## Counts time in play for the quiet ping.
+## Counts time in play for the quiet ping and refreshes the optional readout.
 func _process(delta: float) -> void:
 	_keep_alive(delta)
+	if settings != null:
+		settings.apply_background_behavior(_window_focused())
+	if _perf_readout != null and _perf_readout.visible:
+		_perf_readout_timer += delta
+		if _perf_readout_timer >= 0.25:
+			_perf_readout_timer = 0.0
+			_refresh_perf_readout()
+
+
+func _notification(what: int) -> void:
+	if settings == null or not is_node_ready():
+		return
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_IN or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		settings.apply_background_behavior(true)
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		settings.apply_background_behavior(false)
+
+
+func _window_focused() -> bool:
+	if not is_inside_tree():
+		return true
+	var window := get_window()
+	return window == null or window.has_focus()
+
+
+func _on_settings_changed(_id: Variant = null, _value: Variant = null) -> void:
+	_apply_settings()
+
+
+func _apply_settings() -> void:
+	if settings == null:
+		return
+	settings.apply_engine(_window_focused(), get_viewport() if is_inside_tree() else null)
+	UiStyle.apply_tree(self, settings.values)
+	if _town != null:
+		_town.apply_visual_settings(settings.values)
+	if _fight != null:
+		_fight.apply_visual_settings(settings.values)
+	_refresh_perf_readout()
+
+
+func _refresh_perf_readout() -> void:
+	if _perf_readout == null or settings == null:
+		return
+	var show_it := bool(settings.get_value("performance_readout"))
+	_perf_readout.visible = show_it
+	if show_it:
+		_perf_readout.text = GameSettings.performance_readout_text()
 
 
 ## Sends a quiet ping while a character is in play, so the server keeps the
@@ -806,6 +867,8 @@ func _show_characters() -> void:
 		button.add_theme_font_size_override("font_size", 18)
 		button.pressed.connect(send.bind("enter", {"character": String(entry.get("id", ""))}))
 		_list.add_child(button)
+	if settings != null:
+		UiStyle.apply_tree(self, settings.values)
 
 
 func _show_game() -> void:
@@ -839,6 +902,8 @@ func _show_view() -> void:
 	_sheet.visible = not in_fight and not _sheet_hidden
 	if in_fight:
 		_fight.show_server_message(view)
+		if settings != null:
+			UiStyle.apply_tree(_fight, settings.values)
 		return
 	_town.set_view(view)
 	if not page:
@@ -907,6 +972,8 @@ func _show_view() -> void:
 			button.get("payload", {}),
 			bool(button.get("disabled", false))
 		)
+	if settings != null:
+		UiStyle.apply_tree(self, settings.values)
 
 
 func _show_command_ui(show_it: bool) -> void:

@@ -27,10 +27,20 @@ theme_override_constants/margin_bottom = 16
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Title" type="Label" parent="Margin/Rows"]
+[node name="Header" type="HBoxContainer" parent="Margin/Rows"]
 layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Margin/Rows/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "Controls and options"
+
+[node name="DeviceLine" type="Label" parent="Margin/Rows/Header"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Input: Keyboard and mouse"
 
 [node name="Help" type="Label" parent="Margin/Rows"]
 layout_mode = 2
@@ -38,17 +48,51 @@ theme_override_font_sizes/font_size = 14
 autowrap_mode = 3
 text = "Pick a binding, then press a new key, mouse button or controller button. Escape cancels."
 
-[node name="DeviceLine" type="Label" parent="Margin/Rows"]
+[node name="Tabs" type="HBoxContainer" parent="Margin/Rows"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 14
-text = "Input: Keyboard and mouse"
+theme_override_constants/separation = 8
 
-[node name="Warning" type="HBoxContainer" parent="Margin/Rows"]
+[node name="TabControls" type="Button" parent="Margin/Rows/Tabs"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 36)
+toggle_mode = true
+button_pressed = true
+text = "Controls"
+
+[node name="TabDisplay" type="Button" parent="Margin/Rows/Tabs"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 36)
+toggle_mode = true
+text = "Display"
+
+[node name="TabGraphics" type="Button" parent="Margin/Rows/Tabs"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 36)
+toggle_mode = true
+text = "Graphics"
+
+[node name="TabPerformance" type="Button" parent="Margin/Rows/Tabs"]
+layout_mode = 2
+custom_minimum_size = Vector2(110, 36)
+toggle_mode = true
+text = "Performance"
+
+[node name="TabHost" type="VBoxContainer" parent="Margin/Rows"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="ControlsTab" type="VBoxContainer" parent="Margin/Rows/TabHost"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Warning" type="HBoxContainer" parent="Margin/Rows/TabHost/ControlsTab"]
 visible = false
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="WarningLabel" type="Label" parent="Margin/Rows/Warning"]
+[node name="WarningLabel" type="Label" parent="Margin/Rows/TabHost/ControlsTab/Warning"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
@@ -56,26 +100,110 @@ theme_override_font_sizes/font_size = 15
 autowrap_mode = 3
 text = ""
 
-[node name="Replace" type="Button" parent="Margin/Rows/Warning"]
+[node name="Replace" type="Button" parent="Margin/Rows/TabHost/ControlsTab/Warning"]
 layout_mode = 2
 custom_minimum_size = Vector2(110, 36)
 text = "Replace"
 
-[node name="CancelWarning" type="Button" parent="Margin/Rows/Warning"]
+[node name="CancelWarning" type="Button" parent="Margin/Rows/TabHost/ControlsTab/Warning"]
 layout_mode = 2
 custom_minimum_size = Vector2(110, 36)
 text = "Cancel"
 
-[node name="Scroll" type="ScrollContainer" parent="Margin/Rows"]
+[node name="Scroll" type="ScrollContainer" parent="Margin/Rows/TabHost/ControlsTab"]
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
 vertical_scroll_mode = 1
 
-[node name="List" type="VBoxContainer" parent="Margin/Rows/Scroll"]
+[node name="List" type="VBoxContainer" parent="Margin/Rows/TabHost/ControlsTab/Scroll"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 10
+
+[node name="DisplayTab" type="VBoxContainer" parent="Margin/Rows/TabHost"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/Rows/TabHost/DisplayTab"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="List" type="VBoxContainer" parent="Margin/Rows/TabHost/DisplayTab/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Notes" type="Label" parent="Margin/Rows/TabHost/DisplayTab"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+text = ""
+
+[node name="GraphicsTab" type="VBoxContainer" parent="Margin/Rows/TabHost"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/Rows/TabHost/GraphicsTab"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="List" type="VBoxContainer" parent="Margin/Rows/TabHost/GraphicsTab/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Info" type="Label" parent="Margin/Rows/TabHost/GraphicsTab"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+text = "Graphics backend: ..."
+
+[node name="Notes" type="Label" parent="Margin/Rows/TabHost/GraphicsTab"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+text = ""
+
+[node name="PerformanceTab" type="VBoxContainer" parent="Margin/Rows/TabHost"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/Rows/TabHost/PerformanceTab"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="List" type="VBoxContainer" parent="Margin/Rows/TabHost/PerformanceTab/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Info" type="Label" parent="Margin/Rows/TabHost/PerformanceTab"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+text = "Server timing is set by the server."
+
+[node name="Notes" type="Label" parent="Margin/Rows/TabHost/PerformanceTab"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.25, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+text = ""
 
 [node name="Status" type="Label" parent="Margin/Rows"]
 layout_mode = 2

@@ -39,6 +39,7 @@ const REQUIRED := [
 
 var colors: Dictionary = {}
 var errors: Array = []
+var shadow_scale := 1.0
 
 
 ## Reads the palette. Returns false and keeps `errors` when a colour is missing
@@ -77,11 +78,18 @@ func color(name: String) -> Color:
 
 
 ## The same colour with its own alpha, for a shadow or a light pool. The colour
-## still comes from the file; alpha is how much of it shows.
+## still comes from the file; alpha is how much of it shows. The shadows
+## setting scales only the shadow colour; the default 1.0 keeps the old look.
 func faded(name: String, alpha: float) -> Color:
 	var out := color(name)
 	out.a = alpha
+	if name == "shadow":
+		out.a *= shadow_scale
 	return out
+
+
+func set_shadow_scale(scale: float) -> void:
+	shadow_scale = clampf(scale, 0.0, 1.0)
 
 
 ## The names the file does not hold.

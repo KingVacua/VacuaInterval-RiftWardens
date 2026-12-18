@@ -8,6 +8,7 @@ extends Node
 ## START_MARKER is for CI. It prints only when the plan gave at least one open
 ## chapter, so the check does not name a chapter and a rename cannot break it.
 
+const GameSettings := preload("res://controls/game_settings.gd")
 const START_MARKER := "START OK"
 
 
@@ -19,6 +20,8 @@ func _arg(prefix: String) -> String:
 
 
 func _ready() -> void:
+	if OS.get_cmdline_user_args().has("--reset-options"):
+		GameSettings.reset_saved_file()
 	if not _arg("--connect=").is_empty():
 		get_tree().change_scene_to_file("res://server/client.tscn")
 		return

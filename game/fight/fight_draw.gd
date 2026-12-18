@@ -12,6 +12,7 @@ extends RefCounted
 ## name and reports any name the palette does not hold.
 
 const Ink := preload("res://art/ink.gd")
+const UiStyle := preload("res://controls/ui_style.gd")
 
 const W := 1280
 const H := 720
@@ -90,6 +91,11 @@ const GLYPHS := {
 var ink
 var errors: Array = []
 var _img: Image
+## Settings set by the fight view. Defaults keep the old picture exactly.
+var colorblind := false
+var shadows_level := "high"
+var effects_level := "high"
+var reduce_motion := false
 
 
 ## One picture from one fight state. The state is what Fight.state_for sends.
@@ -123,13 +129,16 @@ func render(state: Dictionary) -> Image:
 	_crowd(env)
 	var lanterns: Array = []
 	_props(props, lanterns, prop_states)
-	_env_weather(env)
-	_fighter_shadows(state)
+	if not reduce_motion:
+		_env_weather(env)
+	if shadows_level != "off":
+		_fighter_shadows(state)
 	_fighters(state)
 	_env_light(time, env, lanterns)
 	_lamp_glow(lanterns)
 	_ambient(time)
-	_stop_flash(state)
+	if not reduce_motion:
+		_stop_flash(state)
 	_hud(state)
 	_fight_panels(state)
 	return _img
@@ -377,7 +386,12 @@ func _props(props: Array, lanterns: Array, prop_states: Dictionary = {}) -> void
 
 
 func _prop_shadow(x: int, y: int, w: int, h: int) -> void:
-	for i in h:
+	if shadows_level == "off":
+		return
+	var stripes := h
+	if shadows_level == "low":
+		stripes = maxi(1, h / 2)
+	for i in stripes:
 		var ww := w - i * 6
 		if ww <= 0:
 			break
@@ -726,6 +740,14 @@ func _crowd(env: Dictionary) -> void:
 			rect(sx + 4, FAR_TOP - 80, 12, 8, "shadow_mid", 0.6)
 
 
+func _effect_count(base: int) -> int:
+	if effects_level == "low":
+		return maxi(1, base / 4)
+	if effects_level == "medium":
+		return maxi(1, base / 2)
+	return base
+
+
 func _env_weather(env: Dictionary) -> void:
 	var weather := String(env.get("weather", "clear"))
 	if weather in ["rain", "rain_heavy", "downpour"]:
@@ -734,6 +756,7 @@ func _env_weather(env: Dictionary) -> void:
 			drops = 140
 		elif weather == "downpour":
 			drops = 190
+		drops = _effect_count(drops)
 		for i in drops:
 			var x := (i * 131 + 17) % W
 			var y := (i * 73 + 29) % (H - 80)
@@ -750,6 +773,7 @@ func _env_weather(env: Dictionary) -> void:
 			gusts = 70
 		elif weather == "gale":
 			gusts = 100
+		gusts = _effect_count(gusts)
 		for i in gusts:
 			var x2 := (i * 149 + 5) % W
 			var y2 := 120 + (i * 59) % 340
@@ -856,10 +880,15 @@ func fighter_frame(f: Dictionary, state: Dictionary) -> Dictionary:
 
 
 func _fighter_shadows(state: Dictionary) -> void:
+	if shadows_level == "off":
+		return
+	var stripes := 9
+	if shadows_level == "low":
+		stripes = 4
 	var p := _fighter_layout(state)
 	for cx in [int(p["left_x"]), int(p["right_x"])]:
 		var w := int(float(p["height"]) * 0.34)
-		for i in 9:
+		for i in stripes:
 			var ww := w - i * 6
 			if ww <= 0:
 				break
@@ -1284,6 +1313,8 @@ func _fight_panels(state: Dictionary) -> void:
 		var tell := String(f.get("tell", ""))
 		if not tell.is_empty():
 			var short_tell := tell.to_upper()
+			if colorblind:
+				short_tell = UiStyle.tell_marker(tell) + " " + short_tell
 			if short_tell.length() > 30:
 				short_tell = short_tell.substr(0, 30)
 			_text(cx - _text_width(short_tell, 1) / 2, top + 26, short_tell, "text_dim", 1)

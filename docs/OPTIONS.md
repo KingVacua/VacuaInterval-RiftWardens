@@ -1,0 +1,139 @@
+# Options and settings
+
+Unacceptable Online has one options panel, opened with `O` or the Options
+control (Start on a controller). It has four tabs: **Controls**, **Display**,
+**Graphics** and **Performance**. The Controls tab is the same binding list
+described in [CONTROLS.md](CONTROLS.md). Every tab saves at once to
+`user://options.json` (plain JSON, version 1). A missing, old or broken file
+falls back to safe defaults without a crash.
+
+There is one **Reset all to defaults** button. It resets every control binding
+and every setting on all tabs.
+
+## If the screen looks wrong
+
+If the screen looks wrong, delete `options.json` in your game data folder
+(`user://`), or start the game from the command line with `--reset-options`:
+
+```
+godot --path game -- --reset-options
+```
+
+The command removes the saved options file before the game starts, so every
+setting returns to its default. It never changes server rules, protocol 19,
+items, shop stock or any save file.
+
+## Display (UI)
+
+The Display tab changes the real HUD, town line, fight labels and percents,
+this options panel, and chapter screens at once. Default settings keep the
+current look, sizes and colors.
+
+- **Text size** has Small, Normal, Large and Extra large. The largest size is
+  checked on a 1280 x 720 window by a headless layout test: text wraps inside
+  its panel, scrolls when it is tall, and does not get cut off or overlap.
+- **Interface scale** scales interface space and text together from 75% to
+  150%. 100% keeps the current layout.
+- **High contrast text** uses a brighter text color on dark panels. Turning it
+  off restores every label's original color.
+- **Reduce motion and flashing** stops rain motion and stop flash effects.
+- **Colorblind-safe fight tells** adds a plain word marker to fight tells:
+  `ROUND` for HEAD, `BOX` for BODY, `POINT` for LEGS and `MARK` for any other
+  tell. It appears in the fight picture and in the fight status line, so color
+  is not the only clue.
+
+## Graphics
+
+The Graphics tab has safe defaults that keep today's look. High is the default
+quality preset and matches the current picture.
+
+- **Quality preset** sets shadows, particle and effect level, texture filtering
+  and pixel snap together. Low sets shadows off, effects low, nearest filtering
+  and pixel snap on. Medium sets shadows low, effects medium, linear filtering
+  and pixel snap off. High sets shadows high, effects high, linear filtering
+  and pixel snap off. Editing any single graphics value switches the preset to
+  **Custom**.
+- **Window mode** is Windowed or Borderless fullscreen. **Window size** is
+  960 x 540, 1280 x 720, 1600 x 900 or 1920 x 1080 when windowed. Changing
+  window mode or window size may resize or restart the display.
+- **Vertical sync** matches frame draws to the display to reduce tearing.
+- **Frame rate cap** is 30 FPS, 60 FPS, 120 FPS or Unlimited.
+- **Shadows** is Off, Low or High. It removes or halves town and fight shadows
+  when lowered.
+- **Particle and effect level** is Low, Medium or High. It changes the amount
+  of rain and weather streaks drawn in town and fights.
+- **Texture filtering** is Nearest (sharp pixels) or Linear (smooth).
+- **Pixel snap** snaps drawn 2D transforms and vertices to the screen grid.
+- **Map zoom and view range** is 0.75x to 1.50x. In this 2D game, map zoom
+  changes how much of the map fits on screen and the drawn area, and clips the
+  view when zoomed in. True 3D view distance comes later.
+
+The Graphics tab shows the detected graphics backend, rendering method, adapter
+name, vendor, driver version and current frames per second, read from the
+engine. A display without a reported adapter shows "Not reported on this
+display" instead of guessing.
+
+## Performance
+
+The Performance tab changes client behavior only. **Server timing is set by the
+server.** The shared beat, server tick and server physics stay in charge of the
+game; no setting here can change them.
+
+- **Background updates** runs full speed, or lowers updates when the window is
+  in the background. Lower updates saves power, but the game may feel slower
+  when you switch back.
+- **Worker threads and process priority** are shown as plain notes read from
+  the engine: the CPU thread count and CPU name come from the engine and OS,
+  and process priority stays at the engine's normal default. There is no
+  unsafe physics or tick rate setting in this panel; the client physics tick is
+  shown read-only from the engine.
+- **Performance readout** shows frames per second, frame time and memory use on
+  screen when turned on. It is off by default.
+
+Full speed, high frame rates and extra effects can raise heat, use more battery
+and make fans louder. Lower the frame rate cap, use a lower quality preset, or
+choose lower updates in the background if that happens.
+
+## Settings catalog
+
+<!-- SETTINGS TABLE START -->
+| Setting | Key | Tab | Default | Allowed values |
+| --- | --- | --- | --- | --- |
+| Text size | `text_size` | Display | Normal | Small, Normal, Large, Extra large |
+| Interface scale | `interface_scale` | Display | 100% | 75% to 150% (step 5%) |
+| High contrast text | `high_contrast` | Display | Off | On, Off |
+| Reduce motion and flashing | `reduce_motion` | Display | Off | On, Off |
+| Colorblind-safe fight tells | `colorblind_safe` | Display | Off | On, Off |
+| Quality preset | `quality` | Graphics | High | Low, Medium, High, Custom |
+| Window mode | `window_mode` | Graphics | Windowed | Windowed, Borderless fullscreen |
+| Window size | `window_size` | Graphics | 1280 x 720 | 960 x 540, 1280 x 720, 1600 x 900, 1920 x 1080 |
+| Vertical sync | `vsync` | Graphics | On | On, Off |
+| Frame rate cap | `fps_cap` | Graphics | Unlimited | 30 FPS, 60 FPS, 120 FPS, Unlimited |
+| Shadows | `shadows` | Graphics | High | Off, Low, High |
+| Particle and effect level | `effects` | Graphics | High | Low, Medium, High |
+| Texture filtering | `texture_filter` | Graphics | Linear (smooth) | Nearest (sharp pixels), Linear (smooth) |
+| Pixel snap | `pixel_snap` | Graphics | Off | On, Off |
+| Map zoom and view range | `view_zoom` | Graphics | 1.00x | 0.75x to 1.50x (step 0.05x) |
+| Background updates | `background_behavior` | Performance | Run full speed | Run full speed, Lower updates in background |
+| Performance readout | `performance_readout` | Performance | Off | On, Off |
+<!-- SETTINGS TABLE END -->
+
+## Defaults and reset behavior
+
+- Missing `options.json` uses every default above.
+- A broken file (bad JSON or the wrong shape) uses every default.
+- An old file (any version other than 1) uses every default.
+- A valid version 1 file loads every valid value it holds and falls back to the
+  default for any missing or invalid value, so one damaged entry never crashes
+  the game.
+- Reset on one row restores that setting's default and saves at once. Reset all
+  restores every control binding and every setting and saves at once.
+
+## What Jermont can tune later
+
+- The preset values in `game/controls/game_settings.gd` (`PRESETS`) if a
+  different Low or Medium look is wanted.
+- The text multipliers and high-contrast color in `game/controls/ui_style.gd`.
+- The furniture of the options panel if a different tab order or wording is
+  wanted; keep the `Controls` tab first and the setting keys in the table
+  above, because the headless tests and this manual check them by key.

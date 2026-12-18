@@ -74,11 +74,48 @@ var shop_stock := 0
 var crowd_size := 0
 var people_out := 0
 var _font: Font
+## Display and graphics settings applied to this view. Defaults keep the old look.
+var view_zoom := 1.0
+var effects_level := "high"
+var shadows_level := "high"
+var reduce_motion := false
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	resized.connect(queue_redraw)
+
+
+func apply_visual_settings(values: Dictionary) -> void:
+	view_zoom = clampf(float(values.get("view_zoom", 1.0)), 0.75, 1.5)
+	effects_level = String(values.get("effects", "high"))
+	shadows_level = String(values.get("shadows", "high"))
+	reduce_motion = bool(values.get("reduce_motion", false))
+	if shadows_level == "off":
+		palette.set_shadow_scale(0.0)
+	elif shadows_level == "low":
+		palette.set_shadow_scale(0.5)
+	else:
+		palette.set_shadow_scale(1.0)
+	clip_contents = view_zoom > 1.0001
+	queue_redraw()
+
+
+## How many rain streaks the current effects and motion settings draw.
+func rain_drop_count() -> int:
+	if reduce_motion:
+		return 0
+	if effects_level == "low":
+		return 8
+	if effects_level == "medium":
+		return 24
+	return 48
+
+
+func drawn_area_tiles() -> Vector2:
+	if map == null or tile_size() <= 0.0:
+		return Vector2.ZERO
+	return Vector2(get_size().x / tile_size(), get_size().y / tile_size())
 
 
 func load_town(map_path := "res://world/maps/town.txt") -> bool:
@@ -269,7 +306,7 @@ func tile_size() -> float:
 	if map == null or map.width == 0 or map.height == 0:
 		return 24.0
 	var fit := minf(get_size().x / float(map.width), get_size().y / float(map.height))
-	return maxf(4.0, fit)
+	return maxf(4.0, fit * clampf(view_zoom, 0.75, 1.5))
 
 
 ## The tile under a point in this control, or (-1, -1) outside the map.
@@ -510,7 +547,7 @@ func _draw_rain(area: Rect2) -> void:
 	var color := palette.faded("water_hi", 0.45)
 	var width := maxf(1.0, area.size.x * 0.0025)
 	var drop := Vector2(area.size.x * 0.012, area.size.y * 0.04)
-	for i in 48:
+	for i in rain_drop_count():
 		var fx := float((i * 37 + clock_minute * 7) % 101) / 101.0
 		var fy := float((i * 53 + clock_minute * 11) % 101) / 101.0
 		var start := area.position + Vector2(fx * area.size.x, fy * area.size.y)

@@ -16,6 +16,8 @@ const FightViewScene := preload("res://fight/fight_view.tscn")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const ControlsScript := preload("res://controls/controls.gd")
+const GameSettings := preload("res://controls/game_settings.gd")
+const UiStyle := preload("res://controls/ui_style.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 const STEP_TIME := 0.12
@@ -25,6 +27,8 @@ const STEP_TIME := 0.12
 @export var start := Vector2i(16, 14)
 ## Empty uses the normal controls save file. Tests set a temporary one.
 var controls_path := ""
+## Empty uses the normal options save file. Tests set a temporary one.
+var settings_path := ""
 
 var map
 var you := Vector2i(-1, -1)
@@ -36,12 +40,15 @@ var _runner: Control
 var _fight_view: Control
 var _fight
 var controls
+var settings
+var _perf_readout_timer := 0.0
 
 @onready var _view = $TownView
 @onready var _holder: Control = $Runner
 @onready var _line: Label = $Bar/Row/Line
 @onready var _device_line: Label = $Bar/Row/DeviceLine
 @onready var _back: Button = $Bar/Row/Back
+@onready var _perf_readout: Label = $Bar/Row/PerfReadout
 @onready var _options = $Options
 
 
@@ -49,7 +56,11 @@ func _ready() -> void:
 	hour = _arg("--time=", hour)
 	controls = ControlsScript.new(controls_path)
 	controls.device_changed.connect(_on_device_changed)
-	_options.setup(controls)
+	settings = GameSettings.new(
+		GameSettings.SAVE_PATH if settings_path.is_empty() else settings_path
+	)
+	settings.changed.connect(_on_settings_changed)
+	_options.setup(controls, settings)
 	_refresh_device_line()
 	_view.hour = hour
 	_view.load_town()
@@ -61,9 +72,17 @@ func _ready() -> void:
 	_view.cancelled.connect(stop)
 	_back.pressed.connect(_on_back)
 	_refresh()
+	_apply_settings()
 
 
 func _process(delta: float) -> void:
+	if settings != null:
+		settings.apply_background_behavior(_window_focused())
+	if _perf_readout != null and _perf_readout.visible:
+		_perf_readout_timer += delta
+		if _perf_readout_timer >= 0.25:
+			_perf_readout_timer = 0.0
+			_refresh_perf_readout()
 	if path.is_empty() or _runner != null or _fight_view != null:
 		return
 	_step += delta
@@ -77,6 +96,48 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if controls != null:
 		controls.note_event(event)
+
+
+func _notification(what: int) -> void:
+	if settings == null or not is_node_ready():
+		return
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_IN or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		settings.apply_background_behavior(true)
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		settings.apply_background_behavior(false)
+
+
+func _window_focused() -> bool:
+	if not is_inside_tree():
+		return true
+	var window := get_window()
+	return window == null or window.has_focus()
+
+
+func _on_settings_changed(_id: Variant = null, _value: Variant = null) -> void:
+	_apply_settings()
+
+
+func _apply_settings() -> void:
+	if settings == null:
+		return
+	settings.apply_engine(_window_focused(), get_viewport() if is_inside_tree() else null)
+	UiStyle.apply_tree(self, settings.values)
+	if _view != null:
+		_view.apply_visual_settings(settings.values)
+	if _fight_view != null:
+		_fight_view.apply_visual_settings(settings.values)
+		UiStyle.apply_tree(_fight_view, settings.values)
+	_refresh_perf_readout()
+
+
+func _refresh_perf_readout() -> void:
+	if _perf_readout == null or settings == null:
+		return
+	var show_it := bool(settings.get_value("performance_readout"))
+	_perf_readout.visible = show_it
+	if show_it:
+		_perf_readout.text = GameSettings.performance_readout_text()
 
 
 func _on_device_changed(_device: String) -> void:
@@ -222,6 +283,9 @@ func start_fight() -> bool:
 	_fight_view = FightViewScene.instantiate()
 	add_child(_fight_view)
 	_fight_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if settings != null:
+		_fight_view.apply_visual_settings(settings.values)
+		UiStyle.apply_tree(_fight_view, settings.values)
 	_fight_view.picked.connect(_on_fight_pick)
 	_fight_view.moved.connect(_on_fight_move)
 	_fight_view.ring_chosen.connect(_on_fight_ring)
@@ -279,12 +343,15 @@ func _on_fight_close() -> void:
 func _open_chapter() -> void:
 	var runner: Control = RunnerScene.instantiate()
 	runner.chapter_path = ""
+	runner.settings = settings
 	_holder.add_child(runner)
 	if not runner.start(CHAPTER):
 		runner.queue_free()
 		_say("PLACEHOLDER: The chapter cannot start.")
 		return
 	_runner = runner
+	if settings != null:
+		UiStyle.apply_tree(runner, settings.values)
 	_back.show()
 	_say("PLACEHOLDER: The chapter is open.")
 
