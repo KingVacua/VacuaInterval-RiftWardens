@@ -16,7 +16,8 @@
 #                           golangci-lint / go vet / shellcheck on pushed files
 #    [5] tests            — npm test / make test / pytest / unittest / go test / cargo test
 #    [6] headless checks  — the Godot play-through and play-guide drift checks,
-#                           when a Godot binary is on PATH or in GODOT_BIN
+#                           when both game check scripts exist and a Godot
+#                           binary is on PATH or in GODOT_BIN; skipped otherwise
 #
 #  Usage (automatic):  installed as .git/hooks/pre-push by install.sh
 #  Usage (manual):     hooks/pre-push-audit.sh --check
@@ -503,6 +504,11 @@ check_headless_checks() {
   if [ -z "$godot_bin" ]; then
     record SKIP "play through" "godot not found (set GODOT_BIN to run it)"
     record SKIP "guide drift" "godot not found (set GODOT_BIN to run it)"
+    return 0
+  fi
+  if [ ! -f "game/tests/play_through_check.gd" ] || [ ! -f "game/tests/guide_drift_check.gd" ]; then
+    record SKIP "play through" "game checks not found"
+    record SKIP "guide drift" "game checks not found"
     return 0
   fi
   local failed=0
