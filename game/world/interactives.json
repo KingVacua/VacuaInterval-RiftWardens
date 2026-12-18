@@ -1,0 +1,135 @@
+{
+  "note": "PLACEHOLDER: World interactive objects for Jermont to rename and tune. Every id, kind, map id, tile, label, description, effect and number here is placeholder data. Allowed kinds are sign, door, chest, well, campfire, lever and gate. Allowed effect kinds are read_text, open_close (with mode toggle, open or close), open, close, take_once, rest_bonus and light. Labels and descriptions start with PLACEHOLDER: and remain plain server lines.",
+  "interactives": [
+    {
+      "id": "PLACEHOLDER town sign",
+      "kind": "sign",
+      "map": "town",
+      "x": 15,
+      "y": 15,
+      "label": "PLACEHOLDER: Town Sign",
+      "description": "PLACEHOLDER: A plain town sign with a short line of text.",
+      "effect": {"kind": "read_text"}
+    },
+    {
+      "id": "PLACEHOLDER town door",
+      "kind": "door",
+      "map": "town",
+      "x": 9,
+      "y": 10,
+      "label": "PLACEHOLDER: Town House Door",
+      "description": "PLACEHOLDER: A small wooden door on the town street.",
+      "effect": {"kind": "open_close", "mode": "toggle", "starts_open": false}
+    },
+    {
+      "id": "PLACEHOLDER town chest",
+      "kind": "chest",
+      "map": "town",
+      "x": 22,
+      "y": 15,
+      "label": "PLACEHOLDER: Town Chest",
+      "description": "PLACEHOLDER: A small chest beside the street.",
+      "effect": {"kind": "take_once", "item": "item-might", "count": 1}
+    },
+    {
+      "id": "PLACEHOLDER wild campfire",
+      "kind": "campfire",
+      "map": "wild",
+      "x": 10,
+      "y": 8,
+      "label": "PLACEHOLDER: Wild Campfire",
+      "description": "PLACEHOLDER: A small campfire with a warm place to rest.",
+      "effect": {"kind": "rest_bonus", "health": 2}
+    },
+    {
+      "id": "PLACEHOLDER market well",
+      "kind": "well",
+      "map": "market_lane",
+      "x": 12,
+      "y": 7,
+      "label": "PLACEHOLDER: Market Well",
+      "description": "PLACEHOLDER: A stone well in the market lane.",
+      "effect": {"kind": "rest_bonus", "health": 2}
+    },
+    {
+      "id": "PLACEHOLDER market gate",
+      "kind": "gate",
+      "map": "market_lane",
+      "x": 20,
+      "y": 7,
+      "label": "PLACEHOLDER: Market Gate",
+      "description": "PLACEHOLDER: A low gate at the edge of the market lane.",
+      "effect": {"kind": "open_close", "mode": "open", "starts_open": false}
+    },
+    {
+      "id": "PLACEHOLDER market sign",
+      "kind": "sign",
+      "map": "market_lane",
+      "x": 14,
+      "y": 10,
+      "label": "PLACEHOLDER: Market Sign",
+      "description": "PLACEHOLDER: A market sign with a short note.",
+      "effect": {"kind": "read_text"}
+    },
+    {
+      "id": "PLACEHOLDER wood chest",
+      "kind": "chest",
+      "map": "wood",
+      "x": 13,
+      "y": 6,
+      "label": "PLACEHOLDER: Wood Chest",
+      "description": "PLACEHOLDER: A mossy chest under the trees.",
+      "effect": {"kind": "take_once", "item": "item-wits", "count": 1}
+    },
+    {
+      "id": "PLACEHOLDER wood lever",
+      "kind": "lever",
+      "map": "wood",
+      "x": 11,
+      "y": 6,
+      "label": "PLACEHOLDER: Wood Lever",
+      "description": "PLACEHOLDER: A small iron lever in the wood.",
+      "effect": {"kind": "open_close", "mode": "toggle", "starts_open": false}
+    },
+    {
+      "id": "PLACEHOLDER wood campfire",
+      "kind": "campfire",
+      "map": "wood",
+      "x": 16,
+      "y": 7,
+      "label": "PLACEHOLDER: Wood Campfire",
+      "description": "PLACEHOLDER: A campfire with a small light.",
+      "effect": {"kind": "light", "radius": 3, "starts_lit": false}
+    },
+    {
+      "id": "PLACEHOLDER shore lever",
+      "kind": "lever",
+      "map": "shore",
+      "x": 8,
+      "y": 7,
+      "label": "PLACEHOLDER: Shore Lever",
+      "description": "PLACEHOLDER: A lever by the shore path.",
+      "effect": {"kind": "open_close", "mode": "close", "starts_open": true}
+    },
+    {
+      "id": "PLACEHOLDER shore gate",
+      "kind": "gate",
+      "map": "shore",
+      "x": 20,
+      "y": 12,
+      "label": "PLACEHOLDER: Shore Gate",
+      "description": "PLACEHOLDER: A low gate on the shore.",
+      "effect": {"kind": "open_close", "mode": "toggle", "starts_open": false}
+    },
+    {
+      "id": "PLACEHOLDER shore campfire",
+      "kind": "campfire",
+      "map": "shore",
+      "x": 18,
+      "y": 10,
+      "label": "PLACEHOLDER: Shore Campfire",
+      "description": "PLACEHOLDER: A campfire near the shore.",
+      "effect": {"kind": "rest_bonus", "health": 1}
+    }
+  ]
+}

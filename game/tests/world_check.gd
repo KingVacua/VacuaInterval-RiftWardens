@@ -23,6 +23,7 @@ const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const WorldShop := preload("res://server/world_shop.gd")
 const WorldEvents := preload("res://server/world_events.gd")
+const WorldInteractives := preload("res://server/world_interactives.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
 const RpgMethod := preload("res://rpg/method.gd")
@@ -148,6 +149,13 @@ func _run() -> void:
 	_test_event_restart_mid_event_restores_clock_state()
 	_test_event_announcements_use_chat_path()
 	_test_event_malformed_config_refuses_start()
+	_test_interactives_config_and_contract_drift()
+	_test_interactives_reach_refusals_and_view()
+	_test_interactives_chest_once_relog_and_restart()
+	_test_interactives_open_close_lever_and_light()
+	_test_interactives_rest_bonus_and_busy()
+	_test_interactives_malformed_config_refuses_start()
+	_test_interactives_client_command_and_panel()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -7009,6 +7017,580 @@ func _test_event_announcements_use_chat_path() -> void:
 	rules.advance_world(1.0)
 	if not rules.take_event_announcements().is_empty():
 		_fail("the start line repeated on the next minute")
+
+
+func _interactive_for(rules, map_id: String, kind: String, effect_kind := "") -> Dictionary:
+	for raw_entry: Variant in rules.interactives.entries:
+		var entry: Dictionary = raw_entry
+		if String(entry.get("map", "")) != map_id or String(entry.get("kind", "")) != kind:
+			continue
+		if not effect_kind.is_empty() and String((entry.get("effect", {}) as Dictionary).get("kind", "")) != effect_kind:
+			continue
+		return entry
+	return {}
+
+
+func _place_interactive_player(rules, name: String, map_id: String, tile: Vector2i) -> void:
+	rules.players[name]["map"] = map_id
+	rules.players[name]["x"] = tile.x
+	rules.players[name]["y"] = tile.y
+	rules.players[name]["path"] = []
+
+
+func _write_temp_interactives(text: String) -> String:
+	var path := "user://interactives_bad_" + str(Time.get_ticks_usec()) + ".json"
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	if handle != null:
+		handle.store_string(text)
+		handle.close()
+	return path
+
+
+func _test_interactives_config_and_contract_drift() -> void:
+	var config_path := "res://world/interactives.json"
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(config_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("game/world/interactives.json is not a JSON object")
+		return
+	var config: Dictionary = parsed
+	var contract_path := ProjectSettings.globalize_path("res://").path_join("../docs/network-contract.json")
+	var contract_parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(contract_path))
+	if typeof(contract_parsed) != TYPE_DICTIONARY:
+		_fail("docs/network-contract.json did not parse for the interactives drift check")
+		return
+	var contract: Dictionary = contract_parsed
+	if not contract.has("interactives") or typeof(contract["interactives"]) != TYPE_DICTIONARY:
+		_fail("the network contract has no top-level interactives entry")
+		return
+	var section: Dictionary = contract["interactives"]
+	if String(section.get("owner", "")) != "server":
+		_fail("the contract interactives owner is not server")
+	if String(section.get("config", "")) != "game/world/interactives.json":
+		_fail("the contract interactives config path drifted: " + String(section.get("config", "")))
+	if not contract.get("authority", {}).has("interactives"):
+		_fail("the contract authority has no interactives owner entry")
+	var auth_text := String(contract.get("authority", {}).get("interactives", ""))
+	for needle: String in ["interactives.json", "use", "reach", "server", "interactive_state.json"]:
+		if auth_text.find(needle) < 0:
+			_fail("the contract authority interactives text has no " + needle)
+	if int(contract.get("protocol_version", 0)) != 19:
+		_fail("the contract protocol version changed from 19")
+	var entry_ids: Array = []
+	for raw_entry: Variant in config.get("interactives", []):
+		entry_ids.append(String((raw_entry as Dictionary).get("id", "")))
+	if JSON.stringify(section.get("ids", [])) != JSON.stringify(entry_ids):
+		_fail("the contract interactive ids drifted: " + str(section.get("ids", [])) + " vs " + str(entry_ids))
+	if JSON.stringify(section.get("kinds", [])) != JSON.stringify(WorldInteractives.KINDS):
+		_fail("the contract interactive kinds drifted from the server list")
+	if JSON.stringify(section.get("effect_kinds", [])) != JSON.stringify(WorldInteractives.EFFECT_KINDS):
+		_fail("the contract interactive effect kinds drifted from the server list")
+	var fields: Dictionary = section.get("fields", {})
+	var view_fields := String(fields.get("view", ""))
+	for needle: String in ["interactives array", "INTERACTIVE_DISTANCE", "gap <= 4"]:
+		if view_fields.find(needle) < 0:
+			_fail("the contract interactive view field has no " + needle)
+	for field_name: String in [
+		"interactives[].id",
+		"interactives[].kind",
+		"interactives[].map",
+		"interactives[].x",
+		"interactives[].y",
+		"interactives[].label",
+		"interactives[].description",
+		"interactives[].state",
+		"hidden",
+	]:
+		if not fields.has(field_name):
+			_fail("the contract interactive fields have no " + field_name)
+	var state_text := String(fields.get("interactives[].state", ""))
+	for needle: String in ["open", "closed", "taken", "ready", "lit", "dark"]:
+		if state_text.find(needle) < 0:
+			_fail("the contract interactive state field has no " + needle)
+	var reach_text := String(section.get("reach", ""))
+	for needle: String in ["4-tile", "INTERACTIVE_DISTANCE = 4", "gap 5"]:
+		if reach_text.find(needle) < 0:
+			_fail("the contract interactive reach text has no " + needle)
+	if String(section.get("tests", "")).find("malformed") < 0:
+		_fail("the contract interactive tests text does not name malformed config")
+	var rules = _rules()
+	if rules.interactives == null or rules.interactives.entries.size() != entry_ids.size():
+		_fail("the server did not load every configured interactive")
+		return
+	var seen_maps := {}
+	var seen_kinds := {}
+	var seen_effects := {}
+	for raw_entry: Variant in rules.interactives.entries:
+		var entry: Dictionary = raw_entry
+		seen_maps[String(entry.get("map", ""))] = true
+		seen_kinds[String(entry.get("kind", ""))] = true
+		seen_effects[String((entry.get("effect", {}) as Dictionary).get("kind", ""))] = true
+	for map_id: String in ["town", "wild", "market_lane", "wood", "shore"]:
+		if not seen_maps.has(map_id):
+			_fail("no interactive is placed in " + map_id)
+	for kind: String in WorldInteractives.KINDS:
+		if not seen_kinds.has(kind):
+			_fail("no interactive uses kind " + kind)
+	for effect_kind: String in ["read_text", "open_close", "take_once", "rest_bonus", "light"]:
+		if not seen_effects.has(effect_kind):
+			_fail("no interactive uses effect " + effect_kind)
+	if FileAccess.get_file_as_string("res://rpg/items.json").find("item-might") < 0:
+		_fail("the item data no longer has the placeholder items used by chests")
+
+
+func _test_interactives_reach_refusals_and_view() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var lever: Dictionary = _interactive_for(rules, "wood", "lever", "open_close")
+	if lever.is_empty():
+		_fail("the reach test found no wood lever")
+		return
+	var lever_id := String(lever.get("id", ""))
+	var lever_tile := Vector2i(int(lever.get("x", 0)), int(lever.get("y", 0)))
+	_place_interactive_player(rules, "ann", "wood", Vector2i(lever_tile.x + WorldInteractives.INTERACTIVE_DISTANCE, lever_tile.y))
+	var at_edge: Dictionary = rules.handle("ann", "use", {"id": lever_id}, 1)
+	if String(at_edge.get("ignored", "")) != "" or not bool(at_edge.get("changed", false)):
+		_fail("use at the reach edge 4 was refused: " + str(at_edge.get("ignored", "")))
+	if not rules.interactives.is_open(lever_id):
+		_fail("use at the reach edge did not open the lever")
+	var edge_view: Dictionary = at_edge.get("view", {})
+	var edge_has := false
+	for raw_near: Variant in edge_view.get("interactives", []):
+		if String((raw_near as Dictionary).get("id", "")) == lever_id:
+			edge_has = true
+			if String((raw_near as Dictionary).get("state", "")) != "open":
+				_fail("the near lever view state is not open: " + str(raw_near))
+	if not edge_has:
+		_fail("the near view at gap 4 did not include the lever")
+	_place_interactive_player(rules, "ann", "wood", Vector2i(lever_tile.x + WorldInteractives.INTERACTIVE_DISTANCE + 1, lever_tile.y))
+	var out_of_reach: Dictionary = rules.handle("ann", "use", {"id": lever_id}, 2)
+	if String(out_of_reach.get("ignored", "")) != WorldInteractives.TOO_FAR_LINE:
+		_fail("use at gap 5 was not refused as too far: " + str(out_of_reach.get("ignored", "")))
+	if not rules.interactives.is_open(lever_id):
+		_fail("a refused out-of-reach use changed the lever state")
+	for raw_near: Variant in out_of_reach.get("view", {}).get("interactives", []):
+		if String((raw_near as Dictionary).get("id", "")) == lever_id:
+			_fail("the view included a lever at gap 5")
+	var bad_id: Dictionary = rules.handle("ann", "use", {"id": "missing interactive"}, 3)
+	if String(bad_id.get("ignored", "")) != WorldInteractives.BAD_TARGET_LINE or not rules.interactives.is_open(lever_id):
+		_fail("a bad target was not refused with no change: " + str(bad_id.get("ignored", "")))
+	_place_interactive_player(rules, "ann", "wood", Vector2i(lever_tile.x + 1, lever_tile.y))
+	var extra: Dictionary = rules.handle("ann", "use", {"id": lever_id, "open": false}, 4)
+	if String(extra.get("ignored", "")) != WorldInteractives.SERVER_OWNS_LINE or not rules.interactives.is_open(lever_id):
+		_fail("an extra payload key was not refused with no change: " + str(extra.get("ignored", "")))
+	var wrong_map: Dictionary = rules.handle("ann", "use", {"id": "PLACEHOLDER town chest"}, 5)
+	if String(wrong_map.get("ignored", "")) != WorldInteractives.WRONG_MAP_LINE:
+		_fail("a wrong-map use was not refused: " + str(wrong_map.get("ignored", "")))
+	var close: Dictionary = rules.handle("ann", "interact", {"target": lever_id}, 6)
+	if String(close.get("ignored", "")) != "" or rules.interactives.is_open(lever_id):
+		_fail("the interact alias with a target key did not close the lever: " + str(close.get("ignored", "")))
+	# The view shows only the player's own map and plain fields near the player.
+	rules.join("bob", 2)
+	var view: Dictionary = rules.view("ann")
+	if typeof(view.get("interactives")) != TYPE_ARRAY:
+		_fail("the view has no interactives array")
+		return
+	var allowed := {
+		"id": true, "kind": true, "map": true, "x": true, "y": true, "label": true, "description": true, "state": true,
+	}
+	var near_town: Dictionary = rules.view("bob")
+	for raw_near: Variant in near_town.get("interactives", []):
+		var near_entry: Dictionary = raw_near
+		if near_entry.size() != allowed.size():
+			_fail("a view interactive has more than the plain fields: " + str(near_entry))
+		for key: Variant in near_entry:
+			if not allowed.has(String(key)):
+				_fail("a view interactive has an unexpected field: " + String(key))
+		if String(near_entry.get("map", "")) != "town":
+			_fail("the town view carried another map's interactive: " + str(near_entry))
+		var gap := absi(int(near_entry.get("x", 0)) - int(near_town.get("you", {}).get("x", 0))) + absi(int(near_entry.get("y", 0)) - int(near_town.get("you", {}).get("y", 0)))
+		if gap > WorldInteractives.INTERACTIVE_DISTANCE:
+			_fail("the view carried an interactive farther than reach: " + str(near_entry))
+	var bob_json := JSON.stringify(near_town.get("interactives", []))
+	if bob_json.find("PLACEHOLDER wood lever") >= 0 or bob_json.find("PLACEHOLDER market well") >= 0:
+		_fail("the town view leaked interactives from other maps")
+	var chest_entry: Dictionary = _interactive_for(rules, "town", "chest", "take_once")
+	if bob_json.find(String(chest_entry.get("id", ""))) >= 0:
+		_fail("the town start view carried a far chest: " + bob_json)
+	rules.join("cat", 3)
+	var far_tile := Vector2i(int(chest_entry.get("x", 0)) + WorldInteractives.INTERACTIVE_DISTANCE + 2, int(chest_entry.get("y", 0)))
+	_place_interactive_player(rules, "cat", "town", far_tile)
+	var far_view: Dictionary = rules.view("cat")
+	if JSON.stringify(far_view.get("interactives", [])).find(String(chest_entry.get("id", ""))) >= 0:
+		_fail("the view included a chest farther than reach")
+
+
+func _test_interactives_chest_once_relog_and_restart() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var rules = _rules()
+	rules.store = store
+	rules.join("ann", 1)
+	rules.players["ann"]["character"] = "char-0000000000000001"
+	var chest: Dictionary = _interactive_for(rules, "town", "chest", "take_once")
+	if chest.is_empty():
+		_fail("the chest test found no town chest")
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	var chest_id := String(chest.get("id", ""))
+	var item_id := String((chest.get("effect", {}) as Dictionary).get("item", ""))
+	var count := int((chest.get("effect", {}) as Dictionary).get("count", 1))
+	var chest_tile := Vector2i(int(chest.get("x", 0)), int(chest.get("y", 0)))
+	var grants_before := _grant_lines(store).size()
+	_place_interactive_player(rules, "ann", "town", chest_tile)
+	var before: int = rules.trade.count_item("ann", item_id)
+	var taken: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 1)
+	if String(taken.get("ignored", "")) != "" or not bool(taken.get("changed", false)):
+		_fail("the first chest use was refused: " + str(taken.get("ignored", "")))
+	if rules.trade.count_item("ann", item_id) != before + count:
+		_fail("the chest did not give the configured item count")
+	if String(taken.get("view", {}).get("line", "")) != WorldGround.take_line(item_id, count):
+		_fail("the chest line drifted from the ground take line: " + String(taken.get("view", {}).get("line", "")))
+	if _grant_lines(store).size() != grants_before:
+		_fail("using a chest wrote a grant log line")
+	var after_take: Dictionary = rules.view("ann")
+	var seen_taken := false
+	for raw_near: Variant in after_take.get("interactives", []):
+		if String((raw_near as Dictionary).get("id", "")) == chest_id:
+			seen_taken = String((raw_near as Dictionary).get("state", "")) == "taken"
+	if not seen_taken:
+		_fail("the near view did not show the chest as taken")
+	var again: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 2)
+	if String(again.get("ignored", "")) != WorldInteractives.ALREADY_USED_LINE:
+		_fail("a second chest use was not refused as already used: " + str(again.get("ignored", "")))
+	if rules.trade.count_item("ann", item_id) != before + count:
+		_fail("the refused second chest use changed inventory")
+	# Another character can take the same chest once.
+	rules.join("bob", 3)
+	rules.players["bob"]["character"] = "char-0000000000000002"
+	_place_interactive_player(rules, "bob", "town", chest_tile)
+	var bob_before: int = rules.trade.count_item("bob", item_id)
+	var bob_take: Dictionary = rules.handle("bob", "use", {"id": chest_id}, 1)
+	if String(bob_take.get("ignored", "")) != "" or rules.trade.count_item("bob", item_id) != bob_before + count:
+		_fail("another character could not take the same chest once: " + str(bob_take.get("ignored", "")))
+	# Open a shared door so restart persistence is checked too.
+	var door: Dictionary = _interactive_for(rules, "town", "door", "open_close")
+	var door_id := String(door.get("id", ""))
+	_place_interactive_player(rules, "ann", "town", Vector2i(int(door.get("x", 0)), int(door.get("y", 0))))
+	var opened: Dictionary = rules.handle("ann", "use", {"id": door_id}, 3)
+	if String(opened.get("ignored", "")) != "" or not rules.interactives.is_open(door_id):
+		_fail("the persistence test door did not open: " + str(opened.get("ignored", "")))
+	# Relog keeps the chest taken and inventory.
+	rules.leave("ann")
+	var relog: Dictionary = rules.join("ann", 4)
+	if relog.is_empty() or rules.trade.count_item("ann", item_id) != before + count:
+		_fail("relog lost the chest inventory")
+	_place_interactive_player(rules, "ann", "town", chest_tile)
+	var relog_again: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 4)
+	if String(relog_again.get("ignored", "")) != WorldInteractives.ALREADY_USED_LINE:
+		_fail("relog forgot the taken chest: " + str(relog_again.get("ignored", "")))
+	# Save, restart with a fresh rules object, and resume the character.
+	rules.save_all()
+	var doc: Dictionary = store.load_character("char-0000000000000001")
+	if not (doc.get("interactive_taken", []) as Array).has(chest_id):
+		_fail("the saved character did not keep the taken chest id: " + str(doc.get("interactive_taken", [])))
+	var restarted = WorldRules.new()
+	restarted.store = store
+	if not restarted.start(CHAPTER):
+		_fail("the restarted world did not start for the interactive test: " + str(restarted.errors))
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	if not restarted.interactives.is_open(door_id):
+		_fail("restart did not restore the open door state")
+	var resumed: Dictionary = restarted.resume(doc, 5)
+	if resumed.is_empty():
+		_fail("restart refused the saved character for the interactive test")
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	_place_interactive_player(restarted, "ann", "town", chest_tile)
+	var restart_again: Dictionary = restarted.handle("ann", "use", {"id": chest_id}, 5)
+	if String(restart_again.get("ignored", "")) != WorldInteractives.ALREADY_USED_LINE:
+		_fail("restart forgot the taken chest: " + str(restart_again.get("ignored", "")))
+	if restarted.trade.count_item("ann", item_id) != before + count:
+		_fail("restart changed the chest inventory")
+	_place_interactive_player(restarted, "ann", "town", Vector2i(int(door.get("x", 0)), int(door.get("y", 0))))
+	var resume_view: Dictionary = restarted.view("ann")
+	var door_open_in_view := false
+	for raw_near: Variant in resume_view.get("interactives", []):
+		if String((raw_near as Dictionary).get("id", "")) == door_id and String((raw_near as Dictionary).get("state", "")) == "open":
+			door_open_in_view = true
+	if not door_open_in_view:
+		_fail("the resumed view did not show the restored open door")
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _test_interactives_open_close_lever_and_light() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var rules = _rules()
+	rules.store = store
+	rules.join("ann", 1)
+	rules.players["ann"]["character"] = "char-0000000000000003"
+	var door: Dictionary = _interactive_for(rules, "town", "door", "open_close")
+	var market_gate: Dictionary = _interactive_for(rules, "market_lane", "gate", "open_close")
+	var shore_lever: Dictionary = _interactive_for(rules, "shore", "lever", "open_close")
+	var wood_lever: Dictionary = _interactive_for(rules, "wood", "lever", "open_close")
+	var light_entry: Dictionary = _interactive_for(rules, "wood", "campfire", "light")
+	for raw: Variant in [door, market_gate, shore_lever, wood_lever, light_entry]:
+		if (raw as Dictionary).is_empty():
+			_fail("the open/close test is missing an interactive object")
+			store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+			return
+	# Door toggle opens then closes.
+	var door_id := String(door.get("id", ""))
+	_place_interactive_player(rules, "ann", "town", Vector2i(int(door.get("x", 0)), int(door.get("y", 0))))
+	var opened: Dictionary = rules.handle("ann", "use", {"id": door_id}, 1)
+	if String(opened.get("ignored", "")) != "" or not rules.interactives.is_open(door_id):
+		_fail("the door did not open: " + str(opened.get("ignored", "")))
+	if String(opened.get("view", {}).get("line", "")).find("you open the ") < 0:
+		_fail("the door open line is not a plain open line")
+	var closed: Dictionary = rules.handle("ann", "use", {"id": door_id}, 2)
+	if String(closed.get("ignored", "")) != "" or rules.interactives.is_open(door_id):
+		_fail("the door did not close again: " + str(closed.get("ignored", "")))
+	if String(closed.get("view", {}).get("line", "")).find("you close the ") < 0:
+		_fail("the door close line is not a plain close line")
+	# Open-only gate refuses when already open.
+	var gate_id := String(market_gate.get("id", ""))
+	_place_interactive_player(rules, "ann", "market_lane", Vector2i(int(market_gate.get("x", 0)), int(market_gate.get("y", 0))))
+	var gate_open: Dictionary = rules.handle("ann", "use", {"id": gate_id}, 3)
+	if String(gate_open.get("ignored", "")) != "" or not rules.interactives.is_open(gate_id):
+		_fail("the open-only gate did not open: " + str(gate_open.get("ignored", "")))
+	var gate_again: Dictionary = rules.handle("ann", "use", {"id": gate_id}, 4)
+	if String(gate_again.get("ignored", "")) != WorldInteractives.ALREADY_OPEN_LINE or not rules.interactives.is_open(gate_id):
+		_fail("an already-open gate was not refused: " + str(gate_again.get("ignored", "")))
+	# Close-only lever starts open and refuses when already closed.
+	var shore_id := String(shore_lever.get("id", ""))
+	_place_interactive_player(rules, "ann", "shore", Vector2i(int(shore_lever.get("x", 0)), int(shore_lever.get("y", 0))))
+	if not rules.interactives.is_open(shore_id):
+		_fail("the close-only shore lever did not start open")
+	var shore_close: Dictionary = rules.handle("ann", "use", {"id": shore_id}, 5)
+	if String(shore_close.get("ignored", "")) != "" or rules.interactives.is_open(shore_id):
+		_fail("the close-only lever did not close: " + str(shore_close.get("ignored", "")))
+	var shore_again: Dictionary = rules.handle("ann", "use", {"id": shore_id}, 6)
+	if String(shore_again.get("ignored", "")) != WorldInteractives.ALREADY_CLOSED_LINE or rules.interactives.is_open(shore_id):
+		_fail("an already-closed lever was not refused: " + str(shore_again.get("ignored", "")))
+	# Toggle lever then restart restores its open state.
+	var lever_id := String(wood_lever.get("id", ""))
+	_place_interactive_player(rules, "ann", "wood", Vector2i(int(wood_lever.get("x", 0)), int(wood_lever.get("y", 0))))
+	var lever_open: Dictionary = rules.handle("ann", "use", {"id": lever_id}, 7)
+	if String(lever_open.get("ignored", "")) != "" or not rules.interactives.is_open(lever_id):
+		_fail("the wood lever did not open: " + str(lever_open.get("ignored", "")))
+	# Light starts dark, lights once, and refuses already lit.
+	var light_id := String(light_entry.get("id", ""))
+	_place_interactive_player(rules, "ann", "wood", Vector2i(int(light_entry.get("x", 0)), int(light_entry.get("y", 0))))
+	var dark_view: Dictionary = rules.view("ann")
+	var was_dark := false
+	for raw_near: Variant in dark_view.get("interactives", []):
+		if String((raw_near as Dictionary).get("id", "")) == light_id and String((raw_near as Dictionary).get("state", "")) == "dark":
+			was_dark = true
+	if not was_dark:
+		_fail("the light object did not start dark in the view")
+	var lit: Dictionary = rules.handle("ann", "use", {"id": light_id}, 8)
+	if String(lit.get("ignored", "")) != "" or not rules.interactives.is_lit(light_id):
+		_fail("the light object did not light: " + str(lit.get("ignored", "")))
+	var lit_again: Dictionary = rules.handle("ann", "use", {"id": light_id}, 9)
+	if String(lit_again.get("ignored", "")) != WorldInteractives.ALREADY_LIT_LINE or not rules.interactives.is_lit(light_id):
+		_fail("an already-lit object was not refused: " + str(lit_again.get("ignored", "")))
+	# Restart restores all shared open and lit states.
+	rules.save_all()
+	var restarted = WorldRules.new()
+	restarted.store = store
+	if not restarted.start(CHAPTER):
+		_fail("the restarted world did not start for the state test: " + str(restarted.errors))
+	else:
+		if not restarted.interactives.is_open(lever_id):
+			_fail("restart did not restore the open wood lever")
+		if not restarted.interactives.is_open(gate_id):
+			_fail("restart did not restore the open market gate")
+		if restarted.interactives.is_open(door_id):
+			_fail("restart reopened a closed door")
+		if not restarted.interactives.is_lit(light_id):
+			_fail("restart did not restore the lit object")
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _test_interactives_rest_bonus_and_busy() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var role := String(rules.players["ann"].get("role", ""))
+	var campfire: Dictionary = _interactive_for(rules, "wild", "campfire", "rest_bonus")
+	if campfire.is_empty():
+		_fail("the rest bonus test found no wild campfire")
+		return
+	var camp_id := String(campfire.get("id", ""))
+	var bonus := int((campfire.get("effect", {}) as Dictionary).get("health", 1))
+	var full: int = rules._full_health("ann")
+	var start_health := maxi(1, full - 5)
+	rules.party["health"][role] = start_health
+	_place_interactive_player(rules, "ann", "wild", Vector2i(int(campfire.get("x", 0)), int(campfire.get("y", 0))))
+	var rested: Dictionary = rules.handle("ann", "use", {"id": camp_id}, 1)
+	var want_health := mini(full, start_health + bonus)
+	if String(rested.get("ignored", "")) != "" or rules._health_of("ann") != want_health:
+		_fail("the campfire rest bonus did not heal the configured amount: " + str(rested.get("ignored", "")) + " health " + str(rules._health_of("ann")) + " want " + str(want_health))
+	if String(rested.get("view", {}).get("line", "")).find("health +" + str(want_health - start_health)) < 0:
+		_fail("the rest bonus line did not show the heal amount: " + String(rested.get("view", {}).get("line", "")))
+	var full_line := String(rules.view("ann").get("line", ""))
+	rules.party["health"][role] = full
+	var full_refusal: Dictionary = rules.handle("ann", "use", {"id": camp_id}, 2)
+	if String(full_refusal.get("ignored", "")) != WorldRest.FULL_HEALTH_LINE:
+		_fail("a rest bonus at full health was not refused: " + str(full_refusal.get("ignored", "")))
+	if rules._health_of("ann") != full:
+		_fail("a refused rest bonus changed health")
+	if String(rules.view("ann").get("line", "")) != full_line:
+		_fail("a refused rest bonus changed the current line")
+	# Busy chapter page refuses and changes nothing.
+	_place_interactive_player(rules, "ann", "town", Vector2i(15, 15))
+	rules.players["ann"]["page"] = true
+	var busy: Dictionary = rules.handle("ann", "use", {"id": "PLACEHOLDER town sign"}, 3)
+	if String(busy.get("ignored", "")) != "the chapter is open":
+		_fail("use was not refused while the chapter is open: " + str(busy.get("ignored", "")))
+	if String(rules.view("ann").get("line", "")) != full_line:
+		_fail("a busy refusal changed the current line")
+	rules.players["ann"]["page"] = false
+	var sign_entry: Dictionary = _interactive_for(rules, "town", "sign", "read_text")
+	var read: Dictionary = rules.handle("ann", "use", {"id": String(sign_entry.get("id", ""))}, 4)
+	if String(read.get("ignored", "")) != "" or String(read.get("view", {}).get("line", "")) != String(sign_entry.get("description", "")):
+		_fail("the sign read did not return its placeholder description: " + str(read.get("ignored", "")) + " " + String(read.get("view", {}).get("line", "")))
+
+
+func _test_interactives_malformed_config_refuses_start() -> void:
+	var base_text := FileAccess.get_file_as_string("res://world/interactives.json")
+	var parsed: Variant = JSON.parse_string(base_text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("interactives.json did not parse for the malformed test")
+		return
+	var valid: Dictionary = parsed
+	var cases: Array = []
+	cases.append(["broken json", "{"])
+	cases.append(["not an object", "[]"])
+	var bad: Dictionary = valid.duplicate(true)
+	bad["note"] = "not marked"
+	cases.append(["non-placeholder note", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	bad.erase("interactives")
+	cases.append(["missing interactives array", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	bad["interactives"] = []
+	cases.append(["empty interactives array", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["kind"] = "fountain"
+	cases.append(["unknown kind", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["map"] = "nowhere"
+	cases.append(["unknown map", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["x"] = 6
+	((bad["interactives"] as Array)[0] as Dictionary)["y"] = 10
+	cases.append(["blocked tile", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["x"] = 999
+	cases.append(["out of bounds tile", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["label"] = "Town Sign"
+	cases.append(["non-placeholder label", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["description"] = "Plain text"
+	cases.append(["non-placeholder description", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[1] as Dictionary)["id"] = String((bad["interactives"] as Array)[0].get("id", ""))
+	cases.append(["duplicate id", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[1] as Dictionary)["x"] = int((bad["interactives"] as Array)[0].get("x", 0))
+	((bad["interactives"] as Array)[1] as Dictionary)["y"] = int((bad["interactives"] as Array)[0].get("y", 0))
+	((bad["interactives"] as Array)[1] as Dictionary)["map"] = String((bad["interactives"] as Array)[0].get("map", ""))
+	cases.append(["shared tile", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["effect"] = {"kind": "unknown_effect"}
+	cases.append(["unknown effect", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[2] as Dictionary)["effect"] = {"kind": "take_once", "item": "item-missing", "count": 1}
+	cases.append(["unknown chest item", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[2] as Dictionary)["effect"] = {"kind": "take_once", "item": "item-might", "count": 0}
+	cases.append(["zero chest count", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[3] as Dictionary)["effect"] = {"kind": "rest_bonus", "health": 0}
+	cases.append(["zero rest health", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[1] as Dictionary)["effect"] = {"kind": "open_close", "mode": "sideways", "starts_open": false}
+	cases.append(["unknown open_close mode", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[9] as Dictionary)["effect"] = {"kind": "light", "radius": 0, "starts_lit": false}
+	cases.append(["zero light radius", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["map"] = "market_lane"
+	((bad["interactives"] as Array)[0] as Dictionary)["x"] = 24
+	((bad["interactives"] as Array)[0] as Dictionary)["y"] = 7
+	cases.append(["exit tile", JSON.stringify(bad)])
+	bad = valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["map"] = "wild"
+	((bad["interactives"] as Array)[0] as Dictionary)["x"] = 12
+	((bad["interactives"] as Array)[0] as Dictionary)["y"] = 2
+	cases.append(["creature spawn tile", JSON.stringify(bad)])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _write_temp_interactives(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.interactives_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		if started:
+			_fail("malformed interactives config started the server: " + String(entry[0]))
+		elif rules.errors.is_empty():
+			_fail("malformed interactives config stopped start with no clear error: " + String(entry[0]))
+		else:
+			var joined := ""
+			for item: Variant in rules.errors:
+				joined += String(item) + " "
+			if joined.find("interactive") < 0:
+				_fail("the malformed interactives error does not name the interactive config: " + joined)
+
+
+func _test_interactives_client_command_and_panel() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	var sign_entry: Dictionary = _interactive_for(rules, "town", "sign", "read_text")
+	_place_interactive_player(rules, "ann", "town", Vector2i(int(sign_entry.get("x", 0)), int(sign_entry.get("y", 0))))
+	var panel_view: Dictionary = rules.view("ann")
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.view = panel_view
+	var panel: String = String(client.map_panel_text())
+	if panel.find("Nearby: ") < 0 or panel.find(String(sign_entry.get("label", ""))) < 0:
+		_fail("the client map panel does not show the nearby interactive label: " + panel)
+	if panel.find("(ready)") < 0:
+		_fail("the client map panel does not show the interactive state: " + panel)
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(message.duplicate(true))
+	client.submit_command("use " + String(sign_entry.get("id", "")))
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "use"
+		or String(sent[sent.size() - 1].get("payload", {}).get("id", "")) != String(sign_entry.get("id", ""))
+	):
+		_fail("the client use command did not send use with the id: " + str(sent))
+	sent.clear()
+	client.submit_command("interact " + String(sign_entry.get("id", "")))
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "use"
+		or String(sent[sent.size() - 1].get("payload", {}).get("id", "")) != String(sign_entry.get("id", ""))
+	):
+		_fail("the client interact alias did not send use with the id: " + str(sent))
+	client.submit_command("use")
+	if client.last_refusal != "Use use <id>.":
+		_fail("the client accepted use without an id: " + client.last_refusal)
+	client.queue_free()
+	if FileAccess.get_file_as_string("res://world/town_view.gd").find("func _draw_interactives") < 0:
+		_fail("the client town view has no interactive drawing function")
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(panel_view)
+	if view_node.interactives.size() != (panel_view.get("interactives", []) as Array).size():
+		_fail("the client town view did not load the nearby interactives")
+	if view_node.interactives.is_empty() or String((view_node.interactives[0] as Dictionary).get("state", "")) == "":
+		_fail("the client town view lost the interactive state")
+	view_node.queue_free()
 
 
 func _write_temp_events(text: String) -> String:

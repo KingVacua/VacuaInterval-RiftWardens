@@ -388,7 +388,7 @@ func submit_command(line: String) -> void:
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
 				+ "trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
-				+ "shop, buy <item>, sell <item>, work, rest, skills, discoveries, "
+				+ "shop, buy <item>, sell <item>, use <id>, work, rest, skills, discoveries, "
 				+ "fight <name>, fight accept, fight decline or fight creature."
 			)
 		)
@@ -445,6 +445,12 @@ func submit_command(line: String) -> void:
 			return
 		send("shop", {})
 		return
+	if key == "use" or key == "interact":
+		if rest.is_empty():
+			_refuse_command("Use use <id>.")
+			return
+		send("use", {"id": rest})
+		return
 	if key == "buy" or key == "sell":
 		if rest.is_empty() or rest.contains(" "):
 			_refuse_command("Use buy <item> or sell <item>.")
@@ -466,7 +472,7 @@ func submit_command(line: String) -> void:
 			+ "board remove <number>, trade <name> <item>, bank, "
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
 			+ "drop <item> [count], take <item> [count], shop, buy <item>, "
-			+ "sell <item>, work, rest, skills, discoveries, fight <name>, "
+			+ "sell <item>, use <id>, work, rest, skills, discoveries, fight <name>, "
 			+ "fight accept, fight decline or fight creature."
 		)
 	)
@@ -1123,6 +1129,20 @@ func map_panel_text() -> String:
 			)
 		if not parts.is_empty():
 			line += " Exits: " + "; ".join(parts) + "."
+	var near_raw: Variant = view.get("interactives", null)
+	if typeof(near_raw) == TYPE_ARRAY and not (near_raw as Array).is_empty():
+		var near_parts := PackedStringArray()
+		for raw_entry: Variant in near_raw:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw_entry
+			var label := String(entry.get("label", ""))
+			if label.is_empty():
+				continue
+			var state := String(entry.get("state", ""))
+			near_parts.append(label + (" (" + state + ")" if not state.is_empty() else ""))
+		if not near_parts.is_empty():
+			line += " Nearby: " + "; ".join(near_parts) + "."
 	return line
 
 
