@@ -36,6 +36,7 @@ const WorldRest := preload("res://server/world_rest.gd")
 const WorldSkills := preload("res://server/world_skills.gd")
 const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
+const WorldShop := preload("res://server/world_shop.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
 
 const MAX_PLAYERS := 4
@@ -132,10 +133,23 @@ const PEOPLE_ACTIONS := [
 ## Lines a client gets when it tries to change the market, shop, crowd or night.
 const SERVER_OWNS_MARKET := "the server opens and closes the market"
 const SERVER_OWNS_SHOP := "the server restocks the shop"
+const SERVER_OWNS_WALLET := "the server owns the wallet"
 const SERVER_OWNS_CROWD := "the server sets the crowd"
 const SERVER_OWNS_NIGHT_OUT := "the server sets who is out"
 const MARKET_ACTIONS := ["open_market", "close_market", "set_market", "set_market_open", "market"]
-const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock", "shop"]
+const SHOP_ACTIONS := ["restock_shop", "restock", "set_shop", "set_stock", "set_shop_stock"]
+const WALLET_ACTIONS := [
+	"set_wallet",
+	"set_wallet_amount",
+	"add_wallet",
+	"give_wallet",
+	"set_money",
+	"give_money",
+	"set_balance",
+	"clear_wallet",
+	"reset_wallet",
+	"wallet_result",
+]
 const CROWD_ACTIONS := ["set_crowd", "set_crowd_size", "spawn_crowd", "crowd"]
 const NIGHT_OUT_ACTIONS := ["set_people_out", "set_night_out", "set_who_is_out", "who_is_out"]
 ## Actions that try to set or clear the board directly instead of the owner rules.
@@ -214,6 +228,8 @@ var rest_config: Dictionary = {}
 var progress_config: Dictionary = {}
 ## Placeholder reward numbers from game/progress/discoveries.json, loaded at start.
 var discoveries_config: Dictionary = {}
+## Placeholder shop currency, wallet and prices from game/world/shop.json.
+var shop_config: Dictionary = {}
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -225,6 +241,8 @@ var env
 var people
 ## The market, shop stock, crowd and night street count, owned by the server.
 var life
+## Per-character shop wallets, owned by the server and saved with the character.
+var shop
 ## Nearby talk and the town board, owned by the server.
 var talk
 ## Per-character inventories and the open trades, owned by the server.
@@ -308,6 +326,10 @@ func start(path: String, save_path := "") -> bool:
 	creatures = WorldCreatures.new()
 	if not creatures.setup(maps.get(WILD_MAP, null)):
 		errors.append_array(creatures.errors)
+	shop_config = WorldShop.load_config()
+	errors.append_array(WorldShop.validate(shop_config, items))
+	shop = WorldShop.new()
+	shop.setup(WorldShop.starting_wallet(shop_config))
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
 		errors.append("rest config is missing or invalid: " + WorldRest.CONFIG_PATH)
@@ -399,10 +421,23 @@ func view(name: String) -> Dictionary:
 	var character := Method.character(party, role)
 	var player_map := _map_of_player(name)
 	var here_map = _map_of(player_map)
+	var wallet: int = shop.wallet_of(name) if shop != null else 0
+	var stock: int = life.shop_stock if life != null else 0
+	var shop_facts: Dictionary = (
+		WorldShop.build_view(
+			wallet,
+			WorldShop.currency_name(shop_config),
+			stock,
+			WorldLife.SHOP_MAX,
+			shop_config
+		)
+	)
 	return {
 		"name": name,
 		"role": role,
 		"map": player_map if here_map != null else map_name,
+		"wallet": wallet,
+		"shop": shop_facts,
 		"world": env.state() if env != null else {},
 		"townspeople": people.state() if people != null and player_map == TOWN_MAP else [],
 		"town_life": town_life() if player_map == TOWN_MAP else {},
@@ -592,6 +627,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	}
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
+	_load_wallet(name, doc)
 	order.append(name)
 	_skip_turn_to_a_seat()
 	return view(name)
@@ -631,6 +667,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	}
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
+	_load_wallet(name, doc)
 	order.append(name)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -677,6 +714,7 @@ func _save_one(name: String) -> void:
 		"party": party,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
+		"wallet": shop.wallet_of(name) if shop != null else 0,
 		"work": WorldWork.normalize(p.get("work", {})),
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
@@ -729,6 +767,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		refusal = WorldTalk.SERVER_OWNS_BOARD
 	elif action in TRADE_SET_ACTIONS:
 		refusal = WorldTrade.SERVER_OWNS_ITEMS
+	elif action in WALLET_ACTIONS:
+		refusal = SERVER_OWNS_WALLET
 	else:
 		refusal = _town_life_refusal(action)
 	if not refusal.is_empty():
@@ -800,6 +840,9 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"bank_deposit",
 				"bank_withdraw",
 				"work",
+				"shop",
+				"buy",
+				"sell",
 			]
 		)
 	):
@@ -895,6 +938,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _bank_withdraw(name, payload)
 		"work":
 			answer = _work(name)
+		"shop":
+			answer = _shop_read(name, payload)
+		"buy":
+			answer = _shop_buy(name, payload)
+		"sell":
+			answer = _shop_sell(name, payload)
 		"skills":
 			answer = _skills(name)
 		"discoveries":
@@ -1998,6 +2047,14 @@ func _load_bank(name: String, doc: Dictionary) -> void:
 	bank.set_bank(name, doc.get("bank", []))
 
 
+## Restores one character's wallet from a saved character document, or starts
+## it at the placeholder starting amount when the save has no wallet.
+func _load_wallet(name: String, doc: Dictionary) -> void:
+	if shop == null:
+		return
+	shop.load_wallet(name, doc.get(WorldShop.FIELD, null))
+
+
 ## Expires offers past the time limit and returns the plain notices for both
 ## sides. Also records the names so an accept after the limit says expired.
 func expire_trades() -> Dictionary:
@@ -2478,6 +2535,124 @@ func _skills(name: String) -> Dictionary:
 	return {"view": out, "changed": false, "ignored": ""}
 
 
+## True when a character stands within 4 tiles of the shop tile in town, the
+## same x plus y gap rule as trade.
+func _at_shop(name: String) -> bool:
+	if not players.has(name):
+		return false
+	if _map_of_player(name) != TOWN_MAP:
+		return false
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var dx := absi(here.x - WorldLife.SHOP_TILE.x)
+	var dy := absi(here.y - WorldLife.SHOP_TILE.y)
+	return dx + dy <= WorldShop.SHOP_DISTANCE
+
+
+## The shop tile, in one place for tests and server data.
+func shop_tile() -> Vector2i:
+	return WorldLife.SHOP_TILE
+
+
+## Only the `item` key is allowed on buy and sell; `shop` takes no keys. Any
+## other key is a client try to set a price, stock or wallet directly.
+func _shop_payload_allowed(payload: Dictionary, item_ok: bool) -> bool:
+	for key: Variant in payload:
+		var name := String(key)
+		if item_ok and name == "item":
+			continue
+		return false
+	return true
+
+
+func _shop_item(payload: Dictionary) -> String:
+	if typeof(payload.get("item", null)) == TYPE_STRING:
+		return String(payload.get("item", "")).strip_edges()
+	return ""
+
+
+## The shop refusal for being away, in another map or busy. Empty when the
+## shop command can run.
+func _shop_guard(name: String) -> String:
+	if not _at_shop(name):
+		return WorldShop.NO_SHOP_LINE
+	return _town_busy_line(name)
+
+
+## Lists the viewing player's own wallet, the shop stock and each item's buy
+## and sell price in plain lines. Uses the existing view line, and never sends
+## anything to another player.
+func _shop_read(name: String, payload: Dictionary) -> Dictionary:
+	if not _shop_payload_allowed(payload, false):
+		return _no_change(name, Fight.SERVER_OWNS)
+	var blocked := _shop_guard(name)
+	if not blocked.is_empty():
+		return _no_change(name, blocked)
+	var out := view(name)
+	var facts: Dictionary = out.get("shop", {})
+	var line := String(facts.get("text", ""))
+	players[name]["line"] = line
+	out["line"] = line
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## Buys one configured item when the character can pay and the shop has stock.
+## The server lowers the stock by one, takes the price from the wallet and adds
+## the item to held inventory. A refusal changes nothing.
+func _shop_buy(name: String, payload: Dictionary) -> Dictionary:
+	if not _shop_payload_allowed(payload, true):
+		return _no_change(name, Fight.SERVER_OWNS)
+	var blocked := _shop_guard(name)
+	if not blocked.is_empty():
+		return _no_change(name, blocked)
+	var item_id := _shop_item(payload)
+	if not WorldShop.has_item(shop_config, item_id):
+		return _no_change(name, WorldShop.UNKNOWN_ITEM_LINE)
+	if life == null or life.shop_stock <= 0:
+		return _no_change(name, WorldShop.NO_STOCK_LINE)
+	var price := WorldShop.buy_price(shop_config, item_id)
+	if shop.wallet_of(name) < price:
+		return _no_change(name, WorldShop.NOT_ENOUGH_MONEY_LINE)
+	shop.add_wallet(name, -price)
+	life.shop_stock -= 1
+	trade.add_items(name, [item_id])
+	if not (party.get("items", []) as Array).has(item_id):
+		(party["items"] as Array).append(item_id)
+	var line := WorldShop.buy_line(item_id, price, WorldShop.currency_name(shop_config))
+	players[name]["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+## Sells one carried configured item for the sell price. The item leaves held
+## inventory, the wallet rises by the sell price and the shop stock rises by one
+## up to the existing SHOP_MAX. A refusal changes nothing.
+func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
+	if not _shop_payload_allowed(payload, true):
+		return _no_change(name, Fight.SERVER_OWNS)
+	var blocked := _shop_guard(name)
+	if not blocked.is_empty():
+		return _no_change(name, blocked)
+	var item_id := _shop_item(payload)
+	if not WorldShop.has_item(shop_config, item_id):
+		return _no_change(name, WorldShop.UNKNOWN_ITEM_LINE)
+	if trade.count_item(name, item_id) <= 0:
+		return _no_change(name, WorldShop.NO_ITEM_LINE)
+	trade.remove_items(name, [item_id])
+	if trade.count_item(name, item_id) <= 0 and (party.get("items", []) as Array).has(item_id):
+		(party["items"] as Array).erase(item_id)
+	var price := WorldShop.sell_price(shop_config, item_id)
+	shop.add_wallet(name, price)
+	if life != null and life.shop_stock < WorldLife.SHOP_MAX:
+		life.shop_stock += 1
+	var line := WorldShop.sell_line(item_id, price, WorldShop.currency_name(shop_config))
+	players[name]["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
 ## The work tile, in one place for tests and server data.
 func work_tile() -> Vector2i:
 	return WorldWork.WORK_TILE
@@ -2861,6 +3036,7 @@ func _grant_state_of(name: String) -> Dictionary:
 		"party_items": party_items,
 		"inventory": inventory,
 		"bank": bank_list,
+		"wallet": shop.wallet_of(name) if shop != null else 0,
 		"map": _map_of_player(name),
 		"x": int(p.get("x", 0)),
 		"y": int(p.get("y", 0)),
@@ -2949,6 +3125,12 @@ func _grant_changes(old_state: Dictionary, new_state: Dictionary, include_shared
 		_grant_item_diff("inventory", old_state.get("inventory", []), new_state.get("inventory", []))
 	)
 	bits.append_array(_grant_item_diff("bank", old_state.get("bank", []), new_state.get("bank", [])))
+	var old_wallet := int(old_state.get("wallet", 0))
+	var new_wallet := int(new_state.get("wallet", 0))
+	if old_wallet != new_wallet:
+		bits.append(
+			"wallet %d to %d (%s)" % [old_wallet, new_wallet, _grant_signed(new_wallet - old_wallet)]
+		)
 	var old_skills: Dictionary = old_state.get("skills", {})
 	var new_skills: Dictionary = new_state.get("skills", {})
 	for raw_sid: Variant in _grant_key_union(old_skills, new_skills):
@@ -3060,6 +3242,8 @@ func _grant_reason(action: String) -> String:
 			return "work"
 		"bank_deposit", "bank_withdraw":
 			return "bank"
+		"shop", "buy", "sell":
+			return "shop"
 		"drop", "drop_item":
 			return "drop"
 		"take":
@@ -3234,9 +3418,10 @@ func _end_rest(name: String) -> bool:
 	return was
 
 
-## The plain line when a resting player is in another busy state. Empty means
-## rest is allowed. A refusal never changes health.
-func _rest_block_line(name: String) -> String:
+## The plain line when a player is in a common town busy state: chapter open,
+## trading, banking or working. Empty means no busy line. Rest and the shop use
+## the same plain refusals as the other town commands.
+func _town_busy_line(name: String) -> String:
 	var p: Dictionary = players.get(name, {})
 	if bool(p.get("page", false)):
 		return "the chapter is open"
@@ -3251,6 +3436,12 @@ func _rest_block_line(name: String) -> String:
 	):
 		return CREATURE_WORKING_LINE
 	return ""
+
+
+## The plain line when a resting player is in another busy state. Empty means
+## rest is allowed. A refusal never changes health.
+func _rest_block_line(name: String) -> String:
+	return _town_busy_line(name)
 
 
 ## Starts or stays in resting on the town rest tile. A refusal never changes

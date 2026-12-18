@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 18). A client with another version gets
+`PROTOCOL_VERSION`, now 19). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -127,7 +127,7 @@ under `world`:
 | `world.clock` | plain text, for example `day 1, 6:40` |
 | `world.weather` | `clear`, `cloud` or `rain` |
 
-Protocol 12 adds the online two-player fight rules: the same tell, percents and result at the same tick to both players, plain refusals for a move outside its window, out of reach, out of stamina or not in the fight, clear leave and disconnect lines, and saved health after the fight. Protocol 13 adds the `ground_piles` view field. Protocol 14 adds the wild creatures: the `creatures` view field, the plain creature fight fields, the `fight_creature` command and the wild creature rules. Protocol 15 adds the creature fight reading fields: the clear or vague tell state, the reading skill level, chance and bonus, and the shown hit and block percents in `fight.creature` and `fight.reading`. Protocol 16 adds the server-owned town rest spot: the top-level `resting`, `health` and `health_max` view fields and the `rest` command. Protocol 17 adds the player's own plain `skills` view fields and the `skills` command. Protocol 18 adds the player's own plain `discoveries` view fields and the `discoveries` command.
+Protocol 12 adds the online two-player fight rules: the same tell, percents and result at the same tick to both players, plain refusals for a move outside its window, out of reach, out of stamina or not in the fight, clear leave and disconnect lines, and saved health after the fight. Protocol 13 adds the `ground_piles` view field. Protocol 14 adds the wild creatures: the `creatures` view field, the plain creature fight fields, the `fight_creature` command and the wild creature rules. Protocol 15 adds the creature fight reading fields: the clear or vague tell state, the reading skill level, chance and bonus, and the shown hit and block percents in `fight.creature` and `fight.reading`. Protocol 16 adds the server-owned town rest spot: the top-level `resting`, `health` and `health_max` view fields and the `rest` command. Protocol 17 adds the player's own plain `skills` view fields and the `skills` command. Protocol 18 adds the player's own plain `discoveries` view fields and the `discoveries` command. Protocol 19 adds the player's own plain `wallet` and `shop` view fields and the `shop`, `buy` and `sell` commands.
 
 The client draws the map from that state in palette colours only. The map hour
 is day from 06:00 to 17:59, dusk from 18:00 to 20:59 and night from 21:00 to
@@ -207,7 +207,9 @@ fields in palette colours only. A view with no valid `town_life` draws none of
 it. The server refuses a client action that tries to open or close the market
 with `the server opens and closes the market`, to restock the shop with
 `the server restocks the shop`, to set the crowd with `the server sets the
-crowd`, or to change who is out with `the server sets who is out`.
+crowd`, or to change who is out with `the server sets who is out`. The same shop
+stock is used by the player shop commands `shop`, `buy <item>` and `sell <item>`
+in the Shop and wallet section below.
 
 ## Talk, nearby names and the town board
 
@@ -383,7 +385,7 @@ The server view carries the piles in a new field `ground_piles[]`, one entry
 per pile on the player's own map with `x`, `y`, `item` and `count` only (no
 owner or character name). Because this view field is truly needed for the
 client to see piles, the protocol version became 13; it is 16 with the rest spot fields,
-17 with the skills fields and 18 with the discoveries fields. The client draws a small
+17 with the skills fields, 18 with the discoveries fields and 19 with the shop and wallet fields. The client draws a small
 marker for each pile it receives and never invents one. A pile on the town map
 and a pile on the wild map are separate even when they use the same tile
 coordinates; drop and take only touch the player's own map tile.
@@ -459,7 +461,7 @@ are plain and never change health: `no rest here` away from the tile or on
 wild, `you are already at full health`, `the fight is open`, `you are
 trading`, `you are banking`, `you are working` and `the chapter is open`.
 The view carries plain top-level `resting`, `health` and `health_max` fields,
-so these fields were added at protocol 16; current protocol is 18 with the skills and discoveries fields. The client draws a small palette bed marker on the
+so these fields were added at protocol 16; current protocol is 19 with the shop and wallet fields. The client draws a small palette bed marker on the
 rest tile like the bank and work markers and shows `rest spot: type rest`
 within one tile; the status line shows `Health: X of Y.` and `Resting.`.
 Headless checks cover full recovery by ticks, every listed interrupt with no
@@ -471,7 +473,7 @@ drift check.
 
 The server owns a plain `skills` command for the viewing player's own growth. It works in town and wild and prints one short line per chapter skill (`game/rpg/skills.json`) and fight skill (`game/progress/skills.json`): plain name, current level and plain number to the next level, plus saved experience and experience needed for fight skills. Experience is shown as `Experience: X to spend, Y in total.` from the saved party fields. A new character gets `Nothing has risen yet.` and the skills every new character can use. When the shared hourly or daily cap in `game/server/skill_caps.gd` is reached, the existing `No skill gain for now. The cap is reached.` line is added. All values come from the existing skill, progress and cap code through `game/server/world_skills.gd`; no level or experience math is copied. During an open fight round that waits for a move pick the command is refused with `pick your moves first`. It ends rest at once like any other command, with no interrupted tick gain. No `sheet` command was added.
 
-Every view carries one top-level `skills` object for the viewing player only: `nothing_risen`, `cap_reached`, `cap_line`, `experience` (`name`, `to_spend`, `total`, `line`), `rows` (one per skill with `name`, `kind`, `level`, `to_next`, `progress_text`, `line`, and for fight skills `experience` and `experience_needed`), `lines` and `text`. It never includes another player's skills, seeds, raw saved fields or skill use counts. The `skills` command uses this same data for its line, and the client sheet draws the lines from the fields; these fields made protocol 17 and current protocol is 18 with the discoveries fields. Headless tests in `game/tests/world_check.gd` and `game/tests/account_check.gd` cover the new-character line, matching saved values after relog and restart, caps and reset, fight pick block, wild use, rest rule, isolation and matching output.
+Every view carries one top-level `skills` object for the viewing player only: `nothing_risen`, `cap_reached`, `cap_line`, `experience` (`name`, `to_spend`, `total`, `line`), `rows` (one per skill with `name`, `kind`, `level`, `to_next`, `progress_text`, `line`, and for fight skills `experience` and `experience_needed`), `lines` and `text`. It never includes another player's skills, seeds, raw saved fields or skill use counts. The `skills` command uses this same data for its line, and the client sheet draws the lines from the fields; these fields made protocol 17 and current protocol is 19 with the shop and wallet fields. Headless tests in `game/tests/world_check.gd` and `game/tests/account_check.gd` cover the new-character line, matching saved values after relog and restart, caps and reset, fight pick block, wild use, rest rule, isolation and matching output.
 
 ## Discoveries
 
@@ -507,23 +509,73 @@ config values, first meet and first win recorded once, a second win adding
 nothing, relog and restart persistence, two characters staying separate, view
 isolation, the client command and the fight pick refusal.
 
+## Shop and wallet
+
+The town shop stands at the existing shop tile 27, 13 and uses the shop stock
+the server already keeps in `game/server/world_life.gd` (`shop_stock`, restocked
+at 9:00 and 17:00, drained every 120 game minutes, capped at `SHOP_MAX` 6 and
+starting at `START_STOCK` 2). The new data file `game/world/shop.json` holds the
+placeholder currency name `PLACEHOLDER: Coin`, the placeholder starting wallet
+12 and placeholder buy and sell prices for the existing item ids `item-might`,
+`item-wits` and `item-rest`, with a plain `PLACEHOLDER:` note line. Jermont can
+tune all of those names and numbers in that one file with no code change; item
+ids and item definitions are unchanged.
+
+Each character owns one wallet amount on the server, saved top-level on the
+character under `wallet` beside `inventory` and `bank`. It is never inside
+`party.characters`, never set by a client and never shown to another player. A
+new character starts with `starting_wallet`, and relog and server restart keep
+the wallet and held items. The shop stock is world state like the rest of town
+life: a relog keeps the server stock and a server restart resets it to
+`START_STOCK`. Direct client actions that try to set a wallet, price or stock
+are refused with `the server owns the wallet` or `the server restocks the shop`.
+
+Within 4 tiles of the shop tile in town (the sum of the x and y gaps, the same
+reach as trade), the town command line takes `shop`, `buy <item>` and
+`sell <item>`. `shop` prints plain lines for the wallet amount with the currency
+name, the shop stock count and each configured item's buy and sell price.
+`buy <item>` takes one item when the character can pay and the shop has stock,
+lowers the stock by one and adds the item to held items. `sell <item>` takes one
+carried item, pays the sell price and raises the stock by one up to `SHOP_MAX`;
+at the cap it still pays and takes the item. The server refuses with plain
+lines: `not near the shop`, `not enough money`, `shop has none in stock`, `you
+do not carry that`, `unknown item`, and the same busy or fight lines other town
+commands use (`the chapter is open`, `you are trading`, `you are banking`, `you
+are working`, `the fight is open`). A refusal changes no money, item or stock.
+
+The server loads the config and builds the plain view in
+`game/server/world_shop.gd`, and `game/server/world_rules.gd` owns the commands.
+Every view carries a top-level `wallet` amount and a top-level `shop` object
+(`currency`, `wallet`, `stock`, `max_stock`, `rows`, `lines` and `text`) for the
+viewing player only; another player's wallet and shop command text never appear
+in a view. These fields make protocol 19. Each wallet change writes one plain
+grant line with the old and new wallet amount and reason `shop`; buy and sell
+item changes use the ordinary inventory grant lines. The client command line
+takes `shop`, `buy <item>` and `sell <item>`, and bad arguments are refused with
+`Use shop.` or `Use buy <item> or sell <item>.`. Headless tests in
+`game/tests/world_check.gd` and `game/tests/account_check.gd` cover placeholder
+values from `shop.json` and tuned config values, buying, selling up to
+`SHOP_MAX`, refusals leaving money, items and stock unchanged, busy and fight
+refusals, relog and restart behavior, another player's wallet never appearing in
+a view, grant log lines and the client commands.
+
 ## Grant log
 
 Each time the server changes a character's skills (chapter skill uses and
 levels), skill progress (fight skill level and experience), experience, items
-(inventory, bank or chapter items), health, traits, chapter position or map and
-tile position, it appends one plain line to `grants.log` in the server data
-folder through `game/server/store.gd`. Each line has the server time, the
+(inventory, bank or chapter items), wallet, health, traits, chapter position or
+map and tile position, it appends one plain line to `grants.log` in the server
+data folder through `game/server/store.gd`. Each line has the server time, the
 character name, what changed with old and new values or amount, and the reason,
 for example `2026-12-18 ... grant Mara: health 5 to 7 (+2); reason: rest tick`.
 Reasons include `fight win`, `fight loss`, `creature drop`, `rest tick`, `trade`,
-`work`, `bank`, `drop`, `take`, `item use`, `chapter choice`, `chapter check`,
+`work`, `bank`, `shop`, `drop`, `take`, `item use`, `chapter choice`, `chapter check`,
 `chapter advance`, `chapter act`, `chapter raise`, `gate` and `walk`. A new
 character or seat writes one `join` line with role, position and health.
 
 The log is append-only and owner-only, rolls over to `grants.log.1` at 256 KiB,
 and is never sent to clients; the grant log itself changed no view field or
-protocol version (protocol is 18 with the discoveries fields). Refusals, no-op
+protocol version (protocol is 19 with the shop and wallet fields). Refusals, no-op
 actions, repeated messages, lost connections and a client claiming state write
 nothing. Logging never changes a game result. A character's previous state is
 compared before and after each accepted action and each server tick, so a
@@ -550,7 +602,7 @@ town line is showing, the client shows a short hint (`bank: type bank to see
 your bank`, `work spot: type work` or `rest spot: type rest`) in the existing
 town line. The hint and markers are client-side only; they never replace
 chapter text, fight lines, challenge lines or server lines, and add no new
-server message beyond the server's protocol 18 view fields. The tiles stay walkable.
+server message beyond the server's protocol 19 view fields. The tiles stay walkable.
 
 ## The wild map and the gate
 
@@ -574,9 +626,10 @@ tile or path.
 
 The safe town rules stay in the town only. On the wild map the bank, work and
 rest commands are refused with `no bank here`, `no work here` and `no rest
-here`, the town board with `no board here`, the market and shop with their
-existing server-owned refusals, the training partner with `no one here to
-train with`, and chapter actions with `no chapter here`. The wild view sends
+here`, the town board with `no board here`, the market with its existing server-owned refusal and the
+shop commands `shop`, `buy` and `sell` with `not near the shop`, the training
+partner with `no one here to train with`, and chapter actions with `no chapter
+here`. The wild view sends
 empty `townspeople` and `town_life`, and a negative town mark; the client
 draws bank, work and rest markers and their hints on the town map only. Players on different maps do not appear
 in each other's `players_at` or `who`, do not hear each other's `say`, cannot
@@ -584,10 +637,10 @@ trade (the existing `that player is too far away`) and cannot challenge each
 other to a fight (`too far to fight`). Ground piles belong to one map and the
 view carries only the player's own map piles. The saved character keeps its
 map under the field `map` beside `x` and `y`, so a reconnect or restart puts
-the character back on the same map and tile. The wild creature list adds the `creatures` view field, and protocol is now 18 with the skills and discoveries fields. No earlier view
+the character back on the same map and tile. The wild creature list adds the `creatures` view field, and protocol is now 19 with the shop and wallet fields. No earlier view
 field was needed because the existing `map` field names the player's map.
 
-Wild creatures: the wild map has two creature kinds in `game/world/creatures.json`, both placeholders for Jermont to rename and tune. The first kind has id `wild creature 1`, name `PLACEHOLDER: Wild Creature 1`, description `PLACEHOLDER: First wild creature description. Replace this line with the creature text from Canon.`, a mix of press, hold and give-ground intents with clear tells (`it presses forward`, `it holds its ground`, `it gives ground`) and vague tell (`it moves to strike`), drop `item-might` count 1 and numbers health 6, wind-up 4, active 3, recovery 4, damage 1 to 2, colour `cipher`, respawn 45 seconds. The second kind has id `wild creature 2`, name `PLACEHOLDER: Wild Creature 2`, description `PLACEHOLDER: Second wild creature description. Replace this line with the creature text from Canon.`, a tell family that leans on give ground: clear tells `it steps back` and `it slips away` (give ground, beaten by hold) plus `it braces low` (hold, beaten by press), its own vague tell `it watches and shifts`, drop `item-wits` count 1 and numbers health 8, wind-up 5, active 3, recovery 5, damage 2 to 3, colour `weaver`, respawn 60 seconds. Every tell of both kinds still follows press beats hold, hold beats give ground, give ground beats press, and the right answers for the second kind differ from the first. Jermont owns these names and tune numbers and can change them in that one file. The reading rules live in `game/fight/reading.json` and are also placeholders for Jermont: the existing `Guarding` skill governs reading, with clear chance 20% at level 1, +2% per level capped at 100% (always clear from level 41), and reading bonus +0 at level 1, +1 per level capped at +10 (reached at level 11). Spawns are fixed `# creature: <kind id> x y` lines in `game/world/maps/wild.txt` only, one per spawn; a legacy `# creature: x y` line defaults to the first kind. `game/world/map.gd` reads them and reports blocked, out-of-bounds or non-wild-map spawns. No creature is on town or on a gate. The server keeps creatures only in memory: a defeated creature waits for its own respawn delay (45 or 60 seconds by kind) and returns at full health, and a restart puts every spawn back. The view field `creatures` lists the living creatures on the player's own map with plain fields (id, kind, name, colour, x, y, health, health_max and the visible timing and damage numbers) and is empty on town; `kind` and `name` name the kind in plain words. The client draws each wild creature as a simple palette-coloured mark with a small health bar and uses the existing fight display, with no new art texture. The plain command `fight creature` starts a fight on the player's own or an adjacent wild tile and sends `fight_creature`; `start_fight` with target `creature` or a kind id works too. Plain refusals are `no creature here`, `the chapter is open`, `you are trading`, `you are banking`, `you are working`, `you are already in a fight`, `that fight is over`, `the creature is already in a fight`, and `the server rolls and keeps every number` for any client-sent number. Each round the server picks one intent from its small fixed set using its own seeded stream before the player chooses. After the intent is fixed, the server snapshots the player's Guarding level and rolls on a separate reading stream to decide whether the tell is clear or vague; the shown tell is in `fight.tells.right` and `fight.creature.tell`, with `tell_state` clear or vague and `tell_clear`. A vague tell never changes the intent, the rolls or the outcome, and the player picks one of the ten existing moves (`fight_move` with `table:m1` to `table:m10`, or `fight_pick` with the move id). The reading bonus comes from Guarding alone, never from whether the tell was clear or vague, and is included in both the shown and applied hit and block percents; the shown percent is always the same number the locked round applies. Every move shows the percent to land and the percent to block from the shared percent path, and both sides resolve through the shared table active path; press beats hold, hold beats ground, ground beats press. The creature never reads the player's pick. `fight_tick` is a no-op in a creature fight because each pick resolves its whole round. `fight.creature` carries id, name, colour, health, health_max, windup, active, recovery, damage_min, damage_max, round, tell, tell_state, tell_clear, intent (actual only when the tell is clear, unknown when vague, empty when finished), reading_skill, reading_level, reading_chance, reading_bonus, shown_hit, shown_block and awaiting_pick; `fight.reading` carries the same plain reading fields (skill, level, chance, bonus, tell, tell_state, tell_clear, shown_hit, shown_block). These view fields were added at protocol 15; current protocol is 18 with the skills and discoveries fields. The client fight display shows the creature, the tell and whether it is clear or vague, the shown land and block percents and the reading fields. A win shows `you win the fight`, commits earned fight-skill experience through the existing Progress and Caps path, marks the creature defeated for respawn, and drops its item on its tile through ground piles if the tile has room. A loss shows `you lose the fight and return to your last safe tile`, ends the fight, restores full health and stands the player on the last safe town tile; held items, banked items and skills are never deleted. Leaving, walking away or stopping ends an unfinished fight with the existing line and the creature stays alive. Creatures never talk, trade or bank, stay on wild, never cross the gate, and players on town never see them. The headless checks cover spawn and respawn, a full win with skill gain and drop, a full loss with safe return and no item or skill loss, town refusal, gate isolation, tells before each pick, the shared math path, reading clear and vague tells by Guarding level, shown percents matching applied percents across seeds, a vague tell never changing the round result, skill gain raising later reading chance, the player never changing the chosen creature intent, and a restart that restores creatures while keeping saved characters.
+Wild creatures: the wild map has two creature kinds in `game/world/creatures.json`, both placeholders for Jermont to rename and tune. The first kind has id `wild creature 1`, name `PLACEHOLDER: Wild Creature 1`, description `PLACEHOLDER: First wild creature description. Replace this line with the creature text from Canon.`, a mix of press, hold and give-ground intents with clear tells (`it presses forward`, `it holds its ground`, `it gives ground`) and vague tell (`it moves to strike`), drop `item-might` count 1 and numbers health 6, wind-up 4, active 3, recovery 4, damage 1 to 2, colour `cipher`, respawn 45 seconds. The second kind has id `wild creature 2`, name `PLACEHOLDER: Wild Creature 2`, description `PLACEHOLDER: Second wild creature description. Replace this line with the creature text from Canon.`, a tell family that leans on give ground: clear tells `it steps back` and `it slips away` (give ground, beaten by hold) plus `it braces low` (hold, beaten by press), its own vague tell `it watches and shifts`, drop `item-wits` count 1 and numbers health 8, wind-up 5, active 3, recovery 5, damage 2 to 3, colour `weaver`, respawn 60 seconds. Every tell of both kinds still follows press beats hold, hold beats give ground, give ground beats press, and the right answers for the second kind differ from the first. Jermont owns these names and tune numbers and can change them in that one file. The reading rules live in `game/fight/reading.json` and are also placeholders for Jermont: the existing `Guarding` skill governs reading, with clear chance 20% at level 1, +2% per level capped at 100% (always clear from level 41), and reading bonus +0 at level 1, +1 per level capped at +10 (reached at level 11). Spawns are fixed `# creature: <kind id> x y` lines in `game/world/maps/wild.txt` only, one per spawn; a legacy `# creature: x y` line defaults to the first kind. `game/world/map.gd` reads them and reports blocked, out-of-bounds or non-wild-map spawns. No creature is on town or on a gate. The server keeps creatures only in memory: a defeated creature waits for its own respawn delay (45 or 60 seconds by kind) and returns at full health, and a restart puts every spawn back. The view field `creatures` lists the living creatures on the player's own map with plain fields (id, kind, name, colour, x, y, health, health_max and the visible timing and damage numbers) and is empty on town; `kind` and `name` name the kind in plain words. The client draws each wild creature as a simple palette-coloured mark with a small health bar and uses the existing fight display, with no new art texture. The plain command `fight creature` starts a fight on the player's own or an adjacent wild tile and sends `fight_creature`; `start_fight` with target `creature` or a kind id works too. Plain refusals are `no creature here`, `the chapter is open`, `you are trading`, `you are banking`, `you are working`, `you are already in a fight`, `that fight is over`, `the creature is already in a fight`, and `the server rolls and keeps every number` for any client-sent number. Each round the server picks one intent from its small fixed set using its own seeded stream before the player chooses. After the intent is fixed, the server snapshots the player's Guarding level and rolls on a separate reading stream to decide whether the tell is clear or vague; the shown tell is in `fight.tells.right` and `fight.creature.tell`, with `tell_state` clear or vague and `tell_clear`. A vague tell never changes the intent, the rolls or the outcome, and the player picks one of the ten existing moves (`fight_move` with `table:m1` to `table:m10`, or `fight_pick` with the move id). The reading bonus comes from Guarding alone, never from whether the tell was clear or vague, and is included in both the shown and applied hit and block percents; the shown percent is always the same number the locked round applies. Every move shows the percent to land and the percent to block from the shared percent path, and both sides resolve through the shared table active path; press beats hold, hold beats ground, ground beats press. The creature never reads the player's pick. `fight_tick` is a no-op in a creature fight because each pick resolves its whole round. `fight.creature` carries id, name, colour, health, health_max, windup, active, recovery, damage_min, damage_max, round, tell, tell_state, tell_clear, intent (actual only when the tell is clear, unknown when vague, empty when finished), reading_skill, reading_level, reading_chance, reading_bonus, shown_hit, shown_block and awaiting_pick; `fight.reading` carries the same plain reading fields (skill, level, chance, bonus, tell, tell_state, tell_clear, shown_hit, shown_block). These view fields were added at protocol 15; current protocol is 19 with the shop and wallet fields. The client fight display shows the creature, the tell and whether it is clear or vague, the shown land and block percents and the reading fields. A win shows `you win the fight`, commits earned fight-skill experience through the existing Progress and Caps path, marks the creature defeated for respawn, and drops its item on its tile through ground piles if the tile has room. A loss shows `you lose the fight and return to your last safe tile`, ends the fight, restores full health and stands the player on the last safe town tile; held items, banked items and skills are never deleted. Leaving, walking away or stopping ends an unfinished fight with the existing line and the creature stays alive. Creatures never talk, trade or bank, stay on wild, never cross the gate, and players on town never see them. The headless checks cover spawn and respawn, a full win with skill gain and drop, a full loss with safe return and no item or skill loss, town refusal, gate isolation, tells before each pick, the shared math path, reading clear and vague tells by Guarding level, shown percents matching applied percents across seeds, a vague tell never changing the round result, skill gain raising later reading chance, the player never changing the chosen creature intent, and a restart that restores creatures while keeping saved characters.
 
 Fight: stand within one tile of the training partner and press F to fight it in the side-view fight scene (E still opens the chapter). The online two-player fight is owned by the server from start to finish. The server owns the clock, wind-up, active and recovery windows, health, stamina, the ten starting moves in `game/fight/moves.json`, and the percent to land and the percent to block. The client only sends its own pick, move, ring choice, press or tick and draws what the server sends. A move outside its window, out of reach, out of stamina or from a player not in the fight changes nothing and gets a plain refusal line: `no window`, `out of reach`, `not enough stamina` or `that fight is over`. A client-sent percent, result or health is refused with `the server rolls and keeps every number`. The tell (`HEAD`, `BODY` or `LEGS`), the shown percents and the result come from the same server state and go to both players at the same tick; the same inputs replay to the same fight. A two-player fight starts only when both players agree: one sends `fight_challenge`, the other accepts with `fight_answer`, and both must be within fighting reach (four tiles, the same as talk and trade). In town the client command line takes `fight <name>` to challenge a nearby player, and `fight accept` or `fight decline` to answer an open challenge. The client shows the open challenge in the town line. A challenge outside reach is refused with `too far to fight`; a player already in a fight gets `you are already in a fight`; a challenge to a player already in a fight gets `the other fighter is already in a fight`. On accept the server starts the fight and both clients switch to the fight view. On a finished fight the server sends the same plain `result_line` to both players; when either player closes the finished fight (`fight_close` or the Leave fight button), both return to their town tiles together with that result line, the fight state is cleared, and no tile, inventory or chapter place changes. Walking away (`walk` or `stop`), leaving (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`) or any connection loss ends an unfinished two-player fight for both players. A connection loss is a disconnect, a logout, an idle session end or a connection closed by the flood limit. The server clears the fight state for both players, gives the remaining player one clear line (`the fight ended: <name> left the fight.` or `the fight ended: <name> walked away`), and gives no skill gain, cap use or health change from the unfinished fight to either side. Both characters return to the town able to move, talk, trade and start a new fight, and a later challenge to or from either player works. The client closes the fight view on that server line and returns to the town view. When a two-player fight finishes normally, each player's health from the result is written to the character party under `health` and saved with the rest of the character, and the fight-skill gains are saved as before, so the next fight starts from that saved health and no progress is lost. A disconnect, logout, flood close, server stop or crash mid-fight saves the character as it was before the fight: no fight state, partial skill gain, cap use or health change is saved, and after a restart both characters load clean and can play normally. No new protocol message or field is needed for this cleanup. A player who is not next to the training partner is refused with `no one here to train with`; a player already in a fight is refused with `you are already in a fight`; an action on a fight that already ended is refused with `that fight is over`. The fight ends when the player leaves at any time (`fight_close`, `fight_leave`, `leave_fight`, `walk_away`, or the Back/Leave fight button), walks away (`walk` or `stop`), beats the partner, or is beaten. No item is dropped or lost, and both sides return to the town with the same character state. The fight state is not saved; the character is saved. For two players, start one server with `godot --headless --path game res://server/world.tscn --port=7777` and two clients with `godot --path game -- --connect=127.0.0.1:7777`. A player challenges the other by player name or character id (`fight_challenge` with `target`); the other accepts or declines (`fight_answer` with `accept`). Both must be in the same place and within fighting distance (four tiles, the same as talk and trade), or the server says `too far to fight`. When both accept, the server owns both sides of one fight; each client sends only its own pick, parts for its own move, its own ring choice, its own timed press and its own ticks. A player who sends a pick for the other side is refused with `you move only your own fighter`. If a player makes no pick inside his pick window, the server takes his cheapest available category move and writes `no pick, so the fight took the quickest option` in the log.
 
@@ -678,6 +731,9 @@ A client sends only these, each with its own sequence number:
 | `bank_deposit` | move `count` copies of `item` (default 1) from your inventory into your bank |
 | `bank_withdraw` | move `count` copies of `item` (default 1) from your bank into your inventory |
 | `work` | one work act at the work spot: raises the existing `repair` skill by one use and counts toward the shared skill caps |
+| `shop` | read your own wallet, the shop stock and each item buy and sell price when within 4 tiles of the town shop tile |
+| `buy` | buy one `item` from the town shop when you can pay and the shop has stock |
+| `sell` | sell one carried `item` to the town shop for the sell price and raise stock up to `SHOP_MAX` |
 | `skills` | read your own plain skill levels, progress to the next level, experience and cap line; works in town and wild; refused during a fight pick round |
 
 A `roll` message may carry a die. The server never reads it: it rolls its own.
@@ -845,7 +901,7 @@ unchanged as a free character.
 ## What is saved
 
 Everything the server owns, in one file per character: the role, health, stat
-raises, party items, the character's own inventory and bank list (`bank`), the work state (`work`), experience, skills with uses, the fight skills with level and experience (`progress_skills`), the skill gain cap times (`skill_cap`), the weight table, talents, traits,
+raises, party items, the character's own inventory, bank list (`bank`) and wallet (`wallet`), the work state (`work`), experience, skills with uses, the fight skills with level and experience (`progress_skills`), the skill gain cap times (`skill_cap`), the weight table, talents, traits,
 characteristics, marks, bonds, the journal, the reflection history and the
 chapter position, with the party turn and the sequence number, the session lock
 fields (session id, login time, last-seen), the fight log and the last fight
@@ -910,7 +966,8 @@ and three difficulty steps, the town life: market open and closed, shop stock
 and restock hours, crowd size and who is out, talk and the board: distance,
 line cleaning, sender names, the nearby list, board notices and the board
 clear hour, the skill gain caps and their rolling windows, each character's own
-items and bank list, the bank tile at 18, 13 and the 4-tile bank reach, deposits,
+items and bank list, each character's own wallet, the shop prices, stock and buy
+and sell rules, the bank tile at 18, 13 and the 4-tile bank reach, deposits,
 withdrawals and bank refusals, drops and uses, trade distance, the 30
 second trade limit, accepts, changes and every item move, every wild creature
 spawn and respawn, its seed, intent stream, tells, shared move resolution,

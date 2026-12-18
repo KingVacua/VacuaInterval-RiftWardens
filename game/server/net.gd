@@ -31,7 +31,8 @@ extends Node
 ## `resting`, `health` and `health_max` view fields and the `rest` command.
 ## Version 17 adds the player's own plain `skills` view fields and the `skills`
 ## command. Version 18 adds the player's own plain `discoveries` view fields and
-## the `discoveries` command.
+## the `discoveries` command. Version 19 adds the player's own plain `wallet`
+## and `shop` view fields and the `shop`, `buy` and `sell` commands.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -43,7 +44,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 18
+const PROTOCOL_VERSION := 19
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 
 @rpc("any_peer", "call_remote", "reliable")

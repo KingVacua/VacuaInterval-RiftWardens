@@ -1,0 +1,10 @@
+{
+  "note": "PLACEHOLDER: Town shop currency, starting wallet and item prices. Change these values freely; no code edits are needed. currency_name is the placeholder money name; starting_wallet is the amount a new character or an old save with no wallet starts with; items holds a buy price and a sell price for each existing item id from game/rpg/items.json. This file changes no item definitions and adds no items.",
+  "currency_name": "PLACEHOLDER: Coin",
+  "starting_wallet": 12,
+  "items": {
+    "item-might": {"buy": 5, "sell": 2},
+    "item-wits": {"buy": 4, "sell": 2},
+    "item-rest": {"buy": 3, "sell": 1}
+  }
+}

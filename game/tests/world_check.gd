@@ -21,6 +21,7 @@ const WorldRest := preload("res://server/world_rest.gd")
 const WorldSkills := preload("res://server/world_skills.gd")
 const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
+const WorldShop := preload("res://server/world_shop.gd")
 const SkillCaps := preload("res://server/skill_caps.gd")
 const RpgSkills := preload("res://rpg/skills.gd")
 const RpgMethod := preload("res://rpg/method.gd")
@@ -120,6 +121,9 @@ func _run() -> void:
 	_test_wild_creature_gate_isolation_and_client()
 	_test_discoveries_config_rewards_and_placeholders()
 	_test_discoveries_record_view_and_isolation()
+	_test_shop_config_prices_and_view()
+	_test_shop_buy_sell_limits_refusals_and_grant()
+	_test_shop_client_commands_and_isolation()
 	_test_grant_log_records_grants_only()
 	_test_grant_log_rotation_and_privacy()
 	_test_players_are_drawn_from_the_palette()
@@ -3408,12 +3412,21 @@ func _test_town_services_refused_on_wild() -> void:
 	for pair: Array in [
 		["market", WorldRules.SERVER_OWNS_MARKET],
 		["open_market", WorldRules.SERVER_OWNS_MARKET],
-		["shop", WorldRules.SERVER_OWNS_SHOP],
 		["restock_shop", WorldRules.SERVER_OWNS_SHOP],
+		["set_shop_stock", WorldRules.SERVER_OWNS_SHOP],
 	]:
 		var answer: Dictionary = rules.handle("ann", String(pair[0]), {}, 0)
 		if String(answer.get("ignored", "")) != String(pair[1]):
 			_fail("wild " + String(pair[0]) + " was not refused: " + str(answer.get("ignored", "")))
+	var wild_wallet: int = rules.shop.wallet_of("ann")
+	var wild_items: Array = rules.trade.inventory_of("ann").duplicate()
+	for action: String in ["shop", "buy", "sell"]:
+		var payload := {} if action == "shop" else {"item": "item-might"}
+		var shop_answer: Dictionary = rules.handle("ann", action, payload, 0)
+		if String(shop_answer.get("ignored", "")) != WorldShop.NO_SHOP_LINE:
+			_fail("wild " + action + " was not refused with not near the shop: " + str(shop_answer.get("ignored", "")))
+	if rules.shop.wallet_of("ann") != wild_wallet or rules.trade.inventory_of("ann") != wild_items:
+		_fail("a wild shop command changed wallet or items")
 	if JSON.stringify(rules.town_life()) != before_life:
 		_fail("a wild market or shop action changed the town life")
 	var wild_view: Dictionary = rules.view("ann")
@@ -4304,6 +4317,425 @@ func _test_wild_creature_gate_isolation_and_client() -> void:
 	client.queue_free()
 
 
+func _shop_test_rules(store = null):
+	var rules = _rules()
+	rules.store = store
+	rules.now_time = 1000.0
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	rules.players["bob"]["x"] = WorldLife.SHOP_TILE.x + 1
+	rules.players["bob"]["y"] = WorldLife.SHOP_TILE.y
+	rules.life.shop_stock = 4
+	return rules
+
+
+func _shop_snapshot(rules, name: String) -> String:
+	return JSON.stringify(
+		{
+			"wallet": rules.shop.wallet_of(name),
+			"inventory": rules.trade.inventory_of(name),
+			"party_items": rules.party.get("items", []),
+			"stock": rules.life.shop_stock,
+		}
+	)
+
+
+func _test_shop_config_prices_and_view() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/shop.json"))
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("shop.json did not parse")
+		return
+	var data: Dictionary = raw
+	var rules = _rules()
+	if rules.shop_config.is_empty():
+		_fail("the server loaded no shop config")
+		return
+	var cfg: Dictionary = rules.shop_config
+	if not String(cfg.get("note", "")).begins_with("PLACEHOLDER:"):
+		_fail("the shop config note is not a placeholder")
+	if WorldShop.currency_name(cfg) != String(data.get("currency_name", "")):
+		_fail("the shop currency is not read from shop.json")
+	if WorldShop.starting_wallet(cfg) != int(data.get("starting_wallet", -1)):
+		_fail("the shop starting wallet is not read from shop.json")
+	var item_defs := Rules.load_items()
+	if item_defs.is_empty():
+		_fail("the existing item definitions did not load")
+	var raw_items: Variant = data.get("items", {})
+	for raw_id: Variant in item_defs:
+		var item_id := String(raw_id)
+		if not WorldShop.has_item(cfg, item_id):
+			_fail("shop.json has no price for existing item " + item_id)
+			continue
+		var raw_row: Variant = (
+			(raw_items as Dictionary).get(item_id, {})
+			if typeof(raw_items) == TYPE_DICTIONARY
+			else {}
+		)
+		if typeof(raw_row) != TYPE_DICTIONARY:
+			_fail("shop.json item row is missing for " + item_id)
+			continue
+		var row: Dictionary = raw_row
+		if (
+			WorldShop.buy_price(cfg, item_id) != int(row.get("buy", -1))
+			or WorldShop.sell_price(cfg, item_id) != int(row.get("sell", -1))
+		):
+			_fail("shop prices for " + item_id + " are not read from shop.json")
+		if WorldShop.buy_price(cfg, item_id) <= 0 or WorldShop.sell_price(cfg, item_id) <= 0:
+			_fail("the placeholder buy and sell prices must be positive for " + item_id)
+	var config_errors: Array = WorldShop.validate(cfg, item_defs)
+	if not config_errors.is_empty():
+		_fail("the shop config validation failed: " + str(config_errors))
+	var listed_rules = _rules()
+	listed_rules.join("ann", 1)
+	listed_rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	listed_rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	var start_wallet := WorldShop.starting_wallet(listed_rules.shop_config)
+	var view: Dictionary = listed_rules.view("ann")
+	if int(view.get("wallet", -1)) != start_wallet:
+		_fail("a new character wallet is not the starting wallet: " + str(view.get("wallet", null)))
+	var shop_facts: Dictionary = view.get("shop", {})
+	if String(shop_facts.get("currency", "")) != WorldShop.currency_name(cfg):
+		_fail("the shop view currency is wrong")
+	if int(shop_facts.get("wallet", -1)) != start_wallet:
+		_fail("the shop view does not carry the viewing player's own wallet")
+	if (
+		int(shop_facts.get("stock", -1)) != listed_rules.life.shop_stock
+		or int(shop_facts.get("max_stock", -1)) != WorldLife.SHOP_MAX
+	):
+		_fail("the shop view stock does not match town life")
+	var listed: Dictionary = listed_rules.handle("ann", "shop", {}, 0)
+	if String(listed.get("ignored", "")) != "" or bool(listed.get("changed", true)):
+		_fail("the shop command was not a plain read answer: " + str(listed.get("ignored", "")))
+	var listed_text := String(listed.get("view", {}).get("line", ""))
+	if listed_text != String(shop_facts.get("text", "")):
+		_fail("the shop command line does not match the shop view text")
+	if listed_text.find("Wallet: " + str(start_wallet) + " " + WorldShop.currency_name(cfg)) < 0:
+		_fail("the shop command does not list the currency amount: " + listed_text)
+	if (
+		listed_text.find(
+			"Shop stock: "
+			+ str(listed_rules.life.shop_stock)
+			+ " of "
+			+ str(WorldLife.SHOP_MAX)
+		)
+		< 0
+	):
+		_fail("the shop command does not list the shop stock: " + listed_text)
+	for raw_id: Variant in cfg.get("items", {}):
+		var item_id := String(raw_id)
+		var expected := (
+			item_id
+			+ ": buy "
+			+ str(WorldShop.buy_price(cfg, item_id))
+			+ ", sell "
+			+ str(WorldShop.sell_price(cfg, item_id))
+			+ "."
+		)
+		if listed_text.find(expected) < 0:
+			_fail("the shop command misses item price line: " + expected)
+	# Tuned values from a shop config replace shop.json values with no code change.
+	var tuned = _rules()
+	tuned.shop_config = {
+		"note": "PLACEHOLDER: tuned shop for the test",
+		"currency_name": "Tuned Coin",
+		"starting_wallet": 7,
+		"items": {
+			"item-might": {"buy": 3, "sell": 1},
+			"item-wits": {"buy": 2, "sell": 1},
+			"item-rest": {"buy": 1, "sell": 1},
+		},
+	}
+	tuned.shop.setup(WorldShop.starting_wallet(tuned.shop_config))
+	tuned.join("ann", 1)
+	tuned.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	tuned.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	tuned.life.shop_stock = 4
+	var tuned_view: Dictionary = tuned.handle("ann", "shop", {}, 0).get("view", {})
+	var tuned_text := String(tuned_view.get("line", ""))
+	if tuned_text.find("Tuned Coin") < 0 or tuned_text.find("buy 3, sell 1") < 0:
+		_fail("the shop command did not read the tuned prices and currency: " + tuned_text)
+	var tuned_buy: Dictionary = tuned.handle("ann", "buy", {"item": "item-might"}, 0)
+	if String(tuned_buy.get("ignored", "")) != "":
+		_fail("the tuned shop buy was refused: " + str(tuned_buy.get("ignored", "")))
+	if tuned.shop.wallet_of("ann") != 4:
+		_fail("the tuned buy price was not taken from the config: " + str(tuned.shop.wallet_of("ann")))
+
+
+func _test_shop_buy_sell_limits_refusals_and_grant() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	var cfg: Dictionary = rules.shop_config
+	var buy_item := "item-might"
+	var sell_item := "item-wits"
+	var buy_price := WorldShop.buy_price(cfg, buy_item)
+	var sell_price := WorldShop.sell_price(cfg, sell_item)
+	var start_wallet := WorldShop.starting_wallet(cfg)
+	if start_wallet < buy_price:
+		_fail("the placeholder starting wallet is lower than the buy price")
+	var before_lines := _grant_lines(store).size()
+	var stock_before: int = rules.life.shop_stock
+	var bought: Dictionary = rules.handle("ann", "buy", {"item": buy_item}, 0)
+	if String(bought.get("ignored", "")) != "" or not bool(bought.get("changed", false)):
+		_fail("a valid shop buy was refused: " + str(bought.get("ignored", "")))
+	if rules.shop.wallet_of("ann") != start_wallet - buy_price:
+		_fail("buying did not take the buy price: " + str(rules.shop.wallet_of("ann")))
+	if rules.life.shop_stock != stock_before - 1:
+		_fail("buying did not lower the shop stock by one: " + str(rules.life.shop_stock))
+	if rules.trade.count_item("ann", buy_item) != 1:
+		_fail("buying did not add the item to held items: " + str(rules.trade.inventory_of("ann")))
+	if not (rules.party["items"] as Array).has(buy_item):
+		_fail("buying did not add the item to carried fight items")
+	var buy_line := String(bought.get("view", {}).get("line", ""))
+	if buy_line.find(WorldShop.buy_line(buy_item, buy_price, WorldShop.currency_name(cfg))) < 0:
+		_fail("the buy line is not plain or misses the price: " + buy_line)
+	if int(bought.get("view", {}).get("wallet", -1)) != start_wallet - buy_price:
+		_fail("the buy view does not carry the new own wallet")
+	if (
+		String(bought.get("view", {}).get("shop", {}).get("text", "")).find(
+			"Shop stock: " + str(stock_before - 1)
+		)
+		< 0
+	):
+		_fail("the buy view shop text does not show the new stock")
+	var buyer_lines := _grant_new(store, before_lines)
+	if (
+		not _grant_has(buyer_lines, "ann", "shop", "wallet")
+		or not _grant_has(buyer_lines, "ann", "shop", "inventory " + buy_item + " +1")
+	):
+		_fail("a buy did not write a plain wallet and item grant line: " + str(buyer_lines))
+	if buyer_lines.size() != 1:
+		_fail("a buy wrote grant lines for another player or extra lines: " + str(buyer_lines))
+	# Selling one carried item pays the sell price and adds one stock.
+	var sell_before_stock: int = rules.life.shop_stock
+	var sell_before_wallet: int = rules.shop.wallet_of("ann")
+	rules.trade.add_items("ann", [sell_item])
+	before_lines = _grant_lines(store).size()
+	var sold: Dictionary = rules.handle("ann", "sell", {"item": sell_item}, 0)
+	if String(sold.get("ignored", "")) != "" or not bool(sold.get("changed", false)):
+		_fail("a valid shop sell was refused: " + str(sold.get("ignored", "")))
+	if rules.trade.count_item("ann", sell_item) != 0:
+		_fail("selling did not take the carried item")
+	if rules.shop.wallet_of("ann") != sell_before_wallet + sell_price:
+		_fail("selling did not pay the sell price: " + str(rules.shop.wallet_of("ann")))
+	if rules.life.shop_stock != sell_before_stock + 1:
+		_fail("selling did not raise the shop stock by one: " + str(rules.life.shop_stock))
+	var sell_line := String(sold.get("view", {}).get("line", ""))
+	if sell_line.find(WorldShop.sell_line(sell_item, sell_price, WorldShop.currency_name(cfg))) < 0:
+		_fail("the sell line is not plain or misses the price: " + sell_line)
+	var seller_lines := _grant_new(store, before_lines)
+	if (
+		not _grant_has(seller_lines, "ann", "shop", "wallet")
+		or not _grant_has(seller_lines, "ann", "shop", "inventory " + sell_item + " -1")
+	):
+		_fail("a sell did not write a plain wallet and item grant line: " + str(seller_lines))
+	# Selling at the stock cap still pays and removes the item, and stock stays at SHOP_MAX.
+	rules.life.shop_stock = WorldLife.SHOP_MAX
+	rules.trade.add_items("ann", [sell_item])
+	var cap_wallet: int = rules.shop.wallet_of("ann")
+	var capped: Dictionary = rules.handle("ann", "sell", {"item": sell_item}, 0)
+	if String(capped.get("ignored", "")) != "":
+		_fail("a sell at the stock cap was refused: " + str(capped.get("ignored", "")))
+	if rules.life.shop_stock != WorldLife.SHOP_MAX:
+		_fail("selling raised the stock past SHOP_MAX: " + str(rules.life.shop_stock))
+	if rules.shop.wallet_of("ann") != cap_wallet + sell_price or rules.trade.count_item("ann", sell_item) != 0:
+		_fail("a sell at the cap did not pay or take the item")
+	# Refusals leave money, items and stock unchanged, and write no grant line.
+	var refusal_cases: Array = []
+	rules.shop.set_wallet("ann", buy_price)
+	rules.life.shop_stock = 0
+	var no_stock_before := _shop_snapshot(rules, "ann")
+	var no_stock_lines := _grant_lines(store).size()
+	var no_stock: Dictionary = rules.handle("ann", "buy", {"item": buy_item}, 0)
+	if String(no_stock.get("ignored", "")) != WorldShop.NO_STOCK_LINE:
+		_fail("no stock refusal line is wrong: " + str(no_stock.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != no_stock_before or _grant_lines(store).size() != no_stock_lines:
+		_fail("no stock refusal changed money, items, stock or grants")
+	rules.life.shop_stock = 2
+	rules.shop.set_wallet("ann", buy_price - 1)
+	refusal_cases.append(["no money", "ann", "buy", {"item": buy_item}, WorldShop.NOT_ENOUGH_MONEY_LINE])
+	refusal_cases.append(["unknown buy", "ann", "buy", {"item": "item-nope"}, WorldShop.UNKNOWN_ITEM_LINE])
+	refusal_cases.append(["unknown sell", "ann", "sell", {"item": "item-nope"}, WorldShop.UNKNOWN_ITEM_LINE])
+	refusal_cases.append(["not carried", "ann", "sell", {"item": "item-rest"}, WorldShop.NO_ITEM_LINE])
+	rules.players["ann"]["x"] = 2
+	rules.players["ann"]["y"] = 25
+	var away_before := _shop_snapshot(rules, "ann")
+	var away_lines := _grant_lines(store).size()
+	for action: String in ["shop", "buy", "sell"]:
+		var away_payload := {} if action == "shop" else {"item": buy_item}
+		var away_answer: Dictionary = rules.handle("ann", action, away_payload, 0)
+		if String(away_answer.get("ignored", "")) != WorldShop.NO_SHOP_LINE:
+			_fail("away " + action + " was not refused with not near the shop: " + str(away_answer.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != away_before or _grant_lines(store).size() != away_lines:
+		_fail("an away shop command changed money, items, stock or grants")
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	rules.players["ann"]["map"] = WorldRules.WILD_MAP
+	var wild_before := _shop_snapshot(rules, "ann")
+	for action: String in ["shop", "buy", "sell"]:
+		var wild_payload := {} if action == "shop" else {"item": buy_item}
+		var wild_answer: Dictionary = rules.handle("ann", action, wild_payload, 0)
+		if String(wild_answer.get("ignored", "")) != WorldShop.NO_SHOP_LINE:
+			_fail("wild " + action + " was not refused with not near the shop: " + str(wild_answer.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != wild_before or _grant_lines(store).size() != away_lines:
+		_fail("a wild shop command changed money, items, stock or grants")
+	rules.players["ann"]["map"] = WorldRules.TOWN_MAP
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y + WorldShop.SHOP_DISTANCE
+	var edge: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if String(edge.get("ignored", "")) != "":
+		_fail("the shop did not work at exactly four tiles: " + str(edge.get("ignored", "")))
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y + WorldShop.SHOP_DISTANCE + 1
+	var beyond: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if String(beyond.get("ignored", "")) != WorldShop.NO_SHOP_LINE:
+		_fail("the shop was not refused beyond four tiles: " + str(beyond.get("ignored", "")))
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	refusal_cases.append(["direct wallet", "ann", "set_wallet", {"amount": 999}, WorldRules.SERVER_OWNS_WALLET])
+	refusal_cases.append(["direct money", "ann", "give_money", {"wallet": 999}, WorldRules.SERVER_OWNS_WALLET])
+	refusal_cases.append(["direct stock", "ann", "set_shop_stock", {"stock": 99}, WorldRules.SERVER_OWNS_SHOP])
+	refusal_cases.append(["extra buy key", "ann", "buy", {"item": buy_item, "price": 0}, Fight.SERVER_OWNS])
+	refusal_cases.append(["extra shop key", "ann", "shop", {"wallet": 999}, Fight.SERVER_OWNS])
+	for raw_case: Variant in refusal_cases:
+		var refusal: Array = raw_case
+		var before := _shop_snapshot(rules, "ann")
+		var before_count := _grant_lines(store).size()
+		var answer: Dictionary = rules.handle(String(refusal[1]), String(refusal[2]), refusal[3], 0)
+		if String(answer.get("ignored", "")) != String(refusal[4]):
+			_fail(
+				(
+					String(refusal[0])
+					+ " refusal line is wrong: "
+					+ str(answer.get("ignored", ""))
+				)
+			)
+		if (
+			_shop_snapshot(rules, "ann") != before
+			or _grant_lines(store).size() != before_count
+		):
+			_fail(String(refusal[0]) + " refusal changed money, items, stock or grants")
+	# Busy states use the existing town lines and change nothing.
+	rules.players["ann"]["page"] = true
+	var busy_before := _shop_snapshot(rules, "ann")
+	var busy_lines := _grant_lines(store).size()
+	var chapter_block: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if String(chapter_block.get("ignored", "")) != "the chapter is open":
+		_fail("the chapter open shop refusal line is wrong: " + str(chapter_block.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != busy_before or _grant_lines(store).size() != busy_lines:
+		_fail("a chapter open shop refusal changed money, items, stock or grants")
+	rules.players["ann"]["page"] = false
+	rules.players["ann"]["work"] = {"last": rules.now_time - 1.0}
+	var work_block: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if String(work_block.get("ignored", "")) != WorldRules.CREATURE_WORKING_LINE:
+		_fail("the working shop refusal line is wrong: " + str(work_block.get("ignored", "")))
+	rules.players["ann"]["work"] = {}
+	rules.trade.set_inventory("ann", [buy_item])
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": [buy_item]}, 0)
+	for action: String in ["shop", "buy", "sell"]:
+		var trade_payload := {} if action == "shop" else {"item": buy_item}
+		var trade_block: Dictionary = rules.handle("ann", action, trade_payload, 0)
+		if String(trade_block.get("ignored", "")) != WorldRules.CREATURE_TRADING_LINE:
+			_fail("the trading " + action + " refusal line is wrong: " + str(trade_block.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != busy_before or _grant_lines(store).size() != busy_lines:
+		_fail("a trading shop refusal changed money, items, stock or grants")
+	rules.handle("ann", "trade_decline", {}, 0)
+	# An open fight refuses every shop action with the existing fight line.
+	rules.handle("ann", "fight_challenge", {"target": "bob"}, 0)
+	rules.handle("bob", "fight_answer", {"accept": true}, 0)
+	if String(rules.players["ann"].get("fight_id", "")) == "":
+		_fail("the shop fight refusal test could not start a fight")
+	var before_fight := _shop_snapshot(rules, "ann")
+	var before_fight_lines := _grant_lines(store).size()
+	for action: String in ["shop", "buy", "sell"]:
+		var payload := {} if action == "shop" else {"item": buy_item}
+		var fight_answer: Dictionary = rules.handle("ann", action, payload, 0)
+		if String(fight_answer.get("ignored", "")) != "the fight is open":
+			_fail("a shop " + action + " during a fight was not refused: " + str(fight_answer.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != before_fight or _grant_lines(store).size() != before_fight_lines:
+		_fail("a shop action during a fight changed money, items, stock or grants")
+	rules.handle("ann", "fight_leave", {}, 0)
+	store.clear()
+
+
+func _test_shop_client_commands_and_isolation() -> void:
+	var rules = _shop_test_rules()
+	var cfg: Dictionary = rules.shop_config
+	var buy_item := "item-might"
+	var bought: Dictionary = rules.handle("ann", "buy", {"item": buy_item}, 0)
+	if String(bought.get("ignored", "")) != "":
+		_fail("the shop isolation buy was refused: " + str(bought.get("ignored", "")))
+	var ann_wallet: int = rules.shop.wallet_of("ann")
+	var bob_wallet: int = rules.shop.wallet_of("bob")
+	if ann_wallet == bob_wallet:
+		_fail("the isolation test did not give the two players different wallets")
+	var bob_view: Dictionary = rules.view("bob")
+	if int(bob_view.get("wallet", -1)) != bob_wallet:
+		_fail("bob's view does not hold bob's own wallet")
+	if int(bob_view.get("shop", {}).get("wallet", -1)) != bob_wallet:
+		_fail("bob's shop view does not hold bob's own wallet")
+	var bob_json := JSON.stringify(bob_view)
+	if bob_json.find("you buy " + buy_item) >= 0:
+		_fail("bob's view carried ann's buy line")
+	if bob_json.find("\"wallet\":" + str(ann_wallet)) >= 0:
+		_fail("bob's view carried ann's wallet value")
+	if JSON.stringify(bob_view.get("party", {})).find("wallet") >= 0:
+		_fail("the wallet leaked into the shared party view")
+	var ann_cmd: Dictionary = rules.handle("ann", "shop", {}, 0)
+	var ann_view: Dictionary = ann_cmd.get("view", {})
+	var ann_text := String(ann_view.get("shop", {}).get("text", ""))
+	if int(ann_view.get("wallet", -1)) != ann_wallet or ann_text.find("Wallet: " + str(ann_wallet)) < 0:
+		_fail("ann's shop view does not hold ann's own wallet: " + ann_text)
+	if String(rules.view("bob").get("line", "")) == ann_text:
+		_fail("ann's shop text reached bob's view")
+	if not (ann_cmd.get("deliver", {}) as Dictionary).is_empty():
+		_fail("a shop command delivered to another player")
+	var bob_cmd: Dictionary = rules.handle("bob", "shop", {}, 0)
+	var bob_text := String(bob_cmd.get("view", {}).get("shop", {}).get("text", ""))
+	if bob_text.find("Wallet: " + str(bob_wallet)) < 0 or bob_text == ann_text:
+		_fail("bob's shop command did not show bob's own wallet: " + bob_text)
+	if String(cfg.get("currency_name", "")) == "":
+		_fail("the shop isolation test loaded no currency name")
+	var sent: Array = []
+	var client = ClientScene.instantiate()
+	client.address = ""
+	root.add_child(client)
+	client.link = func(message: Dictionary) -> void: sent.append(message.duplicate(true))
+	client.submit_command("shop")
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "shop"
+		or not (sent[sent.size() - 1].get("payload", {}) as Dictionary).is_empty()
+	):
+		_fail("the plain command shop did not send shop with an empty payload: " + str(sent))
+	sent.clear()
+	client.submit_command("buy item-might")
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "buy"
+		or String(sent[sent.size() - 1].get("payload", {}).get("item", "")) != "item-might"
+	):
+		_fail("the plain command buy did not send buy with the item: " + str(sent))
+	sent.clear()
+	client.submit_command("sell item-rest")
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "sell"
+		or String(sent[sent.size() - 1].get("payload", {}).get("item", "")) != "item-rest"
+	):
+		_fail("the plain command sell did not send sell with the item: " + str(sent))
+	client.submit_command("shop extra")
+	if client.last_refusal != "Use shop.":
+		_fail("the client accepted an argument on shop: " + client.last_refusal)
+	client.submit_command("buy")
+	if client.last_refusal != "Use buy <item> or sell <item>.":
+		_fail("the client accepted buy without an item: " + client.last_refusal)
+	client.submit_command("sell item-rest extra")
+	if client.last_refusal != "Use buy <item> or sell <item>.":
+		_fail("the client accepted an extra sell argument: " + client.last_refusal)
+	client.queue_free()
+
+
 func _grant_temp_store() -> Dictionary:
 	var dir := "user://grant_check_" + str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(dir)
@@ -5005,8 +5437,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 18:
-		_fail("the discoveries view did not make protocol 18: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 19:
+		_fail("the shop view did not make protocol 19: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
