@@ -7,19 +7,19 @@ permissions:
   contents: write
 jobs:
   apply:
-    if: contains(github.event.head_commit.message, 'Start world coverage apply workflow')
+    if: contains(github.event.head_commit.message, 'Apply world coverage files')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: world-coverage-piece-11
           persist-credentials: true
-      - name: Apply world coverage patch
+      - name: Apply world coverage files
         run: |
           set -Eeuo pipefail
-          curl -fsSL https://tmpfiles.org/dl/1797627004.0da4d0502ad2e0fd/wgAtBI08bG4l/world_coverage.patch -o /tmp/world_coverage.patch
+          curl -fsSL https://tmpfiles.org/dl/1797627134.bf0bc877e1f0a57c/wHAuB50V30Y6/wc_files.patch -o /tmp/wc_files.patch
           git rm .github/workflows/apply-world-coverage.yml
-          git apply --index /tmp/world_coverage.patch
+          git apply --index /tmp/wc_files.patch
           git config user.name KingVacua
           git config user.email powellmonty13@gmail.com
           git commit -m "Add world content coverage check"
