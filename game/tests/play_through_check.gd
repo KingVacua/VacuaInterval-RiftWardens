@@ -274,12 +274,12 @@ func _run() -> void:
 	_check_crowd_peak(client_a)
 	var target_event := _pick_event()
 	if target_event.is_empty():
-		_fail("events.json has no scheduled event with a daily window")
+		_fail("event check failed: events.json has no scheduled event with a daily window")
 		_finish()
 		return
 	var event_start_minute := _event_start_minute(target_event)
 	if event_start_minute < 0:
-		_fail("the chosen event window has no valid start minute")
+		_fail("event check failed: the chosen event window has no valid start minute")
 		_finish()
 		return
 	var event_minute := _event_minute_inside(target_event, event_start_minute)
@@ -329,17 +329,25 @@ func _run() -> void:
 	_check_map_view(again_a, "town")
 	_check_map_view(again_b, "town")
 	if _near_state(again_a, String(town_door["id"])) != "open":
-		_fail("the town door state did not survive the restart for player A: " + _near_state(again_a, String(town_door["id"])))
+		_fail(
+			"persistence check failed: town door state after restart for player A is "
+			+ _near_state(again_a, String(town_door["id"]))
+			+ ", not open"
+		)
 	if _near_state(again_b, String(town_door["id"])) != "open":
-		_fail("the town door state did not survive the restart for player B: " + _near_state(again_b, String(town_door["id"])))
+		_fail(
+			"persistence check failed: town door state after restart for player B is "
+			+ _near_state(again_b, String(town_door["id"]))
+			+ ", not open"
+		)
 	if _active_signature(again_a.view) != event_sig_a or _active_signature(again_b.view) != event_sig_b:
-		_fail("the active event state changed across the restart")
+		_fail("persistence check failed: the active event state changed across the restart")
 	if _next_signature(again_a.view) != next_sig_a or _next_signature(again_b.view) != next_sig_b:
-		_fail("the next event schedule changed across the restart")
+		_fail("persistence check failed: the next event schedule changed across the restart")
 	if _skills_signature(again_a.view) != skill_sig_a:
-		_fail("player A skills changed across the restart")
+		_fail("persistence check failed: player A skills changed across the restart")
 	if _skills_signature(again_b.view) != skill_sig_b:
-		_fail("player B skills changed across the restart")
+		_fail("persistence check failed: player B skills changed across the restart")
 	_check_restored_inventory(again_a, saved_a, "A")
 	_check_restored_inventory(again_b, saved_b, "B")
 	_check_restored_work_row(again_a, saved_work_row)
@@ -349,8 +357,8 @@ func _run() -> void:
 	if not await _both_near_entry(again_a, again_b, "town", town_chest):
 		_finish()
 		return
-	_check_near_state(again_a, town_chest, "taken")
-	_check_near_state(again_b, town_chest, "taken")
+	_check_restored_near(again_a, town_chest, "taken", "player A")
+	_check_restored_near(again_b, town_chest, "taken", "player B")
 	_check_panel_nearby(again_a, town_chest)
 	_check_panel_nearby(again_b, town_chest)
 
@@ -369,18 +377,18 @@ func _run() -> void:
 	if not await _both_near_entry(again_a, again_b, "wood", wood_chest):
 		_finish()
 		return
-	_check_near_state(again_a, wood_chest, "taken")
-	_check_near_state(again_b, wood_chest, "ready")
+	_check_restored_near(again_a, wood_chest, "taken", "player A")
+	_check_restored_near(again_b, wood_chest, "ready", "player B")
 	if not await _both_near_entry(again_a, again_b, "wood", wood_lever):
 		_finish()
 		return
-	_check_near_state(again_a, wood_lever, _entry_state_after(wood_lever, "closed"))
-	_check_near_state(again_b, wood_lever, _entry_state_after(wood_lever, "closed"))
+	_check_restored_near(again_a, wood_lever, _entry_state_after(wood_lever, "closed"), "player A")
+	_check_restored_near(again_b, wood_lever, _entry_state_after(wood_lever, "closed"), "player B")
 	if not await _both_near_entry(again_a, again_b, "wood", wood_campfire):
 		_finish()
 		return
-	_check_near_state(again_a, wood_campfire, "lit")
-	_check_near_state(again_b, wood_campfire, "lit")
+	_check_restored_near(again_a, wood_campfire, "lit", "player A")
+	_check_restored_near(again_b, wood_campfire, "lit", "player B")
 	_check_panel_nearby(again_a, wood_campfire)
 	_check_panel_nearby(again_b, wood_campfire)
 	completed = true
@@ -464,6 +472,76 @@ func _load_data() -> void:
 		_fail("events.json has no events")
 	if shop_config.is_empty():
 		_fail("shop.json is missing or empty")
+	_check_data_failures()
+
+
+func _check_data_failures() -> void:
+	for area_id: String in area_order:
+		var entry: Dictionary = map_entries.get(area_id, {})
+		for raw_exit: Variant in entry.get("exits", []):
+			if typeof(raw_exit) != TYPE_DICTIONARY:
+				continue
+			var exit: Dictionary = raw_exit
+			var to_id := String(exit.get("to", ""))
+			if not map_entries.has(to_id):
+				_fail("travel check failed: exit " + area_id + " -> " + to_id + " names a missing area")
+				continue
+			if _exit_for(to_id, area_id).is_empty():
+				_fail(
+					"travel check failed: exit "
+					+ area_id
+					+ " -> "
+					+ to_id
+					+ " has no matching return exit in "
+					+ to_id
+				)
+	if maps.has("town"):
+		var town_map = maps["town"]
+		var expected_rest: Vector2i = WorldRest.REST_TILE
+		if town_map.rest != expected_rest:
+			_fail(
+				"rest check failed: town rest tile is "
+				+ _tile_text(town_map.rest)
+				+ ", not "
+				+ _tile_text(expected_rest)
+			)
+	var rest_gain := int(rest_config.get("health_per_tick", 0))
+	if rest_gain <= 0:
+		_fail("rest check failed: health_per_tick in rest.json is " + str(rest_gain) + ", must be above zero")
+	var rest_step := float(rest_config.get("seconds_per_tick", 0.0))
+	if rest_step <= 0.0:
+		_fail("rest check failed: seconds_per_tick in rest.json is " + str(rest_step) + ", must be above zero")
+	var shop_items_raw: Variant = shop_config.get("items", {})
+	if typeof(shop_items_raw) != TYPE_DICTIONARY:
+		_fail("shop check failed: shop.json has no items table")
+		return
+	for raw_id: Variant in shop_items_raw:
+		var item_id := String(raw_id)
+		var row_raw: Variant = (shop_items_raw as Dictionary)[raw_id]
+		if typeof(row_raw) != TYPE_DICTIONARY:
+			_fail("shop check failed: price row for " + item_id + " is not an object")
+			continue
+		var row: Dictionary = row_raw
+		for side: String in ["buy", "sell"]:
+			var raw_price: Variant = row.get(side, null)
+			if typeof(raw_price) != TYPE_INT and typeof(raw_price) != TYPE_FLOAT:
+				_fail("shop check failed: " + side + " price for " + item_id + " is not a number")
+				continue
+			var price := int(raw_price)
+			if price <= 0:
+				_fail(
+					"shop check failed: "
+					+ side
+					+ " price for "
+					+ item_id
+					+ " is "
+					+ str(price)
+					+ ", must be above zero"
+				)
+
+
+func _tile_text(tile: Vector2i) -> String:
+	return str(tile.x) + ", " + str(tile.y)
 
 
 func _read_json(path: String) -> Variant:
@@ -475,6 +553,7 @@ func _read_json(path: String) -> Variant:
 
 
 func _start_server(path: String):
+	var last_errors: Array = []
 	for attempt in 6:
 		var port := 20000 + int((Time.get_ticks_usec() / 13 + attempt * 7919) % 20000)
 		var world = WorldScene.instantiate()
@@ -487,9 +566,16 @@ func _start_server(path: String):
 		await process_frame
 		if world.rules != null and world.multiplayer.has_multiplayer_peer():
 			return world
+		if world.rules != null:
+			last_errors = []
+			for raw_error: Variant in world.rules.errors:
+				last_errors.append(String(raw_error))
 		world.queue_free()
 		await process_frame
-	_fail("the real server did not start on a free port")
+	if last_errors.is_empty():
+		_fail("the real server did not start on a free port")
+	else:
+		_fail("the real server did not start: " + "; ".join(PackedStringArray(last_errors)))
 	return null
 
 
@@ -882,7 +968,7 @@ func _walk_off_exit(client, map_id: String, avoid: Array) -> bool:
 
 func _walk_into_exit(client, from_map: String, exit_tile: Vector2i, to_map: String) -> bool:
 	if String(client.view.get("map", "")) != from_map:
-		_fail("player is not on " + from_map + " before travel to " + to_map)
+		_fail("travel check failed: player is not on " + from_map + " before travel to " + to_map)
 		return false
 	var deadline := Time.get_ticks_msec() + TRAVEL_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
@@ -890,7 +976,14 @@ func _walk_into_exit(client, from_map: String, exit_tile: Vector2i, to_map: Stri
 		if String(view.get("map", "")) == to_map:
 			return true
 		if String(view.get("map", "")) != from_map:
-			_fail("travel from " + from_map + " went to " + String(view.get("map", "")) + " not " + to_map)
+			_fail(
+				"travel check failed: travel from "
+				+ from_map
+				+ " went to "
+				+ String(view.get("map", ""))
+				+ " not "
+				+ to_map
+			)
 			return false
 		if _client_tile(client) == exit_tile:
 			if String(view.get("line", "")) == WorldRules.EXIT_BLOCKED_LINE:
@@ -899,30 +992,51 @@ func _walk_into_exit(client, from_map: String, exit_tile: Vector2i, to_map: Stri
 		client.send("walk", {"to": {"x": exit_tile.x, "y": exit_tile.y}})
 		view = client.view
 		if String(view.get("refused", "")) != "":
-			_fail("exit walk refused " + from_map + " -> " + to_map + ": " + String(view.get("refused", "")))
+			_fail(
+				"travel check failed: exit walk refused "
+				+ from_map
+				+ " -> "
+				+ to_map
+				+ ": "
+				+ String(view.get("refused", ""))
+			)
 			return false
 		while Time.get_ticks_msec() < deadline:
 			view = client.view
 			if String(view.get("map", "")) == to_map:
 				return true
 			if String(view.get("map", "")) != from_map:
-				_fail("travel from " + from_map + " went to " + String(view.get("map", "")) + " not " + to_map)
+				_fail(
+					"travel check failed: travel from "
+					+ from_map
+					+ " went to "
+					+ String(view.get("map", ""))
+					+ " not "
+					+ to_map
+				)
 				return false
 			if String(view.get("line", "")) == WorldRules.EXIT_BLOCKED_LINE:
 				break
 			await create_timer(STEP_POLL).timeout
-	_fail("travel timed out " + from_map + " -> " + to_map + " from " + str(_client_tile(client)))
+	_fail(
+		"travel check failed: timed out "
+		+ from_map
+		+ " -> "
+		+ to_map
+		+ " from "
+		+ _tile_text(_client_tile(client))
+	)
 	return false
 
 
 func _travel_both(client_a, client_b, from_map: String, to_map: String) -> bool:
 	var exit := _exit_for(from_map, to_map)
 	if exit.is_empty():
-		_fail("no exit from " + from_map + " to " + to_map + " in areas.json")
+		_fail("travel check failed: no exit from " + from_map + " to " + to_map + " in areas.json")
 		return false
 	var exit_tile := _exit_tile(exit)
 	if String(client_a.view.get("map", "")) != from_map or String(client_b.view.get("map", "")) != from_map:
-		_fail("both players are not on " + from_map + " before travel to " + to_map)
+		_fail("travel check failed: both players are not on " + from_map + " before travel to " + to_map)
 		return false
 	if not await _walk_into_exit(client_a, from_map, exit_tile, to_map):
 		return false
@@ -933,7 +1047,7 @@ func _travel_both(client_a, client_b, from_map: String, to_map: String) -> bool:
 	if not await _walk_off_exit(client_b, to_map, [_client_tile(client_a)]):
 		return false
 	if String(client_a.view.get("map", "")) != to_map or String(client_b.view.get("map", "")) != to_map:
-		_fail("travel did not put both players on " + to_map)
+		_fail("travel check failed: travel did not put both players on " + to_map)
 		return false
 	return true
 
@@ -1385,23 +1499,26 @@ func _shop_trade(client_a, client_b) -> bool:
 		return false
 	client_a.submit_command("shop")
 	if String(client_a.view.get("refused", "")) != "":
-		_fail("shop command was refused: " + String(client_a.view.get("refused", "")))
+		_fail("shop check failed: shop command was refused: " + String(client_a.view.get("refused", "")))
 		return false
 	var shop_view: Variant = client_a.view.get("shop", {})
 	if typeof(shop_view) != TYPE_DICTIONARY:
-		_fail("the shop view is missing")
+		_fail("shop check failed: the shop view is missing")
 		return false
 	var shop_text := String((shop_view as Dictionary).get("text", ""))
 	if String(client_a.view.get("line", "")) != shop_text:
-		_fail("the shop command line does not match the shop view text")
+		_fail("shop check failed: the shop command line does not match the shop view text")
 	if client_a.shop_panel_text().find("Wallet:") < 0:
-		_fail("the client shop panel did not show the wallet line")
+		_fail("shop check failed: the client shop panel did not show the wallet line")
 	var pick := _pick_shop_item(client_a)
 	if pick.is_empty():
-		_fail("no shop item is affordable with the placeholder wallet and stock")
+		_fail("shop check failed: no shop item is affordable with the placeholder wallet and stock")
 		return false
 	var item_id := String(pick.get("item", ""))
 	var price := int(pick.get("buy", 0))
+	if price <= 0:
+		_fail("shop check failed: " + item_id + " buy price is " + str(price) + ", must be above zero")
+		return false
 	var currency := String(shop_config.get("currency_name", ""))
 	var wallet_before := int(client_a.view.get("wallet", 0))
 	var b_wallet_before := int(client_b.view.get("wallet", 0))
@@ -1410,23 +1527,23 @@ func _shop_trade(client_a, client_b) -> bool:
 	var a_count_before := _inventory_count(client_a, item_id)
 	client_a.submit_command("buy " + item_id)
 	if String(client_a.view.get("refused", "")) != "":
-		_fail("buy " + item_id + " was refused: " + String(client_a.view.get("refused", "")))
+		_fail("shop check failed: buy " + item_id + " was refused: " + String(client_a.view.get("refused", "")))
 		return false
 	var expected_line := WorldShop.buy_line(item_id, price, currency)
 	if String(client_a.view.get("line", "")) != expected_line:
-		_fail("buy line is wrong: " + String(client_a.view.get("line", "")))
+		_fail("shop check failed: buy line is wrong: " + String(client_a.view.get("line", "")))
 	if int(client_a.view.get("wallet", -1)) != wallet_before - price:
-		_fail("buy did not take the buy price from the wallet")
+		_fail("shop check failed: buy did not take the buy price from the wallet")
 	if _inventory_count(client_a, item_id) != a_count_before + 1:
-		_fail("buy did not add the bought item to inventory")
+		_fail("shop check failed: buy did not add the bought item to inventory")
 	var stock_after := int((client_a.view.get("shop", {}) as Dictionary).get("stock", -1))
 	if stock_after != stock_before - 1:
-		_fail("buy did not lower the shop stock by one")
+		_fail("shop check failed: buy did not lower the shop stock by one")
 	_check_client_inventory(client_a)
 	if int(client_b.view.get("wallet", -1)) != b_wallet_before:
-		_fail("buying for A changed B wallet")
+		_fail("shop check failed: buying for A changed B wallet")
 	if _inventory_count(client_b, item_id) != b_count_before:
-		_fail("buying for A changed B inventory")
+		_fail("shop check failed: buying for A changed B inventory")
 	return true
 
 
@@ -1435,18 +1552,18 @@ func _rest_to_full(client) -> bool:
 	var health := int(view.get("health", 0))
 	var full := int(view.get("health_max", 0))
 	if full <= 0:
-		_fail("health max is missing from the view")
+		_fail("rest check failed: health max is missing from the view")
 		return false
 	if health >= full:
-		_fail("rest check needs a hurt character, but health is already full")
+		_fail("rest check failed: rest check needs a hurt character, but health is already full")
 		return false
 	client.submit_command("rest")
 	view = client.view
 	if String(view.get("refused", "")) != "":
-		_fail("rest was refused: " + String(view.get("refused", "")))
+		_fail("rest check failed: rest was refused: " + String(view.get("refused", "")))
 		return false
 	if not bool(view.get("resting", false)):
-		_fail("rest did not start on the town rest tile")
+		_fail("rest check failed: rest did not start on the town rest tile")
 		return false
 	var gain := maxi(1, int(rest_config.get("health_per_tick", 1)))
 	var step := maxf(0.05, float(rest_config.get("seconds_per_tick", 1.0)))
@@ -1457,10 +1574,15 @@ func _rest_to_full(client) -> bool:
 		view = client.view
 		if int(view.get("health", 0)) >= full and not bool(view.get("resting", false)):
 			if int(view.get("health", 0)) != full:
-				_fail("rest healed above full health")
+				_fail("rest check failed: rest healed above full health")
 			return true
 		await create_timer(STEP_POLL).timeout
-	_fail("rest did not reach full health in time: " + str(int(client.view.get("health", 0))) + " of " + str(full))
+	_fail(
+		"rest check failed: rest did not reach full health in time: "
+		+ str(int(client.view.get("health", 0)))
+		+ " of "
+		+ str(full)
+	)
 	return false
 
 
@@ -1489,16 +1611,16 @@ func _players_at_has(client, name: String) -> bool:
 func _check_town_life_limits(client) -> bool:
 	var life_raw: Variant = client.view.get("town_life", {})
 	if typeof(life_raw) != TYPE_DICTIONARY:
-		_fail("town_life is missing from the town view")
+		_fail("crowd limit check failed: town_life is missing from the town view")
 		return false
 	var life: Dictionary = life_raw
 	var crowd := int(life.get("crowd_size", -1))
 	var stock := int(life.get("shop_stock", -1))
 	if crowd < 0 or crowd > WorldLife.MAX_CROWD:
-		_fail("town crowd size is outside the limit: " + str(crowd))
+		_fail("crowd limit check failed: town crowd size is outside the limit: " + str(crowd))
 		return false
 	if stock < 0 or stock > WorldLife.SHOP_MAX:
-		_fail("shop stock is outside the limit: " + str(stock))
+		_fail("shop check failed: shop stock is outside the limit: " + str(stock))
 		return false
 	return true
 
@@ -1506,15 +1628,20 @@ func _check_town_life_limits(client) -> bool:
 func _check_crowd_peak(client) -> bool:
 	var life_raw: Variant = client.view.get("town_life", {})
 	if typeof(life_raw) != TYPE_DICTIONARY:
-		_fail("town_life is missing at the peak hour")
+		_fail("crowd limit check failed: town_life is missing at the peak hour")
 		return false
 	var life: Dictionary = life_raw
 	if not bool(life.get("market_open", false)):
-		_fail("the town market is not open at the peak hour")
+		_fail("crowd limit check failed: the town market is not open at the peak hour")
 		return false
 	var crowd := int(life.get("crowd_size", -1))
 	if crowd != WorldLife.MAX_CROWD:
-		_fail("the town crowd did not reach the placeholder limit: " + str(crowd))
+		_fail(
+			"crowd limit check failed: town crowd at peak hour is "
+			+ str(crowd)
+			+ ", not the limit "
+			+ str(WorldLife.MAX_CROWD)
+		)
 		return false
 	return _check_town_life_limits(client)
 
@@ -1582,12 +1709,12 @@ func _check_event_active(client, target_event: Dictionary) -> bool:
 	var target_id := String(target_event.get("id", ""))
 	var ev_raw: Variant = client.view.get("events", {})
 	if typeof(ev_raw) != TYPE_DICTIONARY:
-		_fail("events field is missing from the view")
+		_fail("event check failed: events field is missing from the view")
 		return false
 	var events: Dictionary = ev_raw
 	var active_raw: Variant = events.get("active", [])
 	if typeof(active_raw) != TYPE_ARRAY:
-		_fail("events.active is not an array")
+		_fail("event check failed: events.active is not an array")
 		return false
 	var found := false
 	for raw_entry: Variant in active_raw:
@@ -1598,30 +1725,30 @@ func _check_event_active(client, target_event: Dictionary) -> bool:
 			continue
 		found = true
 		if String(entry.get("name", "")) != String(target_event.get("name", "")):
-			_fail("active event name does not match events.json")
+			_fail("event check failed: active event name does not match events.json")
 		if String(entry.get("description", "")) != String(target_event.get("description", "")):
-			_fail("active event description does not match events.json")
+			_fail("event check failed: active event description does not match events.json")
 		if String(entry.get("kind", "")) != String(target_event.get("kind", "")):
-			_fail("active event kind does not match events.json")
+			_fail("event check failed: active event kind does not match events.json")
 		if JSON.stringify(entry.get("effects", [])) != JSON.stringify(target_event.get("effects", [])):
-			_fail("active event effects do not match events.json")
+			_fail("event check failed: active event effects do not match events.json")
 		var spans_raw: Variant = entry.get("spans", [])
 		if typeof(spans_raw) != TYPE_ARRAY or (spans_raw as Array).is_empty():
-			_fail("active event has no span")
+			_fail("event check failed: active event has no span")
 	if not found:
-		_fail("the scheduled event " + target_id + " is not active inside its window")
+		_fail("event check failed: the scheduled event " + target_id + " is not active inside its window")
 	if int(events.get("announce_before_minutes", -1)) != int(events_doc.get("announce_before_minutes", -1)):
-		_fail("events.announce_before_minutes does not match events.json")
+		_fail("event check failed: events.announce_before_minutes does not match events.json")
 	var next_raw: Variant = events.get("next", {})
 	if typeof(next_raw) != TYPE_DICTIONARY or (next_raw as Dictionary).is_empty():
-		_fail("events.next is missing after clock setup")
+		_fail("event check failed: events.next is missing after clock setup")
 	else:
 		var next: Dictionary = next_raw
 		var next_id := String(next.get("id", ""))
 		if not _event_id_exists(next_id):
-			_fail("events.next names an unknown event: " + next_id)
+			_fail("event check failed: events.next names an unknown event: " + next_id)
 		if not next.has("start_day") or not next.has("start_minute") or not next.has("starts_at"):
-			_fail("events.next is missing its start fields")
+			_fail("event check failed: events.next is missing its start fields")
 	return true
 
 
@@ -1641,7 +1768,7 @@ func _event_effect_visible(client, target_event: Dictionary) -> bool:
 			continue
 		var life_raw: Variant = client.view.get("town_life", {})
 		if typeof(life_raw) != TYPE_DICTIONARY or not bool((life_raw as Dictionary).get("market_open", false)):
-			_fail("the market_extra_hours event effect is not visible in town_life")
+			_fail("event check failed: the market_extra_hours event effect is not visible in town_life")
 			return false
 	return true
 
@@ -1744,26 +1871,72 @@ func _inventory_list(client) -> Array:
 func _check_restored(client, name: String, saved: Dictionary, _label: String, expected_map: String) -> void:
 	var map_id := String(client.view.get("map", ""))
 	if map_id != String(saved.get("map", "")):
-		_fail(name + " map changed across restart: " + map_id + " not " + String(saved.get("map", "")))
+		_fail(
+			"persistence check failed: "
+			+ name
+			+ " map changed across restart: "
+			+ map_id
+			+ " not "
+			+ String(saved.get("map", ""))
+		)
 	if map_id != expected_map:
-		_fail(name + " map is not the expected area after restart: " + map_id)
+		_fail("persistence check failed: " + name + " map is not the expected area after restart: " + map_id)
 	_check_map_view(client, map_id)
 	var tile := _client_tile(client)
 	var saved_tile: Vector2i = saved.get("tile", Vector2i(-1, -1))
 	if tile != saved_tile:
-		_fail(name + " tile changed across restart: " + str(tile) + " not " + str(saved_tile))
+		_fail(
+			"persistence check failed: "
+			+ name
+			+ " tile changed across restart: "
+			+ _tile_text(tile)
+			+ " not "
+			+ _tile_text(saved_tile)
+		)
 	if int(client.view.get("health", -1)) != int(saved.get("health", -2)):
-		_fail(name + " health changed across restart")
+		_fail("persistence check failed: " + name + " health changed across restart")
 	_check_client_inventory(client)
+
+
+func _check_restored_near(client, entry: Dictionary, expected: String, who: String) -> void:
+	var entry_id := _entry_id(entry)
+	var label := String(entry.get("label", entry_id))
+	var near := _near_entry(client, entry_id)
+	if near.is_empty():
+		_fail("persistence check failed: " + label + " (" + entry_id + ") is not nearby after restart for " + who)
+		return
+	var actual := String(near.get("state", ""))
+	if actual != expected:
+		_fail(
+			"persistence check failed: "
+			+ label
+			+ " ("
+			+ entry_id
+			+ ") state after restart for "
+			+ who
+			+ " is "
+			+ actual
+			+ ", not "
+			+ expected
+		)
+		return
+	_check_near_state(client, entry, expected)
 
 
 func _check_restored_inventory(client, saved: Dictionary, label: String) -> bool:
 	if int(client.view.get("wallet", -1)) != int(saved.get("wallet", -2)):
-		_fail("player " + label + " wallet changed across restart")
+		_fail("persistence check failed: player " + label + " wallet changed across restart")
 	var now_inv := _inventory_list(client)
 	var saved_inv: Array = saved.get("inventory", [])
 	if now_inv != saved_inv:
-		_fail("player " + label + " inventory changed across restart: " + str(now_inv) + " not " + str(saved_inv))
+		_fail(
+			"persistence check failed: player "
+			+ label
+			+ " inventory changed across restart: "
+			+ str(now_inv)
+			+ " not "
+			+ str(saved_inv)
+		)
 	return true
 
 
@@ -1773,7 +1946,7 @@ func _check_restored_work_row(client, before_row: Dictionary) -> void:
 	var skill_name := _work_skill_name()
 	var now_row := _skill_row(client, skill_name)
 	if JSON.stringify(now_row) != JSON.stringify(before_row):
-		_fail("the work skill row did not match the saved raised row after restart")
+		_fail("persistence check failed: the work skill row did not match the saved raised row after restart")
 
 
 func _check_map_view(client, expected_map: String) -> void:
