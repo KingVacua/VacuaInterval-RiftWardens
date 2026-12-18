@@ -264,8 +264,7 @@ jobs:
             exit 1
           fi
           echo "The crowd cap holds, mixed actions, trade, fight and disconnects clean up, the tick stays under budget and the baseline returns."
-      - name: World coverage (non-blocking)
-        continue-on-error: true
+      - name: World coverage (blocking)
         shell: bash
         run: |
           set -Eeuo pipefail
