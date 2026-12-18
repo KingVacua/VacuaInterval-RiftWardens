@@ -19,6 +19,7 @@ const Rules := preload("res://rpg/rules.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
+const Discoveries := preload("res://progress/discoveries.gd")
 const Caps := preload("res://server/skill_caps.gd")
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
 const MapLoader := preload("res://world/map.gd")
@@ -33,6 +34,7 @@ const WorldBank := preload("res://server/world_bank.gd")
 const WorldWork := preload("res://server/world_work.gd")
 const WorldRest := preload("res://server/world_rest.gd")
 const WorldSkills := preload("res://server/world_skills.gd")
+const WorldDiscoveries := preload("res://server/world_discoveries.gd")
 const WorldGround := preload("res://server/world_ground.gd")
 const WorldCreatures := preload("res://server/world_creatures.gd")
 
@@ -210,6 +212,8 @@ var trainer_conf: Dictionary = {}
 ## Placeholder rest tuning from game/world/rest.json, loaded at start.
 var rest_config: Dictionary = {}
 var progress_config: Dictionary = {}
+## Placeholder reward numbers from game/progress/discoveries.json, loaded at start.
+var discoveries_config: Dictionary = {}
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -261,6 +265,8 @@ func start(path: String, save_path := "") -> bool:
 	hints = Method.load_hints()
 	skills = Skills.load_skills()
 	progress_config = Progress.load_config()
+	discoveries_config = Discoveries.load_config()
+	errors.append_array(Discoveries.validate(discoveries_config, progress_config))
 	maps = {}
 	map = MapLoader.new()
 	map_name = TOWN_MAP
@@ -407,6 +413,8 @@ func view(name: String) -> Dictionary:
 		"health_max": _full_health(name),
 		"skills":
 		WorldSkills.build(party, character, skills, progress_config, now_time),
+		"discoveries":
+		WorldDiscoveries.build(character, creatures.plain_kinds() if creatures != null else []),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
 		"path": _tiles_json(p.get("path", [])),
 		"marked": {"x": here_map.mark.x, "y": here_map.mark.y} if here_map != null else {},
@@ -748,6 +756,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			"reset_skill_cap",
 			"set_skill",
 			"set_progress_skills",
+			"set_discoveries",
+			"set_discovery",
+			"add_discovery",
+			"clear_discoveries",
+			"reset_discoveries",
+			"discovery_result",
 			"set_work",
 			"work_time",
 			"set_work_time",
@@ -883,6 +897,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _work(name)
 		"skills":
 			answer = _skills(name)
+		"discoveries":
+			answer = _discoveries(name)
 	return answer
 
 
@@ -1133,14 +1149,44 @@ func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, NO_CREATURE_LINE)
 	if bool(creature.get("engaged", false)):
 		return _no_change(name, CREATURE_BUSY_LINE)
+	var role := String(p["role"])
+	var kind_id := String(creature.get("kind", ""))
+	var character := Method.character(party, role)
+	var had_discoveries := character.has(Discoveries.FIELD)
+	var raw_discoveries: Variant = character.get(Discoveries.FIELD, {})
+	var before_discoveries: Variant = (
+		(raw_discoveries as Dictionary).duplicate(true)
+		if typeof(raw_discoveries) == TYPE_DICTIONARY
+		else {}
+	)
+	var had_progress := character.has("progress_skills")
+	var raw_progress: Variant = character.get("progress_skills", {})
+	var before_progress: Variant = (
+		(raw_progress as Dictionary).duplicate(true)
+		if typeof(raw_progress) == TYPE_DICTIONARY
+		else {}
+	)
+	var met: Dictionary = Discoveries.record(
+		character, kind_id, "seen", discoveries_config, progress_config
+	)
 	var pick := fixed_fight_seed if fixed_fight_seed >= 0 else randi_range(1, 999999999)
 	var fight = Fight.new()
 	fight.server_now = now_time
 	var style_in: Dictionary = p.get("last_fight", {}).get("style", {}).get("left", {})
 	if not fight.start_creature(
-		pick, name, String(p["role"]), party, roles, skills, style_in, String(creature.get("kind", ""))
+		pick, name, role, party, roles, skills, style_in, kind_id
 	):
+		if had_discoveries:
+			character[Discoveries.FIELD] = before_discoveries
+		else:
+			character.erase(Discoveries.FIELD)
+		if had_progress:
+			character["progress_skills"] = before_progress
+		else:
+			character.erase("progress_skills")
 		return _no_change(name, "the fight cannot start")
+	if bool(met.get("changed", false)):
+		_write_grant(name, ["discovery " + kind_id + " seen"], "creature discovery")
 	fight.creature_id = String(creature.get("id", ""))
 	creatures.engage(fight.creature_id, name)
 	fight_seq += 1
@@ -1696,6 +1742,10 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 		if creatures != null:
 			var cid := String(fight.creature_id)
 			var creature: Dictionary = creatures.mark_defeated(cid)
+			var kind_id := String(fight.creature_kind_id)
+			if kind_id.is_empty():
+				kind_id = String(creature.get("kind", ""))
+			_note_creature_discovery(owner, kind_id, "beaten")
 			if not creature.is_empty() and ground != null:
 				var kind: Dictionary = creature.get("kind_def", {})
 				var item := String(kind.get("drop", ""))
@@ -2380,6 +2430,38 @@ func _fight_needs_pick(name: String) -> bool:
 	if String(state.get("mode", "")) == "creature":
 		return bool(state.get("creature", {}).get("awaiting_pick", false))
 	return String(state.get("picks", {}).get("stage", "")) != ""
+
+
+## Records one first meet or first win discovery on one character and writes
+## one plain grant line for it. A repeated event changes nothing and writes
+## nothing, and one character's discovery never touches another character.
+func _note_creature_discovery(name: String, kind_id: String, event: String) -> void:
+	if kind_id.is_empty() or not players.has(name):
+		return
+	var role := String(players[name].get("role", ""))
+	if role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var answer: Dictionary = Discoveries.record(
+		character, kind_id, event, discoveries_config, progress_config
+	)
+	if not bool(answer.get("changed", false)):
+		return
+	_write_grant(name, ["discovery " + kind_id + " " + event], "creature discovery")
+
+
+## The player's own plain discoveries view. It works in town and wild, is
+## refused during an open fight round that waits for a move pick like skills,
+## and follows the rest rule because the dispatcher ends rest first.
+func _discoveries(name: String) -> Dictionary:
+	if _fight_needs_pick(name):
+		return _no_change(name, WorldSkills.FIGHT_PICK_LINE)
+	var out := view(name)
+	var facts: Dictionary = out.get("discoveries", {})
+	out["line"] = String(facts.get("text", ""))
+	if _in_fight(name):
+		out["fight_lines"] = (facts.get("lines", []) as Array).duplicate()
+	return {"view": out, "changed": false, "ignored": ""}
 
 
 ## The player's own plain skills view. A fight round that waits for a move pick

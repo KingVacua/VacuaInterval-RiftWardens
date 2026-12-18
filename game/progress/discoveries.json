@@ -1,0 +1,7 @@
+{
+  "note": "PLACEHOLDER: Wild creature discoveries. When a character first meets a wild creature kind and first beats it, the discovery is saved on the character and gives one small reward through the existing fight skill experience path. These numbers and the skill id are placeholders for Jermont to tune. first_seen_reward is the fight skill experience given once when a character first starts a real fight with a kind; first_win_reward is given once when a character first wins against that kind; reward_cap is the most discovery experience one character can earn from all kinds in total, and 0 means no cap; reward_skill is the fight skill id from game/progress/skills.json that receives the experience.",
+  "reward_skill": "enduring",
+  "first_seen_reward": 1,
+  "first_win_reward": 1,
+  "reward_cap": 4
+}

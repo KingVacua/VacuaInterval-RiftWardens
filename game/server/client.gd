@@ -312,7 +312,7 @@ func submit_command(line: String) -> void:
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
 				+ "trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
-				+ "work, rest, skills, fight <name>, fight accept, fight decline or fight creature."
+				+ "work, rest, skills, discoveries, fight <name>, fight accept, fight decline or fight creature."
 			)
 		)
 		return
@@ -356,6 +356,12 @@ func submit_command(line: String) -> void:
 			return
 		send("skills", {})
 		return
+	if key == "discoveries":
+		if not rest.is_empty():
+			_refuse_command("Use discoveries.")
+			return
+		send("discoveries", {})
+		return
 	if key == "fight":
 		_fight_command(rest)
 		return
@@ -365,7 +371,7 @@ func submit_command(line: String) -> void:
 			+ "board remove <number>, trade <name> <item>, bank, "
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
 			+ "drop <item> [count], take <item> [count], work, rest, skills, "
-			+ "fight <name>, fight accept, fight decline or fight creature."
+			+ "discoveries, fight <name>, fight accept, fight decline or fight creature."
 		)
 	)
 

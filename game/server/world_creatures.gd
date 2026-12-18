@@ -188,6 +188,16 @@ func kind_ids() -> Array:
 	return kind_order.duplicate()
 
 
+## Plain kind entries in data order: id and display name only.
+func plain_kinds() -> Array:
+	var out: Array = []
+	for kind_id: String in kind_order:
+		var entry: Dictionary = kinds.get(kind_id, {})
+		var def: Dictionary = entry.get("def", {})
+		out.append({"id": kind_id, "name": String(def.get("name", kind_id))})
+	return out
+
+
 func respawn_for_kind(kind_id: String) -> float:
 	if not kinds.has(kind_id):
 		return respawn_seconds

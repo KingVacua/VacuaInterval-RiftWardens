@@ -28,6 +28,7 @@ const TownViewScript := preload("res://world/town_view.gd")
 const SkillCapsScript := preload("res://server/skill_caps.gd")
 const RpgSkillsScript := preload("res://rpg/skills.gd")
 const ProgressScript := preload("res://progress/skills.gd")
+const DiscoveriesScript := preload("res://progress/discoveries.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 
 var failures: Array = []
@@ -100,6 +101,7 @@ func _run() -> void:
 	await _test_ground_survives_disconnect_and_second_player()
 	await _test_map_and_tile_survive_reconnect_and_restart()
 	await _test_wild_creatures_restart_and_saved_character()
+	await _test_discoveries_survive_relog_and_restart()
 	_test_the_client_waits_without_a_clock()
 	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
@@ -1893,8 +1895,8 @@ func _test_the_grant_log_stays_on_the_server() -> void:
 				_fail("the " + label + " received the grant log")
 			if data.has("grants") or data.has("grant_log") or data.has("grant"):
 				_fail("the " + label + " has a grant log field")
-	if NetScript.PROTOCOL_VERSION != 17:
-		_fail("the grant log changed the protocol version: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 18:
+		_fail("the discoveries view did not make protocol 18: " + str(NetScript.PROTOCOL_VERSION))
 	a.queue_free()
 	world.queue_free()
 
@@ -3512,6 +3514,151 @@ func _test_wild_creatures_restart_and_saved_character() -> void:
 		if String(again_start.get("ignored", "")) != "":
 			_fail("the restored creature could not be fought after restart: " + str(again_start.get("ignored", "")))
 		again.rules.handle("Hunter", "fight_leave", {}, 0)
+	again.queue_free()
+
+
+func _test_discoveries_survive_relog_and_restart() -> void:
+	var path := base + "/discoveries"
+	var world = _world(path)
+	world.now_override = 6000.0
+	var a = _sign_in(world, 1, "finder@example.com", "correct horse", "Finder")
+	world.links["Finder"] = a.receive_view
+	var id := String(world.rules.players.get("Finder", {}).get("character", ""))
+	if id.is_empty() or world.rules.creatures == null:
+		_fail("the discoveries restart test did not get a character and creatures")
+		a.queue_free()
+		world.queue_free()
+		return
+	var role := String(world.rules.players["Finder"].get("role", ""))
+	var first: Dictionary = world.rules.creatures.creatures[0]
+	var spawn := Vector2i(int(first.get("x", 0)), int(first.get("y", 0)))
+	var kind_id := String(first.get("kind", ""))
+	var wild_map = world.rules._map_of(WorldRulesScript.WILD_MAP)
+	var spot := Vector2i(-1, -1)
+	for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var tile := spawn + step
+		if wild_map != null and wild_map.walkable(tile.x, tile.y) and tile != wild_map.gate:
+			spot = tile
+			break
+	if spot.x < 0:
+		_fail("the discoveries restart test found no tile next to the spawn")
+		a.queue_free()
+		world.queue_free()
+		return
+	world.rules.players["Finder"]["map"] = WorldRulesScript.WILD_MAP
+	world.rules.players["Finder"]["x"] = spot.x
+	world.rules.players["Finder"]["y"] = spot.y
+	world.rules.players["Finder"]["path"] = []
+	world.rules.fixed_fight_seed = 7
+	var started: Dictionary = world.rules.handle("Finder", "fight_creature", {}, 0)
+	if String(started.get("ignored", "")) != "" or String(world.rules.players["Finder"].get("fight_id", "")) == "":
+		_fail("the discoveries restart test could not start a creature fight: " + str(started.get("ignored", "")))
+		a.queue_free()
+		world.queue_free()
+		return
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var now: Dictionary = world.rules.view("Finder").get("fight", {})
+		if now.is_empty() or bool(now.get("finished", false)):
+			break
+		var tell := String(now.get("tells", {}).get("right", ""))
+		var pick := "table:m1"
+		if tell.contains("gives ground"):
+			pick = "table:m2"
+		elif tell.contains("presses"):
+			pick = "table:m3"
+		var played: Dictionary = world.rules.handle("Finder", "fight_move", {"id": pick}, 0)
+		if String(played.get("ignored", "")) != "":
+			_fail("the discoveries restart test creature round was refused: " + str(played.get("ignored", "")))
+			break
+	var done: Dictionary = world.rules.view("Finder").get("fight", {})
+	if not bool(done.get("finished", false)) or String(done.get("result", {}).get("winner", "")) != "left":
+		_fail("the discoveries restart test creature fight did not end in a win: " + str(done.get("result", {})))
+		a.queue_free()
+		world.queue_free()
+		return
+	world.rules.handle("Finder", "fight_close", {}, 0)
+	var holder: Dictionary = world.rules.party.get("characters", {}).get(role, {})
+	var live_state := DiscoveriesScript.state_of(holder)
+	if not bool(live_state.get(kind_id, {}).get("seen", false)) or not bool(live_state.get(kind_id, {}).get("beaten", false)):
+		_fail("the account discoveries test did not record seen and beaten: " + str(live_state))
+	var live_reward := DiscoveriesScript.rewarded_total(holder)
+	if live_reward <= 0:
+		_fail("the account discoveries test got no reward: " + str(live_state))
+	a.last_refusal = ""
+	a.submit_command("discoveries")
+	if a.last_refusal != "":
+		_fail("the client discoveries command was refused: " + a.last_refusal)
+	var client_facts: Dictionary = a.view.get("discoveries", {})
+	if (client_facts.get("rows", []) as Array).size() != 1 or not String(client_facts.get("text", "")).contains("met and beaten"):
+		_fail("the client discoveries view has no discovered line: " + str(client_facts))
+	var before_text := String(client_facts.get("text", ""))
+	# A second character of the same account keeps its own empty discoveries.
+	var b = _client(world, 2)
+	b.send("login", {"email": "finder@example.com", "password": "correct horse"})
+	b.send("create_character", {"name": "Second"})
+	var second_id := _id_of(b, "Second")
+	if second_id.is_empty():
+		_fail("the second character for the discoveries test was not made")
+	else:
+		b.send("enter", {"character": second_id})
+		if not bool(b.login_result.get("ok", false)):
+			_fail("the second character did not enter: " + String(b.login_result.get("line", "")))
+		else:
+			b.last_refusal = ""
+			b.submit_command("discoveries")
+			var second_facts: Dictionary = b.view.get("discoveries", {})
+			if (second_facts.get("rows", []) as Array).size() != 0:
+				_fail("a second character saw the first character's discoveries: " + str(second_facts))
+			if String(second_facts.get("text", "")) == before_text:
+				_fail("two characters of one account received the same discoveries view")
+			var second_role := String(world.rules.players.get("Second", {}).get("role", ""))
+			var second_char: Dictionary = world.rules.party.get("characters", {}).get(second_role, {})
+			if DiscoveriesScript.rewarded_total(second_char) != 0:
+				_fail("the second character got discovery rewards from the first")
+	b.send("logout", {})
+	b.queue_free()
+	# Relog the first character in the same world keeps its discoveries.
+	a.send("logout", {})
+	var saved: Dictionary = world.store.load_character(id)
+	var saved_holder: Dictionary = saved.get("party", {}).get("characters", {}).get(role, {})
+	var saved_state := DiscoveriesScript.state_of(saved_holder)
+	if JSON.stringify(saved_state) != JSON.stringify(live_state):
+		_fail("the discoveries were not saved with the character: " + str(saved_state))
+	if int(saved_state.get(kind_id, {}).get("reward", 0)) != live_reward:
+		_fail("the saved discovery reward does not match the live reward: " + str(saved_state))
+	a.send("login", {"email": "finder@example.com", "password": "correct horse"})
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after working discoveries failed: " + String(a.login_result.get("line", "")))
+	else:
+		a.last_refusal = ""
+		a.submit_command("discoveries")
+		var relog_facts: Dictionary = a.view.get("discoveries", {})
+		if String(relog_facts.get("text", "")) != before_text:
+			_fail("the discoveries text changed after relog: " + str(relog_facts))
+	world.queue_free()
+	await process_frame
+	# A full server restart keeps the saved character discoveries.
+	var again = _world(path)
+	again.now_override = 6005.0
+	var c = _client(again, 3)
+	again.links["Finder"] = c.receive_view
+	c.send("login", {"email": "finder@example.com", "password": "correct horse"})
+	c.send("enter", {"character": id})
+	if not bool(c.login_result.get("ok", false)):
+		_fail("the character did not come back after the discoveries restart: " + String(c.login_result.get("line", "")))
+	else:
+		c.last_refusal = ""
+		c.submit_command("discoveries")
+		if c.last_refusal != "":
+			_fail("the discoveries command after restart was refused: " + c.last_refusal)
+		var restarted_facts: Dictionary = c.view.get("discoveries", {})
+		if String(restarted_facts.get("text", "")) != before_text:
+			_fail("the discoveries view changed after restart: " + str(restarted_facts))
+		if (restarted_facts.get("rows", []) as Array).size() != 1:
+			_fail("the discoveries view lost its discovered kind after restart: " + str(restarted_facts))
 	again.queue_free()
 
 
