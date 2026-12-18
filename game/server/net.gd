@@ -46,6 +46,14 @@ signal login_received(result: Dictionary)
 
 const PROTOCOL_VERSION := 19
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
+## Largest inbound WebSocket message from a client, in bytes. A command payload
+## is also capped at 4096 JSON bytes in world.gd; this leaves room for the RPC
+## envelope and stops a claimed huge frame before it allocates.
+const MAX_FRAME_BYTES := 8192
+## Most queued inbound frames one connection may hold.
+const MAX_QUEUED_PACKETS := 64
+## Seconds a new connection has to finish the WebSocket handshake.
+const HANDSHAKE_TIMEOUT_SECONDS := 5.0
 
 @rpc("any_peer", "call_remote", "reliable")
 func hello(name, version) -> void:
