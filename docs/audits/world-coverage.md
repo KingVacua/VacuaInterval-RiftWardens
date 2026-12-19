@@ -18,6 +18,22 @@ server tick is timed. The existing test hooks for the server clock
 (`rules.fixed_fight_seed`) are used; all game data, JSON content, item lists,
 story text and protocol 19 are untouched, and no other workflow is changed.
 
+## How to run
+
+Run the check directly from the repository root:
+
+```text
+godot --headless --path game --script res://tests/world_coverage_check.gd
+```
+
+It prints the `COUNT`, `UNREACHED` and `ORPHAN` lines plus the tick and time
+budgets. Exit code 0 means every entry is covered, no entry is an orphan and
+all assertions pass. Exit code 1 means at least one gap or failure exists.
+
+In CI, `.github/workflows/godot.yml` runs the same command in the `headless`
+job as the blocking step `World coverage (blocking)`, directly after
+`Load check (blocking)`. No other workflow runs it.
+
 ## Coverage result
 
 Final local passing run:
@@ -59,7 +75,7 @@ assertions pass; otherwise it prints the same sorted `COUNT`, `UNREACHED` and
 | 5. Interactive tiles | Checked - pass | All 13 entries are used once each: signs return their description, doors/gates/levers change open state, chests add their item once, campfires/well heal only while hurt, and the wood campfire lights. Each entry's map, tile and effect are checked. | `_use_interactive` |
 | 6. Gap reporting and orphan rules | Checked - pass | `COUNT <file> <covered>/<total>` is printed for all six content files, then sorted `UNREACHED <file> <id> <tile>` and `ORPHAN <file> <id>` lines, then tick/time and `WORLD COVERAGE OK`. An entry with no valid map tile (area map/exit/spawn tile, creature spawn, interactive tile, event tile reference, rest tile or shop tile) is marked `ORPHAN` instead of `UNREACHED` and fails the run. | `_collect_orphans`, `_gap_tile`, `_finalize` |
 | 7. Runtime and tick budget | Checked - pass | Final local run: `ticks=597 avg_ms=2.204 max_ms=9.051 budget_ms=50.0`, `total_ms=11089 budget_ms=60000`. Local passing runs took about 9.7-11.1 s and stayed under 10 ms max tick, within both budgets. The run uses one real server, one scripted client and manual server ticks only while the player acts. | `_tick`, `_run` |
-| 8. CI wiring | Checked - pass | Added as `World coverage` in `.github/workflows/godot.yml` next to the load check, first with `continue-on-error: true`, then made blocking after the stable green PR run. The step uses the same script/engine error grep and `WORLD COVERAGE OK` marker as the load check; no other workflow was changed. | `.github/workflows/godot.yml` |
+| 8. CI wiring | Checked - pass | Added as `World coverage (blocking)` in `.github/workflows/godot.yml` next to the load check, first with `continue-on-error: true`, then made blocking after the stable green PR run. The step uses the same script/engine error grep and `WORLD COVERAGE OK` marker as the load check; no other workflow was changed. | `.github/workflows/godot.yml` |
 
 ## Findings fixed
 
