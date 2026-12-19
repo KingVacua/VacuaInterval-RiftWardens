@@ -19,9 +19,11 @@ If the screen looks wrong, delete `options.json` in your game data folder
 godot --path game -- --reset-options
 ```
 
-The command removes the saved options file before the game starts, so every
-setting returns to its default. It never changes server rules, protocol 19,
-items, shop stock or any save file.
+The command removes the saved options file, its backup and temporary files
+before the game starts, so every setting returns to its default. A malformed
+flag such as `--reset-options=yes` prints one plain line
+`Error: --reset-options takes no value.` and exits with code 2. The command
+never changes server rules, protocol 19, items, shop stock or any save file.
 
 ## Display (UI)
 
@@ -125,7 +127,18 @@ choose lower updates in the background if that happens.
 - An old file (any version other than 1) uses every default.
 - A valid version 1 file loads every valid value it holds and falls back to the
   default for any missing or invalid value, so one damaged entry never crashes
-  the game.
+  the game. Bad values and unknown keys are dropped and named in plain load notes
+  (one `load_notes` line each), with hostile control characters removed from the
+  name.
+- Saving writes a temporary file and renames it into place. The previous good
+  file is kept in `options.json.bak`. If the main file is missing or broken,
+  the game loads the backup when it is good and reports `recovered`.
+- `options.json` is capped at 64 KiB. A file over the cap, an empty file or a
+  wrong-shape file falls back to defaults. Saving only writes known settings
+  and refuses output over the cap, so one option cannot grow the file without
+  limit.
+- Window size is clamped to 960 x 540 through 1920 x 1080, and map zoom and
+  interface scale stay inside 0.75 to 1.5.
 - Reset on one row restores that setting's default and saves at once. Reset all
   restores every control binding and every setting and saves at once.
 

@@ -16,6 +16,7 @@ static func run(root: Node, fail: Callable) -> void:
 	_test_conflict_detection(fail)
 	_test_reset_one_and_all(fail)
 	_test_missing_old_and_broken_saves_fall_back(fail)
+	_test_controls_hardening(fail)
 	_test_keyboard_and_controller_trigger_same_action(fail)
 	_test_client_movement_and_actions(root, fail)
 	_test_fight_actions_wired(root, fail)
@@ -28,8 +29,320 @@ static func _temp_path(tag: String) -> String:
 
 
 static func _remove_file(path: String) -> void:
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	for one: String in [path, path + ".bak", path + ".bak.tmp", path + ".tmp"]:
+		if FileAccess.file_exists(one):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(one))
+
+
+static func _plain_line(text: String) -> bool:
+	return (
+		not text.strip_edges().is_empty()
+		and not text.contains("\n")
+		and not text.contains("\r")
+	)
+
+
+static func _notes_text(notes: Array) -> String:
+	var joined := ""
+	for raw: Variant in notes:
+		if not joined.is_empty():
+			joined += " | "
+		joined += String(raw)
+	return joined
+
+
+static func _has_same_context_conflict(manager) -> bool:
+	for action: Dictionary in Controls.actions():
+		var action_id := String(action.get("id", ""))
+		for device: String in [Controls.DEVICE_KEYBOARD, Controls.DEVICE_CONTROLLER]:
+			for raw: Variant in manager.get_binding(action_id, device):
+				if typeof(raw) != TYPE_DICTIONARY:
+					return true
+				if not manager.conflicting_action(action_id, device, raw).is_empty():
+					return true
+	return false
+
+
+static func _test_controls_hardening(fail: Callable) -> void:
+	var path := _temp_path("harden")
+	_remove_file(path)
+	_write_text(path, "")
+	var empty = Controls.new(path)
+	if empty.load_status != "broken" or not _all_defaults(empty):
+		fail.call("controls hardening: empty file did not fall back to defaults")
+	_write_text(path, "{ not json")
+	var bad_json = Controls.new(path)
+	if bad_json.load_status != "broken" or not _all_defaults(bad_json):
+		fail.call("controls hardening: corrupt file did not fall back to defaults")
+	_write_text(path, JSON.stringify({"version": 1, "pad": "x".repeat(Controls.MAX_SAVE_BYTES + 1)}))
+	var huge_text = Controls.new(path)
+	if huge_text.load_status != "broken" or not _all_defaults(huge_text):
+		fail.call("controls hardening: huge file did not fall back to defaults")
+	_write_text(path, "[1, 2, 3]")
+	var wrong_shape = Controls.new(path)
+	if wrong_shape.load_status != "broken" or not _all_defaults(wrong_shape):
+		fail.call("controls hardening: wrong-shape controls file did not fall back to defaults")
+	_write_text(path, JSON.stringify({"version": 1, "bindings": []}))
+	var wrong_bindings = Controls.new(path)
+	if wrong_bindings.load_status != "broken" or not _all_defaults(wrong_bindings):
+		fail.call("controls hardening: wrong-shape bindings did not fall back to defaults")
+	# Bad, out-of-range, duplicate, and unknown entries are dropped and named.
+	_write_text(
+		path,
+		JSON.stringify(
+			{
+				"version": 1,
+				"bindings": {
+					"move_up": {
+						"keyboard": [
+							{"kind": "key", "code": KEY_Z},
+							{"kind": "key", "code": "bad"},
+							{"kind": "key", "code": -1},
+							{"kind": "key", "code": 999999999999},
+							{"kind": "key", "code": KEY_Z},
+							{"kind": "mouse", "button": 99},
+						],
+						"controller": "not a list",
+					},
+					"move_down": {
+						"keyboard": [{"kind": "key", "code": KEY_S}],
+						"controller": [{"kind": "joy_button", "button": 999}],
+					},
+					"evil\naction": {"keyboard": [{"kind": "key", "code": KEY_Q}]},
+				},
+			}
+		)
+	)
+	var named = Controls.new(path)
+	if named.load_status != "loaded":
+		fail.call("controls hardening: bad partial file was not loaded: " + named.load_status)
+	var up_keys: Array = named.get_binding("move_up", Controls.DEVICE_KEYBOARD)
+	if up_keys.size() != 1 or not Controls.bindings_equal(up_keys[0], {"kind": "key", "code": KEY_Z}):
+		fail.call("controls hardening: duplicate or bad keys were not cleaned: " + str(up_keys))
+	if not _arrays_match(
+		named.get_binding("move_down", Controls.DEVICE_CONTROLLER),
+		Controls.default_bindings()["move_down"][Controls.DEVICE_CONTROLLER],
+	):
+		fail.call("controls hardening: out-of-range controller button did not fall back to default")
+	var notes := _notes_text(named.load_notes)
+	for needed: String in ["move_up", "move_down", "keyboard", "controller"]:
+		if not notes.contains(needed):
+			fail.call("controls hardening: dropped binding was not named with " + needed)
+	for note: Variant in named.load_notes:
+		if not _plain_line(String(note)):
+			fail.call("controls hardening: load note is not one plain line: " + str(note))
+	if notes.contains("evil\naction"):
+		fail.call("controls hardening: a bad action key put a newline in the load notes")
+	# Conflicting saved bindings resolve to a clean, fully bound map.
+	_write_text(
+		path,
+		JSON.stringify(
+			{
+				"version": 1,
+				"bindings": {
+					"move_up": {"keyboard": [{"kind": "key", "code": KEY_Z}]},
+					"move_down": {"keyboard": [{"kind": "key", "code": KEY_Z}]},
+				},
+			}
+		)
+	)
+	var clash = Controls.new(path)
+	if _has_same_context_conflict(clash):
+		fail.call("controls hardening: conflicting saved bindings stayed in the map")
+	var clash_notes := _notes_text(clash.load_notes)
+	if not clash_notes.contains("move_down") or not clash_notes.contains("conflict"):
+		fail.call("controls hardening: binding conflict was not dropped and named: " + clash_notes)
+	for action_id: String in Controls.action_ids():
+		for device: String in [Controls.DEVICE_KEYBOARD, Controls.DEVICE_CONTROLLER]:
+			if clash.get_binding(action_id, device).is_empty():
+				fail.call("controls hardening: conflict cleanup left an unbound row: " + action_id + "/" + device)
+	if not _arrays_match(clash.get_binding("move_up", Controls.DEVICE_KEYBOARD), [{"kind": "key", "code": KEY_Z}]):
+		fail.call("controls hardening: first saved binding did not win the conflict")
+	if not _arrays_match(
+		clash.get_binding("move_down", Controls.DEVICE_KEYBOARD),
+		Controls.default_bindings()["move_down"][Controls.DEVICE_KEYBOARD],
+	):
+		fail.call("controls hardening: clashing row did not return to its default")
+	# A saved swap is not a conflict just because the defaults use those keys.
+	_write_text(
+		path,
+		JSON.stringify(
+			{
+				"version": 1,
+				"bindings": {
+					"move_up": {"keyboard": [{"kind": "key", "code": KEY_S}]},
+					"move_down": {"keyboard": [{"kind": "key", "code": KEY_W}]},
+				},
+			}
+		)
+	)
+	var swapped = Controls.new(path)
+	if _has_same_context_conflict(swapped):
+		fail.call("controls hardening: saved key swap was reported as a conflict")
+	if not _arrays_match(swapped.get_binding("move_up", Controls.DEVICE_KEYBOARD), [{"kind": "key", "code": KEY_S}]):
+		fail.call("controls hardening: saved swap did not keep move up on S")
+	if not _arrays_match(swapped.get_binding("move_down", Controls.DEVICE_KEYBOARD), [{"kind": "key", "code": KEY_W}]):
+		fail.call("controls hardening: saved swap did not keep move down on W")
+	# A saved row that clashes with another row's untouched default is cleaned.
+	_write_text(
+		path,
+		JSON.stringify(
+			{
+				"version": 1,
+				"bindings": {"move_down": {"keyboard": [{"kind": "key", "code": KEY_W}]}},
+			}
+		)
+	)
+	var default_clash = Controls.new(path)
+	if _has_same_context_conflict(default_clash) or not _all_defaults(default_clash):
+		fail.call("controls hardening: saved clash with a default was not cleaned")
+	# Save is atomic, bounded, keeps a good backup, and recovers from it.
+	var save_path := _temp_path("harden_save")
+	_remove_file(save_path)
+	var saver = Controls.new(save_path)
+	if not saver.set_binding("move_up", Controls.DEVICE_KEYBOARD, {"kind": "key", "code": KEY_Z}):
+		fail.call("controls hardening: first binding save failed")
+	if FileAccess.get_file_as_string(save_path).to_utf8_buffer().size() > Controls.MAX_SAVE_BYTES:
+		fail.call("controls hardening: controls save grew past the cap")
+	if not FileAccess.file_exists(save_path + ".bak"):
+		fail.call("controls hardening: first controls save made no backup")
+	if FileAccess.file_exists(save_path + ".tmp") or FileAccess.file_exists(save_path + ".bak.tmp"):
+		fail.call("controls hardening: a good controls save left a temporary file")
+	if not saver.set_binding("move_down", Controls.DEVICE_KEYBOARD, {"kind": "key", "code": KEY_H}):
+		fail.call("controls hardening: second binding save failed")
+	var previous = Controls.new(save_path + ".bak")
+	if previous.load_status != "loaded" or not _arrays_match(
+		previous.get_binding("move_up", Controls.DEVICE_KEYBOARD),
+		[{"kind": "key", "code": KEY_Z}],
+	):
+		fail.call("controls hardening: backup did not keep the previous good bindings")
+	if not _arrays_match(
+		previous.get_binding("move_down", Controls.DEVICE_KEYBOARD),
+		Controls.default_bindings()["move_down"][Controls.DEVICE_KEYBOARD],
+	):
+		fail.call("controls hardening: backup did not keep the previous move down binding")
+	_write_text(save_path, "{ not json")
+	var recovered = Controls.new(save_path)
+	if recovered.load_status != "recovered":
+		fail.call("controls hardening: corrupt controls main did not use backup: " + recovered.load_status)
+	if not _notes_text(recovered.load_notes).contains("backup"):
+		fail.call("controls hardening: controls backup recovery was not named in one plain note")
+	for note: Variant in recovered.load_notes:
+		if not _plain_line(String(note)):
+			fail.call("controls hardening: recovery note is not one plain line: " + str(note))
+	if not _arrays_match(
+		recovered.get_binding("move_down", Controls.DEVICE_KEYBOARD),
+		Controls.default_bindings()["move_down"][Controls.DEVICE_KEYBOARD],
+	):
+		fail.call("controls hardening: recovered controls did not use backup values")
+	var kept_backup := FileAccess.get_file_as_string(save_path + ".bak")
+	if not recovered.set_binding("move_up", Controls.DEVICE_KEYBOARD, {"kind": "key", "code": KEY_Q}):
+		fail.call("controls hardening: save over corrupt main failed")
+	if FileAccess.get_file_as_string(save_path + ".bak") != kept_backup:
+		fail.call("controls hardening: save over corrupt main replaced the good backup")
+	var repaired = Controls.new(save_path)
+	if repaired.load_status != "loaded" or not _arrays_match(
+		repaired.get_binding("move_up", Controls.DEVICE_KEYBOARD),
+		[{"kind": "key", "code": KEY_Q}],
+	):
+		fail.call("controls hardening: repaired controls did not reload cleanly: " + repaired.load_status)
+	# Oversized in-memory data cannot grow the saved controls file.
+	var grow_path := _temp_path("harden_grow")
+	_remove_file(grow_path)
+	var bounded = Controls.new(grow_path)
+	var many: Array = []
+	for i in range(200):
+		many.append({"kind": "key", "code": KEY_A + i})
+	bounded.bindings["move_up"][Controls.DEVICE_KEYBOARD] = many
+	bounded.bindings["unknown_action"] = {"keyboard": [{"kind": "key", "code": KEY_Q}]}
+	bounded.bindings["move_up"]["bad_device"] = [{"kind": "key", "code": KEY_Q}]
+	if not bounded.save_to_disk():
+		fail.call("controls hardening: bounded controls save failed")
+	elif FileAccess.get_file_as_string(grow_path).to_utf8_buffer().size() > Controls.MAX_SAVE_BYTES:
+		fail.call("controls hardening: controls save grew past the cap")
+	elif FileAccess.get_file_as_string(grow_path).contains("unknown_action"):
+		fail.call("controls hardening: unknown action was saved")
+	var loaded_bounded = Controls.new(grow_path)
+	if loaded_bounded.get_binding("move_up", Controls.DEVICE_KEYBOARD).size() > Controls.MAX_BINDINGS_PER_DEVICE:
+		fail.call("controls hardening: saved binding list was not capped")
+	# Failed save returns false with one plain line and no crash.
+	var bad_path := "user://controls_selftest_missing_" + str(OS.get_process_id()) + "/controls.json"
+	var unwritable = Controls.new(bad_path)
+	if unwritable.save_to_disk():
+		fail.call("controls hardening: save into a missing folder succeeded")
+	if not _plain_line(unwritable.last_error):
+		fail.call("controls hardening: failed controls save did not set one plain line: " + unwritable.last_error)
+	# A failed atomic save over a good file keeps the good main and backup.
+	var atomic_path := _temp_path("harden_atomic")
+	_remove_file(atomic_path)
+	var atomic = Controls.new(atomic_path)
+	atomic.set_binding("move_up", Controls.DEVICE_KEYBOARD, {"kind": "key", "code": KEY_Z})
+	var old_main := FileAccess.get_file_as_string(atomic_path)
+	var old_backup := FileAccess.get_file_as_string(atomic_path + ".bak")
+	DirAccess.make_dir_absolute(ProjectSettings.globalize_path(atomic_path + ".tmp"))
+	atomic.bindings["move_up"][Controls.DEVICE_KEYBOARD] = [{"kind": "key", "code": KEY_Q}]
+	if atomic.save_to_disk():
+		fail.call("controls hardening: save over a blocked temp path succeeded")
+	if not _plain_line(atomic.last_error):
+		fail.call("controls hardening: blocked save did not set one plain line: " + atomic.last_error)
+	if FileAccess.get_file_as_string(atomic_path) != old_main:
+		fail.call("controls hardening: failed save changed the good controls main")
+	if FileAccess.get_file_as_string(atomic_path + ".bak") != old_backup:
+		fail.call("controls hardening: failed save changed the good controls backup")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(atomic_path + ".tmp"))
+	_remove_file(atomic_path)
+	# Key and controller binding bounds and bad arguments.
+	var keyboard := Controls.DEVICE_KEYBOARD
+	var controller := Controls.DEVICE_CONTROLLER
+	for bad_binding: Dictionary in [
+		{"kind": "key", "code": 0},
+		{"kind": "key", "code": -5},
+		{"kind": "key", "code": "bad"},
+		{"kind": "key", "code": 999999999999},
+		{"kind": "mouse", "button": 0},
+		{"kind": "mouse", "button": 10},
+	]:
+		if Controls._is_valid_binding(bad_binding, keyboard):
+			fail.call("controls hardening: bad keyboard binding was accepted: " + str(bad_binding))
+	for bad_binding: Dictionary in [
+		{"kind": "joy_button", "button": -1},
+		{"kind": "joy_button", "button": 21},
+		{"kind": "joy_axis", "axis": -1, "value": 1.0},
+		{"kind": "joy_axis", "axis": 6, "value": 1.0},
+		{"kind": "joy_axis", "axis": 0, "value": 0.0},
+		{"kind": "joy_axis", "axis": 0, "value": NAN},
+		{"kind": "joy_axis", "axis": 0, "value": "up"},
+	]:
+		if Controls._is_valid_binding(bad_binding, controller):
+			fail.call("controls hardening: bad controller binding was accepted: " + str(bad_binding))
+	for bad_call: Array in [
+		["no_such_action", keyboard, {"kind": "key", "code": KEY_Z}],
+		["move_up", "no_device", {"kind": "key", "code": KEY_Z}],
+		["move_up", keyboard, {"kind": "key", "code": -1}],
+		["move_up", keyboard, {"kind": "key", "code": "bad"}],
+		["move_up", keyboard, {"kind": "mouse", "button": 99}],
+		["move_up", controller, "not a binding"],
+	]:
+		var before_keys: Array = bounded.get_binding("move_up", keyboard)
+		if bounded.set_binding(String(bad_call[0]), String(bad_call[1]), bad_call[2]):
+			fail.call("controls hardening: bad set_binding argument was accepted: " + str(bad_call))
+		if not _plain_line(bounded.last_error):
+			fail.call("controls hardening: bad binding call did not set one plain line: " + bounded.last_error)
+		if not _arrays_match(bounded.get_binding("move_up", keyboard), before_keys):
+			fail.call("controls hardening: bad set_binding argument changed bindings")
+	if bounded.set_binding("move_up", keyboard, {"kind": "key", "code": KEY_S}, false):
+		fail.call("controls hardening: conflict without replace was accepted")
+	if not _plain_line(bounded.last_error):
+		fail.call("controls hardening: conflict refusal did not set one plain line: " + bounded.last_error)
+	bounded.reset_action("no_such_action")
+	if not _plain_line(bounded.last_error):
+		fail.call("controls hardening: unknown reset did not set one plain line: " + bounded.last_error)
+	if bounded.set_binding("move_up", keyboard, {"kind": "key", "code": KEY_Z}):
+		if not bounded.last_error.is_empty():
+			fail.call("controls hardening: a good set_binding left an error line")
+	_remove_file(path)
+	_remove_file(save_path)
+	_remove_file(grow_path)
 
 
 static func _write_text(path: String, text: String) -> void:

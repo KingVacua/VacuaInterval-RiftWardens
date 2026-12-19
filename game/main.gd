@@ -20,6 +20,11 @@ func _arg(prefix: String) -> String:
 
 
 func _ready() -> void:
+	var cli_problem := GameSettings.cli_error(OS.get_cmdline_user_args())
+	if not cli_problem.is_empty():
+		printerr(cli_problem)
+		get_tree().quit(2)
+		return
 	if OS.get_cmdline_user_args().has("--reset-options"):
 		GameSettings.reset_saved_file()
 	if not _arg("--connect=").is_empty():

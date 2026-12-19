@@ -15,6 +15,11 @@ const SAVE_PATH := "user://options.json"
 const SAVE_VERSION := 1
 const MAX_SAVE_BYTES := 65536
 const MAX_WHOLE := 1000000000
+const MAX_LOAD_NOTES := 32
+const BACKUP_SUFFIX := ".bak"
+const TEMP_SUFFIX := ".tmp"
+const MIN_WINDOW_SIZE := Vector2i(960, 540)
+const MAX_WINDOW_SIZE := Vector2i(1920, 1080)
 const TABS := ["Controls", "Display", "Graphics", "Performance"]
 const DISPLAY_WARNING := (
 	"Changing window mode or window size may resize or restart the display."
@@ -223,6 +228,10 @@ var save_path := SAVE_PATH
 var save_enabled := true
 var values: Dictionary = {}
 var load_status := "defaults"
+## Plain one-line notes naming each dropped or recovered bad value.
+var load_notes: Array = []
+## Plain one-line error from the last failed argument or save.
+var last_error := ""
 
 
 func _init(path := SAVE_PATH, enabled := true) -> void:
@@ -358,85 +367,261 @@ static func value_label(setting_id: String, value: Variant) -> String:
 	return choice_label(setting_id, value)
 
 
+static func cli_error(args: Array) -> String:
+	for raw: Variant in args:
+		var arg := String(raw)
+		if arg.begins_with("--reset-options") and arg != "--reset-options":
+			return "Error: --reset-options takes no value."
+	return ""
+
+
 static func reset_saved_file(path := SAVE_PATH) -> bool:
-	if path.is_empty() or not FileAccess.file_exists(path):
+	if path.is_empty():
 		return false
-	return DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK
+	var removed := false
+	for one: String in [
+		path,
+		path + BACKUP_SUFFIX,
+		path + TEMP_SUFFIX,
+		path + BACKUP_SUFFIX + TEMP_SUFFIX,
+	]:
+		if FileAccess.file_exists(one):
+			if DirAccess.remove_absolute(ProjectSettings.globalize_path(one)) == OK:
+				removed = true
+	return removed
+
+
+static func _plain_key(raw: Variant) -> String:
+	var text := String(raw)
+	var out := ""
+	for i in range(mini(text.length(), 32)):
+		var code := text.unicode_at(i)
+		if code >= 32 and code != 127:
+			out += text.substr(i, 1)
+	if text.length() > 32:
+		out += "..."
+	return out if not out.is_empty() else "(empty)"
+
+
+static func _bad_value_reason(setting_id: String, value: Variant) -> String:
+	var row := definition(setting_id)
+	var kind := String(row.get("type", ""))
+	if kind == "bool":
+		return "use On or Off"
+	if kind == "choice":
+		return "not an allowed choice"
+	if kind == "range":
+		if typeof(value) != TYPE_INT and typeof(value) != TYPE_FLOAT:
+			return "must be a number"
+		if not is_finite(float(value)):
+			return "must be finite"
+		return "out of range"
+	return "not allowed"
+
+
+func _add_note(line: String) -> void:
+	var clean := line.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+	if load_notes.size() < MAX_LOAD_NOTES:
+		load_notes.append(clean)
+	elif load_notes.size() == MAX_LOAD_NOTES:
+		load_notes.append("More bad settings were ignored.")
+
+
+func _read_doc(path: String) -> Dictionary:
+	var out := {"state": "missing", "raw": {} }
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return out
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		out["state"] = "broken"
+		return out
+	if file.get_length() <= 0 or file.get_length() > MAX_SAVE_BYTES:
+		file.close()
+		out["state"] = "broken"
+		return out
+	var text := file.get_as_text()
+	file.close()
+	if text.is_empty():
+		out["state"] = "broken"
+		return out
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		out["state"] = "broken"
+		return out
+	var raw: Variant = parser.data
+	if typeof(raw) != TYPE_DICTIONARY:
+		out["state"] = "broken"
+		return out
+	var data: Dictionary = raw
+	if _whole(data.get("version", -1)) != SAVE_VERSION:
+		out["state"] = "old"
+		return out
+	var raw_values: Variant = data.get("values", null)
+	if typeof(raw_values) != TYPE_DICTIONARY:
+		out["state"] = "broken"
+		return out
+	out["state"] = "ok"
+	out["raw"] = raw_values
+	return out
+
+
+func _apply_loaded_values(saved: Dictionary) -> void:
+	var known: Dictionary = {}
+	for row: Dictionary in DEFINITIONS:
+		var setting_id := String(row.get("id", ""))
+		known[setting_id] = true
+		if not saved.has(setting_id):
+			continue
+		var raw: Variant = saved.get(setting_id)
+		var value: Variant = normalize_value(setting_id, raw)
+		if value != null:
+			values[setting_id] = value
+		else:
+			_add_note(
+				"Dropped "
+				+ _plain_key(setting_id)
+				+ ": "
+				+ _bad_value_reason(setting_id, raw)
+				+ "."
+			)
+	for raw_key: Variant in saved:
+		var key_text := String(raw_key)
+		if not known.has(key_text):
+			_add_note("Ignored unknown setting: " + _plain_key(key_text) + ".")
+	_normalize_quality()
 
 
 func load_from_disk() -> void:
 	values = defaults()
 	load_status = "defaults"
+	load_notes = []
+	last_error = ""
 	if save_path.is_empty():
 		load_status = "missing"
 		return
-	if not FileAccess.file_exists(save_path):
-		load_status = "missing"
+	var primary := _read_doc(save_path)
+	var primary_state := String(primary.get("state", "broken"))
+	if primary_state == "ok":
+		_apply_loaded_values(primary.get("raw", {}))
+		load_status = "loaded"
 		return
-	var file := FileAccess.open(save_path, FileAccess.READ)
-	if file == null:
-		load_status = "broken"
-		return
-	if file.get_length() <= 0 or file.get_length() > MAX_SAVE_BYTES:
-		file.close()
-		load_status = "broken"
-		return
-	var text := file.get_as_text()
-	file.close()
-	var parser := JSON.new()
-	if text.is_empty() or parser.parse(text) != OK:
-		load_status = "broken"
-		return
-	var raw: Variant = parser.data
-	if typeof(raw) != TYPE_DICTIONARY:
-		load_status = "broken"
-		return
-	var data: Dictionary = raw
-	if _whole(data.get("version", -1)) != SAVE_VERSION:
+	if primary_state == "old":
 		load_status = "old"
 		return
-	var raw_values: Variant = data.get("values", null)
-	if typeof(raw_values) != TYPE_DICTIONARY:
-		load_status = "broken"
+	var backup := _read_doc(save_path + BACKUP_SUFFIX)
+	if String(backup.get("state", "broken")) == "ok":
+		_apply_loaded_values(backup.get("raw", {}))
+		load_status = "recovered"
+		_add_note(
+			"Loaded options from backup because the main file was " + primary_state + "."
+		)
 		return
-	var saved: Dictionary = raw_values
-	for row: Dictionary in DEFINITIONS:
-		var setting_id := String(row.get("id", ""))
-		if not saved.has(setting_id):
-			continue
-		var value: Variant = normalize_value(setting_id, saved.get(setting_id))
-		if value != null:
-			values[setting_id] = value
-	_normalize_quality()
-	load_status = "loaded"
+	if primary_state == "missing" and String(backup.get("state", "broken")) == "missing":
+		load_status = "missing"
+	else:
+		load_status = "broken"
 
 
-func save_to_disk() -> bool:
-	if not save_enabled or save_path.is_empty():
-		return false
-	var data := {"version": SAVE_VERSION, "values": values}
-	var temp := save_path + ".tmp"
+func _write_temp(temp: String, text: String) -> bool:
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify(data, "  "))
+	file.store_string(text)
+	file.flush()
+	if file.get_error() != OK:
+		file.close()
+		DirAccess.remove_absolute(temp)
+		return false
 	file.close()
-	if DirAccess.rename_absolute(temp, save_path) != OK:
+	return true
+
+
+func _copy_atomic(from_path: String, to_path: String) -> bool:
+	if not FileAccess.file_exists(from_path):
+		return false
+	var file := FileAccess.open(from_path, FileAccess.READ)
+	if file == null:
+		return false
+	if file.get_length() <= 0 or file.get_length() > MAX_SAVE_BYTES:
+		file.close()
+		return false
+	var text := file.get_as_text()
+	file.close()
+	var temp := to_path + TEMP_SUFFIX
+	if not _write_temp(temp, text):
+		return false
+	if DirAccess.rename_absolute(temp, to_path) != OK:
 		DirAccess.remove_absolute(temp)
 		return false
 	return true
 
 
+func save_to_disk() -> bool:
+	last_error = ""
+	if not save_enabled or save_path.is_empty():
+		return false
+	var clean := defaults()
+	for row: Dictionary in DEFINITIONS:
+		var setting_id := String(row.get("id", ""))
+		var raw: Variant = values.get(setting_id, row.get("default", null))
+		var value: Variant = normalize_value(setting_id, raw)
+		clean[setting_id] = value if value != null else row.get("default", null)
+	_normalize_quality_in(clean)
+	var data := {"version": SAVE_VERSION, "values": clean}
+	var text := JSON.stringify(data, "  ")
+	if text.to_utf8_buffer().size() > MAX_SAVE_BYTES:
+		last_error = "Options file is too large to save."
+		return false
+	var temp := save_path + TEMP_SUFFIX
+	if not _write_temp(temp, text):
+		last_error = "Could not write the options file."
+		return false
+	var backup := save_path + BACKUP_SUFFIX
+	if FileAccess.file_exists(save_path) and String(_read_doc(save_path).get("state", "broken")) == "ok":
+		if not _copy_atomic(save_path, backup):
+			DirAccess.remove_absolute(temp)
+			last_error = "Could not update the options backup."
+			return false
+	if DirAccess.rename_absolute(temp, save_path) != OK:
+		DirAccess.remove_absolute(temp)
+		last_error = "Could not replace the options file."
+		return false
+	if not FileAccess.file_exists(backup):
+		if not _copy_atomic(save_path, backup):
+			last_error = "Could not create the options backup."
+			return false
+	return true
+
+
 func get_value(setting_id: String) -> Variant:
-	return values.get(setting_id, definition(setting_id).get("default", null))
+	var row := definition(setting_id)
+	if row.is_empty():
+		return null
+	var raw: Variant = values.get(setting_id, row.get("default", null))
+	var clean: Variant = normalize_value(setting_id, raw)
+	if clean == null:
+		return row.get("default", null)
+	return clean
 
 
 func set_value(setting_id: String, value: Variant) -> bool:
+	last_error = ""
+	var row := definition(setting_id)
+	if row.is_empty():
+		last_error = "Unknown setting: " + _plain_key(setting_id) + "."
+		return false
 	if not is_valid_value(setting_id, value):
+		last_error = (
+			String(row.get("name", setting_id))
+			+ ": "
+			+ _bad_value_reason(setting_id, value)
+			+ "."
+		)
 		return false
 	var clean: Variant = normalize_value(setting_id, value)
 	if setting_id == "quality":
 		if not _set_quality(String(clean)):
+			last_error = "Quality preset: not an allowed choice."
 			return false
 		_after_change(setting_id)
 		return true
@@ -450,8 +635,10 @@ func set_value(setting_id: String, value: Variant) -> bool:
 
 
 func reset_setting(setting_id: String) -> void:
+	last_error = ""
 	var row := definition(setting_id)
 	if row.is_empty():
+		last_error = "Unknown setting: " + _plain_key(setting_id) + "."
 		return
 	if setting_id == "quality":
 		_set_quality(String(row.get("default", "high")))
@@ -463,6 +650,7 @@ func reset_setting(setting_id: String) -> void:
 
 
 func reset_all() -> void:
+	last_error = ""
 	values = defaults()
 	_after_change("")
 
@@ -490,14 +678,18 @@ func _set_quality(preset: String) -> bool:
 
 
 func _normalize_quality() -> void:
-	var preset := String(values.get("quality", "high"))
+	_normalize_quality_in(values)
+
+
+static func _normalize_quality_in(target: Dictionary) -> void:
+	var preset := String(target.get("quality", "high"))
 	if not PRESETS.has(preset):
-		values["quality"] = "custom" if preset == "custom" else "high"
+		target["quality"] = "custom" if preset == "custom" else "high"
 		return
 	var preset_values: Dictionary = PRESETS[preset]
 	for key: String in preset_values:
-		if not _values_equal(values.get(key, null), preset_values[key]):
-			values["quality"] = "custom"
+		if not _values_equal(target.get(key, null), preset_values[key]):
+			target["quality"] = "custom"
 			return
 
 
@@ -563,7 +755,10 @@ static func _parse_window_size(text: String) -> Vector2i:
 	var h := _whole_text(String(parts[1]))
 	if w <= 0 or h <= 0:
 		return Vector2i.ZERO
-	return Vector2i(w, h)
+	return Vector2i(
+		clampi(w, MIN_WINDOW_SIZE.x, MAX_WINDOW_SIZE.x),
+		clampi(h, MIN_WINDOW_SIZE.y, MAX_WINDOW_SIZE.y),
+	)
 
 
 static func _whole_text(text: String) -> int:
