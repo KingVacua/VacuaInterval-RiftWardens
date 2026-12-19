@@ -12,7 +12,7 @@ jobs:
           ref: p5-routines
           fetch-depth: 0
       - name: Download patch
-        run: curl -fsSL https://tmpfiles.org/dl/wMAHsQ6Tt8DD/p5.patch -o /tmp/p5.patch && wc -c /tmp/p5.patch
+        run: curl -fsSL 'https://tmpfiles.org/dl/1797695108.ccb63e20ea399499/wMAHsQ6Tt8DD/p5.patch' -o /tmp/p5.patch && wc -c /tmp/p5.patch
       - name: Apply and push
         run: |
           git apply --index /tmp/p5.patch
