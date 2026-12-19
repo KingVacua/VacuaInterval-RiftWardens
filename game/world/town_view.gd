@@ -17,6 +17,7 @@ const CameraRig := preload("res://world/camera_rig.gd")
 const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
 ## The map files the server can name in the existing `map` view field.
 const MAP_FILES := {
+	"mill_yard": "res://world/maps/mill_yard.txt",
 	"town": "res://world/maps/town.txt",
 	"wild": "res://world/maps/wild.txt",
 	"market_lane": "res://world/maps/market_lane.txt",

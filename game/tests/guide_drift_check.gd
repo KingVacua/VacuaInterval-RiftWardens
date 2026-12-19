@@ -50,7 +50,8 @@ const COMMANDS := [
 	"travel",
 	"use_exit",
 ]
-const KEY_WORDS := ["W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0"]
+const KEY_WORDS := [
+	"J","W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0"]
 const STATE_WORDS := ["taken", "ready", "open", "closed", "lit"]
 
 var failures: Array = []

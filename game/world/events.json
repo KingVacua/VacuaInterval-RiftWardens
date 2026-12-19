@@ -1,5 +1,5 @@
 {
-  "note": "PLACEHOLDER: Recurring world event schedule for Jermont to rename and tune. Every id, name, description, effect kind and number here is placeholder data. Windows use server clock time in HH:MM on the game day (day 1 starts at 00:00). daily windows repeat every game day; weekly windows repeat every 7 game days with day 1 to 7 (day 1 is weekday 1); one_off windows happen on one game day only. announce_before_minutes is the lead time for the schedule line before an event starts.",
+  "note": "PLACEHOLDER: Recurring world event schedule for Jermont to rename and tune. Every id, name, description, line, join result, effect kind and number here is placeholder data. Each event has one place, a start hour and minute, a length in minutes inside the 06:00 to 22:00 world range, a kind from town, rest, work, wild and gather, a short public line, and one small join result (item or skill use) given once per player per occurrence. Windows use server clock time in HH:MM on the game day (day 1 starts at 00:00). daily windows repeat every game day; weekly windows repeat every 7 game days with day 1 to 7 (day 1 is weekday 1); one_off windows happen on one game day only. announce_before_minutes is the lead time for the schedule line before an event starts.",
   "announce_before_minutes": 30,
   "events": [
     {
@@ -7,6 +7,12 @@
       "name": "PLACEHOLDER: Market Evening Hours",
       "description": "PLACEHOLDER: The town market stays open for extra evening hours.",
       "kind": "town",
+      "place": "town",
+      "hour": 18,
+      "minute": 0,
+      "length": 120,
+      "line": "PLACEHOLDER: The town market stays open late this evening.",
+      "join": {"kind": "item", "item": "item-rest", "count": 1},
       "windows": [
         {"type": "daily", "start": "18:00", "end": "20:00"}
       ],
@@ -19,6 +25,12 @@
       "name": "PLACEHOLDER: Evening Rest Bonus",
       "description": "PLACEHOLDER: Resting recovers extra health during the evening.",
       "kind": "rest",
+      "place": "town",
+      "hour": 19,
+      "minute": 0,
+      "length": 180,
+      "line": "PLACEHOLDER: Evening rest restores a little extra health.",
+      "join": {"kind": "item", "item": "item-rest", "count": 1},
       "windows": [
         {"type": "daily", "start": "19:00", "end": "22:00"}
       ],
@@ -31,6 +43,12 @@
       "name": "PLACEHOLDER: Morning Work Bonus",
       "description": "PLACEHOLDER: Work waits a little less between acts in the morning.",
       "kind": "work",
+      "place": "town",
+      "hour": 12,
+      "minute": 0,
+      "length": 120,
+      "line": "PLACEHOLDER: Morning work waits less between acts.",
+      "join": {"kind": "skill", "skill": "repair"},
       "windows": [
         {"type": "daily", "start": "12:00", "end": "14:00"}
       ],
@@ -43,6 +61,12 @@
       "name": "PLACEHOLDER: Wild Creature Surge",
       "description": "PLACEHOLDER: One extra wild creature appears for the surge.",
       "kind": "wild",
+      "place": "wild",
+      "hour": 12,
+      "minute": 0,
+      "length": 180,
+      "line": "PLACEHOLDER: One extra wild creature is out in the Wilds.",
+      "join": {"kind": "item", "item": "item-wits", "count": 1},
       "windows": [
         {"type": "weekly", "day": 6, "start": "12:00", "end": "15:00"}
       ],
@@ -55,11 +79,53 @@
       "name": "PLACEHOLDER: Town Gather Node",
       "description": "PLACEHOLDER: A small gather pile appears on one town tile.",
       "kind": "gather",
+      "place": "town",
+      "hour": 10,
+      "minute": 0,
+      "length": 120,
+      "line": "PLACEHOLDER: A small gather pile is out in Town.",
+      "join": {"kind": "item", "item": "item-might", "count": 1},
       "windows": [
         {"type": "one_off", "day": 5, "start": "10:00", "end": "12:00"}
       ],
       "effects": [
         {"kind": "gather_node", "item": "item-might", "count": 1, "x": 17, "y": 15}
+      ]
+    },
+    {
+      "id": "PLACEHOLDER mill gather",
+      "name": "PLACEHOLDER: Mill Yard Gather",
+      "description": "PLACEHOLDER: Mill hands gather useful scraps in the yard.",
+      "kind": "gather",
+      "place": "mill_yard",
+      "hour": 7,
+      "minute": 0,
+      "length": 60,
+      "line": "PLACEHOLDER: Mill hands are gathering scraps in the yard.",
+      "join": {"kind": "item", "item": "item-might", "count": 1},
+      "windows": [
+        {"type": "daily", "start": "07:00", "end": "08:00"}
+      ],
+      "effects": [
+        {"kind": "gather_node", "item": "item-might", "count": 1, "x": 14, "y": 10}
+      ]
+    },
+    {
+      "id": "PLACEHOLDER mill work",
+      "name": "PLACEHOLDER: Mill Yard Work",
+      "description": "PLACEHOLDER: Mill work goes faster while the yard hands are busy.",
+      "kind": "work",
+      "place": "mill_yard",
+      "hour": 10,
+      "minute": 0,
+      "length": 60,
+      "line": "PLACEHOLDER: Mill hands are working in the yard.",
+      "join": {"kind": "skill", "skill": "repair"},
+      "windows": [
+        {"type": "daily", "start": "10:00", "end": "11:00"}
+      ],
+      "effects": [
+        {"kind": "work_bonus", "cooldown_cut_seconds": 0.5}
       ]
     }
   ]

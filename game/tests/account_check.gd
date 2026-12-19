@@ -1905,8 +1905,8 @@ func _test_the_grant_log_stays_on_the_server() -> void:
 				_fail("the " + label + " received the grant log")
 			if data.has("grants") or data.has("grant_log") or data.has("grant"):
 				_fail("the " + label + " has a grant log field")
-	if NetScript.PROTOCOL_VERSION != 19:
-		_fail("the shop view did not make protocol 19: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 20:
+		_fail("the event view did not make protocol 20: " + str(NetScript.PROTOCOL_VERSION))
 	a.queue_free()
 	world.queue_free()
 

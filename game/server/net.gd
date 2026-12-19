@@ -44,7 +44,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 19
+const PROTOCOL_VERSION := 20
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 ## Largest inbound WebSocket message from a client, in bytes. A command payload
 ## is also capped at 4096 JSON bytes in world.gd; this leaves room for the RPC

@@ -13,6 +13,11 @@ extends RefCounted
 
 const CONFIG_PATH := "res://world/events.json"
 const STATE_NAME := "event_state.json"
+const JOIN_STATE_NAME := "event_join_state.json"
+const MIN_EVENT_MINUTE := 6 * 60
+const MAX_EVENT_MINUTE := 22 * 60
+const MAX_LINE_LENGTH := 240
+const MAX_JOIN_COUNT := 10
 const MAX_FILE_BYTES := 262144
 const MAX_EVENTS := 128
 const MAX_WINDOWS := 32
@@ -28,7 +33,11 @@ const MAX_GATHER_COUNT := 999
 const MAX_TILE_COORDINATE := 1023
 const MAX_WHOLE := 1000000000
 const TOP_KEYS := ["note", "announce_before_minutes", "events"]
-const EVENT_KEYS := ["id", "name", "description", "kind", "windows", "effects"]
+const EVENT_KEYS := [
+	"id", "name", "description", "kind", "place", "hour", "minute", "length", "line", "join", "windows", "effects"
+]
+const JOIN_ITEM_KEYS := ["kind", "item", "count"]
+const JOIN_SKILL_KEYS := ["kind", "skill"]
 const WINDOW_KEYS := ["type", "start", "end", "day"]
 const EFFECT_KEYS := {
 	"market_extra_hours": ["kind"],
@@ -42,6 +51,7 @@ const DEFAULT_ANNOUNCE_BEFORE_MINUTES := 30
 const ANNOUNCE_FROM := "world"
 const WINDOW_KINDS := ["daily", "weekly", "one_off"]
 const EVENT_KINDS := ["town", "rest", "work", "wild", "gather"]
+const JOIN_KINDS := ["item", "skill"]
 const EFFECT_KINDS := [
 	"market_extra_hours",
 	"extra_creature_spawn",
@@ -143,14 +153,41 @@ func setup(path := CONFIG_PATH) -> bool:
 			errors.append("the event entry has no kind: " + event_id)
 		elif not EVENT_KINDS.has(event_kind):
 			errors.append("the event kind is unknown: " + event_id + " " + event_kind)
+		var place_id := ""
+		var raw_place: Variant = event.get("place", null)
+		if typeof(raw_place) != TYPE_STRING or not _safe_id(String(raw_place).strip_edges(), MAX_ID_LENGTH):
+			errors.append("the event entry has no plain place id: " + event_id)
+		else:
+			place_id = String(raw_place).strip_edges()
+		var start_minute := -1
+		var hour_ok := _is_whole_in_range(event.get("hour", null), 6, 21)
+		var minute_ok := _is_whole_in_range(event.get("minute", null), 0, 59)
+		if not hour_ok:
+			errors.append("the event hour must be 6 to 21: " + event_id)
+		if not minute_ok:
+			errors.append("the event minute must be 0 to 59: " + event_id)
+		var length_ok := _is_whole_in_range(event.get("length", null), 1, MAX_EVENT_MINUTE - MIN_EVENT_MINUTE)
+		if not length_ok:
+			errors.append("the event length must be whole minutes from 1 to " + str(MAX_EVENT_MINUTE - MIN_EVENT_MINUTE) + ": " + event_id)
+		if hour_ok and minute_ok:
+			start_minute = int(event.get("hour", 0)) * 60 + int(event.get("minute", 0))
+			if start_minute < MIN_EVENT_MINUTE or start_minute >= MAX_EVENT_MINUTE:
+				errors.append("the event start is outside 06:00 to 22:00: " + event_id)
+			elif length_ok and start_minute + int(event.get("length", 0)) > MAX_EVENT_MINUTE:
+				errors.append("the event end is after 22:00: " + event_id)
+		var raw_line: Variant = event.get("line", null)
+		if typeof(raw_line) != TYPE_STRING or not _plain_text(String(raw_line).strip_edges(), MAX_LINE_LENGTH):
+			errors.append("the event line is missing or too long: " + event_id)
+		_validate_join(event_id, event.get("join", null))
 		var windows: Variant = event.get("windows", null)
 		if typeof(windows) != TYPE_ARRAY or (windows as Array).is_empty():
 			errors.append("the event entry has no windows: " + event_id)
 		elif (windows as Array).size() > MAX_WINDOWS:
 			errors.append("the event entry has too many windows: " + event_id)
 		else:
+			var expected_length := int(event.get("length", 0)) if length_ok else 0
 			for raw_window: Variant in windows:
-				_validate_window(event_id, raw_window)
+				_validate_window(event_id, raw_window, start_minute, expected_length)
 		var effects: Variant = event.get("effects", null)
 		if typeof(effects) != TYPE_ARRAY or (effects as Array).is_empty():
 			errors.append("the event entry has no effects: " + event_id)
@@ -200,6 +237,40 @@ func _is_whole_number(raw: Variant) -> bool:
 	return _is_whole_in_range(raw, -MAX_WHOLE, MAX_WHOLE)
 
 
+func _safe_id(text: String, max_length: int) -> bool:
+	if text.is_empty() or text.length() > max_length:
+		return false
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if not ((code >= 97 and code <= 122) or (code >= 48 and code <= 57) or code == 95):
+			return false
+	return true
+
+
+func _validate_join(event_id: String, raw_join: Variant) -> void:
+	if typeof(raw_join) != TYPE_DICTIONARY:
+		errors.append("the event join result is not an object: " + event_id)
+		return
+	var join: Dictionary = raw_join
+	var raw_kind: Variant = join.get("kind", null)
+	var join_kind := String(raw_kind).strip_edges() if typeof(raw_kind) == TYPE_STRING else ""
+	if not JOIN_KINDS.has(join_kind):
+		errors.append("the event join kind is unknown: " + event_id + " " + join_kind)
+		return
+	if join_kind == "item":
+		_check_keys(join, JOIN_ITEM_KEYS, "event join " + event_id)
+		var raw_item: Variant = join.get("item", null)
+		if typeof(raw_item) != TYPE_STRING or not _plain_text(String(raw_item).strip_edges(), MAX_ID_LENGTH):
+			errors.append("the event join needs an item: " + event_id)
+		if not _is_whole_in_range(join.get("count", null), 1, MAX_JOIN_COUNT):
+			errors.append("the event join count must be 1 to " + str(MAX_JOIN_COUNT) + ": " + event_id)
+	else:
+		_check_keys(join, JOIN_SKILL_KEYS, "event join " + event_id)
+		var raw_skill: Variant = join.get("skill", null)
+		if typeof(raw_skill) != TYPE_STRING or not _plain_text(String(raw_skill).strip_edges(), MAX_ID_LENGTH):
+			errors.append("the event join needs a skill: " + event_id)
+
+
 func _parse_time(raw: Variant) -> int:
 	if typeof(raw) != TYPE_STRING:
 		return -1
@@ -215,7 +286,7 @@ func _parse_time(raw: Variant) -> int:
 	return hour_value * 60 + minute_value
 
 
-func _validate_window(event_id: String, raw_window: Variant) -> void:
+func _validate_window(event_id: String, raw_window: Variant, expected_start := -1, expected_length := 0) -> void:
 	if typeof(raw_window) != TYPE_DICTIONARY:
 		errors.append("an event window is not an object: " + event_id)
 		return
@@ -234,6 +305,11 @@ func _validate_window(event_id: String, raw_window: Variant) -> void:
 		errors.append("the event window has a bad end time: " + event_id)
 	if start >= 0 and stop >= 0 and stop <= start:
 		errors.append("the event window end must be after start: " + event_id)
+	elif start >= 0 and stop >= 0:
+		if expected_start >= 0 and start != expected_start:
+			errors.append("the event window start does not match hour and minute: " + event_id)
+		if expected_length > 0 and stop - start != expected_length:
+			errors.append("the event window length does not match length: " + event_id)
 	if window_kind == "weekly":
 		var day_raw: Variant = window.get("day", null)
 		if not _is_whole_in_range(day_raw, 1, 7):
@@ -377,6 +453,11 @@ func active_events(total_minutes: int) -> Array:
 				"name": String(event.get("name", "")),
 				"description": String(event.get("description", "")),
 				"kind": String(event.get("kind", "")),
+				"place": String(event.get("place", "")),
+				"line": String(event.get("line", "")),
+				"hour": int(event.get("hour", 0)),
+				"minute": int(event.get("minute", 0)),
+				"length": int(event.get("length", 0)),
 				"effects": (event.get("effects", []) as Array).duplicate(true),
 				"spans": active_spans,
 			}
@@ -402,12 +483,70 @@ func next_event(total_minutes: int) -> Dictionary:
 				"name": String(event.get("name", "")),
 				"description": String(event.get("description", "")),
 				"kind": String(event.get("kind", "")),
+				"place": String(event.get("place", "")),
+				"line": String(event.get("line", "")),
+				"hour": int(event.get("hour", 0)),
+				"minute": int(event.get("minute", 0)),
+				"length": int(event.get("length", 0)),
 				"start_day": start_total / MINUTES_PER_DAY + 1,
 				"start_minute": start_total % MINUTES_PER_DAY,
 				"starts_at": clock_text(start_total),
 				"in_minutes": start_total - total_minutes,
 			}
 	return best
+
+
+## The one event that is on now in one place, or {} when none is on. The same
+## time and place always give the same answer: earliest active start first,
+## then schedule order. The answer carries the public event fields plus the
+## occurrence key used for the once-per-player join state.
+func current_at(day: int, minute: int, place: String) -> Dictionary:
+	var total := (maxi(1, day) - 1) * MINUTES_PER_DAY + clampi(minute, 0, MINUTES_PER_DAY - 1)
+	return current_event(total, place)
+
+
+## The one event that is on at this absolute clock minute in one place, or {}.
+func current_event(total_minutes: int, place: String) -> Dictionary:
+	var best_start := -1
+	var best_end := -1
+	var best: Dictionary = {}
+	for event: Dictionary in entries:
+		if String(event.get("place", "")) != place:
+			continue
+		for raw_window: Variant in event.get("windows", []):
+			if typeof(raw_window) != TYPE_DICTIONARY:
+				continue
+			var span := _active_span(raw_window, total_minutes)
+			if span.size() != 2:
+				continue
+			var start_total := int(span[0])
+			if best_start >= 0 and start_total >= best_start:
+				continue
+			best_start = start_total
+			best_end = int(span[1])
+			best = {
+				"id": String(event.get("id", "")),
+				"name": String(event.get("name", "")),
+				"description": String(event.get("description", "")),
+				"kind": String(event.get("kind", "")),
+				"place": place,
+				"line": String(event.get("line", "")),
+				"hour": int(event.get("hour", 0)),
+				"minute": int(event.get("minute", 0)),
+				"length": int(event.get("length", 0)),
+				"effects": (event.get("effects", []) as Array).duplicate(true),
+				"spans": [{"from": start_total, "to": best_end}],
+				"occurrence": String(event.get("id", "")) + "|" + str(start_total),
+			}
+	return best
+
+
+## The configured join result of one event, or {}.
+func join_of(event_id: String) -> Dictionary:
+	for event: Dictionary in entries:
+		if String(event.get("id", "")) == event_id:
+			return (event.get("join", {}) as Dictionary).duplicate(true)
+	return {}
 
 
 ## General schedule view for the top-level `events` field.
@@ -426,7 +565,11 @@ func all_effects() -> Array:
 		var event_id := String(event.get("id", ""))
 		for raw_effect: Variant in event.get("effects", []):
 			if typeof(raw_effect) == TYPE_DICTIONARY:
-				out.append({"event_id": event_id, "effect": raw_effect})
+				out.append({
+					"event_id": event_id,
+					"place": String(event.get("place", "")),
+					"effect": raw_effect,
+				})
 	return out
 
 

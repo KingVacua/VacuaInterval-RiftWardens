@@ -36,6 +36,7 @@ const KEEP_BACKUPS := 5
 const AUDIT_NAME := "audit.log"
 const INTERACTIVE_STATE_NAME := "interactive_state.json"
 const EVENT_STATE_NAME := "event_state.json"
+const EVENT_JOIN_STATE_NAME := "event_join_state.json"
 const ROUTINE_STATE_NAME := "routine_state.json"
 ## Saved JSON files read through this store are capped so a huge or corrupt
 ## file cannot exhaust memory before the fallback check.
@@ -116,7 +117,7 @@ func backup() -> String:
 			if file.ends_with(".json"):
 				files.append(path.path_join(file))
 	var state_files: Array = []
-	for state_name: String in ["limits.json", INTERACTIVE_STATE_NAME, EVENT_STATE_NAME, ROUTINE_STATE_NAME]:
+	for state_name: String in ["limits.json", INTERACTIVE_STATE_NAME, EVENT_STATE_NAME, EVENT_JOIN_STATE_NAME, ROUTINE_STATE_NAME]:
 		if FileAccess.file_exists(root.path_join(state_name)):
 			state_files.append(state_name)
 	if files.is_empty() and state_files.is_empty():
@@ -496,6 +497,27 @@ func character_by_name(name: String) -> Dictionary:
 	return {}
 
 
+## Reads one small state JSON file strictly for the caller to validate. A
+## missing main file is clean; a leftover temp file is reported and removed but
+## the main file is never silently replaced by its backup, so corruption is
+## refused plainly instead of half-loading.
+func read_strict_state(state_name: String) -> Dictionary:
+	if root.is_empty() or state_name.is_empty() or state_name.get_file() != state_name:
+		return {"present": false, "ok": false, "data": {}}
+	var path := root.path_join(state_name)
+	var temp_path := path + ".tmp"
+	if FileAccess.file_exists(temp_path):
+		DirAccess.remove_absolute(temp_path)
+		_report_half_save(temp_path.get_file())
+	if not FileAccess.file_exists(path):
+		return {"present": false, "ok": true, "data": {}}
+	var parsed: Variant = _parse_json_file(path)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_report_half_save(state_name)
+		return {"present": true, "ok": false, "data": {}}
+	return {"present": true, "ok": true, "data": parsed}
+
+
 ## Removes every file this store wrote. A test uses it to start clean.
 func clear() -> void:
 	for folder: String in [ACCOUNTS, CHARACTERS]:
@@ -512,6 +534,9 @@ func clear() -> void:
 		EVENT_STATE_NAME,
 		EVENT_STATE_NAME + ".bak",
 		EVENT_STATE_NAME + ".tmp",
+		EVENT_JOIN_STATE_NAME,
+		EVENT_JOIN_STATE_NAME + ".bak",
+		EVENT_JOIN_STATE_NAME + ".tmp",
 		ROUTINE_STATE_NAME,
 		ROUTINE_STATE_NAME + ".bak",
 		ROUTINE_STATE_NAME + ".tmp",

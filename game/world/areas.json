@@ -11,7 +11,8 @@
       "exits": [
         {"x": 19, "y": 29, "to": "wild"},
         {"x": 1, "y": 15, "to": "market_lane"},
-        {"x": 38, "y": 15, "to": "shore"}
+        {"x": 38, "y": 15, "to": "shore"},
+        {"x": 20, "y": 0, "to": "mill_yard"}
       ]
     },
     {
@@ -73,6 +74,17 @@
       "exits": [
         {"x": 12, "y": 13, "to": "town"},
         {"x": 25, "y": 7, "to": "wood"}
+      ]
+    },
+    {
+      "id": "mill_yard",
+      "name": "PLACEHOLDER: The Mill Yard",
+      "safe": true,
+      "size": {"width": 20, "height": 14},
+      "file": "res://world/maps/mill_yard.txt",
+      "creature_spawns": [],
+      "exits": [
+        {"x": 9, "y": 13, "to": "town"}
       ]
     }
   ]

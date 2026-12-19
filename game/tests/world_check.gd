@@ -41,6 +41,7 @@ const TownScene := preload("res://world/town.tscn")
 const TownViewScene := preload("res://world/town_view.tscn")
 const TownViewScript := preload("res://world/town_view.gd")
 const ControlsSelfTest := preload("res://controls/controls_selftest.gd")
+const ControlsScript := preload("res://controls/controls.gd")
 const OptionsSelfTest := preload("res://controls/options_selftest.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN := "res://world/maps/town.txt"
@@ -176,6 +177,11 @@ func _run() -> void:
 	_test_p5_save_load_mid_walk_and_backup()
 	_test_p5_event_window_restart_mid_routine()
 	_test_p5_contract_and_network_shape()
+	_test_p8_events_schedule_and_new_place()
+	_test_p8_new_place_walk_reachable()
+	_test_p8_join_once_restart_and_corrupt_state()
+	_test_p8_unknown_event_kind_rejected()
+	_test_p8_client_key_button_and_contract()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -3791,8 +3797,8 @@ func _p5_active_event_ids(rules) -> Array:
 
 
 func _test_p5_contract_and_network_shape() -> void:
-	if NetScript.PROTOCOL_VERSION != 19:
-		_fail("the P5 view shape change should not bump the protocol: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 20:
+		_fail("the P8 event view should make protocol 20: " + str(NetScript.PROTOCOL_VERSION))
 	var rules = _rules()
 	rules.join("ann", 1)
 	var people: Array = rules.view("ann").get("townspeople", [])
@@ -3832,7 +3838,7 @@ func _test_p5_contract_and_network_shape() -> void:
 		_fail("docs/network-contract.json did not parse for P5")
 	else:
 		var contract: Dictionary = contract_raw
-		if int(contract.get("protocol_version", -1)) != 19:
+		if int(contract.get("protocol_version", -1)) != 20:
 			_fail("the contract protocol version changed: " + str(contract.get("protocol_version", null)))
 		var town_fields: Dictionary = (contract.get("townspeople", {}) as Dictionary).get("fields", {})
 		var activity_text := String(town_fields.get("townspeople[].activity", ""))
@@ -3847,6 +3853,297 @@ func _test_p5_contract_and_network_shape() -> void:
 	var causes := FileAccess.get_file_as_string(repo_root.path_join("plans/knowledge/ci-causes.md"))
 	if causes.find("P5-1") < 0:
 		_fail("plans/knowledge/ci-causes.md has no P5 cause and prevention rule")
+
+
+func _test_p8_events_schedule_and_new_place() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/events.json"))
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("P8 events.json did not parse")
+		return
+	var data: Dictionary = raw
+	var allowed := ["town", "rest", "work", "wild", "gather"]
+	var mill_events := 0
+	for raw_event: Variant in data.get("events", []):
+		if typeof(raw_event) != TYPE_DICTIONARY:
+			continue
+		var event: Dictionary = raw_event
+		var event_id := String(event.get("id", ""))
+		for key: String in ["place", "hour", "minute", "length", "line", "join"]:
+			if not event.has(key):
+				_fail("P8 event is missing field " + key + ": " + event_id)
+		if not allowed.has(String(event.get("kind", ""))):
+			_fail("P8 event kind is outside the five: " + event_id + " " + String(event.get("kind", "")))
+		if String(event.get("place", "")) == "mill_yard":
+			mill_events += 1
+		var start := int(event.get("hour", 0)) * 60 + int(event.get("minute", 0))
+		if start < 6 * 60 or start + int(event.get("length", 0)) > 22 * 60:
+			_fail("P8 event time is outside 06:00 to 22:00: " + event_id)
+		if String(event.get("line", "")).strip_edges().is_empty():
+			_fail("P8 event has no public line: " + event_id)
+	if mill_events < 2:
+		_fail("P8 new place has fewer than two events: " + str(mill_events))
+	var events = WorldEvents.new()
+	if not events.setup("res://world/events.json"):
+		_fail("P8 events did not load: " + str(events.errors))
+		return
+	if not events.has_method("current_at"):
+		_fail("world_events.gd has no current_at answer for one place and clock")
+	else:
+		var on_now: Dictionary = events.current_at(1, 7 * 60 + 10, "mill_yard")
+		if String(on_now.get("id", "")) != "PLACEHOLDER mill gather":
+			_fail("P8 event is not on in the mill yard at 07:10: " + str(on_now))
+		var off_now: Dictionary = events.current_at(1, 8 * 60 + 10, "mill_yard")
+		if not off_now.is_empty():
+			_fail("P8 event is still on in the mill yard at 08:10: " + str(off_now))
+	var env = WorldEnv.new()
+	env.set_time(1, 7 * 60 + 10)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("P8 schedule rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	rules.players["ann"]["map"] = "mill_yard"
+	rules.players["ann"]["x"] = 9
+	rules.players["ann"]["y"] = 12
+	rules.players["ann"]["path"] = []
+	var on_view: Dictionary = rules.view("ann")
+	var here: Dictionary = on_view.get("event_here", {})
+	if String(here.get("id", "")) != "PLACEHOLDER mill gather" or String(here.get("place", "")) != "mill_yard":
+		_fail("P8 mill gather is not the event here at 07:10: " + str(here))
+	if String(here.get("line", "")).strip_edges().is_empty():
+		_fail("P8 event_here has no plain line: " + str(here))
+	var active_ids := _event_ids(on_view.get("events", {}).get("active", []))
+	if not active_ids.has("PLACEHOLDER mill gather"):
+		_fail("P8 active event schedule does not list mill gather: " + str(active_ids))
+	rules.env.set_time(1, 8 * 60 + 10)
+	var off_view: Dictionary = rules.view("ann")
+	if not (off_view.get("event_here", {}) as Dictionary).is_empty():
+		_fail("P8 event_here stayed on after its window: " + str(off_view.get("event_here", {})))
+	var next: Dictionary = off_view.get("events", {}).get("next", {})
+	if String(next.get("id", "")) != "PLACEHOLDER mill work" or int(next.get("in_minutes", -1)) != 110:
+		_fail("P8 next event from 08:10 is wrong: " + str(next))
+	var repeat = WorldEvents.new()
+	repeat.setup("res://world/events.json")
+	if JSON.stringify(repeat.active_events(7 * 60 + 10)) != JSON.stringify(events.active_events(7 * 60 + 10)):
+		_fail("P8 event answer changed between two loads of the same clock")
+
+
+func _test_p8_new_place_walk_reachable() -> void:
+	var map = MapLoader.new()
+	if not map.load_file("res://world/maps/mill_yard.txt"):
+		_fail("P8 new place map did not load: " + str(map.errors))
+		return
+	for tile_name: String in ["wall", "wall_top", "roof", "tree"]:
+		if not map.tile_heights.has(tile_name) or int(map.tile_heights.get(tile_name, 0)) <= 0:
+			_fail("P8 new place map has no positive height for " + tile_name)
+	if map.occluders.is_empty():
+		_fail("P8 new place map has no occluders from its height fields")
+	var view_script = TownViewScene.instantiate()
+	root.add_child(view_script)
+	var loaded: bool = view_script.load_map("mill_yard")
+	view_script.queue_free()
+	if not loaded:
+		_fail("P8 town view has no map entry for mill_yard")
+	var env = WorldEnv.new()
+	env.set_time(1, 7 * 60 + 10)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("P8 reach rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	var started_on := String(rules.view("ann").get("map", ""))
+	if started_on != "town":
+		_fail("P8 reach test did not start in town: " + started_on)
+		return
+	var walk := rules.handle("ann", "walk", {"to": {"x": 20, "y": 0}}, 0)
+	if String(walk.get("ignored", "")) != "":
+		_fail("P8 walk to the town exit to the new place was refused: " + str(walk.get("ignored", "")))
+		return
+	var arrived := ""
+	for _step: int in 300:
+		rules.step()
+		arrived = String(rules.view("ann").get("map", ""))
+		if arrived != "town":
+			break
+	if arrived != "mill_yard":
+		_fail("P8 player could not walk from town to mill_yard: " + arrived)
+		return
+	var arrived_view: Dictionary = rules.view("ann")
+	var you: Dictionary = arrived_view.get("you", {})
+	if int(you.get("x", -1)) != 9 or int(you.get("y", -1)) != 13:
+		_fail("P8 player did not arrive on the mill yard return exit: " + str(you))
+	if not String(arrived_view.get("map_name", "")).begins_with("PLACEHOLDER:"):
+		_fail("P8 new place has no placeholder display name: " + String(arrived_view.get("map_name", "")))
+	var exits: Array = arrived_view.get("exits", [])
+	var has_town_exit := false
+	for raw_exit: Variant in exits:
+		if typeof(raw_exit) == TYPE_DICTIONARY and String((raw_exit as Dictionary).get("to", "")) == "town":
+			has_town_exit = true
+	if not has_town_exit:
+		_fail("P8 new place has no exit back to town: " + str(exits))
+	var back := rules.handle("ann", "use_exit", {}, 1)
+	if String(back.get("ignored", "")) != "" or String(rules.view("ann").get("map", "")) != "town":
+		_fail("P8 new place exit back to town did not work: " + str(back.get("ignored", "")))
+
+
+func _test_p8_join_once_restart_and_corrupt_state() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var env = WorldEnv.new()
+	env.set_time(1, 7 * 60 + 10)
+	var rules = WorldRules.new()
+	rules.store = store
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("P8 join rules did not start: " + str(rules.errors))
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	rules.join("ann", 1)
+	_place_interactive_player(rules, "ann", "mill_yard", Vector2i(9, 12))
+	var before: int = rules.trade.count_item("ann", "item-might")
+	var first: Dictionary = rules.handle("ann", "join_event", {}, 1)
+	if String(first.get("ignored", "")) != "" or not bool(first.get("changed", false)):
+		_fail("P8 first event join was refused: " + str(first.get("ignored", "")))
+	elif String(first.get("view", {}).get("line", "")).strip_edges().is_empty():
+		_fail("P8 first event join gave no plain result line")
+	if rules.trade.count_item("ann", "item-might") != before + 1:
+		_fail("P8 first event join gave no real item result: " + str(rules.trade.count_item("ann", "item-might")))
+	if not bool((rules.view("ann").get("event_here", {}) as Dictionary).get("joined", false)):
+		_fail("P8 event_here did not show the join state")
+	var state_path: String = store.root.path_join("event_join_state.json")
+	if not FileAccess.file_exists(state_path):
+		_fail("P8 join state file was not saved next to routine_state.json")
+	elif typeof(JSON.parse_string(FileAccess.get_file_as_string(state_path))) != TYPE_DICTIONARY:
+		_fail("P8 join state file is not readable JSON after the first join")
+	var second: Dictionary = rules.handle("ann", "join_event", {}, 2)
+	if String(second.get("ignored", "")).is_empty() or String(second.get("ignored", "")).find("already") < 0:
+		_fail("P8 second event join was not plainly refused: " + str(second.get("ignored", "")))
+	if rules.trade.count_item("ann", "item-might") != before + 1:
+		_fail("P8 second event join gave a second result")
+	if FileAccess.file_exists(state_path) and typeof(JSON.parse_string(FileAccess.get_file_as_string(state_path))) != TYPE_DICTIONARY:
+		_fail("P8 refused join left the join state file unreadable")
+	# A failed write during a later action leaves the old join file readable.
+	store.fail_write = true
+	_place_interactive_player(rules, "ann", "mill_yard", Vector2i(9, 12))
+	rules.env.set_time(1, 10 * 60 + 10)
+	rules.handle("ann", "join_event", {}, 3)
+	store.fail_write = false
+	if typeof(JSON.parse_string(FileAccess.get_file_as_string(state_path))) != TYPE_DICTIONARY:
+		_fail("P8 half-done join write left the join state file unreadable")
+	# Restart at the same clock keeps the join and refuses the same event again.
+	var env_again = WorldEnv.new()
+	env_again.set_time(1, 7 * 60 + 10)
+	var again = WorldRules.new()
+	again.store = store
+	again.env_override = env_again
+	if not again.start(CHAPTER):
+		_fail("P8 restart after join did not start: " + str(again.errors))
+	else:
+		again.join("ann", 2)
+		_place_interactive_player(again, "ann", "mill_yard", Vector2i(9, 12))
+		if not bool((again.view("ann").get("event_here", {}) as Dictionary).get("joined", false)):
+			_fail("P8 restart lost the saved join state")
+		var after_restart: Dictionary = again.handle("ann", "join_event", {}, 4)
+		if String(after_restart.get("ignored", "")).find("already") < 0 or again.trade.count_item("ann", "item-might") != 0:
+			_fail("P8 restart handed out the same event result twice: " + str(after_restart.get("ignored", "")))
+	# The mill work event gives one real skill use once, then refuses again.
+	again.env.set_time(1, 10 * 60 + 10)
+	_place_interactive_player(again, "ann", "mill_yard", Vector2i(9, 12))
+	var skill_role := String(again.players["ann"]["role"])
+	var skill_before: int = RpgSkills.uses_of(RpgMethod.character(again.party, skill_role), "repair")
+	var skill_join: Dictionary = again.handle("ann", "join_event", {}, 5)
+	if String(skill_join.get("ignored", "")) != "" or not bool(skill_join.get("changed", false)):
+		_fail("P8 mill work skill join was refused: " + str(skill_join.get("ignored", "")))
+	elif RpgSkills.uses_of(RpgMethod.character(again.party, skill_role), "repair") != skill_before + 1:
+		_fail("P8 mill work join gave no real skill use")
+	var skill_again: Dictionary = again.handle("ann", "join_event", {}, 6)
+	if String(skill_again.get("ignored", "")).find("already") < 0:
+		_fail("P8 second mill work join was not refused plainly: " + str(skill_again.get("ignored", "")))
+	# A corrupt join state is refused plainly instead of half-loading.
+	var corrupt_path: String = store.root.path_join("event_join_state.json")
+	var bad := FileAccess.open(corrupt_path, FileAccess.WRITE)
+	if bad != null:
+		bad.store_string("{not json")
+		bad.close()
+	var corrupt = WorldRules.new()
+	corrupt.store = store
+	corrupt.env_override = env_again
+	var corrupt_started: bool = corrupt.start(CHAPTER)
+	if corrupt_started:
+		_fail("P8 corrupt join state still started the server")
+	elif corrupt.errors.size() != 1 or String(corrupt.errors[0]).find("event_join_state.json") < 0:
+		_fail("P8 corrupt join state was not refused with one plain file line: " + str(corrupt.errors))
+	elif corrupt.world_events != null or corrupt.areas != null:
+		_fail("P8 corrupt join state left a half-loaded world")
+	store.clear()
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _test_p8_unknown_event_kind_rejected() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/events.json"))
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("P8 unknown kind test could not parse events.json")
+		return
+	var bad: Dictionary = (raw as Dictionary).duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["kind"] = "weather"
+	var path := _write_temp_events(JSON.stringify(bad))
+	var events = WorldEvents.new()
+	var loaded: bool = events.setup(path)
+	var joined := " ".join(PackedStringArray(events.errors))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if loaded:
+		_fail("P8 loader accepted an event kind outside the five")
+	elif joined.find("unknown") < 0 or joined.find("weather") < 0:
+		_fail("P8 unknown event kind error is not plain: " + joined)
+
+
+func _test_p8_client_key_button_and_contract() -> void:
+	if NetScript.PROTOCOL_VERSION != 20:
+		_fail("P8 protocol version is not 20: " + str(NetScript.PROTOCOL_VERSION))
+	if not ControlsScript.action_ids().has("join_event"):
+		_fail("P8 controls have no join_event action")
+	else:
+		var defaults: Dictionary = ControlsScript.default_bindings()
+		var has_key_j := false
+		for raw: Variant in defaults.get("join_event", {}).get("keyboard", []):
+			if typeof(raw) == TYPE_DICTIONARY and int((raw as Dictionary).get("code", 0)) == KEY_J:
+				has_key_j = true
+		if not has_key_j:
+			_fail("P8 join_event action has no J key default")
+		var has_pad := false
+		for raw: Variant in defaults.get("join_event", {}).get("controller", []):
+			if typeof(raw) == TYPE_DICTIONARY and int((raw as Dictionary).get("button", -1)) == JOY_BUTTON_DPAD_LEFT:
+				has_pad = true
+		if not has_pad:
+			_fail("P8 join_event action has no controller D-pad left default")
+	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
+	for needle: String in ["join_event", "event_here", "_event_button"]:
+		if client_source.find(needle) < 0:
+			_fail("P8 client does not read or send " + needle)
+	if FileAccess.get_file_as_string("res://server/client.tscn").find("EventButton") < 0:
+		_fail("P8 client scene has no EventButton")
+	var repo_root := ProjectSettings.globalize_path("res://").path_join("..")
+	if FileAccess.get_file_as_string(repo_root.path_join("docs/CONTROLS.md")).find("Join event") < 0:
+		_fail("P8 docs/CONTROLS.md has no Join event manual line")
+	if FileAccess.get_file_as_string(repo_root.path_join("docs/OPTIONS.md")).find("Join event") < 0:
+		_fail("P8 docs/OPTIONS.md has no Join event key line")
+	var contract_path := repo_root.path_join("docs/network-contract.json")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(contract_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("P8 network contract did not parse")
+		return
+	var contract: Dictionary = parsed
+	if int(contract.get("protocol_version", 0)) != 20:
+		_fail("P8 network contract protocol is not 20: " + str(contract.get("protocol_version", null)))
+	var fields: Dictionary = contract.get("events", {}).get("fields", {})
+	for field_name: String in ["event_here", "event_here.joined", "events.active[].place", "events.active[].line", "join_event"]:
+		if not fields.has(field_name):
+			_fail("P8 network contract events fields missing " + field_name)
+	var ids: Array = contract.get("maps", {}).get("ids", [])
+	if not ids.has("mill_yard"):
+		_fail("P8 network contract maps ids missing mill_yard: " + str(ids))
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
@@ -7400,8 +7697,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 19:
-		_fail("the shop view did not make protocol 19: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 20:
+		_fail("the event view did not make protocol 20: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
@@ -7509,7 +7806,7 @@ func _test_event_active_inside_outside_and_view() -> void:
 		_fail("an event was active outside its window: " + str(out_view.get("events", {})))
 	if bool(out_view.get("town_life", {}).get("market_open", true)):
 		_fail("the market opened at 8:00 without an active event")
-	if String(out_view.get("events", {}).get("next", {}).get("id", "")) != "PLACEHOLDER work morning":
+	if String(out_view.get("events", {}).get("next", {}).get("id", "")) != "PLACEHOLDER mill work":
 		_fail("the next event from 8:00 is wrong: " + str(out_view.get("events", {}).get("next", {})))
 
 
@@ -7761,8 +8058,8 @@ func _test_interactives_config_and_contract_drift() -> void:
 	for needle: String in ["interactives.json", "use", "reach", "server", "interactive_state.json"]:
 		if auth_text.find(needle) < 0:
 			_fail("the contract authority interactives text has no " + needle)
-	if int(contract.get("protocol_version", 0)) != 19:
-		_fail("the contract protocol version changed from 19")
+	if int(contract.get("protocol_version", 0)) != 20:
+		_fail("the contract protocol version changed from 20")
 	var entry_ids: Array = []
 	for raw_entry: Variant in config.get("interactives", []):
 		entry_ids.append(String((raw_entry as Dictionary).get("id", "")))

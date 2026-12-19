@@ -453,6 +453,7 @@ static func _test_every_action_has_both_defaults(fail: Callable) -> void:
 		"bank",
 		"work",
 		"rest",
+		"join_event",
 		"options",
 		"fight_parry",
 		"fight_move_1",

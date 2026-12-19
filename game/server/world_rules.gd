@@ -60,6 +60,10 @@ const EXIT_BLOCKED_LINE := "the exit is blocked"
 ## Plain refusal for chapter actions outside the town map.
 const NO_CHAPTER_LINE := "no chapter here"
 const INTERACTIVE_ACTIONS := ["use", "use_interactive", "interact"]
+const JOIN_EVENT_ACTIONS := ["join_event", "join"]
+const EVENT_NO_EVENT_LINE := "no event is on here"
+const EVENT_ALREADY_JOINED_LINE := "you already joined this event"
+const EVENT_JOIN_LINE_PREFIX := "you joined the event: "
 const CHAPTER_ACTIONS := [
 	"choose",
 	"roll",
@@ -194,6 +198,12 @@ const EVENT_SET_ACTIONS := [
 	"run_event",
 	"set_event_time",
 	"set_phase",
+	"set_event_join",
+	"set_event_joins",
+	"clear_event_joins",
+	"reset_event_joins",
+	"set_joined_events",
+	"join_event_result",
 ]
 const INTERACTIVE_SET_ACTIONS := [
 	"set_interactive_state",
@@ -393,6 +403,7 @@ var _routine_state_loaded := false
 var _event_announcements: Array = []
 var _event_ground: Dictionary = {}
 var _event_ground_loaded: Dictionary = {}
+var _event_joins: Dictionary = {}
 var _event_creatures_dead: Dictionary = {}
 var _event_spawn_sig := ""
 ## The townspeople and their daily plan, owned by the server.
@@ -529,6 +540,12 @@ func start(path: String, save_path := "") -> bool:
 	_event_spawn_sig = ""
 	world_events.prime(env.total_minutes())
 	_load_event_world_state()
+	if not _load_event_join_state():
+		return _config_failure(
+			WorldEvents.JOIN_STATE_NAME,
+			String(store.root).path_join(WorldEvents.JOIN_STATE_NAME),
+			["the event join state is corrupt or unreadable"]
+		)
 	_sync_event_world()
 	_interactive_state_loaded = false
 	_load_interactive_world_state()
@@ -579,6 +596,7 @@ func _abort_start() -> void:
 	_event_announcements = []
 	_event_ground = {}
 	_event_ground_loaded = {}
+	_event_joins = {}
 	_event_creatures_dead = {}
 	_event_spawn_sig = ""
 	_interactive_state_loaded = false
@@ -692,6 +710,7 @@ func view(name: String) -> Dictionary:
 		"world": env.state() if env != null else {},
 		"events":
 		world_events.view(env.total_minutes()) if world_events != null and env != null else {},
+		"event_here": _event_here_view(name),
 		"townspeople": people.state() if people != null and player_map == TOWN_MAP else [],
 		"town_life": town_life() if player_map == TOWN_MAP else {},
 		"page": bool(p.get("page", false)),
@@ -814,6 +833,20 @@ func _event_effects(effect_kind: String) -> Array:
 func _validate_event_effects() -> void:
 	if world_events == null:
 		return
+	for event: Dictionary in world_events.entries:
+		var event_id := String(event.get("id", ""))
+		var place_id := String(event.get("place", ""))
+		if maps.get(place_id, null) == null:
+			errors.append("event place is not a loaded area: " + event_id + " " + place_id)
+		var join: Dictionary = event.get("join", {})
+		if String(join.get("kind", "")) == "item":
+			var join_item := String(join.get("item", ""))
+			if not items.has(join_item):
+				errors.append("event join item is unknown: " + event_id + " " + join_item)
+		elif String(join.get("kind", "")) == "skill":
+			var join_skill := String(join.get("skill", ""))
+			if not skills.has(join_skill):
+				errors.append("event join skill is unknown: " + event_id + " " + join_skill)
 	var wild_map = maps.get(WILD_MAP, null)
 	var used_wild: Dictionary = {}
 	if creatures != null:
@@ -839,9 +872,11 @@ func _validate_event_effects() -> void:
 			var item_id := String(effect.get("item", ""))
 			if not items.has(item_id):
 				errors.append("event gather_node has unknown item: " + event_id + " " + item_id)
+			var place_id := String(entry.get("place", TOWN_MAP))
+			var place_map = maps.get(place_id, null)
 			var tile := Vector2i(int(effect.get("x", -1)), int(effect.get("y", -1)))
-			if map == null or not map.walkable(tile.x, tile.y):
-				errors.append("event gather_node tile is not walkable town: " + event_id)
+			if place_map == null or not place_map.walkable(tile.x, tile.y):
+				errors.append("event gather_node tile is not walkable in " + place_id + ": " + event_id)
 
 
 ## Keeps event-only wild creatures and gather piles in step with the active
@@ -881,12 +916,14 @@ func _sync_event_world() -> bool:
 				var x := int(effect.get("x", 0))
 				var y := int(effect.get("y", 0))
 				var item_id := String(effect.get("item", ""))
+				var place_id := String(event.get("place", TOWN_MAP))
 				var key := occurrence + "|" + str(x) + "," + str(y) + "|" + item_id
 				wanted_ground[key] = {
 					"x": x,
 					"y": y,
 					"item": item_id,
 					"count": maxi(1, int(effect.get("count", 1))),
+					"map": place_id,
 				}
 	var spawn_sig := JSON.stringify(spawn_entries)
 	if spawn_sig != _event_spawn_sig:
@@ -905,7 +942,7 @@ func _sync_event_world() -> bool:
 					Vector2i(int(old.get("x", 0)), int(old.get("y", 0))),
 					String(old.get("item", "")),
 					old_left,
-					TOWN_MAP
+					String(old.get("map", TOWN_MAP))
 				)
 		_event_ground.erase(key)
 		changed = true
@@ -919,19 +956,160 @@ func _sync_event_world() -> bool:
 			var saved_node: Dictionary = _event_ground_loaded[key]
 			left = clampi(int(saved_node.get("left", 0)), 0, int(node.get("count", 1)))
 			_event_ground_loaded.erase(key)
+		var node_map := String(node.get("map", TOWN_MAP))
 		_event_ground[key] = {
 			"x": tile.x,
 			"y": tile.y,
 			"item": String(node.get("item", "")),
 			"left": left,
+			"map": node_map,
 		}
 		changed = true
 		if ground != null and left > 0:
-			ground.add_items(tile, String(node.get("item", "")), left, TOWN_MAP)
+			ground.add_items(tile, String(node.get("item", "")), left, node_map)
 	return changed
 
 
 ## Loads saved event ground amounts and defeated event creature keys.
+## Loads the small join state beside routine_state.json. A missing file is
+## clean. A corrupt or unreadable file returns false so start refuses plainly.
+func _load_event_join_state() -> bool:
+	_event_joins = {}
+	if store == null or String(store.root).is_empty():
+		return true
+	var state_name := WorldEvents.JOIN_STATE_NAME
+	var read: Dictionary = store.read_strict_state(state_name)
+	if not bool(read.get("present", false)):
+		return true
+	if not bool(read.get("ok", false)):
+		return false
+	var data: Dictionary = read.get("data", {})
+	for key: Variant in data:
+		if String(key) != "joins":
+			return false
+	if typeof(data.get("joins", null)) != TYPE_DICTIONARY:
+		return false
+	var raw_joins: Dictionary = data.get("joins", {})
+	if raw_joins.size() > 100000:
+		return false
+	var clean: Dictionary = {}
+	for key: Variant in raw_joins:
+		if typeof(key) != TYPE_STRING or String(key).is_empty():
+			return false
+		if typeof(raw_joins[key]) != TYPE_BOOL or not bool(raw_joins[key]):
+			return false
+		clean[String(key)] = true
+	_event_joins = clean
+	return true
+
+
+## Writes the join state through the store beside routine_state.json.
+func _save_event_join_state() -> void:
+	if store == null or String(store.root).is_empty():
+		return
+	store.write_json(
+		String(store.root).path_join(WorldEvents.JOIN_STATE_NAME),
+		{"joins": _event_joins.duplicate(true)}
+	)
+
+
+## The small public event line for the player's current place, or {} when no
+## event is on there. `joined` is true after this player joined this occurrence.
+func _event_here_view(name: String) -> Dictionary:
+	if world_events == null or env == null:
+		return {}
+	var here_map := _map_of_player(name)
+	var current: Dictionary = world_events.current_event(env.total_minutes(), here_map)
+	if current.is_empty():
+		return {}
+	var event_id := String(current.get("id", ""))
+	var occurrence := String(current.get("occurrence", ""))
+	return {
+		"id": event_id,
+		"name": String(current.get("name", "")),
+		"description": String(current.get("description", "")),
+		"kind": String(current.get("kind", "")),
+		"place": here_map,
+		"line": String(current.get("line", "")),
+		"hour": int(current.get("hour", 0)),
+		"minute": int(current.get("minute", 0)),
+		"length": int(current.get("length", 0)),
+		"joined": _event_joins.has(name + "|" + occurrence),
+	}
+
+
+## One small real result for the active event here: one item or one skill use.
+## One join per player per occurrence, refused plainly the second time.
+func _join_event(name: String, payload: Dictionary) -> Dictionary:
+	if not payload.is_empty():
+		return _no_change(name, Fight.SERVER_OWNS)
+	if _in_fight(name):
+		return _no_change(name, ALREADY_FIGHTING_LINE)
+	var busy := _town_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	if world_events == null or env == null:
+		return _no_change(name, EVENT_NO_EVENT_LINE)
+	var here_map := _map_of_player(name)
+	var current: Dictionary = world_events.current_event(env.total_minutes(), here_map)
+	if current.is_empty():
+		return _no_change(name, EVENT_NO_EVENT_LINE)
+	var event_id := String(current.get("id", ""))
+	var occurrence := String(current.get("occurrence", ""))
+	var key := name + "|" + occurrence
+	if _event_joins.has(key):
+		return _no_change(name, EVENT_ALREADY_JOINED_LINE)
+	var join: Dictionary = world_events.join_of(event_id)
+	var join_kind := String(join.get("kind", ""))
+	var line := ""
+	if join_kind == "item":
+		var item_id := String(join.get("item", ""))
+		var count := maxi(1, int(join.get("count", 1)))
+		if trade == null or not items.has(item_id):
+			return _no_change(name, EVENT_NO_EVENT_LINE)
+		if trade.inventory_of(name).size() + count > WorldGround.MAX_HELD_ITEMS:
+			return _no_change(name, WorldGround.NO_ROOM_LINE)
+		var moving: Array = []
+		for _i: int in count:
+			moving.append(item_id)
+		trade.add_items(name, moving)
+		if not (party.get("items", []) as Array).has(item_id):
+			(party["items"] as Array).append(item_id)
+		Rules.add_log(party, name + " joined " + event_id + " and got " + item_id + " x" + str(count) + ".")
+		line = EVENT_JOIN_LINE_PREFIX + item_id + " x" + str(count)
+	elif join_kind == "skill":
+		var skill_id := String(join.get("skill", ""))
+		if not skills.has(skill_id):
+			return _no_change(name, EVENT_NO_EVENT_LINE)
+		var role := String(players[name]["role"])
+		var character := Method.character(party, role)
+		var cap := Caps.state_of(character)
+		if not Caps.try_use(cap, now_time):
+			character[Caps.FIELD] = cap
+			return _no_change(name, Caps.CAP_LINE)
+		character[Caps.FIELD] = cap
+		var skill_name := String(skills.get(skill_id, {}).get("name", skill_id))
+		if Skills.use_one(character, skills, skill_id):
+			Rules.add_log(
+				party,
+				(
+					skill_name
+					+ " is now level "
+					+ str(Skills.level_of(character, skill_id, skills))
+					+ "."
+				)
+			)
+		Rules.add_log(party, name + " joined " + event_id + " and used " + skill_name + ".")
+		line = EVENT_JOIN_LINE_PREFIX + skill_name + " +1 use"
+	else:
+		return _no_change(name, EVENT_NO_EVENT_LINE)
+	_event_joins[key] = true
+	players[name]["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
 func _load_event_world_state() -> void:
 	if store == null or String(store.root).is_empty():
 		return
@@ -958,6 +1136,7 @@ func _load_event_world_state() -> void:
 				"y": y,
 				"item": item_id,
 				"left": left,
+				"map": String(node.get("map", TOWN_MAP)),
 			}
 	var raw_dead: Variant = data.get("creatures", null)
 	if typeof(raw_dead) == TYPE_DICTIONARY:
@@ -1160,6 +1339,7 @@ func save_all() -> void:
 		_save_one(name)
 	_save_interactive_world_state()
 	_save_event_world_state()
+	_save_event_join_state()
 	_save_routine_world_state()
 
 
@@ -1430,6 +1610,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _bank_withdraw(name, payload)
 		"work":
 			answer = _work(name)
+		"join_event", "join":
+			answer = _join_event(name, payload)
 		"shop":
 			answer = _shop_read(name, payload)
 		"buy":
@@ -3404,7 +3586,7 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 ## Reduces the event-owned share left on a tile after a character takes from
 ## a ground pile, so event cleanup never removes a player's own dropped items.
 func _note_event_ground_taken(map_id: String, tile: Vector2i, item_id: String, amount: int) -> void:
-	if map_id != TOWN_MAP or amount <= 0:
+	if amount <= 0:
 		return
 	var remaining := amount
 	for key: Variant in _event_ground:
@@ -3412,6 +3594,8 @@ func _note_event_ground_taken(map_id: String, tile: Vector2i, item_id: String, a
 			break
 		var node: Dictionary = _event_ground[key]
 		if int(node.get("x", -1)) != tile.x or int(node.get("y", -1)) != tile.y or String(node.get("item", "")) != item_id:
+			continue
+		if String(node.get("map", TOWN_MAP)) != map_id:
 			continue
 		var left := int(node.get("left", 0))
 		var used := mini(left, remaining)
@@ -4218,6 +4402,8 @@ func _grant_reason(action: String) -> String:
 			return "drop"
 		"take":
 			return "take"
+		"join_event", "join":
+			return "event join"
 		"trade_offer", "trade_answer", "trade_respond":
 			return "trade"
 		"trade_accept", "trade_decline", "trade_change":
