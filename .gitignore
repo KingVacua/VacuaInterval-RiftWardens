@@ -6,3 +6,4 @@ __pycache__/
 .ruff_cache/
 .pre-push-audit.conf
 server_data/
+*.log
