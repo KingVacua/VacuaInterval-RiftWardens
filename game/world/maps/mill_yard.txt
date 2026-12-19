@@ -1,0 +1,35 @@
+# name: mill_yard
+# time: day
+# legend: g grass
+# legend: . ground
+# legend: , road
+# legend: = pavement
+# legend: # wall
+# legend: ^ wall_top
+# legend: R roof
+# legend: T tree
+# legend: + door
+# legend: o window
+# legend: f fence
+# legend: b bench
+# legend: s sign
+# legend: | lamp
+# height: wall 2
+# height: wall_top 2
+# height: roof 2
+# height: tree 3
+# map
+gggggggggggggggggggg
+ggTTggggggggggggTTgg
+gggggRRRRRRRRggggggg
+ggggg^^^^^^^^ggggggg
+ggggg########ggggggg
+ggsgg##o##o##ggggggg
+ggggg####+###ggggggg
+ggggggggg=gggggggggg
+ggggggggg=gggggggggg
+ggfffffgg=ggffffffgg
+gg.....gg=gg......gg
+gg.....gg,gg...T..gg
+gg..b..gg,gg..s...gg
+ggggggggg,gggggggggg

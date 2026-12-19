@@ -23,7 +23,11 @@ The command removes the saved options file, its backup and temporary files
 before the game starts, so every setting returns to its default. A malformed
 flag such as `--reset-options=yes` prints one plain line
 `Error: --reset-options takes no value.` and exits with code 2. The command
-never changes server rules, protocol 19, items, shop stock or any save file.
+never changes server rules, protocol 20, items, shop stock or any save file.
+
+The Controls tab includes the town event key: **Join event** (`J` or D-pad left)
+takes part in the world event active in your place. It adds no menu; the same
+button is on the town screen when an event is on.
 
 ## Display (UI)
 

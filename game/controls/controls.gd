@@ -196,6 +196,15 @@ const BASE_ACTIONS := [
 		"controller": [{"kind": "joy_button", "button": JOY_BUTTON_DPAD_DOWN}],
 	},
 	{
+		"id": "join_event",
+		"name": "Join event",
+		"description": "Take part in the world event active in this place.",
+		"section": "Town",
+		"contexts": ["town"],
+		"keyboard": [{"kind": "key", "code": KEY_J}],
+		"controller": [{"kind": "joy_button", "button": JOY_BUTTON_DPAD_LEFT}],
+	},
+	{
 		"id": "fight_parry",
 		"name": "Parry",
 		"description": "Press in the open window to parry the next hit.",

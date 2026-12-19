@@ -428,7 +428,8 @@ func _collect_orphans() -> void:
 				if not creature_kind_ids.has(spawn_kind):
 					orphans["events.json"][id] = true
 			elif kind == "gather_node":
-				if not _walkable("town", int(effect.get("x", -1)), int(effect.get("y", -1))):
+				var place_id := String(event.get("place", "town"))
+				if not _walkable(place_id, int(effect.get("x", -1)), int(effect.get("y", -1))):
 					orphans["events.json"][id] = true
 	if not _walkable("town", WorldRest.REST_TILE.x, WorldRest.REST_TILE.y):
 		orphans["rest.json"]["rest"] = true
@@ -1323,6 +1324,31 @@ func _drive_world() -> void:
 	_use_interactive("PLACEHOLDER market well")
 	_use_interactive("PLACEHOLDER market sign")
 	_travel("market_lane", "town")
+	# New place: walk from town to the Mill Yard and back, joining both of its
+	# scheduled events once each.
+	_travel("town", "mill_yard")
+	_clock_to(1, 7 * 60 + 30)
+	if not _has_active_event("PLACEHOLDER mill gather"):
+		_fail("mill gather event is not active at day 1 07:30")
+	else:
+		var mill_gather := _command("join_event", {})
+		if not String(mill_gather["refused"]).is_empty():
+			_fail("mill gather join refused: " + String(mill_gather["refused"]))
+		else:
+			_cover("events.json", "PLACEHOLDER mill gather")
+	_clock_to(1, 10 * 60 + 10)
+	if not _has_active_event("PLACEHOLDER mill work"):
+		_fail("mill work event is not active at day 1 10:10")
+	else:
+		var mill_work := _command("join_event", {})
+		if not String(mill_work["refused"]).is_empty():
+			_fail("mill work join refused: " + String(mill_work["refused"]))
+		else:
+			_cover("events.json", "PLACEHOLDER mill work")
+		var mill_again := _command("join_event", {})
+		if String(mill_again["refused"]).find("already") < 0:
+			_fail("second mill work join was not refused plainly: " + String(mill_again["refused"]))
+	_travel("mill_yard", "town")
 	# Day 1 12:30: work morning event. Two work acts 2.1 seconds apart prove
 	# the 1.5 s cooldown cut (normal cooldown is 3 s).
 	_clock_to(1, 12 * 60 + 30)

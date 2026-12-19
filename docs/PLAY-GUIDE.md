@@ -34,6 +34,7 @@ There are five areas at present. These are current placeholder names:
 - `PLACEHOLDER: Wilds` (`wild`): the first wild area with creatures.
 - `PLACEHOLDER: Market Lane` (`market_lane`): the market, well, sign and gate.
 - `PLACEHOLDER: The Wood` (`wood`): the wood with a chest, lever and campfire.
+- PLACEHOLDER: The Mill Yard (`mill_yard`): the safe mill yard with wall, roof and tree height fields.
 - `PLACEHOLDER: The Shore` (`shore`): the shore with a gate, lever and campfire.
 
 Walk onto an exit tile to travel to the next area. You arrive at the matching
@@ -124,6 +125,23 @@ placeholder events:
 - `PLACEHOLDER: Town Gather Node` (`PLACEHOLDER gather day`): day 5 only from
   10:00 to 12:00. A small gather pile appears in Town.
 
+- `PLACEHOLDER: Mill Yard Gather` (`PLACEHOLDER mill gather`): every game day
+  in The Mill Yard from 07:00 to 08:00. A gather pile appears in the yard.
+- `PLACEHOLDER: Mill Yard Work` (`PLACEHOLDER mill work`): every game day in
+  The Mill Yard from 10:00 to 11:00. Mill work waits a little less between acts.
+
+When an event is on in your place, the town view shows one plain line for it.
+Press `J` or D-pad left, or press the Take part button, to join once. Joining
+gives one small real result: one item or one skill use. A second join is
+refused plainly, and the join state is saved in event_join_state.json beside
+routine_state.json, so a restart does not give it twice.
+
+## The Mill Yard
+
+PLACEHOLDER: The Mill Yard (`mill_yard`) is a safe new place. In Town, walk
+to `20, 0` to enter The Mill Yard. In The Mill Yard, `9, 13` returns to Town.
+It has walls, a roof and trees that use the map height fields.
+
 The server clock starts at day 1, 6:40 and moves one game minute per real
-second. Event names, hours and effects are placeholder data in
+second. Event names, hours, effects and join results are placeholder data in
 `game/world/events.json` and can change without code edits.

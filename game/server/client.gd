@@ -142,6 +142,7 @@ var _keep_alive_time := 0.0
 @onready var _reflection: Control = $Margin/Rows/Main/Game/Reflection
 @onready var _town = $Margin/Rows/Main/Town
 @onready var _town_line: Label = $Margin/Rows/Main/TownLine
+@onready var _event_button: Button = $Margin/Rows/Main/EventButton
 @onready var _shop_line: Label = $Margin/Rows/Main/ShopLine
 @onready var _map_line: Label = $Margin/Rows/Main/MapLine
 @onready var _command: LineEdit = $Margin/Rows/Main/Command
@@ -190,6 +191,7 @@ func _ready() -> void:
 	_town.clicked.connect(_on_town_clicked)
 	_town.cancelled.connect(_on_town_cancel)
 	_command.text_submitted.connect(_on_command_submitted)
+	_event_button.pressed.connect(_on_event_pressed)
 	_back.pressed.connect(send.bind("close", {}))
 	_fight.picked.connect(_on_fight_pick)
 	_fight.moved.connect(_on_fight_move)
@@ -685,6 +687,11 @@ func _apply_events(data: Dictionary) -> void:
 					"name": String(active_entry.get("name", "")),
 					"description": String(active_entry.get("description", "")),
 					"kind": String(active_entry.get("kind", "")),
+					"place": String(active_entry.get("place", "")),
+					"line": String(active_entry.get("line", "")),
+					"hour": int(active_entry.get("hour", 0)),
+					"minute": int(active_entry.get("minute", 0)),
+					"length": int(active_entry.get("length", 0)),
 					"effects": effects_clean,
 					"spans": spans_clean,
 				})
@@ -696,6 +703,11 @@ func _apply_events(data: Dictionary) -> void:
 				"name": String(next_src.get("name", "")),
 				"description": String(next_src.get("description", "")),
 				"kind": String(next_src.get("kind", "")),
+				"place": String(next_src.get("place", "")),
+				"line": String(next_src.get("line", "")),
+				"hour": int(next_src.get("hour", 0)),
+				"minute": int(next_src.get("minute", 0)),
+				"length": int(next_src.get("length", 0)),
 				"start_day": int(next_src.get("start_day", 0)),
 				"start_minute": int(next_src.get("start_minute", 0)),
 				"starts_at": String(next_src.get("starts_at", "")),
@@ -959,6 +971,15 @@ func _show_view() -> void:
 	_game.visible = page and not in_fight
 	_town.visible = not page and not in_fight
 	_town_line.visible = not page and not in_fight
+	var event_here: Dictionary = (
+		view.get("event_here", {}) if typeof(view.get("event_here", null)) == TYPE_DICTIONARY else {}
+	)
+	var has_event := not event_here.is_empty() and not String(event_here.get("id", "")).is_empty()
+	_event_button.visible = not page and not in_fight and has_event
+	if has_event:
+		var event_joined := bool(event_here.get("joined", false))
+		_event_button.disabled = event_joined
+		_event_button.text = "Event joined" if event_joined else "Take part"
 	var shop_text := shop_panel_text()
 	_shop_line.text = shop_text
 	_shop_line.visible = not page and not in_fight and not shop_text.is_empty()
@@ -977,7 +998,9 @@ func _show_view() -> void:
 		else:
 			var line := String(view.get("line", ""))
 			var tip := line
-			if tip.is_empty() and bool(view.get("resting", false)):
+			if tip.is_empty() and has_event:
+				tip = String(event_here.get("line", ""))
+			elif tip.is_empty() and bool(view.get("resting", false)):
 				tip = (
 					"Resting: health "
 					+ str(int(view.get("health", 0)))
@@ -1000,6 +1023,7 @@ func _show_view() -> void:
 					tip = (
 						"PLACEHOLDER: Click the ground to walk. Press E on the marked tile for the chapter. "
 						+ "Press F next to the training partner for a fight. "
+						+ "Press J to join an event here. "
 						+ "Type fight <name> to challenge a nearby player."
 					)
 			var challenge_text := challenge_line()
@@ -1297,6 +1321,9 @@ func _handle_town_action(action: String, event: InputEvent) -> bool:
 		"rest":
 			send("rest", {})
 			return true
+		"join_event":
+			send("join_event", {})
+			return true
 		"cancel":
 			_on_town_cancel()
 			return true
@@ -1487,6 +1514,10 @@ func _on_confirm_email_change() -> void:
 
 func _on_delete_account() -> void:
 	send("delete_account", {"password": _account_pw.text})
+
+
+func _on_event_pressed() -> void:
+	send("join_event", {})
 
 
 func _on_log_out() -> void:

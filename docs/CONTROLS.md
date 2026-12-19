@@ -17,7 +17,7 @@ all actions. Changes are saved on disk as soon as you make them.
 - Talk with `T`, or press `Enter` to type in the chat line.
 - Open your bag with `I`, your character and skills with `C`, and the map with
   `M`.
-- Use the town services: shop `P`, bank `B`, work `G`, rest `R`.
+- Use the town services: shop `P`, bank `B`, work `G`, rest `R`, join an event `J`.
 - Start a fight with the training partner using `F`.
 - In a fight, use moves 1 to 10 with the number keys `1` to `0`, and parry with
   `Space`.
@@ -33,8 +33,8 @@ all actions. Changes are saved on disk as soon as you make them.
 - Pick with `Y`; talk with `L3` and chat with `R3`.
 - Use the bag on `LB` and the character sheet on `RB`. Open the map with
   `Back`.
-- Use the shop on `LT`, the bank on `RT`, work on `D-pad up`, and rest on
-  `D-pad down`.
+- Use the shop on `LT`, the bank on `RT`, work on `D-pad up`, rest on
+  `D-pad down`, and join an event on `D-pad left`.
 - Start a fight with the training partner using `X`.
 - In a fight, the ten moves are on `X`, `Y`, `LB`, `RB`, `LT`, `RT`, and the
   four right-stick directions. Parry is on `L3`.
@@ -73,6 +73,7 @@ two actions can be used on the same screen.
 | Bank | `B` | `RT` | Ask the bank for your stored items. |
 | Work | `G` | D-pad up | Do a work shift at the work spot. |
 | Rest | `R` | D-pad down | Rest at the rest spot to get your health back. |
+| Join event | `J` | D-pad left | Take part in the world event active in this place. |
 
 ### Fight
 
