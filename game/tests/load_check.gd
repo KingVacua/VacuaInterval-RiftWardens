@@ -429,12 +429,25 @@ func _send_walks(targets: Dictionary) -> void:
 
 func _wait_for_walks(targets: Dictionary) -> bool:
 	var deadline := Time.get_ticks_msec() + WALK_TIMEOUT_MS
+	var retries: Dictionary = {}
 	while Time.get_ticks_msec() < deadline:
 		var all_here := true
 		for name: String in targets:
 			var tile: Vector2i = targets[name]
 			if _tile_of_player(name) != tile:
 				all_here = false
+				if data_by_name.has(name):
+					var entry: Dictionary = data_by_name[name]
+					if bool(entry.get("seated", false)) and bool(entry.get("connected", false)):
+						var client = entry["client"]
+						var route: Array = world.rules.players.get(name, {}).get("path", [])
+						if (
+							String(client.view.get("line", "")) == "that tile is blocked"
+							and route.is_empty()
+							and int(retries.get(name, 0)) < 8
+						):
+							retries[name] = int(retries.get(name, 0)) + 1
+							client.send("walk", {"to": {"x": tile.x, "y": tile.y}})
 				break
 		if all_here:
 			_observe_crowd()

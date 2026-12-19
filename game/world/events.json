@@ -59,7 +59,7 @@
         {"type": "one_off", "day": 5, "start": "10:00", "end": "12:00"}
       ],
       "effects": [
-        {"kind": "gather_node", "item": "item-might", "count": 1, "x": 16, "y": 14}
+        {"kind": "gather_node", "item": "item-might", "count": 1, "x": 17, "y": 15}
       ]
     }
   ]

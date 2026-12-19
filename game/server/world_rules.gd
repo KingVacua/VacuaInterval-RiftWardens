@@ -388,6 +388,8 @@ var interactives_path := WorldInteractives.CONFIG_PATH
 var _interactive_state_loaded := false
 var _event_announcements: Array = []
 var _event_ground: Dictionary = {}
+var _event_ground_loaded: Dictionary = {}
+var _event_creatures_dead: Dictionary = {}
 var _event_spawn_sig := ""
 ## The townspeople and their daily plan, owned by the server.
 var people
@@ -439,12 +441,12 @@ func start(path: String, save_path := "") -> bool:
 	errors.append_array(Discoveries.validate(discoveries_config, progress_config))
 	areas = WorldAreas.new()
 	if not areas.setup(areas_path):
-		errors.append_array(areas.errors)
-		return false
+		return _config_failure("areas.json", areas_path, areas.errors)
 	maps = areas.maps
 	map = maps.get(TOWN_MAP, null)
 	if map == null:
-		errors.append("areas data has no town map")
+		errors.append("areas.json: areas data has no town map")
+		_abort_start()
 		return false
 	map_name = String(map.name)
 	party = Rules.new_party([], roles, {})
@@ -462,8 +464,7 @@ func start(path: String, save_path := "") -> bool:
 	env = env_override if env_override != null else WorldEnv.new()
 	world_events = WorldEvents.new()
 	if not world_events.setup(events_path):
-		errors.append_array(world_events.errors)
-		return false
+		return _config_failure("events.json", events_path, world_events.errors)
 	people = WorldPeople.new()
 	people.setup(map, env.minute)
 	life = WorldLife.new()
@@ -479,27 +480,34 @@ func start(path: String, save_path := "") -> bool:
 	creatures = WorldCreatures.new()
 	if not creatures.setup_areas(areas.all_areas(), maps):
 		errors.append_array(creatures.errors)
+		_abort_start()
 		return false
 	var event_error_count := errors.size()
 	_validate_event_effects()
 	if errors.size() > event_error_count:
-		return false
+		var effect_errors: Array = errors.slice(event_error_count)
+		errors.resize(event_error_count)
+		return _config_failure("events.json", events_path, effect_errors)
 	shop_config = WorldShop.load_config(shop_config_path)
 	var shop_errors: Array = WorldShop.validate(shop_config, items)
 	if not shop_errors.is_empty():
 		errors.append_array(shop_errors)
+		_abort_start()
 		return false
 	shop = WorldShop.new()
 	shop.setup(WorldShop.starting_wallet(shop_config))
 	interactives = WorldInteractives.new()
 	if not interactives.setup(interactives_path, areas, maps, items):
-		errors.append_array(interactives.errors)
-		return false
+		return _config_failure("interactives.json", interactives_path, interactives.errors)
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
 		errors.append("rest config is missing or invalid: " + WorldRest.CONFIG_PATH)
+		_abort_start()
+		return false
 	if map != null and map.rest != WorldRest.REST_TILE:
 		errors.append("town rest tile does not match world_rest REST_TILE")
+		_abort_start()
+		return false
 	trainer_conf = {}
 	var trainer_text := FileAccess.get_file_as_string(TRAINER)
 	if not trainer_text.is_empty():
@@ -511,12 +519,64 @@ func start(path: String, save_path := "") -> bool:
 	_board_cleared = false
 	_event_announcements = []
 	_event_ground = {}
+	_event_ground_loaded = {}
+	_event_creatures_dead = {}
 	_event_spawn_sig = ""
 	world_events.prime(env.total_minutes())
+	_load_event_world_state()
 	_sync_event_world()
 	_interactive_state_loaded = false
 	_load_interactive_world_state()
 	return true
+
+
+## Stops start after a bad data file and leaves no half-loaded world behind.
+func _config_failure(file_name: String, path: String, raw_errors: Array) -> bool:
+	var line := "invalid data"
+	if not raw_errors.is_empty():
+		line = String(raw_errors[0])
+	line = line.replace("\r", " ").replace("\n", " ").strip_edges()
+	if line.is_empty():
+		line = "invalid data"
+	errors.append(file_name + " (" + path + "): " + line)
+	_abort_start()
+	return false
+
+
+func _abort_start() -> void:
+	areas = null
+	maps = {}
+	map = null
+	map_name = "town"
+	party = {}
+	beat_id = ""
+	check = {}
+	finished = false
+	advanced_beat = ""
+	world_events = null
+	people = null
+	life = null
+	talk = null
+	trade = null
+	bank = null
+	ground = null
+	creatures = null
+	shop = null
+	interactives = null
+	env = null
+	players = {}
+	order = []
+	fights = {}
+	challenges = {}
+	_event_announcements = []
+	_event_ground = {}
+	_event_ground_loaded = {}
+	_event_creatures_dead = {}
+	_event_spawn_sig = ""
+	_interactive_state_loaded = false
+	_trade_pending = {}
+	_expired_trade_names = {}
+	_board_cleared = false
 
 
 ## A player joins, or comes back with the same name. The role and the character
@@ -555,6 +615,7 @@ func join(name: String, peer := 0) -> Dictionary:
 		"rest_elapsed": 0.0,
 		"work": {},
 		"interactive_taken": {},
+		"interactive_rest": {},
 		"fight_id": "",
 		"fight_log": [],
 		"last_fight": {},
@@ -815,7 +876,7 @@ func _sync_event_world() -> bool:
 	if spawn_sig != _event_spawn_sig:
 		_event_spawn_sig = spawn_sig
 		if creatures != null:
-			creatures.set_event_creatures(spawn_entries)
+			creatures.set_event_creatures(spawn_entries, _event_creatures_dead)
 		changed = true
 	for key: Variant in _event_ground.keys():
 		if wanted_ground.has(key):
@@ -837,17 +898,67 @@ func _sync_event_world() -> bool:
 			continue
 		var node: Dictionary = wanted_ground[key]
 		var tile := Vector2i(int(node.get("x", 0)), int(node.get("y", 0)))
-		if ground != null and ground.add_items(
-			tile, String(node.get("item", "")), int(node.get("count", 1)), TOWN_MAP
-		):
-			_event_ground[key] = {
-				"x": tile.x,
-				"y": tile.y,
-				"item": String(node.get("item", "")),
-				"left": int(node.get("count", 1)),
-			}
-			changed = true
+		var left := int(node.get("count", 1))
+		if _event_ground_loaded.has(key):
+			var saved_node: Dictionary = _event_ground_loaded[key]
+			left = clampi(int(saved_node.get("left", 0)), 0, int(node.get("count", 1)))
+			_event_ground_loaded.erase(key)
+		_event_ground[key] = {
+			"x": tile.x,
+			"y": tile.y,
+			"item": String(node.get("item", "")),
+			"left": left,
+		}
+		changed = true
+		if ground != null and left > 0:
+			ground.add_items(tile, String(node.get("item", "")), left, TOWN_MAP)
 	return changed
+
+
+## Loads saved event ground amounts and defeated event creature keys.
+func _load_event_world_state() -> void:
+	if store == null or String(store.root).is_empty():
+		return
+	store.recover_state_file(WorldEvents.STATE_NAME)
+	var path := String(store.root).path_join(WorldEvents.STATE_NAME)
+	var data: Dictionary = store.read_json(path)
+	if data.is_empty():
+		return
+	var raw_ground: Variant = data.get("ground", null)
+	if typeof(raw_ground) == TYPE_DICTIONARY:
+		for raw_key: Variant in raw_ground:
+			var node_raw: Variant = (raw_ground as Dictionary)[raw_key]
+			if typeof(node_raw) != TYPE_DICTIONARY:
+				continue
+			var node: Dictionary = node_raw
+			var x := int(node.get("x", -1))
+			var y := int(node.get("y", -1))
+			var item_id := String(node.get("item", ""))
+			var left := int(node.get("left", 0))
+			if x < 0 or y < 0 or item_id.is_empty() or left < 0:
+				continue
+			_event_ground_loaded[String(raw_key)] = {
+				"x": x,
+				"y": y,
+				"item": item_id,
+				"left": left,
+			}
+	var raw_dead: Variant = data.get("creatures", null)
+	if typeof(raw_dead) == TYPE_DICTIONARY:
+		for raw_key: Variant in raw_dead:
+			if bool((raw_dead as Dictionary)[raw_key]):
+				_event_creatures_dead[String(raw_key)] = true
+
+
+## Saves event ground amounts and defeated event creature keys through the store.
+func _save_event_world_state() -> void:
+	if store == null or String(store.root).is_empty():
+		return
+	var path := String(store.root).path_join(WorldEvents.STATE_NAME)
+	store.write_json(
+		path,
+		{"ground": _event_ground.duplicate(true), "creatures": _event_creatures_dead.duplicate(true)}
+	)
 
 
 ## Work wait after any active work_bonus effects, never below zero.
@@ -962,6 +1073,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"rest_elapsed": 0.0,
 		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
 		"interactive_taken": {},
+		"interactive_rest": {},
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
@@ -970,6 +1082,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
 	_load_interactive_taken(name, doc)
+	_load_interactive_rest(name, doc)
 	order.append(name)
 	_skip_turn_to_a_seat()
 	return view(name)
@@ -1004,6 +1117,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"rest_elapsed": 0.0,
 		"work": WorldWork.normalize(doc.get(WorldWork.FIELD, {})),
 		"interactive_taken": {},
+		"interactive_rest": {},
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
@@ -1012,6 +1126,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
 	_load_interactive_taken(name, doc)
+	_load_interactive_rest(name, doc)
 	order.append(name)
 	_add_role(role)
 	if beat_id.is_empty() and not finished:
@@ -1028,6 +1143,7 @@ func save_all() -> void:
 	for name: String in players:
 		_save_one(name)
 	_save_interactive_world_state()
+	_save_event_world_state()
 
 
 func _save_one(name: String) -> void:
@@ -1062,6 +1178,7 @@ func _save_one(name: String) -> void:
 		"wallet": shop.wallet_of(name) if shop != null else 0,
 		"work": WorldWork.normalize(p.get("work", {})),
 		"interactive_taken": _interactive_taken_of(p).keys(),
+		"interactive_rest": p.get("interactive_rest", {}).duplicate(true) if typeof(p.get("interactive_rest", {})) == TYPE_DICTIONARY else {},
 		"interactive_world": interactives.snapshot() if interactives != null else {},
 		"fight_log": p.get("fight_log", []),
 		"last_fight": p.get("last_fight", {}),
@@ -1325,12 +1442,12 @@ func step() -> bool:
 		var route: Array = p.get("path", [])
 		if route.is_empty():
 			continue
-		_end_rest(name)
 		var next: Vector2i = route.pop_front()
 		p["path"] = route
 		var map_id := _map_of_player(name)
 		var exit: Dictionary = areas.exit_at(map_id, next) if areas != null else {}
 		if not exit.is_empty():
+			_end_rest(name)
 			if _travel_exit(name, map_id, exit):
 				if grant_active:
 					_grant_reasons[name] = "gate"
@@ -1340,6 +1457,14 @@ func step() -> bool:
 			p["line"] = EXIT_BLOCKED_LINE
 			moved = true
 			continue
+		var here_map = _map_of(map_id)
+		var blocked: bool = here_map == null or not here_map.walkable(next.x, next.y) or _blocked_tiles(map_id, name).has(next)
+		if blocked:
+			p["path"] = []
+			p["line"] = "that tile is blocked"
+			moved = true
+			continue
+		_end_rest(name)
 		p["x"] = next.x
 		p["y"] = next.y
 		if map_id == TOWN_MAP:
@@ -1357,29 +1482,42 @@ func step() -> bool:
 ## "Walk to this tile". The server checks the tile and finds the path itself,
 ## so a client never says where its character is.
 func _walk(name: String, payload: Dictionary) -> Dictionary:
-	_end_rest(name)
 	if map == null:
-		return {"view": view(name), "changed": false, "ignored": "no map"}
+		return _no_change(name, "no map")
 	var p: Dictionary = players[name]
 	if bool(p.get("page", false)):
-		return {"view": view(name), "changed": false, "ignored": "the chapter is open"}
-	var to := _tile_of(payload.get("to", {}))
-	if to.x < 0:
-		return {"view": view(name), "changed": false, "ignored": "no tile"}
-	var player_map = _map_of(_map_of_player(name))
+		return _no_change(name, "the chapter is open")
+	for key: Variant in payload:
+		if String(key) != "to":
+			return _no_change(name, SERVER_OWNS_AREAS)
+	var raw_to: Variant = payload.get("to", null)
+	if typeof(raw_to) != TYPE_DICTIONARY:
+		return _no_change(name, "no tile")
+	for key: Variant in raw_to:
+		if String(key) != "x" and String(key) != "y":
+			return _no_change(name, SERVER_OWNS_AREAS)
+	var to := _strict_tile_of(raw_to)
+	if to.x < 0 or to.y < 0:
+		return _no_change(name, "no tile")
+	var map_id := _map_of_player(name)
+	var player_map = _map_of(map_id)
 	if player_map == null:
-		return {"view": view(name), "changed": false, "ignored": "no map"}
+		return _no_change(name, "no map")
 	if not player_map.walkable(to.x, to.y):
-		return {"view": view(name), "changed": false, "ignored": "that tile is blocked"}
+		return _no_change(name, "that tile is blocked")
+	var blocked := _blocked_tiles(map_id, name)
+	if blocked.has(to):
+		return _no_change(name, "that tile is blocked")
 	var from := Vector2i(int(p["x"]), int(p["y"]))
-	var route: Array = PathFinder.find(player_map, from, to)
+	var route: Array = PathFinder.find(player_map, from, to, blocked)
 	if route.is_empty():
-		return {"view": view(name), "changed": false, "ignored": "no way there"}
+		return _no_change(name, "no way there")
+	_end_rest(name)
 	if _in_fight(name):
 		_end_fight_state(name, _fight_left_line(name, "walked away"))
 	p["path"] = route
 	p["line"] = ""
-	return {"view": view(name), "changed": true}
+	return {"view": view(name), "changed": true, "ignored": ""}
 
 
 func _stop(name: String) -> Dictionary:
@@ -2145,6 +2283,10 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 		if creatures != null:
 			var cid := String(fight.creature_id)
 			var creature: Dictionary = creatures.mark_defeated(cid)
+			if cid.begins_with("event:"):
+				var occurrence := String(creature.get("occurrence", ""))
+				if not occurrence.is_empty():
+					_event_creatures_dead[occurrence + "|" + cid] = true
 			var kind_id := String(fight.creature_kind_id)
 			if kind_id.is_empty():
 				kind_id = String(creature.get("kind", ""))
@@ -2437,6 +2579,19 @@ func _interactive_taken_of(p: Dictionary) -> Dictionary:
 	if typeof(raw) == TYPE_DICTIONARY:
 		return raw
 	return {}
+
+
+func _load_interactive_rest(name: String, doc: Dictionary) -> void:
+	if not players.has(name):
+		return
+	var rest: Dictionary = {}
+	var raw: Variant = doc.get("interactive_rest", null)
+	if typeof(raw) == TYPE_DICTIONARY:
+		for key: Variant in raw:
+			var minute_raw: Variant = (raw as Dictionary)[key]
+			if typeof(minute_raw) == TYPE_INT or typeof(minute_raw) == TYPE_FLOAT:
+				rest[String(key)] = int(minute_raw)
+	players[name]["interactive_rest"] = rest
 
 
 ## Loads saved open, gate, lever and lit states from the server store.
@@ -3164,12 +3319,20 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 			var health := _health_of(name)
 			if health >= full:
 				return _no_change(name, WorldRest.FULL_HEALTH_LINE)
+			var now_minute: int = int(env.total_minutes()) if env != null else 0
+			var rest_uses: Dictionary = {}
+			if typeof(p.get("interactive_rest", null)) == TYPE_DICTIONARY:
+				rest_uses = p.get("interactive_rest", {})
+			if int(rest_uses.get(target, -999999)) == now_minute:
+				return _no_change(name, WorldInteractives.ALREADY_USED_LINE)
 			var amount := maxi(1, int(effect.get("health", 1)))
 			var next := mini(full, health + amount)
 			var role := String(p.get("role", ""))
 			var health_table: Dictionary = party.get("health", {})
 			health_table[role] = next
 			party["health"] = health_table
+			rest_uses[target] = now_minute
+			p["interactive_rest"] = rest_uses
 			line = "you rest: health +" + str(next - health) + ", now " + str(next) + " of " + str(full)
 			changed = true
 		"light":
@@ -3386,6 +3549,40 @@ func _exits_view(map_id: String) -> Array:
 	return out
 
 
+## Tiles a walking player cannot enter on one map: people, other online
+## players, and closed doors or gates from interactives.json.
+func _blocked_tiles(map_id: String, except_name: String) -> Dictionary:
+	var blocked: Dictionary = {}
+	if people != null and map_id == TOWN_MAP:
+		for entry: Dictionary in people.state():
+			blocked[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = true
+	for other: String in players:
+		if other == except_name:
+			continue
+		if not bool(players[other].get("online", false)):
+			continue
+		if _map_of_player(other) != map_id:
+			continue
+		blocked[Vector2i(int(players[other].get("x", -1)), int(players[other].get("y", -1)))] = true
+	if interactives != null:
+		for raw_entry: Variant in interactives.entries:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw_entry
+			if String(entry.get("map", "")) != map_id:
+				continue
+			var kind := String(entry.get("kind", ""))
+			if kind != "door" and kind != "gate":
+				continue
+			var effect: Dictionary = entry.get("effect", {})
+			if not ["open_close", "open", "close"].has(String(effect.get("kind", ""))):
+				continue
+			var entry_id := String(entry.get("id", ""))
+			if not interactives.is_open(entry_id):
+				blocked[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = true
+	return blocked
+
+
 ## True when one person or another online player already stands on a tile.
 func _tile_occupied(map_id: String, tile: Vector2i, except_name: String) -> bool:
 	if people != null and map_id == TOWN_MAP:
@@ -3432,7 +3629,7 @@ func _travel_exit(name: String, from_id: String, exit: Dictionary) -> bool:
 		return false
 	if dest.tile_at(tile.x, tile.y) == "void" or not dest.walkable(tile.x, tile.y):
 		return false
-	if _tile_occupied(to_id, tile, name):
+	if _blocked_tiles(to_id, name).has(tile):
 		return false
 	if _in_fight(name):
 		_end_fight_state(name, _fight_left_line(name, "walked away"))
@@ -3537,11 +3734,41 @@ func _saved_place(doc: Dictionary, fallback: Vector2i) -> Dictionary:
 
 func _start_tile() -> Vector2i:
 	var index := players.size() % START_TILES.size()
+	var here_map := String(map.name) if map != null else TOWN_MAP
+	var blocked := _blocked_tiles(here_map, "")
 	for step in START_TILES.size():
 		var tile: Vector2i = START_TILES[(index + step) % START_TILES.size()]
-		if map == null or map.walkable(tile.x, tile.y):
+		if map == null or (map.walkable(tile.x, tile.y) and not blocked.has(tile)):
+			return tile
+	for step in START_TILES.size():
+		var tile: Vector2i = START_TILES[(index + step) % START_TILES.size()]
+		if map != null and map.walkable(tile.x, tile.y):
 			return tile
 	return Vector2i(0, 0)
+
+
+func _strict_tile_of(data: Variant) -> Vector2i:
+	if typeof(data) != TYPE_DICTIONARY:
+		return Vector2i(-1, -1)
+	var d: Dictionary = data
+	if not d.has("x") or not d.has("y"):
+		return Vector2i(-1, -1)
+	var x := _strict_whole(d["x"])
+	var y := _strict_whole(d["y"])
+	if x < 0 or y < 0:
+		return Vector2i(-1, -1)
+	return Vector2i(x, y)
+
+
+func _strict_whole(raw: Variant) -> int:
+	if typeof(raw) == TYPE_INT:
+		return int(raw) if int(raw) >= 0 and int(raw) <= 1000000 else -1
+	if typeof(raw) == TYPE_FLOAT:
+		var value := float(raw)
+		if not is_finite(value) or value != floorf(value) or value < 0.0 or value > 1000000.0:
+			return -1
+		return int(value)
+	return -1
 
 
 func _tile_of(data) -> Vector2i:

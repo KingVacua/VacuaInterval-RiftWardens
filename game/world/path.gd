@@ -9,9 +9,10 @@ const STEPS := [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, 0)
 
 
 ## The tiles to step on, or an empty list when the target is blocked or cannot
-## be reached.
-static func find(map, from: Vector2i, to: Vector2i) -> Array:
-	if not map.walkable(to.x, to.y):
+## be reached. Optional blocked tiles (people, other players, closed doors or
+## gates) are treated as walls and never entered.
+static func find(map, from: Vector2i, to: Vector2i, blocked: Dictionary = {}) -> Array:
+	if not map.walkable(to.x, to.y) or blocked.has(to):
 		return []
 	if from == to or not map.walkable(from.x, from.y):
 		return []
@@ -25,7 +26,7 @@ static func find(map, from: Vector2i, to: Vector2i) -> Array:
 			return _rebuild(came, from, to)
 		for step: Vector2i in STEPS:
 			var next := here + step
-			if came.has(next) or not map.walkable(next.x, next.y):
+			if came.has(next) or not map.walkable(next.x, next.y) or blocked.has(next):
 				continue
 			came[next] = here
 			queue.append(next)

@@ -107,8 +107,8 @@ func setup(path := CONFIG_PATH, areas = null, maps: Dictionary = {}, items: Dict
 	if list.size() > MAX_ENTRIES:
 		errors.append("interactive data has too many interactive entries: " + str(list.size()))
 	var used_tiles: Dictionary = {}
-	for raw_entry: Variant in list:
-		_load_entry(raw_entry, areas, maps, items, used_tiles)
+	for raw_index in list.size():
+		_load_entry(list[raw_index], areas, maps, items, used_tiles, raw_index)
 	if entries.is_empty() and errors.is_empty():
 		errors.append("interactive data has no valid interactive entry")
 	if not errors.is_empty():
@@ -150,19 +150,24 @@ func _is_whole(raw: Variant) -> bool:
 
 
 func _load_entry(
-	raw_entry: Variant, areas, maps: Dictionary, items: Dictionary, used_tiles: Dictionary
+	raw_entry: Variant,
+	areas,
+	maps: Dictionary,
+	items: Dictionary,
+	used_tiles: Dictionary,
+	index: int = 0
 ) -> void:
 	if typeof(raw_entry) != TYPE_DICTIONARY:
-		errors.append("an interactive entry is not an object")
+		errors.append("interactive entry #" + str(index) + " is not an object")
 		return
 	var data: Dictionary = raw_entry
 	var raw_id: Variant = data.get("id", null)
 	if typeof(raw_id) != TYPE_STRING:
-		errors.append("an interactive entry has no id")
+		errors.append("interactive entry #" + str(index) + " has no id")
 		return
 	var entry_id := String(raw_id).strip_edges()
 	if entry_id.is_empty() or not _plain_text(entry_id, MAX_ID_LENGTH):
-		errors.append("an interactive entry has a bad id")
+		errors.append("interactive entry #" + str(index) + " has a bad id")
 		return
 	if by_id.has(entry_id):
 		errors.append("the interactive id is repeated: " + entry_id)

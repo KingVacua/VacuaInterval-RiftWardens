@@ -621,6 +621,7 @@ func _interactives_list(raw: Variant) -> Array:
 			{
 				"id": String(data.get("id", "")),
 				"kind": String(data.get("kind", "")),
+				"map": String(data.get("map", "")),
 				"x": int(data.get("x", 0)),
 				"y": int(data.get("y", 0)),
 				"label": String(data.get("label", "")),

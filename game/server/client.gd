@@ -64,6 +64,8 @@ var board_tile := Vector2i(-1, -1)
 var board_notices: Array = []
 ## The last clear refusal line from the server or from a bad command.
 var last_refusal := ""
+## The general event schedule from the last server view: active, next and lead.
+var event_schedule: Dictionary = {}
 ## The open trade from the server, or {} after it closes.
 var trade: Dictionary = {}
 ## This character's own items, as the server sent them in the view.
@@ -656,6 +658,57 @@ func _apply_events(data: Dictionary) -> void:
 			while speech.size() > 20:
 				speech.pop_front()
 			_refresh_talk_line()
+	else:
+		# The same top-level events key carries the general schedule object.
+		var schedule: Dictionary = events if typeof(events) == TYPE_DICTIONARY else {}
+		var active_clean: Array = []
+		if typeof(schedule.get("active", null)) == TYPE_ARRAY:
+			for raw_active: Variant in schedule.get("active", []):
+				if typeof(raw_active) != TYPE_DICTIONARY:
+					continue
+				var active_entry: Dictionary = raw_active
+				var effects_clean: Array = []
+				if typeof(active_entry.get("effects", null)) == TYPE_ARRAY:
+					for raw_effect: Variant in active_entry.get("effects", []):
+						if typeof(raw_effect) == TYPE_DICTIONARY:
+							effects_clean.append((raw_effect as Dictionary).duplicate(true))
+				var spans_clean: Array = []
+				if typeof(active_entry.get("spans", null)) == TYPE_ARRAY:
+					for raw_span: Variant in active_entry.get("spans", []):
+						if typeof(raw_span) == TYPE_DICTIONARY:
+							spans_clean.append({
+								"from": int((raw_span as Dictionary).get("from", 0)),
+								"to": int((raw_span as Dictionary).get("to", 0)),
+							})
+				active_clean.append({
+					"id": String(active_entry.get("id", "")),
+					"name": String(active_entry.get("name", "")),
+					"description": String(active_entry.get("description", "")),
+					"kind": String(active_entry.get("kind", "")),
+					"effects": effects_clean,
+					"spans": spans_clean,
+				})
+		var next_clean: Dictionary = {}
+		if typeof(schedule.get("next", null)) == TYPE_DICTIONARY and not (schedule.get("next", {}) as Dictionary).is_empty():
+			var next_src: Dictionary = schedule.get("next", {})
+			next_clean = {
+				"id": String(next_src.get("id", "")),
+				"name": String(next_src.get("name", "")),
+				"description": String(next_src.get("description", "")),
+				"kind": String(next_src.get("kind", "")),
+				"start_day": int(next_src.get("start_day", 0)),
+				"start_minute": int(next_src.get("start_minute", 0)),
+				"starts_at": String(next_src.get("starts_at", "")),
+				"in_minutes": int(next_src.get("in_minutes", 0)),
+			}
+		if typeof(events) == TYPE_DICTIONARY:
+			event_schedule = {
+				"active": active_clean,
+				"next": next_clean,
+				"announce_before_minutes": int(schedule.get("announce_before_minutes", 0)),
+			}
+		else:
+			event_schedule = {}
 	var nearby: Variant = data.get("nearby", null)
 	if typeof(nearby) == TYPE_ARRAY:
 		nearby_names = []

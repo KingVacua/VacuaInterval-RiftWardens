@@ -222,9 +222,10 @@ func _all_creatures() -> Array:
 
 
 ## Replaces the creatures added by active world events. Ids start with
-## event:, so fixed map spawns and their respawn state stay untouched. A
-## restart rebuilds these from the event clock alone.
-func set_event_creatures(event_entries: Array) -> void:
+## event:, so fixed map spawns and their respawn state stay untouched. An
+## event creature never respawns inside its occurrence, and a defeated event
+## creature key is restored by the server store after a restart.
+func set_event_creatures(event_entries: Array, dead_keys: Dictionary = {}) -> void:
 	var kept: Array = []
 	for creature: Dictionary in creatures:
 		if not String(creature.get("id", "")).begins_with("event:"):
@@ -241,9 +242,12 @@ func set_event_creatures(event_entries: Array) -> void:
 		var kind: Dictionary = entry.get("def", {})
 		var x := int(event_entry.get("x", 0))
 		var y := int(event_entry.get("y", 0))
+		var occurrence := String(event_entry.get("occurrence", ""))
+		var cid := "event:" + String(event_entry.get("event", kind_id)) + "@" + str(x) + "," + str(y)
+		var dead := dead_keys.has(occurrence + "|" + cid)
 		creatures.append(
 			{
-				"id": "event:" + String(event_entry.get("event", kind_id)) + "@" + str(x) + "," + str(y),
+				"id": cid,
 				"map": WILD_MAP,
 				"kind": kind_id,
 				"name": String(kind.get("name", "")),
@@ -252,13 +256,15 @@ func set_event_creatures(event_entries: Array) -> void:
 				"y": y,
 				"spawn_x": x,
 				"spawn_y": y,
-				"health": maxi(1, int(kind.get("health", 1))),
+				"health": 0 if dead else maxi(1, int(kind.get("health", 1))),
 				"health_max": maxi(1, int(kind.get("health", 1))),
 				"respawn_seconds": float(entry.get("respawn_seconds", respawn_seconds)),
-				"alive": true,
+				"alive": not dead,
 				"engaged": false,
 				"engaged_by": "",
 				"respawn_at": -1.0,
+				"no_respawn": true,
+				"occurrence": occurrence,
 				"kind_def": kind.duplicate(true),
 			}
 		)
@@ -302,6 +308,8 @@ func advance(delta: float) -> bool:
 	var changed := false
 	for creature: Dictionary in _all_creatures():
 		if bool(creature.get("alive", true)):
+			continue
+		if bool(creature.get("no_respawn", false)):
 			continue
 		var when := float(creature.get("respawn_at", -1.0))
 		if when >= 0.0 and elapsed >= when:

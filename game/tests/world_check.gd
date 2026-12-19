@@ -162,6 +162,12 @@ func _run() -> void:
 	_test_command_hardening_refusals_change_nothing()
 	_test_command_hardening_privacy()
 	_test_command_hardening_races()
+	_test_p4_movement_refusals()
+	_test_p4_same_tick_races()
+	_test_p4_event_persistence_and_boundary()
+	_test_p4_malformed_config_single_line()
+	_test_p4_no_state_leaks()
+	_test_p4_view_contract_drift()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -3247,9 +3253,20 @@ func _test_the_beat_still_happens() -> void:
 
 
 func _test_a_door_names_itself() -> void:
-	var rules = _rules()
+	var env = WorldEnv.new()
+	env.set_time(1, 9 * 60)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the door test rules did not start: " + str(rules.errors))
+		return
 	rules.join("ann", 1)
-	rules.handle("ann", "walk", {"to": {"x": 9, "y": 10}}, 1)
+	_place_interactive_player(rules, "ann", "town", Vector2i(9, 11))
+	var door: Dictionary = _interactive_for(rules, "town", "door", "open_close")
+	var open_answer: Dictionary = rules.handle("ann", "use", {"id": String(door.get("id", ""))}, 1)
+	if String(open_answer.get("ignored", "")) != "":
+		_fail("the door test could not open the door from reach: " + str(open_answer.get("ignored", "")))
+	rules.handle("ann", "walk", {"to": {"x": 9, "y": 10}}, 2)
 	var guard := 0
 	while not rules.players["ann"]["path"].is_empty() and guard < 100:
 		rules.step()
@@ -3257,11 +3274,11 @@ func _test_a_door_names_itself() -> void:
 	var here: Dictionary = rules.view("ann").get("you", {})
 	if int(here.get("x", -1)) != 9 or int(here.get("y", -1)) != 10:
 		_fail("the character did not reach the door: " + str(here))
-	var door: Dictionary = rules.handle("ann", "press", {}, 2)
-	var line := String(door.get("view", {}).get("line", ""))
+	var pressed: Dictionary = rules.handle("ann", "press", {}, 3)
+	var line := String(pressed.get("view", {}).get("line", ""))
 	if line.find("door") < 0 or line.find("9") < 0 or line.find("10") < 0:
 		_fail("a door does not say which door it is: " + line)
-	if bool(door.get("view", {}).get("page", false)):
+	if bool(pressed.get("view", {}).get("page", false)):
 		_fail("a door opened the chapter page")
 
 
@@ -6454,9 +6471,10 @@ func _test_grant_log_records_grants_only() -> void:
 	var town_map = rules._map_of(WorldRules.TOWN_MAP)
 	var here := Vector2i(16, 14)
 	var next := Vector2i(-1, -1)
+	var grant_blocked: Dictionary = rules._blocked_tiles(WorldRules.TOWN_MAP, "ann")
 	for offset: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		var tile := here + offset
-		if town_map != null and town_map.walkable(tile.x, tile.y):
+		if town_map != null and town_map.walkable(tile.x, tile.y) and not grant_blocked.has(tile):
 			next = tile
 			break
 	if next.x >= 0:
@@ -6948,7 +6966,7 @@ func _test_event_restart_mid_event_restores_clock_state() -> void:
 		_fail("the gather restart rules did not start: " + str(gather_first.errors))
 		return
 	gather_first.join("ann", 1)
-	if gather_first.ground.count_at(Vector2i(16, 14), "item-might", WorldRules.TOWN_MAP) != 1:
+	if gather_first.ground.count_at(Vector2i(17, 15), "item-might", WorldRules.TOWN_MAP) != 1:
 		_fail("the gather node event did not add its town pile")
 	var gather_again = WorldRules.new()
 	var gather_env_two = WorldEnv.new()
@@ -6957,7 +6975,7 @@ func _test_event_restart_mid_event_restores_clock_state() -> void:
 	if not gather_again.start(CHAPTER):
 		_fail("the gather restart rules second start failed: " + str(gather_again.errors))
 		return
-	if gather_again.ground.count_at(Vector2i(16, 14), "item-might", WorldRules.TOWN_MAP) != 1:
+	if gather_again.ground.count_at(Vector2i(17, 15), "item-might", WorldRules.TOWN_MAP) != 1:
 		_fail("restart mid-event lost the gather pile")
 	if not _event_ids(gather_again.world_events.active_events(gather_again.env.total_minutes())).has("PLACEHOLDER gather day"):
 		_fail("restart mid-event lost the one-off active event")
@@ -8054,7 +8072,7 @@ func _test_hardening_event_phase_no_double_apply() -> void:
 	if not rules.start(CHAPTER):
 		_fail("the event phase test rules did not start: " + str(rules.errors))
 		return
-	var tile := Vector2i(16, 14)
+	var tile := Vector2i(17, 15)
 	if rules.ground.count_at(tile, "item-might", "town") != 0:
 		_fail("the gather pile appeared before its event window")
 	rules.advance_world(1.0)
@@ -8867,6 +8885,676 @@ func _test_command_hardening_races() -> void:
 		_fail("the same-tick trade changed totals")
 	if not trade_rules.trade.offers.is_empty():
 		_fail("the finished same-tick trade stayed open")
+
+
+func _p4_move_snapshot(rules, who: String) -> String:
+	var p: Dictionary = rules.players[who]
+	return JSON.stringify({
+		"map": String(p.get("map", "")),
+		"x": int(p.get("x", 0)),
+		"y": int(p.get("y", 0)),
+		"path": p.get("path", []),
+		"line": String(p.get("line", "")),
+	})
+
+
+func _test_p4_same_tick_races() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	var chest: Dictionary = _interactive_for(rules, "town", "chest", "take_once")
+	var chest_id := String(chest.get("id", ""))
+	var item_id := String((chest.get("effect", {}) as Dictionary).get("item", ""))
+	var chest_tile := Vector2i(int(chest.get("x", 0)), int(chest.get("y", 0)))
+	_place_interactive_player(rules, "ann", "town", chest_tile)
+	_place_interactive_player(rules, "bob", "town", chest_tile)
+	var first: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 1)
+	var repeated: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 1)
+	var second_seq: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 2)
+	if String(first.get("ignored", "")) != "" or not bool(first.get("changed", false)):
+		_fail("the same-tick chest first use failed: " + str(first.get("ignored", "")))
+	if String(repeated.get("ignored", "")) != "repeat":
+		_fail("a same-tick repeated chest command was not a repeat: " + str(repeated.get("ignored", "")))
+	if String(second_seq.get("ignored", "")) != WorldInteractives.ALREADY_USED_LINE:
+		_fail("a same-tick second chest use was not refused: " + str(second_seq.get("ignored", "")))
+	if rules.trade.count_item("ann", item_id) != 1:
+		_fail("the same-tick chest gave ann a wrong item count: " + str(rules.trade.count_item("ann", item_id)))
+	var bob_first: Dictionary = rules.handle("bob", "use", {"id": chest_id}, 1)
+	var bob_again: Dictionary = rules.handle("bob", "use", {"id": chest_id}, 2)
+	if String(bob_first.get("ignored", "")) != "" or String(bob_again.get("ignored", "")) != WorldInteractives.ALREADY_USED_LINE:
+		_fail("the second character did not get exactly one same-tick chest use: " + str(bob_first.get("ignored", "")) + " " + str(bob_again.get("ignored", "")))
+	if rules.trade.count_item("bob", item_id) != 1:
+		_fail("the same-tick chest gave bob a wrong item count: " + str(rules.trade.count_item("bob", item_id)))
+	# Open-only gate: two players in the same tick open it once.
+	var gate: Dictionary = _interactive_for(rules, "market_lane", "gate", "open_close")
+	var gate_id := String(gate.get("id", ""))
+	var gate_tile := Vector2i(int(gate.get("x", 0)), int(gate.get("y", 0)))
+	_place_interactive_player(rules, "ann", "market_lane", gate_tile - Vector2i(1, 0))
+	_place_interactive_player(rules, "bob", "market_lane", gate_tile - Vector2i(1, 0))
+	var gate_first: Dictionary = rules.handle("ann", "use", {"id": gate_id}, 3)
+	var gate_second: Dictionary = rules.handle("bob", "use", {"id": gate_id}, 3)
+	if String(gate_first.get("ignored", "")) != "" or String(gate_second.get("ignored", "")) != WorldInteractives.ALREADY_OPEN_LINE:
+		_fail("two same-tick gate uses did not resolve to one open state: " + str(gate_first.get("ignored", "")) + " " + str(gate_second.get("ignored", "")))
+	if not rules.interactives.is_open(gate_id):
+		_fail("the same-tick gate uses left it closed")
+	# Toggle lever: two same-tick uses stay a clean two-toggle state.
+	var lever: Dictionary = _interactive_for(rules, "wood", "lever", "open_close")
+	var lever_id := String(lever.get("id", ""))
+	var lever_tile := Vector2i(int(lever.get("x", 0)), int(lever.get("y", 0)))
+	_place_interactive_player(rules, "ann", "wood", lever_tile)
+	_place_interactive_player(rules, "bob", "wood", lever_tile)
+	var lever_start: bool = rules.interactives.is_open(lever_id)
+	var lever_one: Dictionary = rules.handle("ann", "use", {"id": lever_id}, 4)
+	var lever_two: Dictionary = rules.handle("bob", "use", {"id": lever_id}, 4)
+	if String(lever_one.get("ignored", "")) != "" or String(lever_two.get("ignored", "")) != "" or rules.interactives.is_open(lever_id) != lever_start:
+		_fail("two same-tick lever toggles left an inconsistent state: " + str(lever_one.get("ignored", "")) + " " + str(lever_two.get("ignored", "")))
+	# The same player cannot take the campfire rest bonus twice in one clock minute.
+	var campfire: Dictionary = _interactive_for(rules, "wild", "campfire", "rest_bonus")
+	if campfire.is_empty():
+		_fail("the P4 race test found no wild campfire")
+		return
+	var camp_id := String(campfire.get("id", ""))
+	var bonus := int((campfire.get("effect", {}) as Dictionary).get("health", 1))
+	var role := String(rules.players["ann"].get("role", ""))
+	var full: int = rules._full_health("ann")
+	rules.party["health"][role] = maxi(1, full - bonus * 3)
+	_place_interactive_player(rules, "ann", "wild", Vector2i(int(campfire.get("x", 0)), int(campfire.get("y", 0))))
+	var camp_before: int = rules._health_of("ann")
+	var camp_one: Dictionary = rules.handle("ann", "use", {"id": camp_id}, 5)
+	var camp_after_one: int = rules._health_of("ann")
+	var camp_two: Dictionary = rules.handle("ann", "use", {"id": camp_id}, 6)
+	if String(camp_one.get("ignored", "")) != "" or camp_after_one != camp_before + bonus:
+		_fail("the campfire first use did not heal once: " + str(camp_one.get("ignored", "")))
+	elif String(camp_two.get("ignored", "")) != WorldInteractives.ALREADY_USED_LINE or rules._health_of("ann") != camp_after_one:
+		_fail("the campfire rest bonus was allowed twice in one clock minute: " + str(camp_two.get("ignored", "")))
+	# The gather event pile cannot be taken after the event window ends on that tick.
+	var gather_rules = _rules()
+	var gather_effect: Dictionary = _p4_gather_effect(gather_rules)
+	var gather_tile := Vector2i(int(gather_effect.get("x", 0)), int(gather_effect.get("y", 0)))
+	var gather_item := String(gather_effect.get("item", ""))
+	var end_env = WorldEnv.new()
+	end_env.set_time(5, 11 * 60 + 59)
+	gather_rules = WorldRules.new()
+	gather_rules.env_override = end_env
+	if not gather_rules.start(CHAPTER):
+		_fail("the P4 gather boundary rules did not start: " + str(gather_rules.errors))
+	else:
+		gather_rules.join("ann", 1)
+		_place_interactive_player(gather_rules, "ann", "town", gather_tile)
+		gather_rules.advance_world(1.0)
+		var late_take: Dictionary = gather_rules.handle("ann", "take", {"item": gather_item, "count": 1}, 0)
+		if String(late_take.get("ignored", "")) != WorldGround.NOTHING_LINE or gather_rules.trade.count_item("ann", gather_item) != 0:
+			_fail("the gather pile was taken after the window ended on the same tick: " + str(late_take.get("ignored", "")))
+
+
+
+func _p4_expect_refused(rules, who: String, action: String, payload: Dictionary, seq: int, label: String, line_needle := "") -> void:
+	var before := _p4_move_snapshot(rules, who)
+	var answer: Dictionary = rules.handle(who, action, payload, seq)
+	var ignored := String(answer.get("ignored", ""))
+	if ignored.is_empty():
+		_fail("P4 refusal accepted: " + label)
+	elif ignored.find("\n") >= 0:
+		_fail("P4 refusal line is not one line: " + label + " " + ignored)
+	if not line_needle.is_empty() and ignored.find(line_needle) < 0:
+		_fail("P4 refusal line is wrong for " + label + ": " + ignored)
+	if _p4_move_snapshot(rules, who) != before:
+		_fail("P4 refusal changed state: " + label + " before " + before + " after " + _p4_move_snapshot(rules, who))
+
+
+func _test_p4_movement_refusals() -> void:
+	var env = WorldEnv.new()
+	env.set_time(1, 9 * 60)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the P4 movement rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	_place_interactive_player(rules, "ann", "town", Vector2i(16, 15))
+	_place_interactive_player(rules, "bob", "town", Vector2i(17, 14))
+	var seq := 1
+	# Another player's tile is blocked and nothing changes.
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 17, "y": 14}}, seq, "walk into another player", "blocked")
+	seq += 1
+	# A townsperson's work tile at 16,14 is blocked, and no path crosses it.
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 16, "y": 14}}, seq, "walk into a townsperson", "blocked")
+	seq += 1
+	var around: Dictionary = rules.handle("ann", "walk", {"to": {"x": 17, "y": 12}}, seq)
+	seq += 1
+	if String(around.get("ignored", "")) != "":
+		_fail("the walk around a person was refused: " + str(around.get("ignored", "")))
+	var guard := 0
+	while not (rules.players["ann"].get("path", []) as Array).is_empty() and guard < 40:
+		guard += 1
+		rules.step()
+		if int(rules.players["ann"].get("x", 0)) == 16 and int(rules.players["ann"].get("y", 0)) == 14:
+			_fail("a path stepped onto the townsperson tile")
+		if int(rules.players["ann"].get("x", 0)) == 17 and int(rules.players["ann"].get("y", 0)) == 14:
+			_fail("a path stepped onto another player's tile")
+	if int(rules.players["ann"].get("x", 0)) != 17 or int(rules.players["ann"].get("y", 0)) != 12:
+		_fail("the walk around a person did not arrive")
+	# A closed door is blocked until it is opened from reach.
+	_place_interactive_player(rules, "ann", "town", Vector2i(9, 11))
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 9, "y": 10}}, seq, "walk into a closed door", "blocked")
+	seq += 1
+	var door: Dictionary = _interactive_for(rules, "town", "door", "open_close")
+	var opened: Dictionary = rules.handle("ann", "use", {"id": String(door.get("id", ""))}, seq)
+	seq += 1
+	if String(opened.get("ignored", "")) != "":
+		_fail("the P4 door did not open from reach: " + str(opened.get("ignored", "")))
+	# A closed gate is blocked in the market lane and opens once.
+	_place_interactive_player(rules, "ann", "market_lane", Vector2i(19, 7))
+	var gate: Dictionary = _interactive_for(rules, "market_lane", "gate", "open_close")
+	var gate_tile := Vector2i(int(gate.get("x", 0)), int(gate.get("y", 0)))
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": gate_tile.x, "y": gate_tile.y}}, seq, "walk into a closed gate", "blocked")
+	seq += 1
+	var gate_opened: Dictionary = rules.handle("ann", "use", {"id": String(gate.get("id", ""))}, seq)
+	seq += 1
+	if String(gate_opened.get("ignored", "")) != "":
+		_fail("the P4 market gate did not open from reach: " + str(gate_opened.get("ignored", "")))
+	# Fake map payloads, wrong coordinate types and bounds are refused with no change.
+	_place_interactive_player(rules, "ann", "town", Vector2i(16, 15))
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 16, "y": 13}, "map": "wild"}, seq, "walk with extra map payload", WorldRules.SERVER_OWNS_AREAS)
+	seq += 1
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 16, "y": 13, "map": "wild"}}, seq, "walk with tile map key", WorldRules.SERVER_OWNS_AREAS)
+	seq += 1
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": "16", "y": 13}}, seq, "walk with text x", "no tile")
+	seq += 1
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 16.5, "y": 13}}, seq, "walk with fractional x", "no tile")
+	seq += 1
+	_p4_expect_refused(rules, "ann", "walk", {"to": {"x": 999, "y": 999}}, seq, "walk out of bounds", "blocked")
+	seq += 1
+	# Step rechecks the next tile for bounds, people and closed doors.
+	_place_interactive_player(rules, "ann", "town", Vector2i(16, 15))
+	rules.players["bob"]["x"] = 16
+	rules.players["bob"]["y"] = 14
+	rules.players["bob"]["path"] = []
+	rules.players["ann"]["path"] = [Vector2i(16, 14)]
+	var before_step := _p4_move_snapshot(rules, "ann")
+	rules.step()
+	if int(rules.players["ann"].get("x", 0)) == 16 and int(rules.players["ann"].get("y", 0)) == 14:
+		_fail("a server step landed on another player's tile")
+	if not (rules.players["ann"].get("path", []) as Array).is_empty():
+		_fail("a blocked server step kept walking")
+	if String(rules.players["ann"].get("line", "")).is_empty():
+		_fail("a blocked server step gave no plain line")
+	_place_interactive_player(rules, "ann", "town", Vector2i(16, 15))
+	rules.players["ann"]["path"] = [Vector2i(40, 15)]
+	rules.step()
+	if int(rules.players["ann"].get("x", 0)) == 40:
+		_fail("a server step walked out of bounds")
+	_place_interactive_player(rules, "ann", "town", Vector2i(9, 11))
+	var closed_door: Dictionary = _interactive_for(rules, "town", "door", "open_close")
+	var door_id := String(closed_door.get("id", ""))
+	# close the town door again if it was opened above.
+	if rules.interactives.is_open(door_id):
+		rules.interactives.set_open(door_id, false)
+	rules.players["ann"]["path"] = [Vector2i(9, 10)]
+	rules.step()
+	if int(rules.players["ann"].get("x", 0)) == 9 and int(rules.players["ann"].get("y", 0)) == 10:
+		_fail("a server step walked into a closed door")
+
+
+func _p4_gather_effect(rules) -> Dictionary:
+	for event: Dictionary in rules.world_events.entries:
+		if String(event.get("id", "")) != "PLACEHOLDER gather day":
+			continue
+		for raw_effect: Variant in event.get("effects", []):
+			var effect: Dictionary = raw_effect
+			if String(effect.get("kind", "")) == "gather_node":
+				return effect
+	return {}
+
+
+func _test_p4_event_persistence_and_boundary() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var effect: Dictionary = _p4_gather_effect(_rules())
+	if effect.is_empty():
+		_fail("the P4 gather test found no gather effect")
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	var tile := Vector2i(int(effect.get("x", 0)), int(effect.get("y", 0)))
+	var item_id := String(effect.get("item", ""))
+	var count := int(effect.get("count", 1))
+	var env = WorldEnv.new()
+	env.set_time(5, 10 * 60 + 30)
+	var rules = WorldRules.new()
+	rules.store = store
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the P4 gather restart rules did not start: " + str(rules.errors))
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	if rules.ground.count_at(tile, item_id, WorldRules.TOWN_MAP) != count:
+		_fail("the P4 gather node did not appear at its configured tile")
+	rules.join("ann", 1)
+	_place_interactive_player(rules, "ann", "town", tile)
+	var before: int = rules.trade.count_item("ann", item_id)
+	var took: Dictionary = rules.handle("ann", "take", {"item": item_id, "count": count}, 0)
+	if String(took.get("ignored", "")) != "" or rules.trade.count_item("ann", item_id) != before + count:
+		_fail("the P4 gather pile could not be taken: " + str(took.get("ignored", "")))
+	if rules.ground.count_at(tile, item_id, WorldRules.TOWN_MAP) != 0:
+		_fail("the P4 gather pile stayed after the take")
+	# Relog keeps the taken pile gone and grants nothing again.
+	rules.leave("ann")
+	rules.join("ann", 2)
+	_place_interactive_player(rules, "ann", "town", tile)
+	var relog_take: Dictionary = rules.handle("ann", "take", {"item": item_id, "count": count}, 0)
+	if String(relog_take.get("ignored", "")) != WorldGround.NOTHING_LINE:
+		_fail("relog let the same gather pile be taken twice: " + str(relog_take.get("ignored", "")))
+	if rules.trade.count_item("ann", item_id) != before + count:
+		_fail("relog gathered the item twice")
+	# A server restart keeps the taken gather pile gone.
+	var env_two = WorldEnv.new()
+	env_two.set_time(5, 10 * 60 + 30)
+	var again = WorldRules.new()
+	again.store = store
+	again.env_override = env_two
+	if not again.start(CHAPTER):
+		_fail("the P4 gather restart second start failed: " + str(again.errors))
+	elif again.ground.count_at(tile, item_id, WorldRules.TOWN_MAP) != 0:
+		_fail("server restart rebuilt a gather pile that was already taken")
+	else:
+		again.join("bob", 3)
+		_place_interactive_player(again, "bob", "town", tile)
+		var restart_take: Dictionary = again.handle("bob", "take", {"item": item_id, "count": count}, 0)
+		if String(restart_take.get("ignored", "")) != WorldGround.NOTHING_LINE or again.trade.count_item("bob", item_id) != 0:
+			_fail("restart let the taken gather pile grant the item again: " + str(restart_take.get("ignored", "")))
+	# A defeated event creature stays defeated through a restart in the same occurrence.
+	var surge_env = WorldEnv.new()
+	surge_env.set_time(6, 12 * 60 + 30)
+	var surge = WorldRules.new()
+	surge.store = store
+	surge.env_override = surge_env
+	if not surge.start(CHAPTER):
+		_fail("the P4 surge rules did not start: " + str(surge.errors))
+	else:
+		surge.join("ann", 1)
+		surge.fixed_fight_seed = 7
+		var event_id := "event:PLACEHOLDER wild surge@2,2"
+		if surge.creatures.by_id(event_id).is_empty():
+			_fail("the P4 wild surge event creature is missing")
+		else:
+			_place_interactive_player(surge, "ann", WorldRules.WILD_MAP, Vector2i(2, 1))
+			var started: Dictionary = surge.handle("ann", "fight_creature", {}, 0)
+			if String(started.get("ignored", "")) != "" or String(surge.players["ann"].get("fight_id", "")) == "":
+				_fail("the P4 event creature fight did not start: " + str(started.get("ignored", "")))
+			else:
+				var won := _win_creature_fight(surge, "ann")
+				surge.handle("ann", "fight_close", {}, 0)
+				if not won:
+					_fail("the P4 event creature fight did not end in a win")
+				else:
+					surge.save_all()
+					var surge_again = WorldRules.new()
+					var surge_env_two = WorldEnv.new()
+					surge_env_two.set_time(6, 12 * 60 + 30)
+					surge_again.store = store
+					surge_again.env_override = surge_env_two
+					if not surge_again.start(CHAPTER):
+						_fail("the P4 surge restart did not start: " + str(surge_again.errors))
+					else:
+						var left: Dictionary = surge_again.creatures.by_id(event_id)
+						if not left.is_empty() and bool(left.get("alive", true)):
+							_fail("server restart brought a defeated event creature back in the same occurrence")
+	# The rest event bonus does not apply on a tick after the event window ends.
+	var rest_env = WorldEnv.new()
+	rest_env.set_time(1, 21 * 60 + 59)
+	var rest_rules = WorldRules.new()
+	rest_rules.env_override = rest_env
+	if rest_rules.start(CHAPTER):
+		rest_rules.join("ann", 1)
+		var role := String(rest_rules.players["ann"].get("role", ""))
+		var full: int = rest_rules._full_health("ann")
+		rest_rules.party["health"][role] = maxi(1, full - 10)
+		_place_interactive_player(rest_rules, "ann", "town", WorldRest.REST_TILE)
+		rest_rules.handle("ann", "rest", {}, 0)
+		var before_health: int = rest_rules._health_of("ann")
+		rest_rules.advance_world(1.0)
+		var gained: int = rest_rules._health_of("ann") - before_health
+		var base_gain := WorldRest.health_per_tick(rest_rules.rest_config)
+		if gained > base_gain:
+			_fail("the rest event bonus applied after its window ended: gained " + str(gained) + " base " + str(base_gain))
+	else:
+		_fail("the P4 rest boundary rules did not start: " + str(rest_rules.errors))
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _p4_expect_single_config_error(rules, started: bool, file_name: String, needle: String, label: String) -> void:
+	if started:
+		_fail("P4 malformed config started the server: " + label)
+		return
+	if rules.errors.size() != 1:
+		_fail("P4 malformed config did not give one plain line for " + label + ": " + str(rules.errors))
+		return
+	var line := String(rules.errors[0])
+	if line.is_empty() or line.find("\n") >= 0 or line.find("\r") >= 0:
+		_fail("P4 malformed config error is not one line for " + label + ": " + line)
+	if line.find(file_name) < 0:
+		_fail("P4 malformed config error does not name " + file_name + " for " + label + ": " + line)
+	if not needle.is_empty() and line.find(needle) < 0:
+		_fail("P4 malformed config error does not name entry " + needle + " for " + label + ": " + line)
+	if rules.world_events != null or not rules.maps.is_empty() or rules.interactives != null or rules.areas != null:
+		_fail("P4 malformed config left a half-loaded world: " + label)
+
+
+func _write_temp_areas(text: String) -> String:
+	var path := "user://areas_bad_" + str(Time.get_ticks_usec()) + ".json"
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	if handle != null:
+		handle.store_string(text)
+		handle.close()
+	return path
+
+
+func _test_p4_malformed_config_single_line() -> void:
+	var events_valid: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://world/events.json"))
+	var event_cases: Array = []
+	var bad: Dictionary = events_valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["kind"] = "weather"
+	event_cases.append(["event unknown kind", JSON.stringify(bad), String((bad["events"] as Array)[0].get("id", ""))])
+	bad = events_valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["kind"] = 7
+	event_cases.append(["event wrong kind type", JSON.stringify(bad), String((bad["events"] as Array)[0].get("id", ""))])
+	bad = events_valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary).erase("effects")
+	event_cases.append(["event missing effects", JSON.stringify(bad), String((bad["events"] as Array)[0].get("id", ""))])
+	bad = events_valid.duplicate(true)
+	((bad["events"] as Array)[1] as Dictionary)["id"] = String((bad["events"] as Array)[0].get("id", ""))
+	event_cases.append(["event duplicate id", JSON.stringify(bad), String((bad["events"] as Array)[0].get("id", ""))])
+	bad = events_valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["windows"] = [{"type": "daily", "start": "20:00", "end": "19:00"}]
+	event_cases.append(["event end before start", JSON.stringify(bad), String((bad["events"] as Array)[0].get("id", ""))])
+	bad = events_valid.duplicate(true)
+	((bad["events"] as Array)[0] as Dictionary)["id"] = 42
+	event_cases.append(["event wrong id type", JSON.stringify(bad), "entry #"])
+	for raw_case: Variant in event_cases:
+		var entry: Array = raw_case
+		var path := _write_temp_events(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.events_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		_p4_expect_single_config_error(rules, started, "events.json", String(entry[2]), String(entry[0]))
+	var areas_valid: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://world/areas.json"))
+	var area_cases: Array = []
+	bad = areas_valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary).erase("file")
+	area_cases.append(["area missing file field", JSON.stringify(bad), String((bad["areas"] as Array)[0].get("id", ""))])
+	bad = areas_valid.duplicate(true)
+	((bad["areas"] as Array)[1] as Dictionary)["id"] = String((bad["areas"] as Array)[2].get("id", ""))
+	area_cases.append(["area duplicate id", JSON.stringify(bad), String((bad["areas"] as Array)[2].get("id", ""))])
+	bad = areas_valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["exits"][0]["to"] = "nowhere"
+	area_cases.append(["area exit to missing map", JSON.stringify(bad), String((bad["areas"] as Array)[0].get("id", ""))])
+	bad = areas_valid.duplicate(true)
+	((bad["areas"] as Array)[1] as Dictionary)["creature_spawns"][0]["x"] = 999
+	area_cases.append(["area spawn out of bounds", JSON.stringify(bad), String((bad["areas"] as Array)[1].get("id", ""))])
+	bad = areas_valid.duplicate(true)
+	((bad["areas"] as Array)[0] as Dictionary)["name"] = 17
+	area_cases.append(["area wrong type field", JSON.stringify(bad), String((bad["areas"] as Array)[0].get("id", ""))])
+	for raw_case: Variant in area_cases:
+		var entry: Array = raw_case
+		var path := _write_temp_areas(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.areas_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		_p4_expect_single_config_error(rules, started, "areas.json", String(entry[2]), String(entry[0]))
+	var inter_valid: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://world/interactives.json"))
+	var inter_cases: Array = []
+	bad = inter_valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["label"] = 42
+	inter_cases.append(["interactive wrong label type", JSON.stringify(bad), String((bad["interactives"] as Array)[0].get("id", ""))])
+	bad = inter_valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary).erase("effect")
+	inter_cases.append(["interactive missing effect", JSON.stringify(bad), String((bad["interactives"] as Array)[0].get("id", ""))])
+	bad = inter_valid.duplicate(true)
+	((bad["interactives"] as Array)[0] as Dictionary)["kind"] = "fountain"
+	inter_cases.append(["interactive unknown kind", JSON.stringify(bad), String((bad["interactives"] as Array)[0].get("id", ""))])
+	bad = inter_valid.duplicate(true)
+	((bad["interactives"] as Array)[1] as Dictionary)["id"] = String((bad["interactives"] as Array)[0].get("id", ""))
+	inter_cases.append(["interactive duplicate id", JSON.stringify(bad), String((bad["interactives"] as Array)[0].get("id", ""))])
+	for raw_case: Variant in inter_cases:
+		var entry: Array = raw_case
+		var path := _write_temp_interactives(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.interactives_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		_p4_expect_single_config_error(rules, started, "interactives.json", String(entry[2]), String(entry[0]))
+
+
+func _test_p4_no_state_leaks() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var rules = _rules()
+	rules.store = store
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.players["ann"]["character"] = "char-0000000000000010"
+	rules.players["bob"]["character"] = "char-0000000000000011"
+	var chest: Dictionary = _interactive_for(rules, "town", "chest", "take_once")
+	var chest_id := String(chest.get("id", ""))
+	var item_id := String((chest.get("effect", {}) as Dictionary).get("item", ""))
+	var chest_tile := Vector2i(int(chest.get("x", 0)), int(chest.get("y", 0)))
+	_place_interactive_player(rules, "ann", "town", chest_tile)
+	_place_interactive_player(rules, "bob", "wild", Vector2i(2, 1))
+	var bob_view_before: Dictionary = rules.view("bob")
+	var ann_use: Dictionary = rules.handle("ann", "use", {"id": chest_id}, 1)
+	if String(ann_use.get("ignored", "")) != "":
+		_fail("the P4 leak chest use failed: " + str(ann_use.get("ignored", "")))
+	var bob_view: Dictionary = rules.view("bob")
+	if String(bob_view.get("map", "")) != "wild" or int(bob_view.get("you", {}).get("x", 0)) != 2 or int(bob_view.get("you", {}).get("y", 0)) != 1:
+		_fail("another player's map position changed the viewing player's position: " + str(bob_view.get("you", {})))
+	if JSON.stringify(bob_view.get("interactives", [])).find(chest_id) >= 0:
+		_fail("another player's interactive state appeared in bob's view")
+	if JSON.stringify(bob_view.get("interactives", [])).find("\"taken\"") >= 0:
+		_fail("a taken state from another map appeared in bob's view")
+	if rules.trade.count_item("bob", item_id) != 0:
+		_fail("the chest item leaked into bob's inventory")
+	rules.save_all()
+	var bob_doc: Dictionary = store.load_character("char-0000000000000011")
+	if String(bob_doc.get("map", "")) != "wild" or int(bob_doc.get("x", 0)) != 2 or int(bob_doc.get("y", 0)) != 1:
+		_fail("bob's save carries ann's map position: " + str(bob_doc.get("map", "")) + " " + str(bob_doc.get("x", 0)) + "," + str(bob_doc.get("y", 0)))
+	if JSON.stringify(bob_doc.get("interactive_taken", [])).find(chest_id) >= 0:
+		_fail("bob's save carries ann's chest taken state: " + str(bob_doc.get("interactive_taken", [])))
+	if JSON.stringify(bob_doc.get("inventory", [])).find(item_id) >= 0:
+		_fail("bob's save carries ann's chest item: " + str(bob_doc.get("inventory", [])))
+	var ann_doc: Dictionary = store.load_character("char-0000000000000010")
+	if String(ann_doc.get("map", "")) != "town" or JSON.stringify(ann_doc.get("interactive_taken", [])).find(chest_id) < 0:
+		_fail("ann's save lost ann's own chest state")
+	# An event rest tick heals only the resting player and never touches bob's view or save.
+	var env = WorldEnv.new()
+	env.set_time(1, 19 * 60 + 30)
+	var event_rules = WorldRules.new()
+	event_rules.store = store
+	event_rules.env_override = env
+	if not event_rules.start(CHAPTER):
+		_fail("the P4 leak event rules did not start: " + str(event_rules.errors))
+	else:
+		event_rules.join("ann", 1)
+		event_rules.join("bob", 2)
+		event_rules.players["ann"]["character"] = "char-0000000000000012"
+		event_rules.players["bob"]["character"] = "char-0000000000000013"
+		var ann_role := String(event_rules.players["ann"].get("role", ""))
+		var bob_role := String(event_rules.players["bob"].get("role", ""))
+		var full: int = event_rules._full_health("bob")
+		event_rules.party["health"][ann_role] = maxi(1, full - 10)
+		event_rules.party["health"][bob_role] = maxi(1, full - 10)
+		var bob_health := int(event_rules.party["health"][bob_role])
+		var bob_before: Dictionary = event_rules.view("bob")
+		_place_interactive_player(event_rules, "ann", "town", WorldRest.REST_TILE)
+		_place_interactive_player(event_rules, "bob", "wild", Vector2i(2, 1))
+		event_rules.handle("ann", "rest", {}, 0)
+		event_rules.advance_world(1.0)
+		if int(event_rules.party["health"][bob_role]) != bob_health:
+			_fail("ann's event rest bonus changed bob's health")
+		var bob_after: Dictionary = event_rules.view("bob")
+		if int(bob_after.get("health", 0)) != int(bob_before.get("health", 0)):
+			_fail("ann's event rest bonus appeared in bob's view health")
+		event_rules.save_all()
+		var bob_event_doc: Dictionary = store.load_character("char-0000000000000013")
+		var saved_bob_health := int((bob_event_doc.get("party", {}).get("health", {}) as Dictionary).get(bob_role, -1))
+		if saved_bob_health != bob_health:
+			_fail("ann's event rest bonus changed bob's saved health: " + str(saved_bob_health))
+		if String(bob_event_doc.get("map", "")) != "wild" or int(bob_event_doc.get("x", 0)) != 2 or int(bob_event_doc.get("y", 0)) != 1:
+			_fail("bob's event save carries ann's map position")
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _p4_view_schema_errors(view: Dictionary) -> Array:
+	var out: Array = []
+	if typeof(view.get("map", null)) != TYPE_STRING or String(view.get("map", "")).is_empty():
+		out.append("map")
+	if typeof(view.get("map_name", null)) != TYPE_STRING:
+		out.append("map_name")
+	if typeof(view.get("exits", null)) != TYPE_ARRAY:
+		out.append("exits")
+	else:
+		for raw_exit: Variant in view.get("exits", []):
+			if typeof(raw_exit) != TYPE_DICTIONARY:
+				out.append("exit entry")
+				continue
+			for key: String in ["x", "y", "to", "to_name"]:
+				if not (raw_exit as Dictionary).has(key):
+					out.append("exits[]" + key)
+	if typeof(view.get("interactives", null)) != TYPE_ARRAY:
+		out.append("interactives")
+	else:
+		for raw_entry: Variant in view.get("interactives", []):
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				out.append("interactive entry")
+				continue
+			for key: String in ["id", "kind", "map", "x", "y", "label", "description", "state"]:
+				if not (raw_entry as Dictionary).has(key):
+					out.append("interactives[]" + key)
+	var raw_events: Variant = view.get("events", null)
+	if typeof(raw_events) != TYPE_DICTIONARY:
+		out.append("events")
+	else:
+		var events: Dictionary = raw_events
+		if typeof(events.get("active", null)) != TYPE_ARRAY:
+			out.append("events.active")
+		else:
+			for raw_event: Variant in events.get("active", []):
+				if typeof(raw_event) != TYPE_DICTIONARY:
+					out.append("event active entry")
+					continue
+				for key: String in ["id", "name", "description", "kind", "effects", "spans"]:
+					if not (raw_event as Dictionary).has(key):
+						out.append("events.active[]" + key)
+		if typeof(events.get("next", null)) != TYPE_DICTIONARY:
+			out.append("events.next")
+		else:
+			for key: String in ["id", "name", "description", "kind", "start_day", "start_minute", "starts_at", "in_minutes"]:
+				if not (events.get("next", {}) as Dictionary).has(key):
+					out.append("events.next." + key)
+		if typeof(events.get("announce_before_minutes", null)) != TYPE_INT and typeof(events.get("announce_before_minutes", null)) != TYPE_FLOAT:
+			out.append("events.announce_before_minutes")
+	if typeof(view.get("you", null)) != TYPE_DICTIONARY or not (view.get("you", {}) as Dictionary).has("x") or not (view.get("you", {}) as Dictionary).has("y"):
+		out.append("you")
+	return out
+
+
+func _test_p4_view_contract_drift() -> void:
+	var env = WorldEnv.new()
+	env.set_time(5, 10 * 60 + 30)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the P4 drift rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	var sign_entry: Dictionary = _interactive_for(rules, "town", "sign", "read_text")
+	_place_interactive_player(rules, "ann", "town", Vector2i(int(sign_entry.get("x", 0)), int(sign_entry.get("y", 0))))
+	var view: Dictionary = rules.view("ann")
+	var errors := _p4_view_schema_errors(view)
+	if not errors.is_empty():
+		_fail("the server view does not hold the P4 fields: " + str(errors))
+	var active: Array = view.get("events", {}).get("active", [])
+	if active.is_empty():
+		_fail("the P4 drift view has no active event to check")
+	if (view.get("events", {}).get("next", {}) as Dictionary).is_empty():
+		_fail("the P4 drift view has no next event to check")
+	if (view.get("interactives", []) as Array).is_empty():
+		_fail("the P4 drift view has no interactive to check")
+	# Self-mutation: missing or renamed fields must fail the same schema check.
+	var removed := [
+		"map",
+		["map_name"],
+		["exits"],
+		["exits", 0, "to_name"],
+		["interactives"],
+		["interactives", 0, "map"],
+		["interactives", 0, "state"],
+		["events"],
+		["events", "active"],
+		["events", "active", 0, "kind"],
+		["events", "active", 0, "effects"],
+		["events", "next"],
+		["events", "next", "starts_at"],
+		["events", "announce_before_minutes"],
+	]
+	for path: Variant in removed:
+		var broken: Dictionary = view.duplicate(true)
+		if typeof(path) == TYPE_STRING:
+			broken.erase(String(path))
+		elif (path as Array).size() == 1:
+			broken.erase(String((path as Array)[0]))
+		elif (path as Array).size() == 2:
+			(broken[(path as Array)[0]] as Dictionary).erase(String((path as Array)[1]))
+		elif (path as Array).size() == 3:
+			if typeof((path as Array)[1]) == TYPE_INT:
+				var arr: Array = broken[(path as Array)[0]]
+				(arr[int((path as Array)[1])] as Dictionary).erase(String((path as Array)[2]))
+			else:
+				var inner: Dictionary = (broken[(path as Array)[0]] as Dictionary)[(path as Array)[1]]
+				inner.erase(String((path as Array)[2]))
+		else:
+			var list: Array = (broken[(path as Array)[0]] as Dictionary)[(path as Array)[1]]
+			(list[int((path as Array)[2])] as Dictionary).erase(String((path as Array)[3]))
+		if _p4_view_schema_errors(broken).is_empty():
+			_fail("the P4 schema drift check missed a removed or renamed field: " + str(path))
+	# Contract fields must list every field the server view and client read.
+	var contract_path := ProjectSettings.globalize_path("res://").path_join("../docs/network-contract.json")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(contract_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("docs/network-contract.json did not parse for the P4 drift check")
+		return
+	var contract: Dictionary = parsed
+	var wanted_contract := {
+		"maps": ["map", "map_name", "exits[]", "exits[].to_name", "you"],
+		"events": ["events.active[]", "events.active[].id", "events.active[].kind", "events.active[].effects", "events.active[].spans", "events.next.id", "events.next.starts_at", "events.next.in_minutes", "events.announce_before_minutes"],
+		"interactives": ["interactives[].id", "interactives[].kind", "interactives[].map", "interactives[].x", "interactives[].y", "interactives[].label", "interactives[].description", "interactives[].state"],
+	}
+	for section: String in wanted_contract:
+		var section_fields: Variant = contract.get(section, {}).get("fields", null)
+		if typeof(section_fields) != TYPE_DICTIONARY:
+			_fail("the contract section has no machine-readable fields object: " + section)
+			continue
+		for field_name: String in wanted_contract[section]:
+			if not (section_fields as Dictionary).has(field_name):
+				_fail("the contract fields drift for " + section + " missing " + field_name)
+	# The client must parse and keep the schedule fields it receives.
+	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
+	for read_name: String in ["event_schedule", "announce_before_minutes", "starts_at", "in_minutes"]:
+		if client_source.find(read_name) < 0:
+			_fail("the client does not read event schedule field " + read_name)
+	var town_source := FileAccess.get_file_as_string("res://world/town_view.gd")
+	if town_source.find("\"map\": String(data.get(\"map\"") < 0:
+		_fail("the client town view does not read the interactive map field")
+	var view_node = TownViewScene.instantiate()
+	root.add_child(view_node)
+	view_node.set_view(view)
+	if view_node.interactives.is_empty() or not (view_node.interactives[0] as Dictionary).has("map"):
+		_fail("the town view dropped the interactive map field: " + str(view_node.interactives))
+	elif String((view_node.interactives[0] as Dictionary).get("map", "")) != "town":
+		_fail("the town view interactive map field is wrong: " + str(view_node.interactives[0]))
+	view_node.queue_free()
 
 
 func _test_solo_play_is_unchanged() -> void:

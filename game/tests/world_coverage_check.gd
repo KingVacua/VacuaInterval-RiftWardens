@@ -718,15 +718,33 @@ func _walk_to(target: Vector2i) -> bool:
 			)
 		)
 		return false
+	var retries := 0
 	for _step: int in MAX_WALK_TICKS:
 		if _map_of_view() != map_id:
 			_fail("walk on " + map_id + " left to " + _map_of_view())
 			return false
 		if _tile_of_view() == target and (_view().get("path", []) as Array).is_empty():
 			return true
-		if String(_view().get("line", "")) == WorldRules.EXIT_BLOCKED_LINE:
+		var line := String(_view().get("line", ""))
+		if line == WorldRules.EXIT_BLOCKED_LINE:
 			_fail("walk on " + map_id + " was blocked as an exit")
 			return false
+		if line == "that tile is blocked" and (_view().get("path", []) as Array).is_empty() and retries < 8:
+			retries += 1
+			var retry := _command("walk", {"to": {"x": target.x, "y": target.y}})
+			if not String(retry["refused"]).is_empty():
+				_fail(
+					(
+						"walk refused on "
+						+ map_id
+						+ " to "
+						+ _tile_text(target)
+						+ ": "
+						+ String(retry["refused"])
+					)
+				)
+				return false
+			continue
 		_tick()
 	_fail(
 		(
@@ -739,6 +757,46 @@ func _walk_to(target: Vector2i) -> bool:
 		)
 	)
 	return false
+
+
+func _people_tiles() -> Dictionary:
+	var out: Dictionary = {}
+	for raw: Variant in _view().get("townspeople", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			var p: Dictionary = raw
+			out[Vector2i(int(p.get("x", -1)), int(p.get("y", -1)))] = true
+	return out
+
+
+func _interactive_reach_tile(map_id: String, center: Vector2i) -> Vector2i:
+	var map = maps[map_id]
+	var here := _tile_of_view()
+	var people_tiles := _people_tiles()
+	var best := Vector2i(-1, -1)
+	var best_score := 1 << 30
+	for y: int in map.height:
+		for x: int in map.width:
+			var tile := Vector2i(x, y)
+			if not map.walkable(x, y) or _is_exit_tile(map_id, tile):
+				continue
+			if tile == center or people_tiles.has(tile):
+				continue
+			if (
+				map_id == "town"
+				and absi(tile.x - WorldBank.BANK_TILE.x) + absi(tile.y - WorldBank.BANK_TILE.y) <= WorldBank.BANK_DISTANCE
+			):
+				continue
+			var distance := absi(tile.x - center.x) + absi(tile.y - center.y)
+			if distance <= 0 or distance > WorldInteractives.INTERACTIVE_DISTANCE:
+				continue
+			var route: Array = PathFinder.find(map, here, tile)
+			if route.is_empty() or _route_crosses_exit(map_id, route):
+				continue
+			var score := route.size() * 2 + distance
+			if score < best_score:
+				best_score = score
+				best = tile
+	return best
 
 
 func _step_off_exit(map_id: String, toward: Vector2i = Vector2i(-1, -1)) -> bool:
@@ -850,8 +908,14 @@ func _use_interactive(id: String) -> bool:
 	if _map_of_view() != map_id:
 		_fail("interactive " + id + " needs map " + map_id + ", player on " + _map_of_view())
 		return false
-	if not _walk_to(tile):
-		return false
+	var here := _tile_of_view()
+	if absi(here.x - tile.x) + absi(here.y - tile.y) > WorldInteractives.INTERACTIVE_DISTANCE:
+		var reach_tile := _interactive_reach_tile(map_id, tile)
+		if reach_tile.x < 0:
+			_fail("no reach tile for interactive " + id + " on " + map_id)
+			return false
+		if not _walk_to(reach_tile):
+			return false
 	var effect: Dictionary = entry.get("effect", {})
 	var kind := String(effect.get("kind", ""))
 	var before_health := _health()
@@ -1334,7 +1398,7 @@ func _drive_world() -> void:
 			else:
 				_cover("events.json", "PLACEHOLDER rest evening")
 				_cover("rest.json", "rest")
-	# Day 5 10:30: gather day event pile on town tile 16,14.
+	# Day 5 10:30: gather day event pile on town tile 17,15.
 	_clock_to(5, 10 * 60 + 30)
 	if not _has_active_event("PLACEHOLDER gather day"):
 		_fail("gather day event is not active at day 5 10:30")
@@ -1344,14 +1408,14 @@ func _drive_world() -> void:
 			if typeof(raw) != TYPE_DICTIONARY:
 				continue
 			var entry: Dictionary = raw
-			if int(entry.get("x", -1)) == 16 and int(entry.get("y", -1)) == 14:
+			if int(entry.get("x", -1)) == 17 and int(entry.get("y", -1)) == 15:
 				pile = entry
 				break
 		if pile.is_empty():
-			_fail("gather day event made no ground pile at 16,14")
+			_fail("gather day event made no ground pile at 17,15")
 		else:
 			var gathered_before := _inventory_count("item-might")
-			_walk_to(Vector2i(16, 14))
+			_walk_to(Vector2i(17, 15))
 			var take := _command("take", {"item": "item-might", "count": 1})
 			if not String(take["refused"]).is_empty():
 				_fail("gather day take refused: " + String(take["refused"]))
