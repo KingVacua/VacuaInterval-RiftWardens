@@ -71,11 +71,14 @@ quality preset and matches the current picture.
   view when zoomed in. True 3D view distance comes later.
 - **Camera distance** sets how far the follow camera sits from the player, from
   6 to 20 tiles. A closer camera shows larger tiles; the default is 12 tiles.
-  The follow camera keeps the player in view and fades walls, roofs or trees
-  between the camera and the player.
+  The follow camera keeps the player in the safe part of the screen and fades
+  walls, roofs or trees between the camera and the player. Tile size stays a
+  whole number of pixels and the camera origin snaps to whole pixels, so tile
+  edges stay sharp at every distance.
 - **Camera pitch** tilts the follow camera to one of two fixed angles: Low
   (35 degrees) or High (55 degrees). The default is Low. A bad saved value
-  falls back to the default with one plain load note.
+  falls back to the default with one plain load note. The town map carries the
+  height of each wall, wall top, roof and tree for occlusion.
 
 The Graphics tab shows the detected graphics backend, rendering method, adapter
 name, vendor, driver version and current frames per second, read from the

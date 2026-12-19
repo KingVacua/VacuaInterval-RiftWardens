@@ -15,6 +15,9 @@ const PITCH_DEFAULT := "low"
 const OCCLUDER_TILES := ["wall", "wall_top", "roof", "tree"]
 const WALL_TOP_LOW := 0.18
 const WALL_TOP_HIGH := 0.24
+const MIN_TILE_SIZE := 4.0
+## Keep the player inside the central part of the screen, not at an edge.
+const SAFE_MARGIN_FRACTION := 0.10
 
 
 static func clamp_distance(value: Variant) -> float:
@@ -49,6 +52,36 @@ static func distance_scale(distance: Variant) -> float:
 	return DISTANCE_DEFAULT / clamp_distance(distance)
 
 
+## Tiles are drawn at a whole number of pixels so edges stay hard at every
+## camera distance. The size never drops below MIN_TILE_SIZE pixels.
+static func whole_tile_size(raw_size: Variant) -> float:
+	if typeof(raw_size) != TYPE_INT and typeof(raw_size) != TYPE_FLOAT:
+		return MIN_TILE_SIZE
+	var number := float(raw_size)
+	if not is_finite(number):
+		return MIN_TILE_SIZE
+	return maxf(MIN_TILE_SIZE, floorf(number))
+
+
+## The central safe part of the screen for the player. The outer 10% on each
+## side is for HUD space and map edges.
+static func safe_screen_rect(view_size: Vector2) -> Rect2:
+	var margin := view_size * SAFE_MARGIN_FRACTION
+	var size := view_size - margin * 2.0
+	return Rect2(margin, Vector2(maxf(size.x, 0.0), maxf(size.y, 0.0)))
+
+
+## The player's one-tile screen rectangle from the snapped camera origin.
+static func player_screen_rect(player_tile: Vector2, origin: Vector2, tile_size: float) -> Rect2:
+	return Rect2(origin + player_tile * tile_size, Vector2(tile_size, tile_size))
+
+
+## One tile on screen. With a whole-pixel origin and tile size, every edge is
+## on a whole pixel and no tile is drawn across a half pixel.
+static func tile_screen_rect(origin: Vector2, tile: Vector2i, tile_size: float) -> Rect2:
+	return Rect2(origin + Vector2(tile) * tile_size, Vector2(tile_size, tile_size))
+
+
 ## The camera position on the map plane, north of the player by the chosen
 ## distance and pitch. It is the single input for the occlusion function.
 static func camera_position(player_pos: Vector2, distance: Variant, pitch: Variant) -> Vector2:
@@ -59,7 +92,9 @@ static func camera_position(player_pos: Vector2, distance: Variant, pitch: Varia
 
 ## Pixel-snapped screen origin for a follow camera that keeps the player in
 ## view. The whole origin is rounded down once, so nearby tile edges do not
-## jitter. When the whole map fits, the map stays centered like before.
+## jitter. When the whole map fits, the map stays centered like before. Near a
+## map edge the origin shifts just enough to keep the player inside the safe
+## screen area, even if a little background shows beside the map.
 static func follow_origin(
 	player_tile: Vector2,
 	tile_size: float,
@@ -79,7 +114,18 @@ static func follow_origin(
 		center.y = map_pixels.y * 0.5
 	else:
 		center.y = clampf(player_pixels.y, view_size.y * 0.5, map_pixels.y - view_size.y * 0.5)
-	return (view_size * 0.5 - center).floor()
+	var origin := (view_size * 0.5 - center).floor()
+	var safe := safe_screen_rect(view_size)
+	var tile_origin := player_tile * tile_size
+	var low_x := ceilf(safe.position.x - tile_origin.x)
+	var high_x := floorf(safe.end.x - tile_origin.x - tile_size)
+	var low_y := ceilf(safe.position.y - tile_origin.y)
+	var high_y := floorf(safe.end.y - tile_origin.y - tile_size)
+	if low_x <= high_x:
+		origin.x = clampf(origin.x, low_x, high_x)
+	if low_y <= high_y:
+		origin.y = clampf(origin.y, low_y, high_y)
+	return origin.floor()
 
 
 static func is_occluder(tile_name: String) -> bool:
@@ -89,16 +135,24 @@ static func is_occluder(tile_name: String) -> bool:
 ## The one function that decides what is hidden from a camera position. It
 ## walks the line from the camera to the player and returns the occluder tiles
 ## on that line, sorted row by row. The player's own tile is never hidden.
+## Map occluders are dictionaries {x, y, tile, height}; a tile with no height
+## or height zero never hides anything. Plain Vector2i/Vector2 entries stay
+## valid for simple callers and count as height one.
 static func occluded_tiles(camera_pos: Vector2, player_pos: Vector2, occluders: Array) -> Array:
 	var lookup := {}
 	for raw: Variant in occluders:
 		var tile := Vector2i(-1, -1)
+		var height := 1
 		if raw is Vector2i:
 			tile = raw
 		elif raw is Vector2:
 			var point: Vector2 = raw
 			tile = Vector2i(int(floor(point.x)), int(floor(point.y)))
-		if tile.x >= 0 and tile.y >= 0:
+		elif raw is Dictionary:
+			var entry: Dictionary = raw
+			tile = Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+			height = int(entry.get("height", 0))
+		if tile.x >= 0 and tile.y >= 0 and height > 0:
 			lookup[tile] = true
 	if lookup.is_empty():
 		return []

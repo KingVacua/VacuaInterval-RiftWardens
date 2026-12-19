@@ -18,13 +18,19 @@
 # legend: n bin
 # legend: f fence
 # legend: s sign
+# legend: R roof
+# legend: T tree
+# height: wall 2
+# height: wall_top 2
+# height: roof 2
+# height: tree 3
 # map
 gggggggggggggggggggggggggggggggggggggggg
 gggggggggggggggggggggggggggggggggggggggg
 ggg..................................ggg
 ggg..............=,,,=...............ggg
+ggg...RRRRRRRR...=,,,=....RRRRRRRR...ggg
 ggg...^^^^^^^^...=,,,=....^^^^^^^^...ggg
-ggg...########...=,,,=....########...ggg
 ggg...########...=,,,=....########...ggg
 ggg...##o##o##...=,,,=....##o##o##...ggg
 ggg...########...=,,,=....########...ggg
@@ -39,7 +45,7 @@ ggg,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,ggg
 ggg===============,,,================ggg
 ggg.......b..n..|=,,,=.|.............ggg
 ggg..............=,,,=...............ggg
-ggg...fffffff....=,,,=.........ggggggggg
+ggg...ffTfTff....=,,,=.........ggggggggg
 ggg...fgggggf....=,,,=.........g~~~~gggg
 ggg...fgggggf....=,,,=.........g~~~~gggg
 ggg...fgggggf....=,,,=.........g~~~~gggg

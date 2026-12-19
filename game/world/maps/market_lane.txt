@@ -11,6 +11,8 @@
 # legend: n bin
 # legend: | lamp
 # legend: s sign
+# height: wall 2
+# height: wall_top 2
 # map
 gggggggggggggggggggggggggggg
 gggggggggggggggggggggggggggg
