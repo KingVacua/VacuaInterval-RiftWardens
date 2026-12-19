@@ -1,0 +1,263 @@
+{
+  "note": "PLACEHOLDER: Daily routine and opening hours for Jermont to rename and tune. Every id, place name, hour and state is placeholder data. Places are on the town map; shop and work places have opening hours in HH:MM with open before close, and an optional door tile that blocks movement while the place is closed. People have a sleep place and a full-day schedule with no gaps or overlaps. Allowed schedule states are working, resting, eating and closed; walking is set by the server while a person moves between places.",
+  "places": [
+    {
+      "id": "place_a",
+      "name": "PLACEHOLDER: Home A",
+      "kind": "home",
+      "map": "town",
+      "x": 9,
+      "y": 11
+    },
+    {
+      "id": "place_b",
+      "name": "PLACEHOLDER: Work B",
+      "kind": "work",
+      "map": "town",
+      "x": 16,
+      "y": 11
+    },
+    {
+      "id": "place_c",
+      "name": "PLACEHOLDER: Sleep C",
+      "kind": "rest",
+      "map": "town",
+      "x": 11,
+      "y": 18
+    },
+    {
+      "id": "place_d",
+      "name": "PLACEHOLDER: Home D",
+      "kind": "home",
+      "map": "town",
+      "x": 29,
+      "y": 10
+    },
+    {
+      "id": "place_e",
+      "name": "PLACEHOLDER: Work E",
+      "kind": "work",
+      "map": "town",
+      "x": 24,
+      "y": 13
+    },
+    {
+      "id": "place_f",
+      "name": "PLACEHOLDER: Sleep F",
+      "kind": "rest",
+      "map": "town",
+      "x": 24,
+      "y": 18
+    },
+    {
+      "id": "place_g",
+      "name": "PLACEHOLDER: Home G",
+      "kind": "home",
+      "map": "town",
+      "x": 12,
+      "y": 11
+    },
+    {
+      "id": "place_h",
+      "name": "PLACEHOLDER: Work H",
+      "kind": "work",
+      "map": "town",
+      "x": 6,
+      "y": 13
+    },
+    {
+      "id": "place_i",
+      "name": "PLACEHOLDER: Sleep I",
+      "kind": "rest",
+      "map": "town",
+      "x": 10,
+      "y": 26
+    },
+    {
+      "id": "place_j",
+      "name": "PLACEHOLDER: Home J",
+      "kind": "home",
+      "map": "town",
+      "x": 26,
+      "y": 11
+    },
+    {
+      "id": "place_k",
+      "name": "PLACEHOLDER: Work K",
+      "kind": "work",
+      "map": "town",
+      "x": 31,
+      "y": 13
+    },
+    {
+      "id": "place_l",
+      "name": "PLACEHOLDER: Sleep L",
+      "kind": "rest",
+      "map": "town",
+      "x": 28,
+      "y": 26
+    },
+    {
+      "id": "place_m",
+      "name": "PLACEHOLDER: Home M",
+      "kind": "home",
+      "map": "town",
+      "x": 10,
+      "y": 19
+    },
+    {
+      "id": "place_n",
+      "name": "PLACEHOLDER: Work N",
+      "kind": "work",
+      "map": "town",
+      "x": 16,
+      "y": 19
+    },
+    {
+      "id": "place_o",
+      "name": "PLACEHOLDER: Sleep O",
+      "kind": "rest",
+      "map": "town",
+      "x": 14,
+      "y": 19
+    },
+    {
+      "id": "place_p",
+      "name": "PLACEHOLDER: Home P",
+      "kind": "home",
+      "map": "town",
+      "x": 17,
+      "y": 13
+    },
+    {
+      "id": "place_q",
+      "name": "PLACEHOLDER: Work Q",
+      "kind": "work",
+      "map": "town",
+      "x": 16,
+      "y": 14
+    },
+    {
+      "id": "place_r",
+      "name": "PLACEHOLDER: Sleep R",
+      "kind": "rest",
+      "map": "town",
+      "x": 15,
+      "y": 13
+    },
+    {
+      "id": "place_u",
+      "name": "PLACEHOLDER: Eating U",
+      "kind": "eating",
+      "map": "town",
+      "x": 14,
+      "y": 15
+    },
+    {
+      "id": "place_shop",
+      "name": "PLACEHOLDER: Shop Place",
+      "kind": "shop",
+      "map": "town",
+      "x": 27,
+      "y": 13,
+      "door": {"x": 27, "y": 13},
+      "hours": [
+        {"open": "06:00", "close": "22:00"}
+      ]
+    },
+    {
+      "id": "place_work",
+      "name": "PLACEHOLDER: Work Place",
+      "kind": "work",
+      "map": "town",
+      "x": 26,
+      "y": 13,
+      "door": {"x": 26, "y": 13},
+      "hours": [
+        {"open": "06:00", "close": "22:00"}
+      ]
+    }
+  ],
+  "people": [
+    {
+      "id": "townsperson 1",
+      "sleep": "place_c",
+      "schedule": [
+        {"start": "00:00", "end": "06:00", "place": "place_b", "state": "working"},
+        {"start": "06:00", "end": "09:00", "place": "place_c", "state": "resting"},
+        {"start": "09:00", "end": "12:00", "place": "place_b", "state": "working"},
+        {"start": "12:00", "end": "13:00", "place": "place_a", "state": "eating"},
+        {"start": "13:00", "end": "17:00", "place": "place_b", "state": "working"},
+        {"start": "17:00", "end": "21:00", "place": "place_a", "state": "resting"},
+        {"start": "21:00", "end": "24:00", "place": "place_b", "state": "working"}
+      ]
+    },
+    {
+      "id": "townsperson 2",
+      "sleep": "place_f",
+      "schedule": [
+        {"start": "00:00", "end": "06:00", "place": "place_f", "state": "resting"},
+        {"start": "06:00", "end": "09:00", "place": "place_d", "state": "eating"},
+        {"start": "09:00", "end": "12:00", "place": "place_e", "state": "working"},
+        {"start": "12:00", "end": "13:00", "place": "place_d", "state": "eating"},
+        {"start": "13:00", "end": "17:00", "place": "place_e", "state": "working"},
+        {"start": "17:00", "end": "19:00", "place": "place_d", "state": "resting"},
+        {"start": "19:00", "end": "20:00", "place": "place_u", "state": "eating"},
+        {"start": "20:00", "end": "21:00", "place": "place_d", "state": "resting"},
+        {"start": "21:00", "end": "24:00", "place": "place_f", "state": "resting"}
+      ]
+    },
+    {
+      "id": "townsperson 3",
+      "sleep": "place_i",
+      "schedule": [
+        {"start": "00:00", "end": "06:00", "place": "place_i", "state": "resting"},
+        {"start": "06:00", "end": "09:00", "place": "place_g", "state": "eating"},
+        {"start": "09:00", "end": "12:00", "place": "place_h", "state": "working"},
+        {"start": "12:00", "end": "13:00", "place": "place_g", "state": "eating"},
+        {"start": "13:00", "end": "17:00", "place": "place_h", "state": "working"},
+        {"start": "17:00", "end": "21:00", "place": "place_g", "state": "resting"},
+        {"start": "21:00", "end": "24:00", "place": "place_i", "state": "resting"}
+      ]
+    },
+    {
+      "id": "townsperson 4",
+      "sleep": "place_l",
+      "schedule": [
+        {"start": "00:00", "end": "06:00", "place": "place_k", "state": "working"},
+        {"start": "06:00", "end": "09:00", "place": "place_l", "state": "resting"},
+        {"start": "09:00", "end": "12:00", "place": "place_k", "state": "working"},
+        {"start": "12:00", "end": "13:00", "place": "place_j", "state": "eating"},
+        {"start": "13:00", "end": "17:00", "place": "place_k", "state": "working"},
+        {"start": "17:00", "end": "21:00", "place": "place_j", "state": "resting"},
+        {"start": "21:00", "end": "24:00", "place": "place_k", "state": "working"}
+      ]
+    },
+    {
+      "id": "townsperson 5",
+      "sleep": "place_o",
+      "schedule": [
+        {"start": "00:00", "end": "06:00", "place": "place_o", "state": "resting"},
+        {"start": "06:00", "end": "09:00", "place": "place_m", "state": "eating"},
+        {"start": "09:00", "end": "12:00", "place": "place_n", "state": "working"},
+        {"start": "12:00", "end": "13:00", "place": "place_m", "state": "eating"},
+        {"start": "13:00", "end": "17:00", "place": "place_n", "state": "working"},
+        {"start": "17:00", "end": "21:00", "place": "place_m", "state": "resting"},
+        {"start": "21:00", "end": "24:00", "place": "place_o", "state": "resting"}
+      ]
+    },
+    {
+      "id": "training partner",
+      "sleep": "place_r",
+      "schedule": [
+        {"start": "00:00", "end": "06:00", "place": "place_r", "state": "resting"},
+        {"start": "06:00", "end": "09:00", "place": "place_p", "state": "eating"},
+        {"start": "09:00", "end": "12:00", "place": "place_q", "state": "working"},
+        {"start": "12:00", "end": "13:00", "place": "place_p", "state": "eating"},
+        {"start": "13:00", "end": "17:00", "place": "place_q", "state": "working"},
+        {"start": "17:00", "end": "21:00", "place": "place_p", "state": "resting"},
+        {"start": "21:00", "end": "24:00", "place": "place_r", "state": "resting"}
+      ]
+    }
+  ]
+}

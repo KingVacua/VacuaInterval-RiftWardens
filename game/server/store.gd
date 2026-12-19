@@ -36,6 +36,7 @@ const KEEP_BACKUPS := 5
 const AUDIT_NAME := "audit.log"
 const INTERACTIVE_STATE_NAME := "interactive_state.json"
 const EVENT_STATE_NAME := "event_state.json"
+const ROUTINE_STATE_NAME := "routine_state.json"
 ## Saved JSON files read through this store are capped so a huge or corrupt
 ## file cannot exhaust memory before the fallback check.
 const MAX_JSON_BYTES := 1048576
@@ -115,7 +116,7 @@ func backup() -> String:
 			if file.ends_with(".json"):
 				files.append(path.path_join(file))
 	var state_files: Array = []
-	for state_name: String in ["limits.json", INTERACTIVE_STATE_NAME, EVENT_STATE_NAME]:
+	for state_name: String in ["limits.json", INTERACTIVE_STATE_NAME, EVENT_STATE_NAME, ROUTINE_STATE_NAME]:
 		if FileAccess.file_exists(root.path_join(state_name)):
 			state_files.append(state_name)
 	if files.is_empty() and state_files.is_empty():
@@ -311,6 +312,7 @@ func _recover_half_files() -> void:
 	recover_state_file("limits.json")
 	recover_state_file(INTERACTIVE_STATE_NAME)
 	recover_state_file(EVENT_STATE_NAME)
+	recover_state_file(ROUTINE_STATE_NAME)
 	_recover_folder(root.path_join(ACCOUNTS))
 	_recover_folder(root.path_join(CHARACTERS))
 
@@ -510,6 +512,9 @@ func clear() -> void:
 		EVENT_STATE_NAME,
 		EVENT_STATE_NAME + ".bak",
 		EVENT_STATE_NAME + ".tmp",
+		ROUTINE_STATE_NAME,
+		ROUTINE_STATE_NAME + ".bak",
+		ROUTINE_STATE_NAME + ".tmp",
 		AUDIT_NAME,
 		AUDIT_NAME + ".1",
 		EVENTS_NAME,
