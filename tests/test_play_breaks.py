@@ -7,8 +7,10 @@ restores the temp copy after each break, and never touches the source files.
 """
 
 import json
+import os
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -248,3 +250,386 @@ def test_break_list_and_only_filter(mini_repo, monkeypatch, capsys):
     assert rc == 0
     for br in play_breaks.BREAKS:
         assert br.break_id in out.out
+
+
+PLAY_CLI = ROOT / "scripts" / "play_breaks.py"
+
+
+def _run_cli(args, scratch=None, extra_env=None):
+    env = os.environ.copy()
+    if scratch is not None:
+        env["TMPDIR"] = str(scratch)
+    env.update(extra_env or {})
+    return subprocess.run(
+        [sys.executable, str(PLAY_CLI), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+
+
+def _assert_single_error(result, forbidden=()):
+    assert result.returncode != 0
+    assert result.stdout == ""
+    lines = result.stderr.splitlines()
+    assert len(lines) == 1, result.stderr
+    assert lines[0].startswith("Error: "), result.stderr
+    assert "Traceback" not in result.stderr
+    assert "usage:" not in result.stderr.lower()
+    for text in forbidden:
+        assert text not in result.stdout and text not in result.stderr
+    return lines[0]
+
+
+def _fresh_scratch(tmp_path, name="scratch"):
+    scratch = tmp_path / name
+    scratch.mkdir()
+    return scratch
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--unknown-flag"],
+        ["--source"],
+        ["--source", ""],
+        ["--timeout", "abc"],
+        ["--timeout", "0"],
+        ["--timeout", "-1"],
+        ["--timeout", "3601"],
+        ["--list", "--unknown-flag"],
+        ["--only", "SECRET_TOKEN_123"],
+        ["--only", "/private/SECRET_TOKEN_123"],
+    ],
+)
+def test_cli_bad_args_and_unknown_flags_are_one_plain_error(args):
+    result = _run_cli(args)
+    _assert_single_error(result, forbidden=("SECRET_TOKEN_123", "/private/", "--unknown"))
+
+
+def test_cli_missing_source_and_godot_do_not_leak_paths(mini_repo, tmp_path):
+    repo, _godot = mini_repo
+    missing_source = tmp_path / "secret-token-source"
+    scratch = _fresh_scratch(tmp_path, "scratch-source")
+    result = _run_cli(["--source", str(missing_source)], scratch)
+    _assert_single_error(
+        result,
+        forbidden=(str(missing_source), "secret-token-source", "secret-token"),
+    )
+    assert list(scratch.iterdir()) == []
+
+    missing_godot = tmp_path / "secret-token-godot"
+    scratch = _fresh_scratch(tmp_path, "scratch-godot")
+    result = _run_cli(["--source", str(repo), "--godot", str(missing_godot)], scratch)
+    _assert_single_error(
+        result,
+        forbidden=(str(missing_godot), "secret-token-godot", "secret-token"),
+    )
+    assert list(scratch.iterdir()) == []
+
+
+def _mutate_missing_game(repo):
+    shutil.rmtree(repo / "game")
+
+
+def _mutate_missing_shop(repo):
+    (repo / "game" / "world" / "shop.json").unlink()
+
+
+def _mutate_empty_areas(repo):
+    (repo / "game" / "world" / "areas.json").write_text("", encoding="utf-8")
+
+
+def _mutate_corrupt_shop(repo):
+    (repo / "game" / "world" / "shop.json").write_text("{bad", encoding="utf-8")
+
+
+def _mutate_wrong_type_areas(repo):
+    (repo / "game" / "world" / "areas.json").write_text("[]", encoding="utf-8")
+
+
+def _mutate_wrong_type_exits(repo):
+    (repo / "game" / "world" / "areas.json").write_text(
+        '{"areas": "bad"}', encoding="utf-8"
+    )
+
+
+def _mutate_wrong_type_shop(repo):
+    (repo / "game" / "world" / "shop.json").write_text(
+        '{"items": []}', encoding="utf-8"
+    )
+
+
+def _mutate_empty_town(repo):
+    (repo / "game" / "world" / "maps" / "town.txt").write_text("", encoding="utf-8")
+
+
+def _mutate_missing_rest(repo):
+    (repo / "game" / "world" / "maps" / "town.txt").write_text(
+        "# map\n....\n", encoding="utf-8"
+    )
+
+
+def _mutate_binary_town(repo):
+    (repo / "game" / "world" / "maps" / "town.txt").write_bytes(b"\xff\xfe\x00")
+
+
+def _mutate_empty_rules(repo):
+    (repo / "game" / "server" / "world_rules.gd").write_text("", encoding="utf-8")
+
+
+def _mutate_missing_chest_line(repo):
+    (repo / "game" / "server" / "world_rules.gd").write_text(
+        "# no chest line\n", encoding="utf-8"
+    )
+
+
+def _mutate_missing_crowd_line(repo):
+    (repo / "game" / "server" / "world_life.gd").write_text(
+        "const OTHER := 1\n", encoding="utf-8"
+    )
+
+
+def _mutate_missing_play_check(repo):
+    (repo / "game" / "tests" / "play_through_check.gd").unlink()
+
+
+def _mutate_huge_areas(repo):
+    payload = '{"areas": [], "pad": "' + "x" * 2_000_000 + '"}'
+    (repo / "game" / "world" / "areas.json").write_text(payload, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (_mutate_missing_game, "missing"),
+        (_mutate_missing_shop, "missing"),
+        (_mutate_empty_areas, "not valid JSON"),
+        (_mutate_corrupt_shop, "not valid JSON"),
+        (_mutate_wrong_type_areas, "must be an object"),
+        (_mutate_wrong_type_exits, "areas list"),
+        (_mutate_wrong_type_shop, "items"),
+        (_mutate_empty_town, "rest header"),
+        (_mutate_missing_rest, "rest header"),
+        (_mutate_binary_town, "not valid text"),
+        (_mutate_empty_rules, "saved chest line"),
+        (_mutate_missing_chest_line, "saved chest line"),
+        (_mutate_missing_crowd_line, "crowd limit"),
+        (_mutate_missing_play_check, "play through check"),
+        (_mutate_huge_areas, "too large"),
+    ],
+    ids=lambda value: value.__name__ if callable(value) else value,
+)
+def test_cli_bad_input_files_are_one_plain_error_and_unchanged(
+    mini_repo, tmp_path, mutate, expected
+):
+    repo, godot = mini_repo
+    case = tmp_path / "secret-case-repo"
+    shutil.copytree(repo, case)
+    mutate(case)
+    game = case / "game"
+    before = _snapshot(case) if game.exists() else {}
+    scratch = _fresh_scratch(tmp_path)
+    result = _run_cli(
+        ["--source", str(case), "--godot", str(godot), "--only", "exit_mismatch"],
+        scratch,
+    )
+    err = _assert_single_error(
+        result,
+        forbidden=(str(case), str(tmp_path), "secret-case-repo", "secret-token"),
+    )
+    assert expected in err
+    if game.exists():
+        assert _snapshot(case) == before
+    assert list(scratch.iterdir()) == []
+
+
+def test_cli_refuses_symlinked_and_escaping_source_paths(mini_repo, tmp_path):
+    repo, godot = mini_repo
+    linked = tmp_path / "secret-source-link"
+    linked.symlink_to(repo, target_is_directory=True)
+    scratch = _fresh_scratch(tmp_path, "scratch-link")
+    result = _run_cli(["--source", str(linked), "--godot", str(godot)], scratch)
+    _assert_single_error(
+        result,
+        forbidden=(str(linked), str(repo), "secret-source-link", "secret"),
+    )
+    assert list(scratch.iterdir()) == []
+
+    case = tmp_path / "with-inner-link"
+    shutil.copytree(repo, case)
+    secret_shop = tmp_path / "secret-shop.json"
+    secret_data = json.dumps({"items": {"item-might": {"buy": 5}}}) + "\n"
+    secret_shop.write_text(secret_data, encoding="utf-8")
+    shop = case / "game" / "world" / "shop.json"
+    shop.unlink()
+    shop.symlink_to(secret_shop)
+    scratch = _fresh_scratch(tmp_path, "scratch-inner")
+    result = _run_cli(["--source", str(case), "--godot", str(godot)], scratch)
+    _assert_single_error(
+        result,
+        forbidden=(str(secret_shop), "secret-shop", str(case), "secret"),
+    )
+    assert secret_shop.read_text(encoding="utf-8") == secret_data
+    assert list(scratch.iterdir()) == []
+
+    sub = repo / "sub"
+    sub.mkdir()
+    escaping = sub / ".."
+    scratch = _fresh_scratch(tmp_path, "scratch-dotdot")
+    result = _run_cli(["--source", str(escaping), "--godot", str(godot)], scratch)
+    _assert_single_error(result, forbidden=(str(escaping), ".."))
+    assert list(scratch.iterdir()) == []
+
+
+def test_runner_writes_only_temp_cleans_up_and_keeps_source_unchanged(mini_repo, tmp_path):
+    repo, godot = mini_repo
+    before = _snapshot(repo)
+    scratch = _fresh_scratch(tmp_path)
+    result = _run_cli(
+        ["--source", str(repo), "--godot", str(godot), "--only", "exit_mismatch"],
+        scratch,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "BREAK OK [exit_mismatch]" in result.stdout
+    assert "ALL BREAKS OK: 1 of 1" in result.stdout
+    assert _snapshot(repo) == before
+    assert list(scratch.iterdir()) == []
+
+    scratch = _fresh_scratch(tmp_path, "scratch-keep")
+    result = _run_cli(
+        [
+            "--source",
+            str(repo),
+            "--godot",
+            str(godot),
+            "--only",
+            "exit_mismatch",
+            "--keep",
+        ],
+        scratch,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "KEPT " in result.stdout
+    kept = list(scratch.iterdir())
+    assert len(kept) == 1
+    shutil.rmtree(kept[0])
+    assert _snapshot(repo) == before
+
+
+def _fake_program(tmp_path, name, body):
+    script = tmp_path / name
+    script.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script
+
+
+@pytest.mark.parametrize(
+    ("body", "needle"),
+    [
+        (
+            "print('SECRET_TOKEN_123 /private/secret/path')\nraise SystemExit(1)\n",
+            "no PLAY THROUGH FAIL line",
+        ),
+        (
+            (
+                "print('PLAY THROUGH FAIL: something else SECRET_TOKEN_123 "
+                "/private/secret/path')\nraise SystemExit(1)\n"
+            ),
+            "does not name the break",
+        ),
+        (
+            (
+                "print('PLAY THROUGH FAIL: travel check failed: exit town -> wild "
+                "SECRET_TOKEN_123 /private/secret/path')\nraise SystemExit(1)\n"
+            ),
+            "BREAK OK [exit_mismatch]",
+        ),
+    ],
+)
+def test_runner_never_echoes_secrets_or_paths_from_godot_output(
+    mini_repo, tmp_path, body, needle
+):
+    repo, _godot = mini_repo
+    fake = _fake_program(tmp_path, "fake_godot.py", body)
+    scratch = _fresh_scratch(tmp_path)
+    result = _run_cli(
+        ["--source", str(repo), "--godot", str(fake), "--only", "exit_mismatch"],
+        scratch,
+    )
+    combined = result.stdout + result.stderr
+    assert needle in combined
+    assert "SECRET_TOKEN_123" not in combined
+    assert "/private/secret/path" not in combined
+    assert "Traceback" not in combined
+    assert list(scratch.iterdir()) == []
+
+
+def test_cli_list_output_is_deterministic_and_in_fixed_order():
+    first = _run_cli(["--list"])
+    second = _run_cli(["--list"])
+    assert first.returncode == 0 and second.returncode == 0
+    assert first.stdout == second.stdout
+    lines = first.stdout.splitlines()
+    assert [line.split(":", 1)[0] for line in lines] == [
+        br.break_id for br in play_breaks.BREAKS
+    ]
+
+
+def _key_order(data, path=()):
+    orders = []
+    if isinstance(data, dict):
+        orders.append((path, tuple(data.keys())))
+        for key, value in data.items():
+            orders.extend(_key_order(value, path + (key,)))
+    elif isinstance(data, list):
+        seen = set()
+        for item in data:
+            for entry in _key_order(item, path):
+                if entry not in seen:
+                    seen.add(entry)
+                    orders.append(entry)
+    return orders
+
+
+def test_break_json_rewrites_are_deterministic_and_keep_key_order(mini_repo, tmp_path):
+    repo, _godot = mini_repo
+    cases = (
+        (play_breaks._break_exit_pair, "world/areas.json"),
+        (play_breaks._break_shop_price, "world/shop.json"),
+    )
+    for index, (func, rel) in enumerate(cases):
+        first = tmp_path / f"first-{index}"
+        second = tmp_path / f"second-{index}"
+        first.mkdir()
+        second.mkdir()
+        shutil.copytree(repo / "game", first / "game")
+        shutil.copytree(repo / "game", second / "game")
+        before = json.loads((first / "game" / rel).read_text(encoding="utf-8"))
+        func(first / "game")
+        func(second / "game")
+        out_first = (first / "game" / rel).read_bytes()
+        out_second = (second / "game" / rel).read_bytes()
+        assert out_first == out_second
+        after = json.loads(out_first)
+        assert _key_order(after) == _key_order(before)
+
+
+def test_runner_reports_a_break_with_no_effect(mini_repo):
+    repo, godot = mini_repo
+    br = play_breaks.Break(
+        break_id="noop",
+        description="does nothing",
+        rel_path="world/shop.json",
+        expected="anything",
+        apply=lambda game_dir: None,
+    )
+    results, kept = play_breaks.run_breaks(
+        source_repo=repo, godot=str(godot), breaks=(br,), keep=False
+    )
+    assert kept is None
+    assert len(results) == 1
+    assert not results[0].ok
+    assert "did not change" in results[0].detail
