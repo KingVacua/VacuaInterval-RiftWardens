@@ -93,10 +93,14 @@ var reduce_motion := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	# Town tiles stay sharp at every camera distance, whatever the smooth
+	# texture setting does to the fight picture.
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	resized.connect(queue_redraw)
 
 
 func apply_visual_settings(values: Dictionary) -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	view_zoom = clampf(float(values.get("view_zoom", 1.0)), 0.75, 1.5)
 	camera_distance = CameraRig.clamp_distance(values.get("camera_distance", CameraRig.DISTANCE_DEFAULT))
 	camera_pitch = CameraRig.clamp_pitch(values.get("camera_pitch", CameraRig.PITCH_DEFAULT))
@@ -326,7 +330,7 @@ func _fit_tile_size() -> float:
 func tile_size() -> float:
 	var fit := _fit_tile_size()
 	var scale := clampf(view_zoom, 0.75, 1.5) * CameraRig.distance_scale(camera_distance)
-	return maxf(4.0, fit * scale)
+	return CameraRig.whole_tile_size(fit * scale)
 
 
 func _update_clip() -> void:
@@ -394,17 +398,14 @@ func _draw() -> void:
 	_draw_players(origin)
 
 
-## The occluder tiles hidden from the follow camera. The one occlusion
-## function in CameraRig decides this set from the camera position.
+## The occluder tiles hidden from the follow camera. The map carries the real
+## tall tiles and their heights; the one occlusion function in CameraRig
+## decides this set from the camera position.
 func _hidden_occluders() -> Dictionary:
 	var hidden := {}
 	if map == null or you.x < 0 or you.y < 0:
 		return hidden
-	var occluders: Array = []
-	for y in map.height:
-		for x in map.width:
-			if CameraRig.is_occluder(map.tile_at(x, y)):
-				occluders.append(Vector2i(x, y))
+	var occluders: Array = map.occluders
 	if occluders.is_empty():
 		return hidden
 	var camera_pos := CameraRig.camera_position(Vector2(you), camera_distance, camera_pitch)
@@ -461,6 +462,10 @@ func _draw_tiles(origin: Vector2, hidden: Dictionary = {}) -> void:
 						)
 				"wall", "wall_top", "door", "window":
 					_draw_wall(r, tile, faded)
+				"roof":
+					_draw_roof(r, faded)
+				"tree":
+					_draw_tree(r, faded)
 				"void":
 					draw_rect(r, palette.color("void"))
 				_:
@@ -495,6 +500,46 @@ func _draw_wall(r: Rect2, tile: String, faded := false) -> void:
 		var glass := Rect2(r.position.x + t * 0.24, r.position.y + t * 0.36, t * 0.52, t * 0.34)
 		draw_rect(glass, _wall_color("window", faded))
 		draw_rect(glass, _wall_color("outline", faded), false, 1.0)
+
+
+func _draw_roof(r: Rect2, faded := false) -> void:
+	var t := r.size.x
+	draw_rect(r, _wall_color("roof_mid", faded))
+	draw_rect(Rect2(r.position, Vector2(t, t * 0.2)), _wall_color("roof_light", faded))
+	draw_rect(
+		Rect2(r.position.x, r.end.y - t * 0.16, t, t * 0.16), _wall_color("roof_dark", faded)
+	)
+	for i in 2:
+		var y := r.position.y + t * (0.42 + i * 0.26)
+		draw_rect(Rect2(r.position.x, y, t, maxf(1.0, t * 0.06)), _wall_color("roof_dark", faded))
+	draw_rect(r, _wall_color("outline", faded), false, 1.0)
+
+
+func _draw_tree(r: Rect2, faded := false) -> void:
+	var t := r.size.x
+	var cx := r.position.x + t * 0.5
+	draw_rect(
+		Rect2(cx - t * 0.09, r.position.y + t * 0.62, t * 0.18, t * 0.3),
+		_wall_color("bench_wood_dark", faded)
+	)
+	draw_rect(
+		Rect2(r.position.x + t * 0.18, r.position.y + t * 0.16, t * 0.64, t * 0.52),
+		_wall_color("hedge_mid", faded)
+	)
+	draw_rect(
+		Rect2(r.position.x + t * 0.18, r.position.y + t * 0.16, t * 0.64, t * 0.12),
+		_wall_color("hedge_light", faded)
+	)
+	draw_rect(
+		Rect2(r.position.x + t * 0.18, r.position.y + t * 0.56, t * 0.64, t * 0.12),
+		_wall_color("hedge_dark", faded)
+	)
+	draw_rect(
+		Rect2(r.position.x + t * 0.18, r.position.y + t * 0.16, t * 0.64, t * 0.52),
+		_wall_color("outline", faded),
+		false,
+		1.0
+	)
 
 
 func _draw_objects(origin: Vector2) -> void:

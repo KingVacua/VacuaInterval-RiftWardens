@@ -4,6 +4,7 @@
 # legend: . ground
 # legend: | lamp
 # legend: # wall
+# height: wall 2
 # map
 .|.
 .#.

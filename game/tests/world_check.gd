@@ -60,6 +60,7 @@ func _run() -> void:
 	_test_the_palette_loads_and_holds_every_name()
 	_test_a_map_loads_with_its_size()
 	_test_an_unknown_tile_is_reported_once_and_drawn_as_void()
+	_test_map_depth_fields_and_missing_height_refused()
 	_test_the_town_shows_every_thing_it_must()
 	_test_depth_order()
 	_test_the_light_layer_finds_the_lamps()
@@ -238,6 +239,57 @@ func _test_an_unknown_tile_is_reported_once_and_drawn_as_void() -> void:
 		_fail("an unknown tile is not drawn as void")
 	if map.tile_at(0, 0) != "ground":
 		_fail("a known tile next to an unknown one was changed")
+
+
+func _test_map_depth_fields_and_missing_height_refused() -> void:
+	var map = MapLoader.new()
+	if not map.load_file(TOWN):
+		_fail("the town map with depth fields did not load: " + str(map.errors))
+		return
+	for tile_name: String in ["wall", "wall_top", "roof", "tree"]:
+		if not map.tile_heights.has(tile_name) or int(map.tile_heights.get(tile_name, 0)) <= 0:
+			_fail("the town map has no positive height field for " + tile_name)
+	if map.count("roof") == 0 or map.count("tree") == 0:
+		_fail("the town map has no roof or tree tile")
+	var expected_occluders := map.count("wall") + map.count("wall_top") + map.count("roof") + map.count("tree")
+	if map.occluders.size() != expected_occluders:
+		_fail("the town occluders do not match the tall tiles: " + str(map.occluders.size()) + " vs " + str(expected_occluders))
+	for raw: Variant in map.occluders:
+		var entry: Dictionary = raw
+		var x := int(entry.get("x", -1))
+		var y := int(entry.get("y", -1))
+		var tile_name: String = map.tile_at(x, y)
+		if not ["wall", "wall_top", "roof", "tree"].has(tile_name):
+			_fail("a town occluder does not stand on a tall tile: " + str(entry))
+		if int(entry.get("height", 0)) <= 0:
+			_fail("a town occluder has no height: " + str(entry))
+		if int(entry.get("height", 0)) != int(map.tile_heights.get(tile_name, -1)):
+			_fail("a town occluder height does not match its tile field: " + str(entry))
+	var cases := [["wall", "#"], ["roof", "R"], ["tree", "T"]]
+	for raw_case: Variant in cases:
+		var case: Array = raw_case
+		var tile_name := String(case[0])
+		var ch := String(case[1])
+		var path := _write_temp_events(
+			"# name: bad\n# legend: . ground\n# legend: " + ch + " " + tile_name + "\n# map\n." + ch + "\n..\n"
+		)
+		var loader = MapLoader.new()
+		if loader.load_file(path):
+			_fail("a map with a tall " + tile_name + " and no height loaded clean")
+		else:
+			var joined := " ".join(PackedStringArray(loader.errors))
+			if joined.find(tile_name) < 0 or joined.find("height") < 0:
+				_fail("the missing height error for " + tile_name + " is not clear: " + joined)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var good_path := _write_temp_events(
+		"# name: depot\n# legend: . ground\n# legend: # wall\n# legend: R roof\n# legend: T tree\n# height: wall 2\n# height: roof 2\n# height: tree 3\n# map\n.#RT\n....\n"
+	)
+	var good = MapLoader.new()
+	if not good.load_file(good_path):
+		_fail("a map with wall, roof and tree heights did not load: " + str(good.errors))
+	elif good.occluders.size() != 3:
+		_fail("a map with three tall tiles made " + str(good.occluders.size()) + " occluders")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(good_path))
 
 
 func _test_the_town_shows_every_thing_it_must() -> void:

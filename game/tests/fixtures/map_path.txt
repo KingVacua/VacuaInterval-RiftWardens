@@ -4,6 +4,7 @@
 # legend: . ground
 # legend: # wall
 # legend: c car
+# height: wall 2
 # map
 ...#...
 ...#...

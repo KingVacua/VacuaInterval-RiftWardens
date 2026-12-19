@@ -19,6 +19,7 @@ const Fight := preload("res://fight/fight.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const CameraRig := preload("res://world/camera_rig.gd")
+const MapLoader := preload("res://world/map.gd")
 
 
 static func run(root: Node, fail: Callable) -> void:
@@ -26,6 +27,8 @@ static func run(root: Node, fail: Callable) -> void:
 	_test_save_reload_reset_and_fallbacks(fail)
 	_test_settings_hardening(fail)
 	_test_camera_settings_and_occlusion(fail)
+	_test_map_depth_and_occlusion(fail)
+	_test_camera_sharpness_and_zoom(fail)
 	_test_presets_and_custom(fail)
 	_test_engine_info_text(fail)
 	_test_cpu_settings_never_touch_server_tick(fail)
@@ -553,6 +556,169 @@ static func _test_camera_settings_and_occlusion(fail: Callable) -> void:
 	_remove_file(path)
 
 
+static func _test_map_depth_and_occlusion(fail: Callable) -> void:
+	var map = MapLoader.new()
+	if not map.load_file("res://world/maps/town.txt"):
+		fail.call("the town map with depth fields did not load: " + str(map.errors))
+		return
+	for tile_name: String in ["wall", "wall_top", "roof", "tree"]:
+		if not map.tile_heights.has(tile_name):
+			fail.call("the town map has no height field for " + tile_name)
+		elif int(map.tile_heights.get(tile_name, 0)) <= 0:
+			fail.call("the town map height for " + tile_name + " is not above zero")
+	if map.count("roof") == 0 or map.count("tree") == 0:
+		fail.call("the town map has no roof or tree tiles for occlusion")
+	var tall_cells := 0
+	for y in map.height:
+		for x in map.width:
+			var cell_name: String = map.tile_at(x, y)
+			if ["wall", "wall_top", "roof", "tree"].has(cell_name):
+				tall_cells += 1
+	if map.occluders.size() != tall_cells:
+		fail.call("the town map occluders do not match its tall cells: " + str(map.occluders.size()) + " vs " + str(tall_cells))
+	for raw: Variant in map.occluders:
+		var entry: Dictionary = raw
+		var x := int(entry.get("x", -1))
+		var y := int(entry.get("y", -1))
+		var tile_name: String = map.tile_at(x, y)
+		if not ["wall", "wall_top", "roof", "tree"].has(tile_name):
+			fail.call("a town occluder is not on a tall tile: " + str(entry))
+		if int(entry.get("height", 0)) <= 0 or int(entry.get("height", 0)) != int(map.tile_heights.get(tile_name, -1)):
+			fail.call("a town occluder has the wrong height: " + str(entry))
+		if map.walkable(x, y):
+			fail.call("a town occluder stands on a walkable tile: " + str(x) + "," + str(y))
+	# The depth data keeps the old town walkable set, doors, rest and gate.
+	var walkable_count := 0
+	for y in map.height:
+		for x in map.width:
+			if map.walkable(x, y):
+				walkable_count += 1
+	if walkable_count != 1043:
+		fail.call("the town walkable tile count changed: " + str(walkable_count))
+	if map.tile_at(9, 10) != "door" or map.tile_at(29, 10) != "door":
+		fail.call("the town door tiles changed")
+	if map.rest != Vector2i(14, 14) or map.gate != Vector2i(19, 29) or map.mark != Vector2i(16, 13):
+		fail.call("the town service tiles changed")
+	# A real wall, a real roof and a real tree hide the player from the camera.
+	_assert_occluder_case(map, Vector2i(7, 12), Vector2i(7, 9), 6.0, "low", "wall low 6", fail)
+	_assert_occluder_case(map, Vector2i(7, 12), Vector2i(7, 9), 6.0, "high", "wall high 6", fail)
+	_assert_occluder_case(map, Vector2i(7, 12), Vector2i(7, 9), 20.0, "low", "wall low 20", fail)
+	_assert_occluder_case(map, Vector2i(7, 12), Vector2i(7, 9), 20.0, "high", "wall high 20", fail)
+	_assert_occluder_case(map, Vector2i(9, 10), Vector2i(9, 4), 12.0, "low", "roof low 12", fail)
+	_assert_occluder_case(map, Vector2i(9, 10), Vector2i(9, 4), 12.0, "high", "roof high 12", fail)
+	_assert_occluder_case(map, Vector2i(9, 10), Vector2i(9, 4), 20.0, "low", "roof low 20", fail)
+	_assert_occluder_case(map, Vector2i(9, 10), Vector2i(9, 4), 20.0, "high", "roof high 20", fail)
+	_assert_occluder_case(map, Vector2i(8, 21), Vector2i(8, 20), 6.0, "low", "tree low 6", fail)
+	_assert_occluder_case(map, Vector2i(8, 21), Vector2i(8, 20), 6.0, "high", "tree high 6", fail)
+	_assert_occluder_case(map, Vector2i(8, 21), Vector2i(8, 20), 20.0, "low", "tree low 20", fail)
+	_assert_occluder_case(map, Vector2i(8, 21), Vector2i(8, 20), 20.0, "high", "tree high 20", fail)
+	# A height of zero is not an occluder.
+	var zero: Array = [{"x": 7, "y": 9, "tile": "wall", "height": 0}]
+	if not CameraRig.occluded_tiles(Vector2(7, 1), Vector2(7, 12), zero).is_empty():
+		fail.call("a tall tile with height zero still hid the player")
+	# A map with a tall tile and no height field is refused with a plain error.
+	var missing_cases := [["wall", "#"], ["roof", "R"], ["tree", "T"]]
+	for raw_case: Variant in missing_cases:
+		var case: Array = raw_case
+		var tile_name := String(case[0])
+		var ch := String(case[1])
+		var path := _temp_path("map_no_height_" + tile_name) + ".txt"
+		_write_text(
+			path,
+			"# name: bad\n# legend: . ground\n# legend: " + ch + " " + tile_name + "\n# map\n." + ch + "\n..\n"
+		)
+		var loader = MapLoader.new()
+		if loader.load_file(path):
+			fail.call("a map with a tall " + tile_name + " and no height loaded clean")
+		else:
+			var joined := " ".join(PackedStringArray(loader.errors))
+			if not joined.contains(tile_name) or not joined.contains("height"):
+				fail.call("the missing height error for " + tile_name + " is not clear: " + joined)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var good_path := _temp_path("map_with_height") + ".txt"
+	_write_text(
+		good_path,
+		"# name: depot\n# legend: . ground\n# legend: # wall\n# legend: R roof\n# legend: T tree\n# height: wall 2\n# height: roof 2\n# height: tree 3\n# map\n.#RT\n....\n"
+	)
+	var good = MapLoader.new()
+	if not good.load_file(good_path):
+		fail.call("a map with all tall heights did not load: " + str(good.errors))
+	else:
+		var seen_heights := {}
+		for raw: Variant in good.occluders:
+			var entry: Dictionary = raw
+			seen_heights[String(entry.get("tile", ""))] = int(entry.get("height", 0))
+		if int(seen_heights.get("wall", 0)) != 2 or int(seen_heights.get("roof", 0)) != 2 or int(seen_heights.get("tree", 0)) != 3:
+			fail.call("the depth fields did not reach the map occluders: " + str(good.occluders))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(good_path))
+
+
+static func _assert_occluder_case(
+	map,
+	player: Vector2i,
+	target: Vector2i,
+	distance: float,
+	pitch: String,
+	label: String,
+	fail: Callable
+) -> void:
+	var camera_pos := CameraRig.camera_position(Vector2(player), distance, pitch)
+	var hidden: Array = CameraRig.occluded_tiles(camera_pos, Vector2(player), map.occluders)
+	if not hidden.has(target):
+		fail.call(label + ": occlusion missed " + str(target) + ", got " + str(hidden))
+
+
+static func _test_camera_sharpness_and_zoom(fail: Callable) -> void:
+	var view := Vector2(1280.0, 720.0)
+	var map_size := Vector2i(40, 30)
+	var fit := minf(view.x / float(map_size.x), view.y / float(map_size.y))
+	if not is_equal_approx(CameraRig.whole_tile_size(24.9), 24.0):
+		fail.call("whole tile size did not round down to a whole pixel: " + str(CameraRig.whole_tile_size(24.9)))
+	if not is_equal_approx(CameraRig.whole_tile_size(3.0), 4.0):
+		fail.call("whole tile size went below 4 pixels")
+	for raw_player: Variant in [Vector2(16, 14), Vector2(0, 0), Vector2(39, 29)]:
+		var player: Vector2 = raw_player
+		for pitch: String in ["low", "high"]:
+			var previous := 100000.0
+			var previous_rect := Rect2()
+			var has_previous := false
+			for distance in range(6, 21):
+				var raw_size := fit * CameraRig.distance_scale(float(distance))
+				var tile_size := CameraRig.whole_tile_size(raw_size)
+				if tile_size <= 0.0 or tile_size != floor(tile_size):
+					fail.call("camera tile size is not a whole pixel at " + str(distance) + ": " + str(tile_size))
+				if tile_size > previous + 0.0001:
+					fail.call("camera tile size grew while stepping out at " + str(distance))
+				if absf(tile_size - raw_size) >= 1.0 and raw_size >= 4.0:
+					fail.call("camera tile size jumped away from its zoom step at " + str(distance) + ": " + str(tile_size) + " vs " + str(raw_size))
+				previous = tile_size
+				var origin := CameraRig.follow_origin(player, tile_size, view, map_size)
+				if origin != origin.floor():
+					fail.call("camera origin is not pixel-snapped at " + str(distance) + " " + pitch + ": " + str(origin))
+				var player_rect := CameraRig.player_screen_rect(player, origin, tile_size)
+				var safe := CameraRig.safe_screen_rect(view)
+				if not safe.encloses(player_rect):
+					fail.call("player left the safe screen area at " + str(distance) + " " + pitch + ": " + str(player_rect))
+				if has_previous:
+					var jump := maxf(
+						absf(player_rect.position.x - previous_rect.position.x),
+						absf(player_rect.position.y - previous_rect.position.y)
+					)
+					if jump > maxf(tile_size * 3.0, 64.0):
+						fail.call("the view jumped between distance steps at " + str(distance) + " " + pitch + ": " + str(jump))
+				previous_rect = player_rect
+				has_previous = true
+				# Every visible tile is a whole-pixel rect, never split at a half pixel.
+				for y in map_size.y:
+					for x in map_size.x:
+						var rect := CameraRig.tile_screen_rect(origin, Vector2i(x, y), tile_size)
+						if not rect.intersects(Rect2(Vector2.ZERO, view)):
+							continue
+						if rect.position != rect.position.floor() or rect.size != rect.size.floor():
+							fail.call("a visible tile is not whole-pixel at " + str(distance) + " " + pitch + ": " + str(rect))
+							break
+
+
 static func _test_presets_and_custom(fail: Callable) -> void:
 	var manager = _manager("", false)
 	for preset: String in ["low", "medium", "high"]:
@@ -978,6 +1144,61 @@ static func _test_town_zoom_changes_drawn_area(root: Node, fail: Callable) -> vo
 		fail.call("zooming in did not draw less of the map")
 	if not town._view.clip_contents:
 		fail.call("zooming in did not clip the map view")
+	# Sharp pixels: nearest filtering, whole-pixel scale, snapped origin at 6, 12 and 20.
+	if town._view.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
+		fail.call("the town view is not using nearest-neighbour texture filtering")
+	town.settings.set_value("texture_filter", "linear")
+	if town._view.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
+		fail.call("linear filtering reached the town view and blurred the tiles")
+	for pitch: String in ["low", "high"]:
+		town.settings.set_value("camera_pitch", pitch)
+		for distance in range(6, 21):
+			town.settings.set_value("camera_distance", float(distance))
+			var sharp_size: float = town._view.tile_size()
+			if sharp_size != floor(sharp_size) or sharp_size <= 0.0:
+				fail.call("the town tile size is not whole pixels at " + str(distance) + " " + pitch + ": " + str(sharp_size))
+			var sharp_origin: Vector2 = town._view._origin()
+			if sharp_origin != sharp_origin.floor():
+				fail.call("the town camera origin is not snapped at " + str(distance) + " " + pitch + ": " + str(sharp_origin))
+			var player_tile := Vector2(town._view.you)
+			if town._view.you.x < 0:
+				player_tile = Vector2(16, 14)
+			var player_rect := CameraRig.player_screen_rect(player_tile, sharp_origin, sharp_size)
+			var safe := CameraRig.safe_screen_rect(town._view.get_size())
+			if not safe.encloses(player_rect):
+				fail.call("the town player left the safe area at " + str(distance) + " " + pitch + ": " + str(player_rect))
+			for y in town._view.map.height:
+				for x in town._view.map.width:
+					var rect: Rect2 = town._view._rect(sharp_origin, x, y)
+					if not rect.intersects(Rect2(Vector2.ZERO, town._view.get_size())):
+						continue
+					if rect.position != rect.position.floor() or rect.size != rect.size.floor():
+						fail.call("a town tile is not whole-pixel at " + str(distance) + " " + pitch + ": " + str(rect))
+						break
+	# The real town view fades the wall, roof and tree from the map data.
+	var old_you: Vector2i = town._view.you
+	town._view.you = Vector2i(7, 12)
+	town.settings.set_value("camera_distance", 12.0)
+	town.settings.set_value("camera_pitch", "low")
+	if not town._view._hidden_occluders().has(Vector2i(7, 9)):
+		fail.call("the town view did not fade the wall between camera and player")
+	town.settings.set_value("camera_pitch", "high")
+	if not town._view._hidden_occluders().has(Vector2i(7, 9)):
+		fail.call("the town view did not fade the wall at high pitch")
+	town._view.you = Vector2i(9, 10)
+	town.settings.set_value("camera_distance", 12.0)
+	town.settings.set_value("camera_pitch", "low")
+	if not town._view._hidden_occluders().has(Vector2i(9, 4)):
+		fail.call("the town view did not fade the roof over the player")
+	town._view.you = Vector2i(8, 21)
+	town.settings.set_value("camera_distance", 6.0)
+	town.settings.set_value("camera_pitch", "high")
+	if not town._view._hidden_occluders().has(Vector2i(8, 20)):
+		fail.call("the town view did not fade the tree next to the player")
+	town._view.you = old_you
+	town.settings.set_value("camera_distance", 12.0)
+	town.settings.set_value("camera_pitch", "low")
+	town.settings.set_value("texture_filter", "linear")
 	town.settings.set_value("view_zoom", 1.0)
 	await _frame(root)
 	if not is_equal_approx(town._view.tile_size(), base_size):

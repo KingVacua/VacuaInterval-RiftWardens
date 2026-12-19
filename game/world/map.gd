@@ -11,17 +11,28 @@ extends RefCounted
 ##   # creature: 12 2
 ##   # legend: . ground
 ##   # legend: # wall
+##   # legend: R roof
+##   # legend: T tree
+##   # height: wall 2
+##   # height: roof 2
+##   # height: tree 3
 ##   # map
 ##   ....
+##
+## Tall tiles (wall, wall_top, roof and tree) must have a positive `# height:`
+## field. A map with a tall tile and no height is refused instead of guessed.
+## The loaded `occluders` list carries x, y, tile and height for the camera.
 ##
 ## A character with no legend line is reported once and drawn as void. It is
 ## never guessed, so a typo shows up as a hole, not as a wall.
 ##
 ## Walkable tiles: ground, road, pavement, grass and door. Everything else stops
-## a walk: wall, wall_top, water, window, lamp, car, bench, bin, fence, sign and
-## void.
+## a walk: wall, wall_top, roof, tree, water, window, lamp, car, bench, bin,
+## fence, sign and void.
 
 const WALKABLE := ["ground", "road", "pavement", "grass", "door"]
+const TALL_TILES := ["wall", "wall_top", "roof", "tree"]
+const MAX_TILE_HEIGHT := 16
 const MAX_FILE_BYTES := 131072
 const MAX_ROWS := 128
 const MAX_WIDTH := 128
@@ -42,6 +53,10 @@ var height := 0
 var tiles: Array = []
 ## The legend: one tile character -> one tile name.
 var legend: Dictionary = {}
+## The height of each tall tile name from `# height:` fields.
+var tile_heights: Dictionary = {}
+## Every tall tile on the map in reading order: {x, y, tile, height}.
+var occluders: Array = []
 var errors: Array = []
 var _unknown: Dictionary = {}
 
@@ -57,6 +72,8 @@ func load_file(path: String) -> bool:
 	height = 0
 	tiles = []
 	legend = {}
+	tile_heights = {}
+	occluders = []
 	errors = []
 	_unknown = {}
 	if not FileAccess.file_exists(path):
@@ -105,6 +122,21 @@ func load_file(path: String) -> bool:
 		for x in width:
 			line.append(_tile_of(row[x] if x < row.length() else " ", x, y))
 		tiles.append(line)
+	var missing_height := {}
+	for y in height:
+		for x in width:
+			var cell_name := String(tiles[y][x])
+			if not TALL_TILES.has(cell_name):
+				continue
+			var cell_height := int(tile_heights.get(cell_name, 0))
+			if cell_height <= 0:
+				if not missing_height.has(cell_name):
+					missing_height[cell_name] = true
+					errors.append(
+						"tall tile " + cell_name + " has no height at " + str(x) + "," + str(y)
+					)
+				continue
+			occluders.append({"x": x, "y": y, "tile": cell_name, "height": cell_height})
 	for raw_spawn: Variant in creature_spawns:
 		var spawn: Dictionary = raw_spawn
 		var sx := int(spawn.get("x", -1))
@@ -150,6 +182,18 @@ func _read_header(line: String) -> void:
 			rest = Vector2i(int(parts[0]), int(parts[1]))
 		else:
 			errors.append("bad rest line: " + line)
+	elif line.begins_with("height:"):
+		var parts := line.trim_prefix("height:").strip_edges().split(" ", false)
+		if parts.size() != 2 or not TALL_TILES.has(parts[0]):
+			errors.append("bad height line: " + line)
+		elif not parts[1].is_valid_int():
+			errors.append("bad height line: " + line)
+		else:
+			var value := int(parts[1])
+			if value <= 0 or value > MAX_TILE_HEIGHT:
+				errors.append("bad height for " + parts[0] + ": " + parts[1])
+			else:
+				tile_heights[parts[0]] = value
 	elif line.begins_with("creature:"):
 		var parts := line.trim_prefix("creature:").strip_edges().split(" ", false)
 		if parts.size() >= 2 and parts[parts.size() - 2].is_valid_int() and parts[parts.size() - 1].is_valid_int():
