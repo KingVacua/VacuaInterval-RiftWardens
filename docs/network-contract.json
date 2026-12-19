@@ -68,7 +68,14 @@
     "map_isolation": "players on different maps do not appear in each other's players_at or who, do not hear each other's say, cannot trade (that player is too far away) and cannot challenge each other to a fight (too far to fight); ground piles belong to one map",
     "client_rules": "the town view loads the matching map file for the map field in the view, uses the same camera, walk and path code, draws the gate tile as a wooden frame with a dark opening in the existing palette, draws every server exit tile as the same frame while keeping the legacy gate draw, and draws bank and work markers and hints on the town map only; the client map panel shows the current map display name and each exit destination name with its tile",
     "saved": "map beside x and y in the character save for every area; reconnect and restart restore the same map and tile; old saves without map or tile load at the town start tile",
-    "fields": {"view": "map names the player's map; map_name carries the placeholder display name from areas.json; exits lists plain x, y, to and to_name entries for every exit on the player's map; creatures[] is empty on town and every safe area and lists only the player's wild area; protocol is 19 with the shop and wallet fields"}
+    "fields": {
+      "view": "map names the player's map; map_name carries the placeholder display name from areas.json; exits lists plain x, y, to and to_name entries for every exit on the player's map; creatures[] is empty on town and every safe area and lists only the player's wild area; you carries this player's own x and y; protocol is 19 with the shop and wallet fields",
+      "map": "map id of the viewing player's own map",
+      "map_name": "placeholder display name from areas.json for the viewing player's map",
+      "exits[]": "plain exits on the viewing player's own map, each with x, y, to and to_name",
+      "exits[].to_name": "placeholder display name of the destination area",
+      "you": "this player's own plain x and y tile; never another player's position"
+    }
   },
   "world_clock": {
     "owner": "server",
@@ -503,10 +510,10 @@
     },
     "effects": {
       "market_extra_hours": "while active town_life.market_open is true and crowd_size is at least 1 outside the base 9:00 to 17:00 hours",
-      "extra_creature_spawn": "while active adds one event creature of creature_kind on the configured walkable wild tile and removes it at window end; restart rebuilds it from the clock",
+      "extra_creature_spawn": "while active adds one event creature of creature_kind on the configured walkable wild tile and removes it at window end; a defeated event creature stays defeated for its occurrence and restart keeps it defeated through event_state.json",
       "rest_bonus": "while active adds health_per_tick to each server rest tick gain",
       "work_bonus": "while active cuts work cooldown_seconds by cooldown_cut_seconds down to 0",
-      "gather_node": "while active adds an item pile of count on the configured walkable town tile and removes the remaining event pile at window end; restart rebuilds it from the clock"
+      "gather_node": "while active adds an item pile of count on the configured walkable town tile and removes the remaining event pile at window end; taken amounts persist through restart in event_state.json so the pile is never granted twice"
     },
     "announcements": {
       "path": "existing say/chat event delivery: one-shot events array with type say and from world, never stored in the regular view",
@@ -516,15 +523,22 @@
       "overlap": "each active event has its own announcement once per occurrence",
       "restart": "prime marks current active starts and already-due notices as sent so restart does not repeat old announcements"
     },
-    "rules": "overlapping events stay separate and all their effects apply; restart restores active, next and effect state from the clock alone; malformed events.json or an invalid effect target stops server start with clear errors instead of half-loading; unknown keys, huge files, entry count caps and out-of-range or non-finite numbers are refused; event gather cleanup keeps player-dropped items",
+    "rules": "overlapping events stay separate and all their effects apply; event kind must be town, rest, work, wild or gather; restart restores active and next schedule state from the clock and restores taken gather amounts and defeated event creature keys from event_state.json; malformed events.json or an invalid effect target stops server start with one plain line naming the file and entry instead of half-loading; unknown keys, huge files, entry count caps and out-of-range or non-finite numbers are refused; event gather cleanup keeps player-dropped items",
     "fields": {
       "view": "top-level events object in every view: general schedule data only, no per-player progress",
       "events.active[]": "currently active events: id, name, description, kind, effects and active spans",
+      "events.active[].id": "event id of an active event",
+      "events.active[].kind": "declared event kind of an active event",
+      "events.active[].effects": "configured effect objects of an active event",
+      "events.active[].spans": "active clock spans with from and to total minutes",
       "events.next": "next future event with id, name, description, kind, start_day, start_minute, starts_at and in_minutes; {} when none",
+      "events.next.id": "event id of the next event",
+      "events.next.starts_at": "plain clock text for the next event start",
+      "events.next.in_minutes": "whole game minutes until the next event starts",
       "events.announce_before_minutes": "configured lead time for schedule announcements",
       "one_shot": "events[] array in a one-shot delivery is the existing say event path and is not kept in the regular view"
     },
-    "tests": "game/tests/world_check.gd covers the contract drift check, active inside window, inactive outside and at end, daily and weekly rollover, one-off, overlapping effects, restart mid-event, malformed config refusal, announcement say lines, and view contents only for the viewing schedule"
+    "tests": "game/tests/world_check.gd covers the contract drift check with self-mutation of removed view fields, active inside window, inactive outside and at end, daily and weekly rollover, one-off, overlapping effects, restart mid-event and event_state.json persistence, malformed config single-line refusal, announcement say lines, and view contents only for the viewing schedule"
   },
   "interactives": {
     "owner": "server",
@@ -555,7 +569,7 @@
       "read_text": "returns the entry description as a plain line and changes nothing",
       "open_close": "door, gate or lever with mode toggle, open or close and starts_open; toggle flips open/closed, open refuses when already open and close refuses when already closed; state saves under interactive_state.json and survives restart",
       "take_once": "chest with item and positive whole count; adds that item count to the holding character and party carried items if absent; each character can take the chest once, saved in character interactive_taken; another character may still take the same chest once",
-      "rest_bonus": "well or campfire with positive whole health; heals that amount up to full health and refuses at full health with the existing rest line; saves the character party health",
+      "rest_bonus": "well or campfire with positive whole health; heals that amount up to full health, refuses at full health with the existing rest line, and a character can take the rest bonus from the same interactive only once per game clock minute; saves the character party health and interactive_rest",
       "light": "campfire or light object with positive radius and starts_lit; lights it once, refuses already lit; state saves under interactive_state.json and survives restart"
     },
     "rules": "the server loads and validates the whole file before start: malformed JSON, missing interactives array, unknown keys, huge file, non-string text, kind and effect mismatch, unknown kind, map, tile, item or effect, blocked tile, exit tile, creature spawn tile, duplicate id or shared tile, non-placeholder label or description, out-of-range or non-positive number stops server start with clear interactive errors; every refusal changes nothing; every interactive use is refused while a fight is open or a town service is busy; no interactive grant lines are written",
@@ -576,7 +590,7 @@
       "hidden": "interactives on other maps or farther than 4 tiles and other characters' chest taken state are never in the view"
     },
     "client": "the use <id> command (alias interact <id>) sends the use action with id; map_panel_text appends Nearby: label (state) lines from view interactives; town_view draws small palette markers for near interactives",
-    "tests": "game/tests/world_check.gd covers reach boundary at 4 and 5, wrong map and bad id and extra payload refusal with no change, chest once per character and relog and server restart state, door, gate and lever open and close modes, rest bonus and light effects, full health refusal, near-only view fields and per-map isolation, malformed interactives.json start refusal, contract drift, client use command and map panel, and map placement validity"
+    "tests": "game/tests/world_check.gd covers reach boundary at 4 and 5, wrong map and bad id and extra payload refusal with no change, chest once per character and relog and server restart state, door, gate and lever open and close modes, movement blocking by people, players and closed doors or gates, rest bonus once per clock minute and light effects, full health refusal, near-only view fields and per-map isolation, malformed interactives.json single-line start refusal, contract drift with self-mutation, client use command and map panel, and map placement validity"
   },
   "fight": {
     "owner": "server",

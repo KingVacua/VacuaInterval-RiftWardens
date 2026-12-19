@@ -2556,9 +2556,24 @@ func _pvp_check_free(world, name: String, where: String) -> void:
 	if String(said.get("ignored", "")) != "":
 		_fail(where + " " + name + " cannot talk: " + str(said.get("ignored", "")))
 	var p: Dictionary = world.rules.players.get(name, {})
-	var to := {"x": 16, "y": 14}
-	if int(p.get("x", -1)) == 16 and int(p.get("y", -1)) == 14:
-		to = {"x": 17, "y": 14}
+	var here := Vector2i(int(p.get("x", -1)), int(p.get("y", -1)))
+	var town_map = world.rules._map_of("town")
+	var blocked: Dictionary = world.rules._blocked_tiles("town", name)
+	var target := Vector2i(-1, -1)
+	for offset: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var tile := here + offset
+		if (
+			town_map != null
+			and town_map.walkable(tile.x, tile.y)
+			and not blocked.has(tile)
+			and world.rules.areas.exit_at("town", tile).is_empty()
+		):
+			target = tile
+			break
+	if target.x < 0:
+		_fail(where + " " + name + " has no free neighbour to move to")
+		return
+	var to := {"x": target.x, "y": target.y}
 	var walked: Dictionary = _ask(world, name, "walk", {"to": to})
 	if String(walked.get("ignored", "")) != "":
 		_fail(where + " " + name + " cannot move: " + str(walked.get("ignored", "")))

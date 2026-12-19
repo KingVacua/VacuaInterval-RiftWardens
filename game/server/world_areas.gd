@@ -77,8 +77,8 @@ func setup(path := CONFIG_PATH) -> bool:
 		return false
 	if list.size() > MAX_AREAS:
 		errors.append("areas data has too many area entries: " + str(list.size()))
-	for raw_area: Variant in list:
-		_load_area(raw_area)
+	for raw_index in list.size():
+		_load_area(list[raw_index], raw_index)
 	if areas.is_empty() and errors.is_empty():
 		errors.append("areas data has no valid area entry")
 	if not areas.has("town"):
@@ -135,18 +135,18 @@ func _is_whole(raw: Variant) -> bool:
 	return _is_whole_in_range(raw, -MAX_TILE_COORDINATE, MAX_TILE_COORDINATE)
 
 
-func _load_area(raw_area: Variant) -> void:
+func _load_area(raw_area: Variant, index: int = 0) -> void:
 	if typeof(raw_area) != TYPE_DICTIONARY:
-		errors.append("an area entry is not an object")
+		errors.append("area entry #" + str(index) + " is not an object")
 		return
 	var area: Dictionary = raw_area
 	var raw_id: Variant = area.get("id", null)
 	if typeof(raw_id) != TYPE_STRING:
-		errors.append("an area entry has no id")
+		errors.append("area entry #" + str(index) + " has no id")
 		return
 	var area_id := String(raw_id).strip_edges()
 	if area_id.is_empty():
-		errors.append("an area entry has no id")
+		errors.append("area entry #" + str(index) + " has no id")
 		return
 	if not _safe_id(area_id, MAX_ID_LENGTH):
 		errors.append("the area id has bad characters or is too long: " + area_id)

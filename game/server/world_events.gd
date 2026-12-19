@@ -12,6 +12,7 @@ extends RefCounted
 ## progress in this piece.
 
 const CONFIG_PATH := "res://world/events.json"
+const STATE_NAME := "event_state.json"
 const MAX_FILE_BYTES := 262144
 const MAX_EVENTS := 128
 const MAX_WINDOWS := 32
@@ -40,6 +41,7 @@ const MINUTES_PER_DAY := 1440
 const DEFAULT_ANNOUNCE_BEFORE_MINUTES := 30
 const ANNOUNCE_FROM := "world"
 const WINDOW_KINDS := ["daily", "weekly", "one_off"]
+const EVENT_KINDS := ["town", "rest", "work", "wild", "gather"]
 const EFFECT_KINDS := [
 	"market_extra_hours",
 	"extra_creature_spawn",
@@ -110,18 +112,19 @@ func setup(path := CONFIG_PATH) -> bool:
 	if list.size() > MAX_EVENTS:
 		errors.append("event schedule data has too many event entries: " + str(list.size()))
 	var seen_ids: Dictionary = {}
-	for raw_event: Variant in list:
+	for raw_index in list.size():
+		var raw_event: Variant = list[raw_index]
 		if typeof(raw_event) != TYPE_DICTIONARY:
-			errors.append("an event entry is not an object")
+			errors.append("event entry #" + str(raw_index) + " is not an object")
 			continue
 		var event: Dictionary = raw_event
 		var raw_id: Variant = event.get("id", null)
 		if typeof(raw_id) != TYPE_STRING:
-			errors.append("an event entry has a bad id")
+			errors.append("event entry #" + str(raw_index) + " has a bad id")
 			continue
 		var event_id := String(raw_id).strip_edges()
 		if event_id.is_empty() or not _plain_text(event_id, MAX_ID_LENGTH):
-			errors.append("an event entry has a bad id")
+			errors.append("event entry #" + str(raw_index) + " has a bad id")
 			continue
 		if seen_ids.has(event_id):
 			errors.append("the event id is repeated: " + event_id)
@@ -135,8 +138,11 @@ func setup(path := CONFIG_PATH) -> bool:
 		if typeof(raw_description) != TYPE_STRING or not _plain_text(String(raw_description), MAX_DESCRIPTION_LENGTH) or not String(raw_description).begins_with("PLACEHOLDER:"):
 			errors.append("the event description is not a placeholder: " + event_id)
 		var raw_kind: Variant = event.get("kind", null)
-		if typeof(raw_kind) != TYPE_STRING or String(raw_kind).strip_edges().is_empty() or not _plain_text(String(raw_kind).strip_edges(), 64):
+		var event_kind := String(raw_kind).strip_edges() if typeof(raw_kind) == TYPE_STRING else ""
+		if event_kind.is_empty() or not _plain_text(event_kind, 64):
 			errors.append("the event entry has no kind: " + event_id)
+		elif not EVENT_KINDS.has(event_kind):
+			errors.append("the event kind is unknown: " + event_id + " " + event_kind)
 		var windows: Variant = event.get("windows", null)
 		if typeof(windows) != TYPE_ARRAY or (windows as Array).is_empty():
 			errors.append("the event entry has no windows: " + event_id)

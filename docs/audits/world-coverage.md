@@ -39,8 +39,8 @@ job as the blocking step `World coverage (blocking)`, directly after
 Final local passing run:
 
 ```text
-WORLD COVERAGE TICK ticks=597 avg_ms=2.204 max_ms=9.051 budget_ms=50.0
-WORLD COVERAGE TIME total_ms=11089 budget_ms=60000
+WORLD COVERAGE TICK ticks=563 avg_ms=1.696 max_ms=6.689 budget_ms=50.0
+WORLD COVERAGE TIME total_ms=9459 budget_ms=60000
 COUNT areas.json 5/5
 COUNT creatures.json 2/2
 COUNT events.json 5/5
@@ -55,7 +55,7 @@ WORLD COVERAGE OK
 | `areas.json` | 5/5 | `town`, `wild`, `market_lane`, `wood`, `shore`; all 10 directed exit tiles walked by normal movement |
 | `creatures.json` | 2/2 | `wild creature 1`, `wild creature 2`; all 11 fixed spawn tiles fought, both kinds met and beaten, both discovery rows `seen` and `beaten` |
 | `events.json` | 5/5 | `PLACEHOLDER work morning`, `PLACEHOLDER market evening`, `PLACEHOLDER rest evening`, `PLACEHOLDER gather day`, `PLACEHOLDER wild surge` |
-| `interactives.json` | 13/13 | every interactive used on its own map tile, with its state or health effect checked |
+| `interactives.json` | 13/13 | every interactive used from a free reachable tile within reach, with its state or health effect checked |
 | `rest.json` | 1/1 | rest tile `14,14` used during the rest evening event (+2 tick) and again with no event active (base +1 per tick until full) |
 | `shop.json` | 3/3 | `shop` read lists all rows; `item-might`, `item-wits`, `item-rest` inspected and bought with the starting wallet 12 |
 
@@ -70,11 +70,11 @@ assertions pass; otherwise it prints the same sorted `COUNT`, `UNREACHED` and
 | --- | --- | --- | --- |
 | 1. Map reachability | Checked - pass | The player starts on a normal town start tile and reaches all five maps by walking real exit tiles in both directions: `town->wild`, `wild->wood`, `wood->shore`, `shore->wood`, `wood->wild`, `wild->town`, `town->shore`, `shore->town`, `town->market_lane`, `market_lane->town`. Every map text file has a matching area, and every map tile used is walkable. Any unreachable area would print `UNREACHED areas.json <id> <exit tile>` and fail the check. | `world_coverage_check.gd` `_travel`, `_step_off_exit`, `_drive_world` |
 | 2. Creatures, spawns and discoveries | Checked - pass | Every fixed spawn in `areas.json` is walked to and fought on its own tile; the player meets and leaves most and wins once against each kind. Both creature kinds are covered, both discovery rows report `seen` and `beaten`, and the extra wild-surge creature tile at `2,2` is exercised too. | `_use_spawn`, `_win_creature_fight`, `_check_discovery` |
-| 3. Scheduled events | Checked - pass | Server time is advanced forward in order through each event window: day 1 12:30 work morning, day 1 18:30 market evening, day 1 19:30 rest evening, day 5 10:30 gather day, day 6 12:30 wild surge. Effects are checked directly: two works 2.1 s apart succeed (1.5 s cooldown cut, normal 3 s), `town_life.market_open` stays true at 18:30, rest yields a +2 tick then reaches full, the gather pile at `16,14` gives `item-might` through normal `take`, and the surge adds a fightable creature at `2,2`. | `_clock_to`, `_has_active_event`, `_drive_world` |
+| 3. Scheduled events | Checked - pass | Server time is advanced forward in order through each event window: day 1 12:30 work morning, day 1 18:30 market evening, day 1 19:30 rest evening, day 5 10:30 gather day, day 6 12:30 wild surge. Effects are checked directly: two works 2.1 s apart succeed (1.5 s cooldown cut, normal 3 s), `town_life.market_open` stays true at 18:30, rest yields a +2 tick then reaches full, the gather pile at `17,15` gives `item-might` through normal `take`, and the surge adds a fightable creature at `2,2`. | `_clock_to`, `_has_active_event`, `_drive_world` |
 | 4. Shop, rest, work and bank | Checked - pass | The player inspects and buys every shop row with the exact starting wallet 12 (5 + 4 + 3), works on the work tile, reads/deposits/withdraws at the bank on its tile, and rests on the rest tile both during and outside the rest event. | `_drive_world`, `_rest_until_full`, `_use_interactive` |
-| 5. Interactive tiles | Checked - pass | All 13 entries are used once each: signs return their description, doors/gates/levers change open state, chests add their item once, campfires/well heal only while hurt, and the wood campfire lights. Each entry's map, tile and effect are checked. | `_use_interactive` |
+| 5. Interactive tiles | Checked - pass | All 13 entries are used once each: signs return their description, doors/gates/levers change open state, chests add their item once, campfires/well heal only while hurt, and the wood campfire lights. Each entry's map, tile and effect are checked; the player walks to a free reach tile inside the 4-tile reach and avoids closed doors, gates and people. | `_use_interactive`, `_interactive_reach_tile` |
 | 6. Gap reporting and orphan rules | Checked - pass | `COUNT <file> <covered>/<total>` is printed for all six content files, then sorted `UNREACHED <file> <id> <tile>` and `ORPHAN <file> <id>` lines, then tick/time and `WORLD COVERAGE OK`. An entry with no valid map tile (area map/exit/spawn tile, creature spawn, interactive tile, event tile reference, rest tile or shop tile) is marked `ORPHAN` instead of `UNREACHED` and fails the run. | `_collect_orphans`, `_gap_tile`, `_finalize` |
-| 7. Runtime and tick budget | Checked - pass | Final local run: `ticks=597 avg_ms=2.204 max_ms=9.051 budget_ms=50.0`, `total_ms=11089 budget_ms=60000`. Local passing runs took about 9.7-11.1 s and stayed under 10 ms max tick, within both budgets. The run uses one real server, one scripted client and manual server ticks only while the player acts. | `_tick`, `_run` |
+| 7. Runtime and tick budget | Checked - pass | Final local run: `ticks=563 avg_ms=1.696 max_ms=6.689 budget_ms=50.0`, `total_ms=9459 budget_ms=60000`. The run uses one real server, one scripted client and manual server ticks only while the player acts. | `_tick`, `_run` |
 | 8. CI wiring | Checked - pass | Added as `World coverage (blocking)` in `.github/workflows/godot.yml` next to the load check, first with `continue-on-error: true`, then made blocking after the stable green PR run. The step uses the same script/engine error grep and `WORLD COVERAGE OK` marker as the load check; no other workflow was changed. | `.github/workflows/godot.yml` |
 
 ## Findings fixed

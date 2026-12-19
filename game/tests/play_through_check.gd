@@ -775,6 +775,7 @@ func _entry_state_after(entry: Dictionary, default_state: String) -> String:
 
 
 func _find_reach_tile(
+	client,
 	map_id: String,
 	from: Vector2i,
 	centers: Array,
@@ -786,6 +787,17 @@ func _find_reach_tile(
 		_fail("no loaded map " + map_id)
 		return Vector2i(-1, -1)
 	var map = maps[map_id]
+	var people_tiles: Dictionary = {}
+	for raw_person: Variant in client.view.get("townspeople", []):
+		if typeof(raw_person) == TYPE_DICTIONARY:
+			var person: Dictionary = raw_person
+			people_tiles[Vector2i(int(person.get("x", -1)), int(person.get("y", -1)))] = true
+	var interactive_tiles: Dictionary = {}
+	for raw_entry: Variant in interactives:
+		if typeof(raw_entry) == TYPE_DICTIONARY:
+			var entry: Dictionary = raw_entry
+			if String(entry.get("map", "")) == map_id:
+				interactive_tiles[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = true
 	var best := Vector2i(-1, -1)
 	var best_score := 1 << 30
 	for y in map.height:
@@ -795,7 +807,9 @@ func _find_reach_tile(
 				continue
 			if _is_exit_tile(map_id, tile):
 				continue
-			if avoid.has(tile):
+			if avoid.has(tile) or people_tiles.has(tile) or interactive_tiles.has(tile):
+				continue
+			if near_tile.x >= 0 and near_tile.y >= 0 and tile == near_tile:
 				continue
 			# In town, the bank reach is a busy spot: interactive use and the
 			# shop refuse there, so pick a free reach tile outside it.
@@ -852,7 +866,7 @@ func _walk_reach(
 	if String(client.view.get("map", "")) != map_id:
 		_fail("player is on map " + String(client.view.get("map", "")) + " not " + map_id)
 		return false
-	var target := _find_reach_tile(map_id, _client_tile(client), centers, reaches, avoid, near_tile)
+	var target := _find_reach_tile(client, map_id, _client_tile(client), centers, reaches, avoid, near_tile)
 	if target.x < 0:
 		return false
 	return await _walk_client(client, map_id, target)
