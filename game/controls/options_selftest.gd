@@ -18,12 +18,14 @@ const FightDraw := preload("res://fight/fight_draw.gd")
 const Fight := preload("res://fight/fight.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
+const CameraRig := preload("res://world/camera_rig.gd")
 
 
 static func run(root: Node, fail: Callable) -> void:
 	_test_defaults_and_catalog(fail)
 	_test_save_reload_reset_and_fallbacks(fail)
 	_test_settings_hardening(fail)
+	_test_camera_settings_and_occlusion(fail)
 	_test_presets_and_custom(fail)
 	_test_engine_info_text(fail)
 	_test_cpu_settings_never_touch_server_tick(fail)
@@ -462,6 +464,92 @@ static func _test_save_reload_reset_and_fallbacks(fail: Callable) -> void:
 	# The command-line reset helper deletes the save file.
 	if not GameSettings.reset_saved_file(path) or FileAccess.file_exists(path):
 		fail.call("reset_saved_file did not remove the saved options")
+	_remove_file(path)
+
+
+static func _test_camera_settings_and_occlusion(fail: Callable) -> void:
+	if not is_equal_approx(CameraRig.DISTANCE_MIN, 6.0):
+		fail.call("camera min distance is not 6")
+	if not is_equal_approx(CameraRig.DISTANCE_MAX, 20.0):
+		fail.call("camera max distance is not 20")
+	if not is_equal_approx(CameraRig.clamp_distance(2.0), 6.0):
+		fail.call("camera distance 2 was not clamped to 6")
+	if not is_equal_approx(CameraRig.clamp_distance(99.0), 20.0):
+		fail.call("camera distance 99 was not clamped to 20")
+	if not is_equal_approx(CameraRig.clamp_distance(NAN), CameraRig.DISTANCE_DEFAULT):
+		fail.call("camera distance NAN did not fall back to default")
+	if String(CameraRig.clamp_pitch("low")) != "low" or String(CameraRig.clamp_pitch("high")) != "high":
+		fail.call("camera pitch did not keep its two fixed angles")
+	if String(CameraRig.clamp_pitch("sideways")) != CameraRig.PITCH_DEFAULT:
+		fail.call("bad camera pitch did not fall back to default")
+	if String(CameraRig.clamp_pitch(10.0)) != "low" or String(CameraRig.clamp_pitch(80.0)) != "high":
+		fail.call("numeric camera pitch was not clamped to a fixed angle")
+	if is_equal_approx(CameraRig.pitch_degrees("low"), CameraRig.pitch_degrees("high")):
+		fail.call("the two camera pitch angles are the same")
+	var manager = _manager("", false)
+	if not is_equal_approx(float(manager.get_value("camera_distance")), CameraRig.DISTANCE_DEFAULT):
+		fail.call("camera_distance default is not the camera default")
+	if String(manager.get_value("camera_pitch")) != CameraRig.PITCH_DEFAULT:
+		fail.call("camera_pitch default is not the camera default")
+	var view := Vector2(640.0, 360.0)
+	var map_size := Vector2i(40, 30)
+	for raw: Variant in [Vector2(0, 0), Vector2(39, 29), Vector2(16, 14), Vector2(0.01, 29.0)]:
+		var player_pos: Vector2 = raw
+		var origin := CameraRig.follow_origin(player_pos, 32.0, view, map_size)
+		if origin != origin.floor():
+			fail.call("follow camera origin is not pixel-snapped: " + str(origin))
+		var on_screen := (player_pos + Vector2(0.5, 0.5)) * 32.0 + origin
+		if on_screen.x < -0.01 or on_screen.y < -0.01 or on_screen.x > view.x + 0.01 or on_screen.y > view.y + 0.01:
+			fail.call("follow camera did not keep the player in view: " + str(on_screen))
+	var edge_a := CameraRig.follow_origin(Vector2(16.999, 14.5), 32.0, view, map_size)
+	var edge_b := CameraRig.follow_origin(Vector2(17.001, 14.5), 32.0, view, map_size)
+	if absi(int(edge_a.x) - int(edge_b.x)) > 1 or absi(int(edge_a.y) - int(edge_b.y)) > 0:
+		fail.call("follow camera jitters at a tile edge: " + str(edge_a) + " vs " + str(edge_b))
+	var wall := Vector2i(5, 5)
+	var player_at := Vector2(5, 4)
+	var cases := [
+		[Vector2(5, 7), [wall]],
+		[Vector2(5, 2), []],
+		[Vector2(7, 5), []],
+		[Vector2(3, 5), []],
+	]
+	for raw_case: Variant in cases:
+		var case: Array = raw_case
+		var camera_pos: Vector2 = case[0]
+		var want: Array = case[1]
+		var got: Array = CameraRig.occluded_tiles(camera_pos, player_at, [wall])
+		if got.size() != want.size():
+			fail.call("occlusion from " + str(camera_pos) + " returned " + str(got))
+		elif not want.is_empty() and got[0] != wall:
+			fail.call("occlusion did not hide the one wall from " + str(camera_pos))
+	var path := _temp_path("camera")
+	_remove_file(path)
+	var saver = _manager(path)
+	if not saver.set_value("camera_distance", 18) or not saver.set_value("camera_pitch", "high"):
+		fail.call("valid camera settings were refused")
+	var restored = _manager(path)
+	if restored.load_status != "loaded":
+		fail.call("camera settings did not save and load: " + restored.load_status)
+	if not is_equal_approx(float(restored.get_value("camera_distance")), 18.0):
+		fail.call("camera distance did not survive save and load")
+	if String(restored.get_value("camera_pitch")) != "high":
+		fail.call("camera pitch did not survive save and load")
+	_write_text(path, JSON.stringify({"version": 1, "values": {"camera_distance": 99, "camera_pitch": "upside_down"}}))
+	var bad = _manager(path)
+	if bad.load_status != "loaded":
+		fail.call("a file with bad camera values was not loaded as partial: " + bad.load_status)
+	if not is_equal_approx(float(bad.get_value("camera_distance")), CameraRig.DISTANCE_DEFAULT):
+		fail.call("bad camera distance did not fall back to default")
+	if String(bad.get_value("camera_pitch")) != CameraRig.PITCH_DEFAULT:
+		fail.call("bad camera pitch did not fall back to default")
+	var notes := _notes_text(bad.load_notes)
+	if not notes.contains("camera_distance") or not notes.contains("camera_pitch"):
+		fail.call("bad camera value fallback did not name the setting in one plain line")
+	if bad.load_notes.size() != 2:
+		fail.call("bad camera values did not each get one plain fallback line: " + str(bad.load_notes))
+	for note: Variant in bad.load_notes:
+		if not _plain_line(String(note)):
+			fail.call("camera fallback note is not one plain line: " + str(note))
 	_remove_file(path)
 
 
@@ -994,6 +1082,8 @@ static func _allowed_text(row: Dictionary) -> String:
 	if kind == "range":
 		if setting_id == "interface_scale":
 			return "75% to 150% (step 5%)"
+		if setting_id == "camera_distance":
+			return "6 to 20 tiles (step 1)"
 		return "0.75x to 1.50x (step 0.05x)"
 	var labels: Array = []
 	for raw: Variant in row.get("choices", []):
