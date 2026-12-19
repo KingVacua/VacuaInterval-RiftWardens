@@ -206,6 +206,26 @@ const DEFINITIONS := [
 		"step": 0.05,
 	},
 	{
+		"id": "camera_distance",
+		"name": "Camera distance",
+		"description": "How far the follow camera sits from the player, from 6 to 20 tiles.",
+		"tab": "Graphics",
+		"type": "range",
+		"default": 12.0,
+		"min": 6.0,
+		"max": 20.0,
+		"step": 1.0,
+	},
+	{
+		"id": "camera_pitch",
+		"name": "Camera pitch",
+		"description": "Tilt the follow camera to one of two fixed angles: low (35 degrees) or high (55 degrees).",
+		"tab": "Graphics",
+		"type": "choice",
+		"default": "low",
+		"choices": ["low", "high"],
+	},
+	{
 		"id": "background_behavior",
 		"name": "Background updates",
 		"description": "Run full speed in the background, or update less when the window is not focused.",
@@ -349,6 +369,8 @@ static func choice_label(setting_id: String, value: Variant) -> String:
 				return "High"
 	if setting_id == "texture_filter":
 		return "Nearest (sharp pixels)" if String(value) == "nearest" else "Linear (smooth)"
+	if setting_id == "camera_pitch":
+		return "High (55 degrees)" if String(value) == "high" else "Low (35 degrees)"
 	if setting_id == "background_behavior":
 		return "Run full speed" if String(value) == "full_speed" else "Lower updates in background"
 	if typeof(value) == TYPE_BOOL:
@@ -363,6 +385,8 @@ static func value_label(setting_id: String, value: Variant) -> String:
 	if String(row.get("type", "")) == "range":
 		if setting_id == "interface_scale":
 			return str(int(round(float(value) * 100.0))) + "%"
+		if setting_id == "camera_distance":
+			return str(int(round(float(value)))) + " tiles"
 		return "%.2fx" % float(value)
 	return choice_label(setting_id, value)
 

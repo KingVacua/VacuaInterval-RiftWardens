@@ -69,6 +69,13 @@ quality preset and matches the current picture.
 - **Map zoom and view range** is 0.75x to 1.50x. In this 2D game, map zoom
   changes how much of the map fits on screen and the drawn area, and clips the
   view when zoomed in. True 3D view distance comes later.
+- **Camera distance** sets how far the follow camera sits from the player, from
+  6 to 20 tiles. A closer camera shows larger tiles; the default is 12 tiles.
+  The follow camera keeps the player in view and fades walls, roofs or trees
+  between the camera and the player.
+- **Camera pitch** tilts the follow camera to one of two fixed angles: Low
+  (35 degrees) or High (55 degrees). The default is Low. A bad saved value
+  falls back to the default with one plain load note.
 
 The Graphics tab shows the detected graphics backend, rendering method, adapter
 name, vendor, driver version and current frames per second, read from the
@@ -116,6 +123,8 @@ choose lower updates in the background if that happens.
 | Texture filtering | `texture_filter` | Graphics | Linear (smooth) | Nearest (sharp pixels), Linear (smooth) |
 | Pixel snap | `pixel_snap` | Graphics | Off | On, Off |
 | Map zoom and view range | `view_zoom` | Graphics | 1.00x | 0.75x to 1.50x (step 0.05x) |
+| Camera distance | `camera_distance` | Graphics | 12 tiles | 6 to 20 tiles (step 1) |
+| Camera pitch | `camera_pitch` | Graphics | Low (35 degrees) | Low (35 degrees), High (55 degrees) |
 | Background updates | `background_behavior` | Performance | Run full speed | Run full speed, Lower updates in background |
 | Performance readout | `performance_readout` | Performance | Off | On, Off |
 <!-- SETTINGS TABLE END -->

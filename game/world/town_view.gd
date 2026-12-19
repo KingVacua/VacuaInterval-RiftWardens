@@ -12,6 +12,7 @@ signal cancelled
 const Palette := preload("res://world/palette.gd")
 const MapLoader := preload("res://world/map.gd")
 const Light := preload("res://world/light.gd")
+const CameraRig := preload("res://world/camera_rig.gd")
 
 const OBJECTS := ["lamp", "car", "bench", "bin", "fence", "sign"]
 ## The map files the server can name in the existing `map` view field.
@@ -83,6 +84,8 @@ var people_out := 0
 var _font: Font
 ## Display and graphics settings applied to this view. Defaults keep the old look.
 var view_zoom := 1.0
+var camera_distance := CameraRig.DISTANCE_DEFAULT
+var camera_pitch := CameraRig.PITCH_DEFAULT
 var effects_level := "high"
 var shadows_level := "high"
 var reduce_motion := false
@@ -95,6 +98,8 @@ func _ready() -> void:
 
 func apply_visual_settings(values: Dictionary) -> void:
 	view_zoom = clampf(float(values.get("view_zoom", 1.0)), 0.75, 1.5)
+	camera_distance = CameraRig.clamp_distance(values.get("camera_distance", CameraRig.DISTANCE_DEFAULT))
+	camera_pitch = CameraRig.clamp_pitch(values.get("camera_pitch", CameraRig.PITCH_DEFAULT))
 	effects_level = String(values.get("effects", "high"))
 	shadows_level = String(values.get("shadows", "high"))
 	reduce_motion = bool(values.get("reduce_motion", false))
@@ -104,7 +109,7 @@ func apply_visual_settings(values: Dictionary) -> void:
 		palette.set_shadow_scale(0.5)
 	else:
 		palette.set_shadow_scale(1.0)
-	clip_contents = view_zoom > 1.0001
+	_update_clip()
 	queue_redraw()
 
 
@@ -132,6 +137,7 @@ func load_town(map_path := "res://world/maps/town.txt") -> bool:
 	light.scan(map)
 	_sync_light()
 	marked = map.mark
+	_update_clip()
 	queue_redraw()
 	return ok
 
@@ -311,11 +317,20 @@ func _sync_light() -> void:
 		light.time = hour
 
 
-func tile_size() -> float:
+func _fit_tile_size() -> float:
 	if map == null or map.width == 0 or map.height == 0:
 		return 24.0
-	var fit := minf(get_size().x / float(map.width), get_size().y / float(map.height))
-	return maxf(4.0, fit * clampf(view_zoom, 0.75, 1.5))
+	return maxf(4.0, minf(get_size().x / float(map.width), get_size().y / float(map.height)))
+
+
+func tile_size() -> float:
+	var fit := _fit_tile_size()
+	var scale := clampf(view_zoom, 0.75, 1.5) * CameraRig.distance_scale(camera_distance)
+	return maxf(4.0, fit * scale)
+
+
+func _update_clip() -> void:
+	clip_contents = tile_size() > _fit_tile_size() + 0.0001
 
 
 ## The tile under a point in this control, or (-1, -1) outside the map.
@@ -341,8 +356,14 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _origin() -> Vector2:
-	var t := tile_size()
-	return ((get_size() - Vector2(map.width, map.height) * t) * 0.5).floor()
+	if map == null:
+		return Vector2.ZERO
+	var focus := Vector2((map.width - 1) * 0.5, (map.height - 1) * 0.5)
+	if you.x >= 0 and you.y >= 0:
+		focus = Vector2(you)
+	elif map.mark.x >= 0 and map.mark.y >= 0:
+		focus = Vector2(map.mark)
+	return CameraRig.follow_origin(focus, tile_size(), get_size(), Vector2i(map.width, map.height))
 
 
 func _rect(origin: Vector2, x: int, y: int) -> Rect2:
@@ -356,7 +377,8 @@ func _draw() -> void:
 	if _font == null:
 		_font = ThemeDB.fallback_font
 	var origin := _origin()
-	_draw_tiles(origin)
+	var hidden := _hidden_occluders()
+	_draw_tiles(origin, hidden)
 	_draw_objects(origin)
 	_draw_gate(origin)
 	_draw_exits(origin)
@@ -372,12 +394,32 @@ func _draw() -> void:
 	_draw_players(origin)
 
 
-func _draw_tiles(origin: Vector2) -> void:
+## The occluder tiles hidden from the follow camera. The one occlusion
+## function in CameraRig decides this set from the camera position.
+func _hidden_occluders() -> Dictionary:
+	var hidden := {}
+	if map == null or you.x < 0 or you.y < 0:
+		return hidden
+	var occluders: Array = []
+	for y in map.height:
+		for x in map.width:
+			if CameraRig.is_occluder(map.tile_at(x, y)):
+				occluders.append(Vector2i(x, y))
+	if occluders.is_empty():
+		return hidden
+	var camera_pos := CameraRig.camera_position(Vector2(you), camera_distance, camera_pitch)
+	for tile: Vector2i in CameraRig.occluded_tiles(camera_pos, Vector2(you), occluders):
+		hidden[tile] = true
+	return hidden
+
+
+func _draw_tiles(origin: Vector2, hidden: Dictionary = {}) -> void:
 	var t := tile_size()
 	for y in map.height:
 		for x in map.width:
 			var tile: String = map.tile_at(x, y)
 			var r := _rect(origin, x, y)
+			var faded := hidden.has(Vector2i(x, y))
 			match tile:
 				"road":
 					draw_rect(r, palette.color("road"))
@@ -418,31 +460,41 @@ func _draw_tiles(origin: Vector2) -> void:
 							palette.faded("text", 0.12)
 						)
 				"wall", "wall_top", "door", "window":
-					_draw_wall(r, tile)
+					_draw_wall(r, tile, faded)
 				"void":
 					draw_rect(r, palette.color("void"))
 				_:
 					draw_rect(r, palette.color("ground"))
 
 
-func _draw_wall(r: Rect2, tile: String) -> void:
+func _wall_color(name: String, faded: bool) -> Color:
+	var colour := palette.color(name)
+	if faded:
+		colour.a = 0.25
+	return colour
+
+
+func _draw_wall(r: Rect2, tile: String, faded := false) -> void:
 	var t := r.size.x
 	if tile == "wall_top":
-		draw_rect(r, palette.color("wall_top"))
-		draw_rect(r, palette.color("outline"), false, 1.0)
+		draw_rect(r, _wall_color("wall_top", faded))
+		draw_rect(r, _wall_color("outline", faded), false, 1.0)
 		return
 	# The front face, with a strip of the top so the wall has thickness.
-	draw_rect(r, palette.color("wall"))
-	draw_rect(Rect2(r.position, Vector2(t, t * 0.18)), palette.color("wall_top"))
-	draw_rect(r, palette.color("outline"), false, 1.0)
+	draw_rect(r, _wall_color("wall", faded))
+	draw_rect(
+		Rect2(r.position, Vector2(t, t * CameraRig.wall_top_ratio(camera_pitch))),
+		_wall_color("wall_top", faded)
+	)
+	draw_rect(r, _wall_color("outline", faded), false, 1.0)
 	if tile == "door":
 		var door := Rect2(r.position.x + t * 0.28, r.position.y + t * 0.3, t * 0.44, t * 0.7)
-		draw_rect(door, palette.color("door"))
-		draw_rect(door, palette.color("outline"), false, 1.0)
+		draw_rect(door, _wall_color("door", faded))
+		draw_rect(door, _wall_color("outline", faded), false, 1.0)
 	elif tile == "window":
 		var glass := Rect2(r.position.x + t * 0.24, r.position.y + t * 0.36, t * 0.52, t * 0.34)
-		draw_rect(glass, palette.color("window"))
-		draw_rect(glass, palette.color("outline"), false, 1.0)
+		draw_rect(glass, _wall_color("window", faded))
+		draw_rect(glass, _wall_color("outline", faded), false, 1.0)
 
 
 func _draw_objects(origin: Vector2) -> void:
