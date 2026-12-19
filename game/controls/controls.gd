@@ -19,6 +19,14 @@ signal device_changed(device: String)
 
 const SAVE_PATH := "user://controls.json"
 const SAVE_VERSION := 1
+const MAX_SAVE_BYTES := 65536
+const MAX_WHOLE := 1000000000
+const MAX_KEY_CODE := 2147483647
+const MAX_BINDINGS_PER_DEVICE := 4
+const MAX_LOAD_ENTRIES := 64
+const MAX_LOAD_NOTES := 32
+const BACKUP_SUFFIX := ".bak"
+const TEMP_SUFFIX := ".tmp"
 const DEVICE_KEYBOARD := "keyboard"
 const DEVICE_CONTROLLER := "controller"
 const SECTION_ORDER := ["Movement", "Town", "Fight", "Menus"]
@@ -272,6 +280,10 @@ var active_device := DEVICE_KEYBOARD
 var bindings: Dictionary = {}
 ## What the last load did, for plain diagnostics and tests.
 var load_status := "defaults"
+## Plain one-line notes naming each dropped or recovered bad binding.
+var load_notes: Array = []
+## Plain one-line error from the last failed argument or save.
+var last_error := ""
 
 
 func _init(path := "") -> void:
@@ -332,68 +344,339 @@ static func default_bindings() -> Dictionary:
 	return out
 
 
+static func _plain_key(raw: Variant) -> String:
+	var text := String(raw)
+	var out := ""
+	for i in range(mini(text.length(), 32)):
+		var code := text.unicode_at(i)
+		if code >= 32 and code != 127:
+			out += text.substr(i, 1)
+	if text.length() > 32:
+		out += "..."
+	return out if not out.is_empty() else "(empty)"
+
+
+func _add_note(line: String) -> void:
+	var clean := line.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+	if load_notes.size() < MAX_LOAD_NOTES:
+		load_notes.append(clean)
+	elif load_notes.size() == MAX_LOAD_NOTES:
+		load_notes.append("More bad bindings were ignored.")
+
+
+func _read_doc(path: String) -> Dictionary:
+	var out := {"state": "missing", "raw": { }}
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return out
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		out["state"] = "broken"
+		return out
+	if file.get_length() <= 0 or file.get_length() > MAX_SAVE_BYTES:
+		file.close()
+		out["state"] = "broken"
+		return out
+	var text := file.get_as_text()
+	file.close()
+	if text.is_empty():
+		out["state"] = "broken"
+		return out
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		out["state"] = "broken"
+		return out
+	var raw: Variant = parser.data
+	if typeof(raw) != TYPE_DICTIONARY:
+		out["state"] = "broken"
+		return out
+	var data: Dictionary = raw
+	if _whole(data.get("version", -1)) != SAVE_VERSION:
+		out["state"] = "old"
+		return out
+	var raw_bindings: Variant = data.get("bindings", null)
+	if typeof(raw_bindings) != TYPE_DICTIONARY:
+		out["state"] = "broken"
+		return out
+	out["state"] = "ok"
+	out["raw"] = raw_bindings
+	return out
+
+
+func _apply_loaded_bindings(saved: Dictionary) -> void:
+	var known: Dictionary = {}
+	for action: Dictionary in actions():
+		var action_id := String(action.get("id", ""))
+		known[action_id] = true
+		var raw_row: Variant = saved.get(action_id, null)
+		if raw_row == null:
+			continue
+		if typeof(raw_row) != TYPE_DICTIONARY:
+			_add_note("Ignored " + action_id + ": action row is not an object; defaults used.")
+			continue
+		var row: Dictionary = raw_row
+		for raw_device: Variant in row:
+			var device_name := String(raw_device)
+			if device_name != DEVICE_KEYBOARD and device_name != DEVICE_CONTROLLER:
+				_add_note(
+					"Ignored "
+					+ action_id
+					+ "/"
+					+ _plain_key(device_name)
+					+ ": unknown device."
+				)
+		for device: String in [DEVICE_KEYBOARD, DEVICE_CONTROLLER]:
+			if not row.has(device):
+				continue
+			var raw_list: Variant = row.get(device)
+			if typeof(raw_list) != TYPE_ARRAY:
+				_add_note("Ignored " + action_id + "/" + device + ": not a list; default used.")
+				continue
+			if (raw_list as Array).is_empty():
+				_add_note("Ignored " + action_id + "/" + device + ": empty list; default used.")
+				continue
+			var decoded := _decode_bindings(raw_list, device, action_id)
+			if not decoded.is_empty():
+				bindings[action_id][device] = decoded
+	for raw_key: Variant in saved:
+		var key_text := String(raw_key)
+		if not known.has(key_text):
+			_add_note("Ignored unknown action: " + _plain_key(key_text) + ".")
+
+
+func _arrays_equal(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in range(a.size()):
+		if typeof(a[i]) != TYPE_DICTIONARY or typeof(b[i]) != TYPE_DICTIONARY:
+			return false
+		if not bindings_equal(a[i], b[i]):
+			return false
+	return true
+
+
+func _drop_conflicting_binding(
+	action_id: String, device: String, binding: Dictionary, defaults: Dictionary
+) -> void:
+	var list: Array = bindings.get(action_id, {}).get(device, [])
+	var kept: Array = []
+	for raw: Variant in list:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		if bindings_equal(raw, binding):
+			continue
+		kept.append(raw)
+	if kept.is_empty():
+		kept = (defaults[action_id][device] as Array).duplicate(true)
+	bindings[action_id][device] = kept
+
+
+func _resolve_loaded_conflicts() -> void:
+	var defaults := default_bindings()
+	var all_actions := actions()
+	var guard := 0
+	while guard < 1024:
+		guard += 1
+		var changed := false
+		for i in range(all_actions.size()):
+			var action_a := String((all_actions[i] as Dictionary).get("id", ""))
+			var contexts_a: Array = (all_actions[i] as Dictionary).get("contexts", [])
+			for j in range(i + 1, all_actions.size()):
+				var action_b := String((all_actions[j] as Dictionary).get("id", ""))
+				if action_a.is_empty() or action_b.is_empty():
+					continue
+				if not contexts_overlap(
+					contexts_a, (all_actions[j] as Dictionary).get("contexts", [])
+				):
+					continue
+				for device: String in [DEVICE_KEYBOARD, DEVICE_CONTROLLER]:
+					var b_list: Array = bindings.get(action_b, {}).get(device, [])
+					var conflict_index := -1
+					for index in range(b_list.size()):
+						var raw_b: Variant = b_list[index]
+						if typeof(raw_b) != TYPE_DICTIONARY:
+							continue
+						for raw_a: Variant in bindings.get(action_a, {}).get(device, []):
+							if (
+								typeof(raw_a) == TYPE_DICTIONARY
+								and bindings_equal(raw_a, raw_b)
+							):
+								conflict_index = index
+								break
+						if conflict_index >= 0:
+							break
+					if conflict_index < 0:
+						continue
+					var b_is_default := _arrays_equal(b_list, defaults[action_b][device])
+					var drop_action := action_a if b_is_default else action_b
+					var other_action := action_b if drop_action == action_a else action_a
+					var drop_binding: Dictionary = {}
+					if drop_action == action_b:
+						drop_binding = (b_list[conflict_index] as Dictionary).duplicate(true)
+					else:
+						for raw_a: Variant in bindings[action_a][device]:
+							if (
+								typeof(raw_a) == TYPE_DICTIONARY
+								and bindings_equal(raw_a, b_list[conflict_index])
+							):
+								drop_binding = (raw_a as Dictionary).duplicate(true)
+								break
+					_drop_conflicting_binding(drop_action, device, drop_binding, defaults)
+					_add_note(
+						"Dropped "
+						+ drop_action
+						+ "/"
+						+ device
+						+ ": conflict with "
+						+ other_action
+						+ "."
+					)
+					changed = true
+					break
+				if changed:
+					break
+			if changed:
+				break
+		if not changed:
+			break
+
+
 func load_from_disk() -> void:
 	bindings = default_bindings()
 	load_status = "defaults"
-	if not FileAccess.file_exists(save_path):
+	load_notes = []
+	last_error = ""
+	if save_path.is_empty():
 		load_status = "missing"
 		apply_to_input_map()
 		return
-	var text := FileAccess.get_file_as_string(save_path)
-	var parser := JSON.new()
-	if text.is_empty() or parser.parse(text) != OK:
-		load_status = "broken"
+	var primary := _read_doc(save_path)
+	var primary_state := String(primary.get("state", "broken"))
+	if primary_state == "ok":
+		_apply_loaded_bindings(primary.get("raw", {}))
+		load_status = "loaded"
+		_resolve_loaded_conflicts()
 		apply_to_input_map()
 		return
-	var raw: Variant = parser.data
-	if typeof(raw) != TYPE_DICTIONARY:
-		load_status = "broken"
-		apply_to_input_map()
-		return
-	var data: Dictionary = raw
-	if _whole(data.get("version", -1)) != SAVE_VERSION:
+	if primary_state == "old":
 		load_status = "old"
 		apply_to_input_map()
 		return
-	var raw_bindings: Variant = data.get("bindings", null)
-	if typeof(raw_bindings) != TYPE_DICTIONARY:
-		load_status = "broken"
+	var backup := _read_doc(save_path + BACKUP_SUFFIX)
+	if String(backup.get("state", "broken")) == "ok":
+		_apply_loaded_bindings(backup.get("raw", {}))
+		load_status = "recovered"
+		_add_note(
+			"Loaded controls from backup because the main file was " + primary_state + "."
+		)
+		_resolve_loaded_conflicts()
 		apply_to_input_map()
 		return
-	var saved: Dictionary = raw_bindings
-	for action: Dictionary in actions():
-		var action_id := String(action.get("id", ""))
-		var raw_row: Variant = saved.get(action_id, null)
-		if typeof(raw_row) != TYPE_DICTIONARY:
-			continue
-		var row: Dictionary = raw_row
-		for device: String in [DEVICE_KEYBOARD, DEVICE_CONTROLLER]:
-			var decoded := _decode_bindings(row.get(device, null), device)
-			if not decoded.is_empty():
-				bindings[action_id][device] = decoded
-	load_status = "loaded"
+	if primary_state == "missing" and String(backup.get("state", "broken")) == "missing":
+		load_status = "missing"
+	else:
+		load_status = "broken"
 	apply_to_input_map()
 
 
-func save_to_disk() -> bool:
-	var data := {"version": SAVE_VERSION, "bindings": {}}
-	for action: Dictionary in actions():
-		var action_id := String(action.get("id", ""))
-		data["bindings"][action_id] = {
-			"keyboard": bindings.get(action_id, {}).get("keyboard", []),
-			"controller": bindings.get(action_id, {}).get("controller", []),
-		}
-	var file := FileAccess.open(save_path, FileAccess.WRITE)
+func _write_temp(temp: String, text: String) -> bool:
+	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify(data, "  "))
+	file.store_string(text)
+	file.flush()
+	if file.get_error() != OK:
+		file.close()
+		DirAccess.remove_absolute(temp)
+		return false
 	file.close()
 	return true
 
 
+func _copy_atomic(from_path: String, to_path: String) -> bool:
+	if not FileAccess.file_exists(from_path):
+		return false
+	var file := FileAccess.open(from_path, FileAccess.READ)
+	if file == null:
+		return false
+	if file.get_length() <= 0 or file.get_length() > MAX_SAVE_BYTES:
+		file.close()
+		return false
+	var text := file.get_as_text()
+	file.close()
+	var temp := to_path + TEMP_SUFFIX
+	if not _write_temp(temp, text):
+		return false
+	if DirAccess.rename_absolute(temp, to_path) != OK:
+		DirAccess.remove_absolute(temp)
+		return false
+	return true
+
+
+func _clean_bindings_for_save() -> Dictionary:
+	var defaults := default_bindings()
+	var clean: Dictionary = {}
+	for action: Dictionary in actions():
+		var action_id := String(action.get("id", ""))
+		clean[action_id] = {"keyboard": [], "controller": []}
+		for device: String in [DEVICE_KEYBOARD, DEVICE_CONTROLLER]:
+			var source: Variant = bindings.get(action_id, {}).get(device, [])
+			var out: Array = []
+			if typeof(source) == TYPE_ARRAY:
+				for raw: Variant in source:
+					if not _is_valid_binding(raw, device):
+						continue
+					var normal := _normal_binding(raw)
+					var duplicate := false
+					for existing: Variant in out:
+						if bindings_equal(existing, normal):
+							duplicate = true
+							break
+					if duplicate:
+						continue
+					if out.size() >= MAX_BINDINGS_PER_DEVICE:
+						break
+					out.append(normal)
+			if out.is_empty():
+				out = (defaults[action_id][device] as Array).duplicate(true)
+			clean[action_id][device] = out
+	return clean
+
+
+func save_to_disk() -> bool:
+	last_error = ""
+	if save_path.is_empty():
+		return false
+	var data := {"version": SAVE_VERSION, "bindings": _clean_bindings_for_save()}
+	var text := JSON.stringify(data, "  ")
+	if text.to_utf8_buffer().size() > MAX_SAVE_BYTES:
+		last_error = "Controls file is too large to save."
+		return false
+	var temp := save_path + TEMP_SUFFIX
+	if not _write_temp(temp, text):
+		last_error = "Could not write the controls file."
+		return false
+	var backup := save_path + BACKUP_SUFFIX
+	if FileAccess.file_exists(save_path) and String(_read_doc(save_path).get("state", "broken")) == "ok":
+		if not _copy_atomic(save_path, backup):
+			DirAccess.remove_absolute(temp)
+			last_error = "Could not update the controls backup."
+			return false
+	if DirAccess.rename_absolute(temp, save_path) != OK:
+		DirAccess.remove_absolute(temp)
+		last_error = "Could not replace the controls file."
+		return false
+	if not FileAccess.file_exists(backup):
+		if not _copy_atomic(save_path, backup):
+			last_error = "Could not create the controls backup."
+			return false
+	return true
+
+
 func reset_action(action_id: String) -> void:
+	last_error = ""
 	var defaults := default_bindings()
 	if not defaults.has(action_id):
+		last_error = "Unknown action: " + _plain_key(action_id) + "."
 		return
 	bindings[action_id] = defaults[action_id]
 	# A swap may have given another action this action's default button. Put that
@@ -411,6 +694,7 @@ func reset_action(action_id: String) -> void:
 
 
 func reset_all() -> void:
+	last_error = ""
 	bindings = default_bindings()
 	apply_to_input_map()
 	save_to_disk()
@@ -446,18 +730,29 @@ func conflicting_action(action_id: String, device: String, binding: Dictionary) 
 ## Changes one device binding for one action. A conflict is refused unless
 ## `replace` is true; replace gives the other action this action's old binding,
 ## so both actions keep a working default and nothing is left unbound.
-func set_binding(action_id: String, device: String, binding: Dictionary, replace := false) -> bool:
+func set_binding(action_id: String, device: String, binding: Variant, replace := false) -> bool:
+	last_error = ""
 	if not default_bindings().has(action_id):
+		last_error = "Unknown action: " + _plain_key(action_id) + "."
 		return false
 	if device != DEVICE_KEYBOARD and device != DEVICE_CONTROLLER:
+		last_error = "Unknown device: " + _plain_key(device) + "."
 		return false
 	if not _is_valid_binding(binding, device):
+		last_error = "Binding is not valid for " + device + "."
 		return false
-	var conflict := conflicting_action(action_id, device, binding)
+	var clean_binding: Dictionary = _normal_binding(binding)
+	var conflict := conflicting_action(action_id, device, clean_binding)
 	if not conflict.is_empty() and not replace:
+		last_error = (
+			binding_label(clean_binding)
+			+ " is already used by "
+			+ action_name(conflict)
+			+ "."
+		)
 		return false
 	var old: Array = get_binding(action_id, device)
-	bindings[action_id][device] = [binding.duplicate(true)]
+	bindings[action_id][device] = [clean_binding]
 	if not conflict.is_empty():
 		var fallback: Array = default_bindings()[conflict][device]
 		bindings[conflict][device] = old if not old.is_empty() else fallback
@@ -706,10 +1001,16 @@ static func binding_label(binding: Dictionary) -> String:
 
 static func _whole(raw: Variant) -> int:
 	if typeof(raw) == TYPE_INT:
-		return int(raw)
+		var whole := int(raw)
+		return whole if whole >= -MAX_WHOLE and whole <= MAX_WHOLE else -1
 	if typeof(raw) == TYPE_FLOAT:
 		var number := float(raw)
-		if is_finite(number) and number == floor(number):
+		if (
+			is_finite(number)
+			and number == floor(number)
+			and number >= -float(MAX_WHOLE)
+			and number <= float(MAX_WHOLE)
+		):
 			return int(number)
 	return -1
 
@@ -721,7 +1022,8 @@ static func _is_valid_binding(binding: Variant, device: String) -> bool:
 	var kind := String(row.get("kind", ""))
 	if device == DEVICE_KEYBOARD:
 		if kind == "key":
-			return _whole(row.get("code", 0)) > 0
+			var code := _whole(row.get("code", 0))
+			return code > 0 and code <= MAX_KEY_CODE
 		if kind == "mouse":
 			var button := _whole(row.get("button", 0))
 			return button >= 1 and button <= 9
@@ -759,12 +1061,41 @@ static func _normal_binding(binding: Dictionary) -> Dictionary:
 	return {}
 
 
-static func _decode_bindings(raw: Variant, device: String) -> Array:
+func _decode_bindings(raw: Variant, device: String, action_id: String) -> Array:
 	if typeof(raw) != TYPE_ARRAY:
 		return []
+	var list: Array = raw
+	if list.size() > MAX_LOAD_ENTRIES:
+		_add_note(
+			"Ignored "
+			+ action_id
+			+ "/"
+			+ device
+			+ ": too many bindings; extra entries dropped."
+		)
 	var out: Array = []
-	for entry: Variant in raw:
+	for i in range(mini(list.size(), MAX_LOAD_ENTRIES)):
+		var entry: Variant = list[i]
 		if not _is_valid_binding(entry, device):
-			return []
-		out.append(_normal_binding(entry))
+			_add_note("Dropped " + action_id + "/" + device + ": bad binding.")
+			continue
+		var normal := _normal_binding(entry)
+		var duplicate := false
+		for existing: Variant in out:
+			if bindings_equal(existing, normal):
+				duplicate = true
+				break
+		if duplicate:
+			_add_note("Dropped " + action_id + "/" + device + ": duplicate binding.")
+			continue
+		if out.size() >= MAX_BINDINGS_PER_DEVICE:
+			_add_note(
+				"Dropped "
+				+ action_id
+				+ "/"
+				+ device
+				+ ": extra binding over the cap."
+			)
+			continue
+		out.append(normal)
 	return out

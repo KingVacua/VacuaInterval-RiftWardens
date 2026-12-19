@@ -118,8 +118,16 @@ two actions can be used on the same screen.
 8. Press **Close**, `Escape`, `B`, or `O` to close the panel.
 
 Bindings are saved in `controls.json` in your game data folder and loaded when
-the game starts. If the file is missing, from an old version, or broken, the
-game uses the defaults instead and does not crash.
+the game starts. Saving writes a temporary file and renames it into place, and
+the previous good file is kept in `controls.json.bak`. If the main file is
+missing or broken, the game uses the good backup when it exists and reports
+`recovered`; otherwise it uses the defaults and does not crash. The file is
+capped at 64 KiB, and each saved action list is capped at 4 bindings.
+Out-of-range, wrong-type, duplicate or conflicting bindings are dropped and
+named in plain load notes (one `load_notes` line each). On a saved conflict, the first action
+in the catalog keeps its binding and the later row falls back to its default if
+needed, so no action is left unbound. A bad argument to a binding call leaves
+the bindings unchanged and reports one plain `last_error` line.
 
 The action list lives in one file, `game/controls/controls.gd`. The options
 panel, the input handling, and this manual all come from that list, so they

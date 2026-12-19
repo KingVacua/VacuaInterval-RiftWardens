@@ -23,6 +23,7 @@ const Skills := preload("res://rpg/skills.gd")
 static func run(root: Node, fail: Callable) -> void:
 	_test_defaults_and_catalog(fail)
 	_test_save_reload_reset_and_fallbacks(fail)
+	_test_settings_hardening(fail)
 	_test_presets_and_custom(fail)
 	_test_engine_info_text(fail)
 	_test_cpu_settings_never_touch_server_tick(fail)
@@ -40,8 +41,236 @@ static func _temp_path(tag: String) -> String:
 
 
 static func _remove_file(path: String) -> void:
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	for one: String in [path, path + ".bak", path + ".bak.tmp", path + ".tmp"]:
+		if FileAccess.file_exists(one):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(one))
+
+
+static func _plain_line(text: String) -> bool:
+	return (
+		not text.strip_edges().is_empty()
+		and not text.contains("\n")
+		and not text.contains("\r")
+	)
+
+
+static func _notes_text(notes: Array) -> String:
+	var joined := ""
+	for raw: Variant in notes:
+		if not joined.is_empty():
+			joined += " | "
+		joined += String(raw)
+	return joined
+
+
+static func _test_settings_hardening(fail: Callable) -> void:
+	var path := _temp_path("harden")
+	_remove_file(path)
+	var missing = _manager(path)
+	if missing.load_status != "missing" or not missing.load_notes.is_empty():
+		fail.call("hardening: missing options file did not start clean and quiet")
+	_write_text(path, "")
+	var empty = _manager(path)
+	if empty.load_status != "broken" or empty.get_value("text_size") != "normal":
+		fail.call("hardening: empty options file did not fall back to defaults")
+	_write_text(path, "[1, 2, 3]")
+	var wrong_shape = _manager(path)
+	if wrong_shape.load_status != "broken" or wrong_shape.get_value("quality") != "high":
+		fail.call("hardening: wrong-shape options file did not fall back to defaults")
+	var huge_text := (
+		"{\"version\": 1, \"values\": {\"text_size\": \"large\"}, \"pad\": \""
+		+ "x".repeat(GameSettings.MAX_SAVE_BYTES + 1)
+		+ "\"}"
+	)
+	_write_text(path, huge_text)
+	var huge = _manager(path)
+	if huge.load_status != "broken" or huge.get_value("text_size") != "normal":
+		fail.call("hardening: huge options file did not fall back to defaults")
+	var hostile := JSON.stringify(
+		{
+			"version": 1,
+			"values": {
+				"text_size": "huge",
+				"high_contrast": "yes",
+				"view_zoom": 99,
+				"interface_scale": {"x": 3},
+				"evil\nkey": true,
+			}
+		}
+	)
+	_write_text(path, hostile)
+	var named = _manager(path)
+	if named.load_status != "loaded":
+		fail.call("hardening: a file with bad fields was not loaded as partial: " + named.load_status)
+	if named.get_value("text_size") != "normal" or bool(named.get_value("high_contrast")):
+		fail.call("hardening: bad choice or bool did not fall back to default")
+	if not is_equal_approx(float(named.get_value("view_zoom")), 1.0):
+		fail.call("hardening: out-of-range zoom did not fall back to default")
+	if not is_equal_approx(float(named.get_value("interface_scale")), 1.0):
+		fail.call("hardening: wrong-type interface scale did not fall back to default")
+	var notes := _notes_text(named.load_notes)
+	for needed: String in ["text_size", "high_contrast", "view_zoom", "interface_scale"]:
+		if not notes.contains(needed):
+			fail.call("hardening: bad setting was dropped without a note naming " + needed)
+	for note: Variant in named.load_notes:
+		if not _plain_line(String(note)):
+			fail.call("hardening: load note is not one plain line: " + str(note))
+	if notes.contains("evil\nkey"):
+		fail.call("hardening: a bad key put a newline in the load notes")
+	# Partial file: every absent setting gets its safe default.
+	_write_text(path, JSON.stringify({"version": 1, "values": {"text_size": "large"}}))
+	var partial = _manager(path)
+	if partial.load_status != "loaded" or partial.get_value("text_size") != "large":
+		fail.call("hardening: valid partial file did not load its valid value")
+	for row: Dictionary in GameSettings.definitions():
+		var setting_id := String(row.get("id", ""))
+		if setting_id == "text_size":
+			continue
+		if partial.get_value(setting_id) != row.get("default", null):
+			fail.call("hardening: absent setting did not use its default: " + setting_id)
+	# A save keeps a good backup, recovers it, and never grows past the cap.
+	var save_path := _temp_path("harden_save")
+	_remove_file(save_path)
+	var saver = _manager(save_path)
+	if not saver.set_value("text_size", "large") or not saver.set_value("view_zoom", 1.25):
+		fail.call("hardening: valid save for backup test failed")
+	var first_text := FileAccess.get_file_as_string(save_path)
+	if first_text.to_utf8_buffer().size() > GameSettings.MAX_SAVE_BYTES:
+		fail.call("hardening: options save grew past the cap")
+	if not FileAccess.file_exists(save_path + ".bak"):
+		fail.call("hardening: first save made no backup")
+	if FileAccess.file_exists(save_path + ".tmp") or FileAccess.file_exists(save_path + ".bak.tmp"):
+		fail.call("hardening: a good save left a temporary file")
+	var backup_doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path + ".bak"))
+	if typeof(backup_doc) != TYPE_DICTIONARY:
+		fail.call("hardening: options backup is not valid JSON")
+	if not saver.set_value("text_size", "small"):
+		fail.call("hardening: second valid save failed")
+	var previous = _manager(save_path + ".bak")
+	if previous.load_status != "loaded" or previous.get_value("text_size") != "large":
+		fail.call("hardening: backup did not keep the previous good values")
+	# Corrupt main with a good backup recovers and keeps the backup.
+	_write_text(save_path, "{ not json")
+	var recovered = _manager(save_path)
+	if recovered.load_status != "recovered":
+		fail.call("hardening: corrupt options main did not recover from backup: " + recovered.load_status)
+	if recovered.get_value("text_size") != "large":
+		fail.call("hardening: recovered options did not use backup values")
+	if not _notes_text(recovered.load_notes).contains("backup"):
+		fail.call("hardening: backup recovery was not named in one plain note")
+	for note: Variant in recovered.load_notes:
+		if not _plain_line(String(note)):
+			fail.call("hardening: recovery note is not one plain line: " + str(note))
+	var kept_backup := FileAccess.get_file_as_string(save_path + ".bak")
+	if not recovered.set_value("text_size", "extra_large"):
+		fail.call("hardening: save over a corrupt main failed")
+	if FileAccess.get_file_as_string(save_path + ".bak") != kept_backup:
+		fail.call("hardening: save over a corrupt main replaced the good backup")
+	var repaired = _manager(save_path)
+	if repaired.load_status != "loaded" or repaired.get_value("text_size") != "extra_large":
+		fail.call("hardening: repaired options did not reload cleanly: " + repaired.load_status)
+	# Reset removes the main, backup, and temporary files.
+	_write_text(save_path + ".tmp", "junk")
+	GameSettings.reset_saved_file(save_path)
+	for one: String in [save_path, save_path + ".bak", save_path + ".tmp", save_path + ".bak.tmp"]:
+		if FileAccess.file_exists(one):
+			fail.call("hardening: reset_saved_file left a side file behind")
+	_remove_file(save_path)
+	_write_text(save_path, "{ bad")
+	var no_backup = _manager(save_path)
+	if no_backup.load_status != "broken" or no_backup.get_value("text_size") != "normal":
+		fail.call("hardening: corrupt file without backup did not fall back to defaults")
+	_remove_file(save_path)
+	# Unknown padded keys and hostile values cannot grow the saved file.
+	var grow_path := _temp_path("harden_grow")
+	_remove_file(grow_path)
+	var bounded = _manager(grow_path, false)
+	bounded.values["unknown_pad"] = "x".repeat(GameSettings.MAX_SAVE_BYTES + 100)
+	bounded.values["view_zoom"] = 99
+	bounded.save_enabled = true
+	if not bounded.save_to_disk():
+		fail.call("hardening: save with an unknown padded key failed instead of dropping it")
+	elif FileAccess.get_file_as_string(grow_path).to_utf8_buffer().size() > GameSettings.MAX_SAVE_BYTES:
+		fail.call("hardening: padded unknown key grew the saved options file")
+	elif FileAccess.get_file_as_string(grow_path).contains("unknown_pad"):
+		fail.call("hardening: an unknown setting key was saved")
+	var grown = _manager(grow_path)
+	if grown.load_status != "loaded" or not is_equal_approx(float(grown.get_value("view_zoom")), 1.0):
+		fail.call("hardening: saved hostile value was not cleaned on reload")
+	_remove_file(grow_path)
+	# A failed atomic write returns false with one plain line and no crash.
+	var bad_path := "user://options_selftest_missing_" + str(OS.get_process_id()) + "/options.json"
+	var unwritable = _manager(bad_path, false)
+	unwritable.save_enabled = true
+	if unwritable.save_to_disk():
+		fail.call("hardening: save into a missing folder succeeded")
+	if not _plain_line(unwritable.last_error):
+		fail.call("hardening: failed save did not set one plain error line: " + unwritable.last_error)
+	# A failed atomic save over a good file keeps the good main and backup.
+	var atomic_path := _temp_path("harden_atomic")
+	_remove_file(atomic_path)
+	var atomic = _manager(atomic_path)
+	atomic.set_value("text_size", "large")
+	var old_main := FileAccess.get_file_as_string(atomic_path)
+	var old_backup := FileAccess.get_file_as_string(atomic_path + ".bak")
+	DirAccess.make_dir_absolute(ProjectSettings.globalize_path(atomic_path + ".tmp"))
+	atomic.values["text_size"] = "small"
+	if atomic.save_to_disk():
+		fail.call("hardening: save over a blocked temp path succeeded")
+	if not _plain_line(atomic.last_error):
+		fail.call("hardening: blocked save did not set one plain line: " + atomic.last_error)
+	if FileAccess.get_file_as_string(atomic_path) != old_main:
+		fail.call("hardening: failed save changed the good options main")
+	if FileAccess.get_file_as_string(atomic_path + ".bak") != old_backup:
+		fail.call("hardening: failed save changed the good options backup")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(atomic_path + ".tmp"))
+	# Tampered in-memory values are dropped by get_value and did not escape limits.
+	atomic.values["view_zoom"] = 999
+	atomic.values["window_size"] = "99999x99999"
+	if not is_equal_approx(float(atomic.get_value("view_zoom")), 1.0):
+		fail.call("hardening: tampered zoom in memory was not dropped by get_value")
+	if String(atomic.get_value("window_size")) != "1280x720":
+		fail.call("hardening: tampered window size in memory was not dropped by get_value")
+	_remove_file(atomic_path)
+	# Display and view limits stay in safe ranges.
+	if GameSettings._parse_window_size("99999x99999") != GameSettings.MAX_WINDOW_SIZE:
+		fail.call("hardening: huge window size was not clamped to the safe maximum")
+	if GameSettings._parse_window_size("1x1") != GameSettings.MIN_WINDOW_SIZE:
+		fail.call("hardening: tiny window size was not clamped to the safe minimum")
+	if GameSettings._parse_window_size("bad") != Vector2i.ZERO:
+		fail.call("hardening: bad window size did not return zero")
+	var view := GameSettings.definition("view_zoom")
+	if float(view.get("min", 0.0)) < 0.75 or float(view.get("max", 0.0)) > 1.5:
+		fail.call("hardening: view zoom limits left the safe 0.75 to 1.5 range")
+	var bad_args = _manager("", false)
+	for entry: Array in [
+		["no_such_setting", 1],
+		["text_size", "huge"],
+		["high_contrast", "yes"],
+		["view_zoom", "wide"],
+		["view_zoom", NAN],
+		["view_zoom", INF],
+		["view_zoom", 9.0],
+		["window_size", "99999x99999"],
+	]:
+		var before: Variant = bad_args.get_value(entry[0])
+		if bad_args.set_value(entry[0], entry[1]):
+			fail.call("hardening: bad argument was accepted: " + String(entry[0]) + " " + str(entry[1]))
+		if not _plain_line(bad_args.last_error):
+			fail.call("hardening: bad argument did not set one plain line: " + bad_args.last_error)
+		if before != null and bad_args.get_value(entry[0]) != before:
+			fail.call("hardening: bad argument changed the setting: " + String(entry[0]))
+	bad_args.reset_setting("no_such_setting")
+	if not _plain_line(bad_args.last_error):
+		fail.call("hardening: unknown reset did not set one plain line: " + bad_args.last_error)
+	if bad_args.set_value("text_size", "large") and not bad_args.last_error.is_empty():
+		fail.call("hardening: a good set_value left an error line")
+	var cli_line := GameSettings.cli_error(["--reset-options=bad"])
+	if not _plain_line(cli_line) or GameSettings.cli_error([]) != "":
+		fail.call("hardening: bad CLI argument did not return one plain line: " + cli_line)
+	_remove_file(path)
+	_remove_file(save_path)
+	_remove_file(grow_path)
 
 
 static func _write_text(path: String, text: String) -> void:
@@ -161,6 +390,7 @@ static func _test_save_reload_reset_and_fallbacks(fail: Callable) -> void:
 	if after_all.get_value("quality") != "high" or bool(after_all.get_value("high_contrast")):
 		fail.call("reset all did not save defaults")
 	# Broken, wrong-shape, old and partially bad files fall back without a crash.
+	_remove_file(path)
 	_write_text(path, "{ not json")
 	var broken = _manager(path)
 	if broken.load_status != "broken":
@@ -199,6 +429,7 @@ static func _test_save_reload_reset_and_fallbacks(fail: Callable) -> void:
 	if mixed.set_value("view_zoom", 9.0) or mixed.set_value("text_size", "huge"):
 		fail.call("an out-of-range or unknown choice was accepted")
 	# Huge or hostile files fall back to defaults without a crash.
+	_remove_file(path)
 	_write_text(path, "{\"version\": 1, \"values\": {\"text_size\": \"large\"}, \"pad\": \"" + "x".repeat(GameSettings.MAX_SAVE_BYTES + 1) + "\"}")
 	var huge = _manager(path)
 	if huge.load_status != "broken":
