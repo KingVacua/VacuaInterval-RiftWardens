@@ -27,6 +27,7 @@ const PathFinder := preload("res://world/path.gd")
 const Fight := preload("res://fight/fight.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
+const WorldRoutine := preload("res://server/world_routine.gd")
 const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
@@ -381,11 +382,14 @@ var env_override = null
 var world_events
 ## The event data path; tests can point it at a temporary file.
 var events_path := WorldEvents.CONFIG_PATH
+## The daily routine and opening hours file; tests can point it at a temporary file.
+var routine_path := WorldRoutine.CONFIG_PATH
 ## Server-owned world objects from game/world/interactives.json.
 var interactives
 ## The interactive data path; tests can point it at a temporary file.
 var interactives_path := WorldInteractives.CONFIG_PATH
 var _interactive_state_loaded := false
+var _routine_state_loaded := false
 var _event_announcements: Array = []
 var _event_ground: Dictionary = {}
 var _event_ground_loaded: Dictionary = {}
@@ -466,7 +470,8 @@ func start(path: String, save_path := "") -> bool:
 	if not world_events.setup(events_path):
 		return _config_failure("events.json", events_path, world_events.errors)
 	people = WorldPeople.new()
-	people.setup(map, env.minute)
+	if not people.setup(map, env.total_minutes(), routine_path):
+		return _config_failure("routine.json", routine_path, people.errors)
 	life = WorldLife.new()
 	life.setup(env.total_minutes())
 	talk = WorldTalk.new()
@@ -527,6 +532,8 @@ func start(path: String, save_path := "") -> bool:
 	_sync_event_world()
 	_interactive_state_loaded = false
 	_load_interactive_world_state()
+	_routine_state_loaded = false
+	_load_routine_world_state()
 	return true
 
 
@@ -564,6 +571,7 @@ func _abort_start() -> void:
 	shop = null
 	interactives = null
 	env = null
+	_routine_state_loaded = false
 	players = {}
 	order = []
 	fights = {}
@@ -666,6 +674,9 @@ func view(name: String) -> Dictionary:
 			shop_config
 		)
 	)
+	if people != null and env != null and not people.shop_open(env.total_minutes()):
+		shop_facts["text"] = WorldRoutine.SHOP_CLOSED_LINE
+		shop_facts["lines"] = [WorldRoutine.SHOP_CLOSED_LINE]
 	return {
 		"name": name,
 		"role": role,
@@ -758,8 +769,13 @@ func advance_world(delta: float) -> bool:
 	var changed: bool = env.advance(delta)
 	if life != null and life.advance(env.total_minutes()):
 		changed = true
-	if people != null and people.advance(delta, env.minute):
-		changed = true
+	if people != null:
+		if people.advance(delta, env.total_minutes(), Callable(self, "_blocked_for_person")):
+			changed = true
+		var late_lines: Array = people.take_notices()
+		if not late_lines.is_empty():
+			_event_announcements.append_array(late_lines)
+			changed = true
 	if talk != null and talk.advance(env.total_minutes()):
 		_board_cleared = true
 		changed = true
@@ -1144,6 +1160,7 @@ func save_all() -> void:
 		_save_one(name)
 	_save_interactive_world_state()
 	_save_event_world_state()
+	_save_routine_world_state()
 
 
 func _save_one(name: String) -> void:
@@ -2594,6 +2611,39 @@ func _load_interactive_rest(name: String, doc: Dictionary) -> void:
 	players[name]["interactive_rest"] = rest
 
 
+## Loads the saved routine state when the saved clock matches the current
+## clock, so people keep their place, state and mid-walk route. A different
+## clock recomputes from the clock so nothing drifts.
+func _load_routine_world_state() -> void:
+	if store == null or people == null or env == null or String(store.root).is_empty():
+		return
+	store.recover_state_file(WorldPeople.STATE_NAME)
+	var path := String(store.root).path_join(WorldPeople.STATE_NAME)
+	var data: Dictionary = store.read_json(path)
+	if data.is_empty():
+		return
+	var raw_total: Variant = data.get("total_minutes", null)
+	if typeof(raw_total) != TYPE_INT and typeof(raw_total) != TYPE_FLOAT:
+		return
+	if int(raw_total) != env.total_minutes():
+		return
+	var blocked := _fixed_blocked_tiles(TOWN_MAP)
+	people.restore(data.get("people", {}), env.total_minutes(), blocked)
+	_routine_state_loaded = true
+
+
+## Writes the routine state beside the other shared world state files.
+func _save_routine_world_state() -> void:
+	if store == null or people == null or env == null or String(store.root).is_empty():
+		return
+	var path := String(store.root).path_join(WorldPeople.STATE_NAME)
+	store.write_json(
+		path,
+		{"total_minutes": env.total_minutes(), "people": people.snapshot()}
+	)
+	_routine_state_loaded = true
+
+
 ## Loads saved open, gate, lever and lit states from the server store.
 func _load_interactive_world_state() -> void:
 	if store == null or interactives == null or String(store.root).is_empty():
@@ -3140,6 +3190,8 @@ func _shop_item(payload: Dictionary) -> String:
 func _shop_guard(name: String) -> String:
 	if not _at_shop(name):
 		return WorldShop.NO_SHOP_LINE
+	if people != null and env != null and not people.shop_open(env.total_minutes()):
+		return WorldRoutine.SHOP_CLOSED_LINE
 	return _town_busy_line(name)
 
 
@@ -3380,6 +3432,8 @@ func work_tile() -> Vector2i:
 func _work(name: String) -> Dictionary:
 	if not _at_work(name):
 		return _no_change(name, WorldWork.NO_WORK_LINE)
+	if people != null and env != null and not people.work_open(env.total_minutes()):
+		return _no_change(name, WorldRoutine.WORK_CLOSED_LINE)
 	var p: Dictionary = players[name]
 	var last := WorldWork.last_of(p.get("work", {}))
 	if last >= 0.0 and now_time - last < _work_cooldown_seconds():
@@ -3549,21 +3603,10 @@ func _exits_view(map_id: String) -> Array:
 	return out
 
 
-## Tiles a walking player cannot enter on one map: people, other online
-## players, and closed doors or gates from interactives.json.
-func _blocked_tiles(map_id: String, except_name: String) -> Dictionary:
+## Tiles blocked for every mover from fixed world state: closed interactive
+## doors or gates and door tiles of places closed by their opening hours.
+func _fixed_blocked_tiles(map_id: String) -> Dictionary:
 	var blocked: Dictionary = {}
-	if people != null and map_id == TOWN_MAP:
-		for entry: Dictionary in people.state():
-			blocked[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = true
-	for other: String in players:
-		if other == except_name:
-			continue
-		if not bool(players[other].get("online", false)):
-			continue
-		if _map_of_player(other) != map_id:
-			continue
-		blocked[Vector2i(int(players[other].get("x", -1)), int(players[other].get("y", -1)))] = true
 	if interactives != null:
 		for raw_entry: Variant in interactives.entries:
 			if typeof(raw_entry) != TYPE_DICTIONARY:
@@ -3580,7 +3623,37 @@ func _blocked_tiles(map_id: String, except_name: String) -> Dictionary:
 			var entry_id := String(entry.get("id", ""))
 			if not interactives.is_open(entry_id):
 				blocked[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = true
+	if people != null and map_id == TOWN_MAP and env != null:
+		var closed_doors: Dictionary = people.closed_door_tiles(env.total_minutes())
+		for tile: Variant in closed_doors:
+			blocked[tile] = true
 	return blocked
+
+
+## Tiles a walking player cannot enter on one map: people, other online
+## players, and closed doors or gates from interactives.json or opening hours.
+func _blocked_tiles(map_id: String, except_name: String, except_person := "") -> Dictionary:
+	var blocked: Dictionary = _fixed_blocked_tiles(map_id)
+	if people != null and map_id == TOWN_MAP:
+		for entry: Dictionary in people.state():
+			if not except_person.is_empty() and String(entry.get("id", "")) == except_person:
+				continue
+			blocked[Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))] = true
+	for other: String in players:
+		if other == except_name:
+			continue
+		if not bool(players[other].get("online", false)):
+			continue
+		if _map_of_player(other) != map_id:
+			continue
+		blocked[Vector2i(int(players[other].get("x", -1)), int(players[other].get("y", -1)))] = true
+	return blocked
+
+
+## Blocked set for one walking townsperson: other people, online players and
+## the same closed doors or gates and closed place doors players use.
+func _blocked_for_person(person_id: String) -> Dictionary:
+	return _blocked_tiles(TOWN_MAP, "", person_id)
 
 
 ## True when one person or another online player already stands on a tile.

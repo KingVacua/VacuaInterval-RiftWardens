@@ -16,7 +16,8 @@
     "bank": "server owns each character's bank list, the bank tile at 18, 13 and every deposit and withdraw; banked items count as not held and cannot be traded, used, dropped, carried into a fight or lost in a fight; another player, trade or fight cannot touch the bank; clients cannot set or clear a bank directly; saved with the character under bank; no new view field was added for the bank",
     "work": "server owns the town work spot at 26, 13 and every work act; one work act raises one existing skill (repair) by one use through the shared skill use and cap path, counts toward the same hourly and daily skill caps on the rolling server clock as fights and chapters, saves the work state and skill uses with the character, and refuses direct claims; no new view field was added for the work spot",
     "world_clock": "server owns the day, minute, weather, seed and steps; clients cannot set the time",
-    "townspeople": "server owns every townsperson place, plan, path and tile; clients draw what the server sends and cannot move or place them",
+    "townspeople": "server owns every townsperson place, day routine, path and tile from game/world/routine.json; clients draw what the server sends and cannot move or place them; the townspeople view keeps only id, x, y and activity and protocol stays 19",
+    "routine": "server owns the daily routine and opening hours in game/world/routine.json through game/server/world_routine.gd and game/server/world_people.gd; one entry per person gives the sleep place and the place and state at each hour; shops and workplaces close outside their hours, closed place doors block movement like closed interactive doors, people walk on the same walkable map and blocked set players use, and a blocked person waits and sends one plain late line; routine state survives save, backup, load and restart mid-walk through routine_state.json; malformed routine data stops start with one plain line naming the file and entry; protocol stays 19 because no view field or shape changed",
     "training_partner": "server owns the training partner figure, its ten-move and ring rule, its fixed poise and its difficulty; the client only sends moves, ring choices, ticks and leave",
     "fight_skills": "server owns the three fight skills, their curve in game/progress/skills.json, their saved level and experience, every percent or health bonus they add, and the skill gain caps in game/server/skill_caps.gd (HOURLY_CAP 120 per rolling hour, DAILY_CAP 720 per rolling day); a client cannot raise or set a skill or reset a cap",
     "skills_view": "server owns each character's own plain skills view and the skills command; the top-level skills fields hold only the viewing player's own chapter and fight skills, experience and cap line, built from rpg/skills.gd, progress/skills.gd and server/skill_caps.gd; the command is refused with pick your moves first during a fight round that waits for a move pick and follows the rest rule by ending rest; no sheet command is added",
@@ -101,33 +102,55 @@
     "ids": ["townsperson 1", "townsperson 2", "townsperson 3", "townsperson 4", "townsperson 5", "training partner"],
     "training_partner": "training partner is a new figure with home tile 17, 13, work tile 16, 14 and resting tile 15, 13, always within one tile of the marked tile at 16, 13; its name PLACEHOLDER: Training Partner is a placeholder for Jermont to rename",
     "owner": "server",
+    "config": "game/world/routine.json",
     "map": "res://world/maps/town.txt",
-    "places": "each townsperson has a home tile, a work tile and a resting tile on the town map",
-    "plan_hours": [6, 9, 17, 21],
+    "places": "each person entry has a neutral id, a sleep place and a full-day schedule of place and state from game/world/routine.json; each place entry has a neutral id, a PLACEHOLDER name, kind, town map tile and optional opening hours and door tile",
+    "schedule": "the schedule for each person covers 00:00 to 24:00 with no gap and no overlap; a schedule entry has start, end, place and state; allowed states are working, resting, eating and closed; walking is set by the server while a person moves between places",
     "night": {
-      "hours": "21:00 to 5:59",
       "out_ids": ["townsperson 1", "townsperson 4"],
-      "out_place": "work tile",
-      "rest_place": "resting tile",
+      "out_activity": "working at their work place",
+      "rest_activity": "resting at their sleep place",
       "out_count": 2,
       "rest_count": 4
     },
-    "before_hour_6": {"activity": "resting", "place": "resting"},
-    "plan": [
-      {"hour": 6, "activity": "home", "place": "home"},
-      {"hour": 9, "activity": "working", "place": "work"},
-      {"hour": 17, "activity": "home", "place": "home"},
-      {"hour": 21, "activity": "night", "place": "resting or work"}
-    ],
-    "walk": {"seconds_per_tile": 0.25, "tiles_per_second": 4, "path": "walkable tiles only, found by the server"},
-    "activities": ["walking", "working", "resting", "home", "out"],
+    "walk": {
+      "seconds_per_tile": 0.25,
+      "tiles_per_second": 4,
+      "path": "the same walkable town map and PathFinder blocked set players use: walls, closed interactive doors or gates, closed place doors, other people and online players",
+      "step_rule": "every step rechecks walkability and the current blocked set before moving; a person never stands on a wall, closed door, closed place door, another person or a player",
+      "late": "a blocked route or target sends one plain world say event with text '<id> is late to <place_id>' for that transition; the person waits and continues when the way clears",
+      "arrive": "arrival sets the scheduled place and state; a load at the same clock restores the saved place, state and remaining route without a teleport"
+    },
+    "opening_hours": "shop and work places have HH:MM opening hours with open before close; outside the hours the place is closed, its door tile blocks movement like a closed interactive door, the shop view text and lines show the shop is closed, and shop, buy and sell refuse with one plain line the shop is closed and change no state; work refuses with one plain line the workplace is closed and changes no state",
+    "saved": "routine_state.json in the server data folder holds total_minutes and each person's x, y, place, state, target and remaining route; store backup includes it, store clear removes it and half-file recovery recovers it; a load only restores at the same server clock minute, otherwise people follow the clock schedule so nothing drifts",
+    "activities": ["walking", "working", "resting", "eating", "closed"],
     "fields": {
       "view": "townspeople",
       "townspeople[].id": "plain id, for example townsperson 1",
       "townspeople[].x": "tile x on the town map",
       "townspeople[].y": "tile y on the town map",
-      "townspeople[].activity": "walking, working, resting, home or out"
-    }
+      "townspeople[].activity": "walking, working, resting, eating or closed"
+    },
+    "protocol": "the townspeople view shape is unchanged (id, x, y, activity only; a person's place is not sent to the client), so protocol stays 19"
+  },
+  "routine": {
+    "owner": "server",
+    "config": "game/world/routine.json",
+    "loader": "game/server/world_routine.gd",
+    "runtime": "game/server/world_people.gd",
+    "placeholders": "every place id is neutral like place_a and every place name starts PLACEHOLDER:; every person id is an existing neutral placeholder id; Jermont owns names and canon",
+    "places": "a place entry has id, name, kind (home, rest, work, shop or eating), map town, x, y, optional hours and optional door; shop and work places require hours; door tiles are optional and must be walkable",
+    "hours": "windows use HH:MM open before close; empty hours mean always open; backwards, overlapping or malformed hours stop start with one plain line naming the file and place entry",
+    "people": "every person needs sleep and a full-day schedule; missing person, missing person id, unknown place, unknown state, backwards schedule hours, gaps and overlapping sleep stop start with one plain line naming the file and person entry",
+    "drift": "the same server clock in total minutes drives events, opening hours and routines; a restart at the same clock restores the saved routine state and a restart at another clock follows the clock; event windows stay on the same clock",
+    "closed_lines": {
+      "shop": "the shop is closed",
+      "workplace": "the workplace is closed"
+    },
+    "late_line": "one plain world say event: <id> is late to <place_id>",
+    "state_file": "routine_state.json through store save, backup, clear and half-file recovery",
+    "fields": "no new view field; townspeople keeps id, x, y and activity only; shop keeps the same keys and closed state changes only text and lines content to the plain closed line",
+    "tests": "game/tests/world_check.gd covers bad routine data (missing person, missing id, unknown place, backwards hours, overlapping sleep, backwards schedule), closed shop and workplace with unchanged state, closed place door blocking, blocked doorway late line, on-time walking safety, save/backup/load mid-walk with no teleport, clock-mismatch no drift, event window restart mid-routine, and network shape/protocol 19"
   },
   "town_life": {
     "owner": "server",
@@ -470,6 +493,7 @@
     },
     "refusals": {
       "not_near_shop": "not near the shop",
+      "closed": "the shop is closed",
       "not_enough_money": "not enough money",
       "no_stock": "shop has none in stock",
       "no_item": "you do not carry that",
@@ -486,7 +510,7 @@
       "shop.max_stock": "world_life SHOP_MAX",
       "shop.rows[]": "one configured item: item, buy, sell and plain line",
       "shop.lines[]": "the exact shop listing lines",
-      "shop.text": "the exact shop listing text joined with newline; the shop command view line is this text",
+      "shop.text": "the exact shop listing text joined with newline; the shop command view line is this text; when the shop is closed by opening hours this text and lines hold the plain line the shop is closed, with the same keys",
       "hidden": "no other player's wallet, no shop command text sent to another player, no client-set wallet or stock"
     },
     "grant_log": "each wallet change writes one plain grant line with the wallet old to new amount and reason shop; buy and sell item changes use the existing inventory grant lines; refused actions write no grant line",

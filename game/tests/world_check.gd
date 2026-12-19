@@ -12,6 +12,7 @@ const StoreScript := preload("res://server/store.gd")
 const NetScript := preload("res://server/net.gd")
 const WorldEnv := preload("res://server/world_env.gd")
 const WorldPeople := preload("res://server/world_people.gd")
+const WorldRoutine := preload("res://server/world_routine.gd")
 const WorldLife := preload("res://server/world_life.gd")
 const WorldTalk := preload("res://server/world_talk.gd")
 const WorldTrade := preload("res://server/world_trade.gd")
@@ -168,6 +169,12 @@ func _run() -> void:
 	_test_p4_malformed_config_single_line()
 	_test_p4_no_state_leaks()
 	_test_p4_view_contract_drift()
+	_test_p5_bad_routine_data_refuses_start()
+	_test_p5_open_hours_and_closed_places()
+	_test_p5_walking_safe_late_and_doorway()
+	_test_p5_save_load_mid_walk_and_backup()
+	_test_p5_event_window_restart_mid_routine()
+	_test_p5_contract_and_network_shape()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -599,18 +606,36 @@ func _walk_until_settled(rules, map, label: String) -> void:
 	_fail("the townspeople did not arrive at " + label)
 
 
-func _assert_people_at(rules, activity: String, place_key: String) -> void:
+func _assert_people_at(rules, activity: String, _place_key: String = "") -> void:
+	var routine = rules.people.routine
+	var total := int(rules.env.total_minutes())
 	for entry: Dictionary in rules.view("ann").get("townspeople", []):
 		var id := String(entry.get("id", ""))
 		if String(entry.get("activity", "")) != activity:
 			_fail(id + " has activity " + String(entry.get("activity", "")) + " not " + activity)
+		var slot: Dictionary = routine.schedule_for(id, total)
+		var expected_tile: Vector2i = routine.place_tile(String(slot.get("place", "")))
 		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
-		for def: Dictionary in WorldPeople.DEFINITIONS:
-			if String(def["id"]) != id:
-				continue
-			var place: Vector2i = def[place_key]
-			if here != place:
-				_fail(id + " is not at its " + place_key + " tile: " + str(here))
+		if here != expected_tile:
+			_fail(id + " is not at its routine place tile: " + str(here) + " not " + str(expected_tile))
+
+
+func _assert_people_follow_routine(rules) -> void:
+	var routine = rules.people.routine
+	var total := int(rules.env.total_minutes())
+	var seen: Dictionary = {}
+	for entry: Dictionary in rules.view("ann").get("townspeople", []):
+		var id := String(entry.get("id", ""))
+		var slot: Dictionary = routine.schedule_for(id, total)
+		if String(entry.get("activity", "")) != String(slot.get("state", "")):
+			_fail(id + " does not have its routine state: " + str(entry) + " " + str(slot))
+		var expected_tile: Vector2i = routine.place_tile(String(slot.get("place", "")))
+		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if here != expected_tile:
+			_fail(id + " is not at its routine tile: " + str(here) + " not " + str(expected_tile))
+		if seen.has(here):
+			_fail("two townspeople share a tile: " + str(here))
+		seen[here] = true
 
 
 func _test_townspeople_start_at_their_planned_places() -> void:
@@ -618,49 +643,59 @@ func _test_townspeople_start_at_their_planned_places() -> void:
 	rules.join("ann", 1)
 	var map = MapLoader.new()
 	map.load_file(TOWN)
+	var routine = rules.people.routine
 	var people: Array = rules.view("ann").get("townspeople", [])
 	if people.size() < 4 or people.size() > 6:
 		_fail("the town does not have 4 to 6 townspeople: " + str(people.size()))
+	if people.size() != routine.people.size():
+		_fail("the view does not carry every routine person")
 	if people.size() != WorldPeople.DEFINITIONS.size():
 		_fail("the view does not carry every townsperson")
+	var total := int(rules.env.total_minutes())
 	var ids := {}
 	for entry: Dictionary in people:
 		var id := String(entry.get("id", ""))
 		if id.is_empty() or ids.has(id):
 			_fail("a townsperson has no id or repeats one: " + str(entry))
 		ids[id] = true
-		if String(entry.get("activity", "")) != "home":
-			_fail("a townsperson at 6:40 is not at home: " + str(entry))
+		var slot: Dictionary = routine.schedule_for(id, total)
+		if String(entry.get("activity", "")) != String(slot.get("state", "")):
+			_fail("a townsperson at 6:40 does not have its routine state: " + str(entry))
 		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
 		if not map.walkable(here.x, here.y):
 			_fail("a townsperson starts on a blocked tile: " + str(here))
-		var found := false
-		for def: Dictionary in WorldPeople.DEFINITIONS:
-			if String(def["id"]) != id:
-				continue
-			found = true
-			var home_tile: Vector2i = def["home"]
-			var work_tile: Vector2i = def["work"]
-			var rest_tile: Vector2i = def["resting"]
-			if here != home_tile:
-				_fail("a townsperson is not at its home tile at 6:40: " + id)
-			for tile: Vector2i in [home_tile, work_tile, rest_tile]:
-				if not map.walkable(tile.x, tile.y):
-					_fail(id + " has a blocked place tile: " + str(tile))
-			if PathFinder.find(map, home_tile, work_tile).is_empty():
-				_fail(id + " cannot walk from home to work")
-			if PathFinder.find(map, work_tile, rest_tile).is_empty():
-				_fail(id + " cannot walk from work to resting")
-			if PathFinder.find(map, rest_tile, home_tile).is_empty():
-				_fail(id + " cannot walk from resting to home")
-		if not found:
-			_fail("a townsperson is not in the fixed set: " + id)
+		var expected: Vector2i = routine.place_tile(String(slot.get("place", "")))
+		if here != expected:
+			_fail("a townsperson is not at its routine 6:40 tile: " + id)
+		if not map.walkable(expected.x, expected.y):
+			_fail(id + " has a blocked place tile: " + str(expected))
+	var defs: Dictionary = {}
+	for raw_def: Variant in routine.people:
+		var def: Dictionary = raw_def
+		defs[String(def["id"])] = def
+	for entry: Dictionary in people:
+		var id := String(entry.get("id", ""))
+		if not defs.has(id):
+			_fail("a townsperson is not in the routine file: " + id)
+			continue
+		var slots: Array = (defs[id] as Dictionary).get("schedule", [])
+		for i in slots.size():
+			var here_slot: Dictionary = slots[i]
+			var next_slot: Dictionary = slots[(i + 1) % slots.size()]
+			var from_tile: Vector2i = routine.place_tile(String(here_slot.get("place", "")))
+			var to_tile: Vector2i = routine.place_tile(String(next_slot.get("place", "")))
+			if from_tile != to_tile and PathFinder.find(map, from_tile, to_tile).is_empty():
+				_fail(id + " cannot walk between scheduled places")
 
 
 func _test_townspeople_walk_on_walkable_tiles_and_arrive() -> void:
 	var rules = _rules()
 	rules.join("ann", 1)
 	var map = rules.map
+	# Step the player off the training partner work tile so the routine can run
+	# its normal on-time walk to every place.
+	rules.players["ann"]["x"] = 18
+	rules.players["ann"]["y"] = 15
 	_cross_to_hour(rules, 9)
 	var walking := 0
 	for entry: Dictionary in rules.view("ann").get("townspeople", []):
@@ -672,16 +707,17 @@ func _test_townspeople_walk_on_walkable_tiles_and_arrive() -> void:
 	if walking == 0:
 		_fail("no townsperson started walking when the clock reached 9:00")
 	_walk_until_settled(rules, map, "working")
-	_assert_people_at(rules, "working", "work")
+	_assert_people_follow_routine(rules)
 	_cross_to_hour(rules, 17)
 	_walk_until_settled(rules, map, "home")
-	_assert_people_at(rules, "home", "home")
+	_assert_people_follow_routine(rules)
 	_cross_to_hour(rules, 21)
 	_walk_until_settled(rules, map, "night")
+	_assert_people_follow_routine(rules)
 	_assert_night_plan(rules)
 	_cross_to_hour(rules, 6)
 	_walk_until_settled(rules, map, "home")
-	_assert_people_at(rules, "home", "home")
+	_assert_people_follow_routine(rules)
 
 
 func _view_with_people(people = null) -> Dictionary:
@@ -749,6 +785,8 @@ func _test_the_server_refuses_client_townsperson_moves() -> void:
 
 
 func _assert_night_plan(rules) -> void:
+	var routine = rules.people.routine
+	var total := int(rules.env.total_minutes())
 	var out_count := 0
 	var rest_count := 0
 	for entry: Dictionary in rules.view("ann").get("townspeople", []):
@@ -756,25 +794,21 @@ func _assert_night_plan(rules) -> void:
 		var activity := String(entry.get("activity", ""))
 		var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
 		var want_out := WorldPeople.NIGHT_OUT_IDS.has(id)
+		var slot: Dictionary = routine.schedule_for(id, total)
 		if want_out:
-			if activity != "out":
-				_fail(id + " is not out at night: " + activity)
+			if activity != "working":
+				_fail(id + " is not out working at night: " + activity)
 			out_count += 1
 		else:
 			if activity != "resting":
 				_fail(id + " is not resting at night: " + activity)
 			rest_count += 1
-		for def: Dictionary in WorldPeople.DEFINITIONS:
-			if String(def["id"]) != id:
-				continue
-			var place: Vector2i = def["resting"]
-			if want_out:
-				place = def["work"]
-			if here != place:
-				_fail(id + " is not at its night tile: " + str(here))
-	if out_count < 1 or out_count > 2:
-		_fail("the night keeps " + str(out_count) + " people out, not one or two")
-	if rest_count != WorldPeople.DEFINITIONS.size() - out_count:
+		var place: Vector2i = routine.place_tile(String(slot.get("place", "")))
+		if here != place:
+			_fail(id + " is not at its night routine tile: " + str(here))
+	if out_count != 2:
+		_fail("the night keeps " + str(out_count) + " people out, not two")
+	if rest_count != routine.people.size() - out_count:
 		_fail("the night does not send the rest to rest: " + str(rest_count))
 	if int(rules.town_life().get("people_out", -1)) != out_count:
 		_fail("the people_out count differs from the night plan: " + str(rules.town_life()))
@@ -878,8 +912,11 @@ func _test_night_keeps_two_out_and_sends_the_rest_to_rest() -> void:
 	var rules = _rules()
 	rules.join("ann", 1)
 	var map = rules.map
-	_jump_to_minute(rules, 20 * 60 + 59)
+	rules.players["ann"]["x"] = 18
+	rules.players["ann"]["y"] = 15
+	_jump_to_minute(rules, 17 * 60)
 	_walk_until_settled(rules, map, "home")
+	_jump_to_minute(rules, 20 * 60 + 59)
 	var before_out := int(rules.view("ann").get("town_life", {}).get("people_out", -1))
 	if before_out != WorldPeople.DEFINITIONS.size():
 		_fail("not all townspeople are out before night: " + str(before_out))
@@ -3183,6 +3220,581 @@ func _test_skills_wild_rest_and_fight_block() -> void:
 		_fail("rest kept healing after skills ended it")
 	if String(rest_answer.get("view", {}).get("line", "")) != String(rest_answer.get("view", {}).get("skills", {}).get("text", "")):
 		_fail("the rest skills line does not match the plain view fields")
+
+
+func _p5_temp_routine(text: String) -> String:
+	var path := "user://routine_p5_" + str(Time.get_ticks_usec()) + ".json"
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	if handle != null:
+		handle.store_string(text)
+		handle.close()
+	return path
+
+
+func _p5_place_entry(data: Dictionary, place_id: String) -> Dictionary:
+	for raw: Variant in data.get("places", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == place_id:
+			return raw
+	return {}
+
+
+func _p5_person_entry(data: Dictionary, person_id: String) -> Dictionary:
+	for raw: Variant in data.get("people", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == person_id:
+			return raw
+	return {}
+
+
+func _test_p5_bad_routine_data_refuses_start() -> void:
+	var base_text := FileAccess.get_file_as_string("res://world/routine.json")
+	var parsed: Variant = JSON.parse_string(base_text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("routine.json did not parse for the P5 config test")
+		return
+	var base: Dictionary = parsed
+	var cases: Array = []
+	var bad: Dictionary = base.duplicate(true)
+	var people_list: Array = bad["people"]
+	for index in people_list.size():
+		if String((people_list[index] as Dictionary).get("id", "")) == "townsperson 3":
+			people_list.remove_at(index)
+			break
+	bad["people"] = people_list
+	cases.append(["missing person", JSON.stringify(bad), "townsperson 3"])
+	bad = base.duplicate(true)
+	((bad["people"] as Array)[0] as Dictionary).erase("id")
+	cases.append(["missing person id", JSON.stringify(bad), "person id"])
+	bad = base.duplicate(true)
+	var first_person: Dictionary = (bad["people"] as Array)[0]
+	var first_slots: Array = first_person["schedule"]
+	(first_slots[0] as Dictionary)["place"] = "place_missing"
+	cases.append(["unknown place", JSON.stringify(bad), "place_missing"])
+	bad = base.duplicate(true)
+	var shop_place := _p5_place_entry(bad, "place_shop")
+	shop_place["hours"] = [{"open": "22:00", "close": "06:00"}]
+	cases.append(["backwards opening hours", JSON.stringify(bad), "place_shop"])
+	bad = base.duplicate(true)
+	var sleeper := _p5_person_entry(bad, "townsperson 1")
+	var sleep_slots: Array = sleeper["schedule"]
+	sleep_slots.append(
+		{"start": "01:00", "end": "05:00", "place": "place_c", "state": "resting"}
+	)
+	cases.append(["overlapping sleep", JSON.stringify(bad), "overlapping sleep"])
+	bad = base.duplicate(true)
+	var slot_person := _p5_person_entry(bad, "townsperson 2")
+	var slot_list: Array = slot_person["schedule"]
+	(slot_list[1] as Dictionary)["start"] = "10:00"
+	(slot_list[1] as Dictionary)["end"] = "09:00"
+	cases.append(["backwards schedule hours", JSON.stringify(bad), "backwards"])
+	for raw_case: Variant in cases:
+		var entry: Array = raw_case
+		var path := _p5_temp_routine(String(entry[1]))
+		var rules = WorldRules.new()
+		rules.routine_path = path
+		var started: bool = rules.start(CHAPTER)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		if started:
+			_fail("bad routine data started the server: " + String(entry[0]))
+			continue
+		if rules.errors.size() != 1:
+			_fail("bad routine data did not stop with one error line: " + String(entry[0]) + " " + str(rules.errors))
+			continue
+		var line := String(rules.errors[0])
+		if line.find("routine.json") < 0:
+			_fail("the routine error does not name the file: " + line)
+		if line.find(String(entry[2])) < 0:
+			_fail("the routine error does not name the entry " + String(entry[2]) + ": " + line)
+		if line.find("\n") >= 0:
+			_fail("the routine error is not one plain line: " + line)
+		if rules.people != null:
+			_fail("a failed routine start left people loaded: " + String(entry[0]))
+	var good = _rules()
+	if good.people == null or good.people.routine == null:
+		_fail("the good routine file did not load")
+
+
+func _test_p5_open_hours_and_closed_places() -> void:
+	var env = WorldEnv.new()
+	env.set_time(1, 23 * 60)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the P5 closed-hour rules did not start: " + str(rules.errors))
+		return
+	rules.now_time = 1000.0
+	rules.join("ann", 1)
+	rules.trade.set_inventory("ann", ["item-rest"])
+	if rules.people.shop_open(env.total_minutes()) or rules.people.work_open(env.total_minutes()):
+		_fail("the shop or workplace was open at 23:00")
+	if not rules.people.shop_open(1 * 60 + 10 * 60) or not rules.people.work_open(1 * 60 + 10 * 60):
+		_fail("the shop or workplace was closed at 10:00")
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y + 1
+	var before_shop := _shop_snapshot(rules, "ann")
+	var shop_actions := [
+		["shop", {}],
+		["buy", {"item": "item-might"}],
+		["sell", {"item": "item-rest"}],
+	]
+	var seq := 1
+	for raw_action: Variant in shop_actions:
+		var action: Array = raw_action
+		var answer: Dictionary = rules.handle("ann", String(action[0]), action[1], seq)
+		seq += 1
+		if String(answer.get("ignored", "")) != WorldRoutine.SHOP_CLOSED_LINE:
+			_fail("a closed shop did not refuse " + String(action[0]) + ": " + str(answer.get("ignored", "")))
+		if bool(answer.get("changed", true)):
+			_fail("a closed shop changed state on " + String(action[0]))
+	if _shop_snapshot(rules, "ann") != before_shop:
+		_fail("a closed shop trade changed wallet, items or stock")
+	var closed_facts: Dictionary = rules.view("ann").get("shop", {})
+	if String(closed_facts.get("text", "")) != WorldRoutine.SHOP_CLOSED_LINE:
+		_fail("the closed shop view text does not show closed plainly: " + str(closed_facts))
+	if not (closed_facts.get("lines", []) as Array).has(WorldRoutine.SHOP_CLOSED_LINE):
+		_fail("the closed shop view lines do not show closed plainly: " + str(closed_facts))
+	rules.players["ann"]["x"] = WorldWork.WORK_TILE.x
+	rules.players["ann"]["y"] = WorldWork.WORK_TILE.y + 1
+	var before_work := _work_snapshot(rules, "ann")
+	var work_before := JSON.stringify(rules.players["ann"].get("work", {}))
+	var closed_work: Dictionary = rules.handle("ann", "work", {}, seq)
+	seq += 1
+	if String(closed_work.get("ignored", "")) != WorldRoutine.WORK_CLOSED_LINE:
+		_fail("a closed workplace did not refuse work plainly: " + str(closed_work.get("ignored", "")))
+	if bool(closed_work.get("changed", true)):
+		_fail("a closed workplace work was marked as changed")
+	if _work_snapshot(rules, "ann") != before_work:
+		_fail("a closed workplace work changed the character")
+	if JSON.stringify(rules.players["ann"].get("work", {})) != work_before:
+		_fail("a closed workplace work changed the work wait")
+	var blocked: Dictionary = rules._blocked_tiles("town", "")
+	if not blocked.has(WorldLife.SHOP_TILE) or not blocked.has(WorldWork.WORK_TILE):
+		_fail("closed place door tiles are not blocked: " + str(blocked))
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y + 1
+	var before_walk := JSON.stringify(rules.view("ann").get("you", {}))
+	var closed_walk: Dictionary = rules.handle("ann", "walk", {"to": {"x": WorldLife.SHOP_TILE.x, "y": WorldLife.SHOP_TILE.y}}, seq)
+	if String(closed_walk.get("ignored", "")) != "that tile is blocked":
+		_fail("a closed place door did not block movement: " + str(closed_walk.get("ignored", "")))
+	if JSON.stringify(rules.view("ann").get("you", {})) != before_walk:
+		_fail("a closed place door refusal moved the player")
+	var env2 = WorldEnv.new()
+	env2.set_time(1, 10 * 60)
+	var open_rules = WorldRules.new()
+	open_rules.env_override = env2
+	if not open_rules.start(CHAPTER):
+		_fail("the P5 open-hour rules did not start: " + str(open_rules.errors))
+		return
+	open_rules.now_time = 1000.0
+	open_rules.join("ann", 1)
+	open_rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	open_rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y + 1
+	var open_facts: Dictionary = open_rules.view("ann").get("shop", {})
+	if String(open_facts.get("text", "")).find("Wallet:") < 0:
+		_fail("the open shop view text lost its normal lines: " + str(open_facts))
+	var closed_keys: Array = closed_facts.keys()
+	var open_keys: Array = open_facts.keys()
+	closed_keys.sort()
+	open_keys.sort()
+	if closed_keys != open_keys:
+		_fail("the closed shop changed the shop view shape: " + str(closed_keys) + " vs " + str(open_keys))
+	var shop_ok: Dictionary = open_rules.handle("ann", "shop", {}, 1)
+	if String(shop_ok.get("ignored", "")) != "" or String(shop_ok.get("view", {}).get("line", "")).find("Shop stock:") < 0:
+		_fail("the open shop refused shop at 10:00: " + str(shop_ok.get("ignored", "")))
+	var open_walk: Dictionary = open_rules.handle("ann", "walk", {"to": {"x": WorldLife.SHOP_TILE.x, "y": WorldLife.SHOP_TILE.y}}, 2)
+	if String(open_walk.get("ignored", "")) != "":
+		_fail("an open place door still blocked movement: " + str(open_walk.get("ignored", "")))
+	open_rules.players["ann"]["x"] = WorldWork.WORK_TILE.x
+	open_rules.players["ann"]["y"] = WorldWork.WORK_TILE.y + 1
+	var open_work: Dictionary = open_rules.handle("ann", "work", {}, 3)
+	if String(open_work.get("ignored", "")) != "" or not String(open_work.get("view", {}).get("line", "")).begins_with(WorldWork.LINE_PREFIX):
+		_fail("the open workplace refused work at 10:00: " + str(open_work.get("ignored", "")))
+
+
+func _test_p5_walking_safe_late_and_doorway() -> void:
+	var env = WorldEnv.new()
+	env.set_time(1, 8 * 60 + 59)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("the P5 walking rules did not start: " + str(rules.errors))
+		return
+	var map = rules.map
+	var routine = rules.people.routine
+	rules.take_event_announcements()
+	var max_route := 0
+	for raw_id: Variant in routine.person_ids():
+		var id := String(raw_id)
+		var before_slot: Dictionary = routine.schedule_for(id, 8 * 60 + 59)
+		var after_slot: Dictionary = routine.schedule_for(id, 9 * 60)
+		var from_tile: Vector2i = routine.place_tile(String(before_slot.get("place", "")))
+		var to_tile: Vector2i = routine.place_tile(String(after_slot.get("place", "")))
+		if from_tile != to_tile:
+			var route: Array = PathFinder.find(map, from_tile, to_tile)
+			max_route = maxi(max_route, route.size())
+	# One real second takes the clock from 8:59 to 9:00 and moves 4 tiles.
+	rules.advance_world(1.0)
+	if not rules.take_event_announcements().is_empty():
+		_fail("an unobstructed on-time walk sent a late line")
+	var steps := 4
+	var settled := false
+	for _i in max_route + 4:
+		var walking := false
+		var seen: Dictionary = {}
+		for entry: Dictionary in rules.view("ann").get("townspeople", []):
+			var here := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+			if not map.walkable(here.x, here.y):
+				_fail("a walking person stood on a wall: " + str(here))
+			if seen.has(here):
+				_fail("two people shared a tile while walking: " + str(here))
+			seen[here] = true
+			if String(entry.get("activity", "")) == WorldPeople.WALKING:
+				walking = true
+		if not walking:
+			settled = true
+			break
+		rules.advance_world(WorldPeople.SECONDS_PER_TILE)
+		steps += 1
+		if not rules.take_event_announcements().is_empty():
+			_fail("an unobstructed on-time walk sent an unexpected line")
+	if not settled:
+		_fail("the 9:00 unobstructed walk did not settle")
+	if steps > max_route + 1:
+		_fail("the 9:00 walk was late without a blocker: steps=" + str(steps) + " max=" + str(max_route))
+	_assert_people_follow_routine(rules)
+	# A player in an open doorway blocks a person; one plain late line is sent.
+	var door_rules = _rules()
+	door_rules.join("ann", 1)
+	var door: Dictionary = _interactive_for(door_rules, "town", "door", "open_close")
+	var door_id := String(door.get("id", ""))
+	var door_tile := Vector2i(int(door.get("x", 0)), int(door.get("y", 0)))
+	_place_interactive_player(door_rules, "ann", "town", Vector2i(door_tile.x, door_tile.y + 1))
+	var opened: Dictionary = door_rules.handle("ann", "use", {"id": door_id}, 1)
+	if String(opened.get("ignored", "")) != "" or not door_rules.interactives.is_open(door_id):
+		_fail("the P5 doorway door did not open: " + str(opened.get("ignored", "")))
+	_place_interactive_player(door_rules, "ann", "town", door_tile)
+	door_rules.take_event_announcements()
+	var person: Dictionary = door_rules.people.person_state("townsperson 1")
+	person["x"] = door_tile.x
+	person["y"] = door_tile.y + 1
+	person["place"] = "place_c"
+	person["state"] = WorldPeople.WALKING
+	person["target_place"] = "place_b"
+	person["target_state"] = "working"
+	person["slot"] = String(door_rules.people.routine.schedule_for("townsperson 1", door_rules.env.total_minutes()).get("key", ""))
+	person["path"] = [door_tile]
+	person["step_time"] = 0.0
+	person["late_notified"] = false
+	door_rules.advance_world(0.25)
+	var late_lines: Array = door_rules.take_event_announcements()
+	if late_lines.size() != 1:
+		_fail("a person blocked in a doorway did not send one late line: " + str(late_lines))
+	else:
+		var late: Dictionary = late_lines[0]
+		if String(late.get("type", "")) != "say" or String(late.get("from", "")) != "world":
+			_fail("the late line is not a world say event: " + str(late))
+		var late_text := String(late.get("text", ""))
+		if late_text.find("townsperson 1") < 0 or late_text.find("is late to place_b") < 0 or late_text.find("\n") >= 0:
+			_fail("the late line is not one plain message: " + late_text)
+	if int(person["x"]) != door_tile.x or int(person["y"]) != door_tile.y + 1:
+		_fail("the person stepped onto the player in the doorway")
+	door_rules.advance_world(0.25)
+	if not door_rules.take_event_announcements().is_empty():
+		_fail("the blocked person repeated the late line")
+	if int(person["x"]) == door_tile.x and int(person["y"]) == door_tile.y:
+		_fail("the blocked person entered the doorway while the player stood there")
+	_place_interactive_player(door_rules, "ann", "town", Vector2i(door_tile.x - 1, door_tile.y + 1))
+	var moved_after := false
+	for _i in 60:
+		door_rules.advance_world(WorldPeople.SECONDS_PER_TILE)
+		if not door_rules.take_event_announcements().is_empty():
+			_fail("the late person sent a second late line after the doorway cleared")
+		var pt := Vector2i(int(person["x"]), int(person["y"]))
+		var at := Vector2i(int(door_rules.players["ann"]["x"]), int(door_rules.players["ann"]["y"]))
+		if pt == at:
+			_fail("a person stepped onto the player")
+		if not map.walkable(pt.x, pt.y):
+			_fail("a person walked into a wall")
+		if pt != Vector2i(door_tile.x, door_tile.y + 1):
+			moved_after = true
+		if String(person["state"]) != WorldPeople.WALKING:
+			break
+	if not moved_after:
+		_fail("the person did not resume walking after the doorway cleared")
+	if String(person["state"]) != "working" or Vector2i(int(person["x"]), int(person["y"])) != door_rules.people.routine.place_tile("place_b"):
+		_fail("the late person did not arrive at the work place: " + str(door_rules.people.state()))
+	# A closed place door is in the same blocked set people path with.
+	var env_night = WorldEnv.new()
+	env_night.set_time(1, 23 * 60)
+	var night_rules = WorldRules.new()
+	night_rules.env_override = env_night
+	if not night_rules.start(CHAPTER):
+		_fail("the P5 night rules did not start: " + str(night_rules.errors))
+		return
+	var night_blocked: Dictionary = night_rules._blocked_for_person("townsperson 1")
+	if not night_blocked.has(WorldLife.SHOP_TILE) or not night_blocked.has(WorldWork.WORK_TILE):
+		_fail("people do not share the closed place door blocked tiles: " + str(night_blocked))
+
+
+func _routine_path_pairs(route: Array) -> Array:
+	var out: Array = []
+	for raw: Variant in route:
+		var tile: Vector2i = raw
+		out.append([tile.x, tile.y])
+	return out
+
+
+func _pairs_as_ints(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for item: Variant in raw:
+		if typeof(item) == TYPE_ARRAY and (item as Array).size() == 2:
+			out.append([int((item as Array)[0]), int((item as Array)[1])])
+	return out
+
+
+func _test_p5_save_load_mid_walk_and_backup() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var env = WorldEnv.new()
+	env.set_time(1, 8 * 60 + 59)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	rules.store = store
+	if not rules.start(CHAPTER):
+		_fail("the P5 save rules did not start: " + str(rules.errors))
+		return
+	var person_id := "townsperson 1"
+	rules.advance_world(1.0)
+	var person: Dictionary = rules.people.person_state(person_id)
+	if String(person["state"]) != WorldPeople.WALKING or (person["path"] as Array).is_empty():
+		_fail("the P5 save test was not mid-walk: " + str(rules.people.state()))
+		return
+	var saved_pos := Vector2i(int(person["x"]), int(person["y"]))
+	var saved_place := String(person["place"])
+	var saved_state := String(person["state"])
+	var saved_path: Array = _routine_path_pairs(person["path"])
+	rules.save_all()
+	var state_path := String(store.root).path_join(WorldPeople.STATE_NAME)
+	if not FileAccess.file_exists(state_path):
+		_fail("save_all did not write " + WorldPeople.STATE_NAME)
+		return
+	var saved_data: Dictionary = store.read_json(state_path)
+	if int(saved_data.get("total_minutes", -1)) != env.total_minutes():
+		_fail("the routine state did not save the server clock minute: " + str(saved_data.get("total_minutes", null)))
+	var saved_people: Variant = saved_data.get("people", null)
+	if typeof(saved_people) != TYPE_DICTIONARY or not (saved_people as Dictionary).has(person_id):
+		_fail("the routine state save has no person entry")
+		return
+	var saved_person: Dictionary = (saved_people as Dictionary)[person_id]
+	if _pairs_as_ints(saved_person.get("path", [])) != saved_path:
+		_fail("the routine state saved a different route: " + str(saved_person.get("path", [])))
+	var backup_dir: String = store.backup()
+	if backup_dir.is_empty() or not FileAccess.file_exists(backup_dir.path_join(WorldPeople.STATE_NAME)):
+		_fail("store backup did not include routine_state.json: " + backup_dir)
+	else:
+		var backup_data: Dictionary = StoreScript.new(backup_dir).read_json(backup_dir.path_join(WorldPeople.STATE_NAME))
+		if int(backup_data.get("total_minutes", -1)) != env.total_minutes():
+			_fail("the backup routine state lost the clock minute")
+	# Same clock load restores the route without a teleport.
+	var env2 = WorldEnv.new()
+	env2.set_time(1, 9 * 60)
+	var restored = WorldRules.new()
+	restored.env_override = env2
+	restored.store = store
+	if not restored.start(CHAPTER):
+		_fail("the P5 same-clock load did not start: " + str(restored.errors))
+		return
+	var loaded: Dictionary = restored.people.person_state(person_id)
+	if Vector2i(int(loaded["x"]), int(loaded["y"])) != saved_pos:
+		_fail("a mid-walk load teleported the person: " + str(loaded))
+	if String(loaded["place"]) != saved_place or String(loaded["state"]) != saved_state:
+		_fail("a mid-walk load lost place or state: " + str(loaded))
+	if _routine_path_pairs(loaded["path"]) != saved_path:
+		_fail("a mid-walk load changed the saved route: " + str(loaded["path"]))
+	if not bool(restored._routine_state_loaded):
+		_fail("the restored server did not mark the routine state as loaded")
+	restored.advance_world(WorldPeople.SECONDS_PER_TILE)
+	if Vector2i(int(loaded["x"]), int(loaded["y"])) != Vector2i(int(saved_path[0][0]), int(saved_path[0][1])):
+		_fail("the restored person did not continue on the next route tile: " + str(loaded))
+	for _i in 160:
+		if String(loaded["state"]) != WorldPeople.WALKING:
+			break
+		restored.advance_world(WorldPeople.SECONDS_PER_TILE)
+	if String(loaded["state"]) != "working" or Vector2i(int(loaded["x"]), int(loaded["y"])) != restored.people.routine.place_tile("place_b"):
+		_fail("the restored walk did not arrive at work: " + str(loaded))
+	# The backup state also loads at the same clock.
+	var env3 = WorldEnv.new()
+	env3.set_time(1, 9 * 60)
+	var from_backup = WorldRules.new()
+	from_backup.env_override = env3
+	from_backup.store = StoreScript.new(backup_dir)
+	if not from_backup.start(CHAPTER):
+		_fail("the P5 backup load did not start: " + str(from_backup.errors))
+	else:
+		var backed: Dictionary = from_backup.people.person_state(person_id)
+		if Vector2i(int(backed["x"]), int(backed["y"])) != saved_pos or String(backed["state"]) != saved_state or String(backed["place"]) != saved_place:
+			_fail("a backup load lost the person place or state: " + str(backed))
+		if _routine_path_pairs(backed["path"]) != saved_path:
+			_fail("a backup load lost the mid-walk route: " + str(backed["path"]))
+	# A different clock does not replay an old save; it follows the clock.
+	var env4 = WorldEnv.new()
+	env4.set_time(1, 10 * 60)
+	var later = WorldRules.new()
+	later.env_override = env4
+	later.store = store
+	if not later.start(CHAPTER):
+		_fail("the P5 later-clock load did not start: " + str(later.errors))
+	else:
+		var at_ten: Dictionary = later.people.person_state(person_id)
+		if String(at_ten["state"]) != "working" or Vector2i(int(at_ten["x"]), int(at_ten["y"])) != later.people.routine.place_tile("place_b"):
+			_fail("a save from another clock drifted the routine: " + str(at_ten))
+		if not (at_ten["path"] as Array).is_empty():
+			_fail("a save from another clock kept an old route: " + str(at_ten))
+	store.clear()
+	if FileAccess.file_exists(state_path):
+		_fail("store.clear did not remove routine_state.json")
+	store._remove_tree(ProjectSettings.globalize_path(String(made.get("dir", ""))))
+
+
+func _test_p5_event_window_restart_mid_routine() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var env = WorldEnv.new()
+	env.set_time(1, 18 * 60 + 59)
+	var rules = WorldRules.new()
+	rules.env_override = env
+	rules.store = store
+	if not rules.start(CHAPTER):
+		_fail("the P5 event restart rules did not start: " + str(rules.errors))
+		return
+	rules.join("ann", 1)
+	rules.take_event_announcements()
+	rules.advance_world(1.0)
+	if int(rules.env.minute) != 19 * 60:
+		_fail("the P5 event clock did not reach 19:00: " + str(rules.env.state()))
+	var active_before: Array = _p5_active_event_ids(rules)
+	if not active_before.has("PLACEHOLDER market evening"):
+		_fail("the market evening event was not active at 19:00: " + str(active_before))
+	if not rules.people.shop_open(rules.env.total_minutes()):
+		_fail("the shop was closed at 19:00 during the event")
+	var person_id := "townsperson 2"
+	var person: Dictionary = rules.people.person_state(person_id)
+	if String(person["state"]) != WorldPeople.WALKING or (person["path"] as Array).is_empty():
+		_fail("the event restart test was not mid-routine at 19:00: " + str(rules.people.state()))
+		return
+	var saved_pos := Vector2i(int(person["x"]), int(person["y"]))
+	var saved_place := String(person["place"])
+	var saved_path: Array = _routine_path_pairs(person["path"])
+	rules.save_all()
+	var env2 = WorldEnv.new()
+	env2.set_time(1, 19 * 60)
+	var again = WorldRules.new()
+	again.env_override = env2
+	again.store = store
+	if not again.start(CHAPTER):
+		_fail("the P5 event restart did not start: " + str(again.errors))
+		return
+	again.join("ann", 1)
+	var active_after: Array = _p5_active_event_ids(again)
+	if active_after != active_before:
+		_fail("the active event window drifted on restart mid-routine: " + str(active_before) + " vs " + str(active_after))
+	if not again.people.shop_open(again.env.total_minutes()):
+		_fail("opening hours drifted on restart at 19:00")
+	var loaded: Dictionary = again.people.person_state(person_id)
+	if Vector2i(int(loaded["x"]), int(loaded["y"])) != saved_pos or String(loaded["place"]) != saved_place:
+		_fail("the event restart lost the mid-routine person place: " + str(loaded))
+	if _routine_path_pairs(loaded["path"]) != saved_path:
+		_fail("the event restart lost the mid-routine route: " + str(loaded["path"]))
+	var restart_lines: Array = again.take_event_announcements()
+	for raw_line: Variant in restart_lines:
+		if String((raw_line as Dictionary).get("text", "")).find("has started") >= 0:
+			_fail("the event restart repeated an old start line: " + str(restart_lines))
+	again.advance_world(WorldPeople.SECONDS_PER_TILE)
+	if Vector2i(int(loaded["x"]), int(loaded["y"])) != Vector2i(int(saved_path[0][0]), int(saved_path[0][1])):
+		_fail("the event restart did not continue the route: " + str(loaded))
+	# The same clock ends the event window and changes the routine at 20:00.
+	env2.set_time(1, 20 * 60)
+	again.advance_world(0.0)
+	var active_later: Array = _p5_active_event_ids(again)
+	if active_later.has("PLACEHOLDER market evening"):
+		_fail("the event window did not end at 20:00: " + str(active_later))
+	if not active_later.has("PLACEHOLDER rest evening"):
+		_fail("the overlapping rest event did not stay active at 20:00: " + str(active_later))
+	if not again.people.shop_open(again.env.total_minutes()):
+		_fail("the shop closed before 22:00: " + str(again.env.state()))
+	if String(loaded["target_place"]) != "place_d":
+		_fail("the routine did not follow the 20:00 clock after restart: " + str(loaded))
+	store.clear()
+	store._remove_tree(ProjectSettings.globalize_path(String(made.get("dir", ""))))
+
+
+func _p5_active_event_ids(rules) -> Array:
+	var out: Array = []
+	for raw: Variant in rules.view("ann").get("events", {}).get("active", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			out.append(String((raw as Dictionary).get("id", "")))
+	out.sort()
+	return out
+
+
+func _test_p5_contract_and_network_shape() -> void:
+	if NetScript.PROTOCOL_VERSION != 19:
+		_fail("the P5 view shape change should not bump the protocol: " + str(NetScript.PROTOCOL_VERSION))
+	var rules = _rules()
+	rules.join("ann", 1)
+	var people: Array = rules.view("ann").get("townspeople", [])
+	if people.is_empty():
+		_fail("the P5 contract view has no townspeople")
+	for entry: Dictionary in people:
+		var keys: Array = entry.keys()
+		keys.sort()
+		if keys != ["activity", "id", "x", "y"]:
+			_fail("the townspeople view shape changed: " + str(keys))
+		if entry.has("place"):
+			_fail("a person's place reached the client view")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/routine.json"))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("routine.json did not parse for the P5 contract check")
+	else:
+		var data: Dictionary = parsed
+		if not String(data.get("note", "")).begins_with("PLACEHOLDER:"):
+			_fail("the routine note is not a PLACEHOLDER line")
+		var neutral_people := ["townsperson 1", "townsperson 2", "townsperson 3", "townsperson 4", "townsperson 5", "training partner"]
+		for raw_place: Variant in data.get("places", []):
+			var place_entry: Dictionary = raw_place
+			var place_id := String(place_entry.get("id", ""))
+			if not place_id.begins_with("place_"):
+				_fail("a routine place id is not neutral: " + place_id)
+			if not String(place_entry.get("name", "")).begins_with("PLACEHOLDER:"):
+				_fail("a routine place name is not a placeholder: " + place_id)
+		for raw_person: Variant in data.get("people", []):
+			var person_entry: Dictionary = raw_person
+			var person_id := String(person_entry.get("id", ""))
+			if not neutral_people.has(person_id):
+				_fail("a routine person id is not neutral: " + person_id)
+	var repo_root := ProjectSettings.globalize_path("res://").path_join("..")
+	var contract_path := repo_root.path_join("docs/network-contract.json")
+	var contract_raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(contract_path))
+	if typeof(contract_raw) != TYPE_DICTIONARY:
+		_fail("docs/network-contract.json did not parse for P5")
+	else:
+		var contract: Dictionary = contract_raw
+		if int(contract.get("protocol_version", -1)) != 19:
+			_fail("the contract protocol version changed: " + str(contract.get("protocol_version", null)))
+		var town_fields: Dictionary = (contract.get("townspeople", {}) as Dictionary).get("fields", {})
+		var activity_text := String(town_fields.get("townspeople[].activity", ""))
+		for state_name: String in ["walking", "working", "resting", "eating", "closed"]:
+			if activity_text.find(state_name) < 0:
+				_fail("the contract townspeople activity field does not name " + state_name + ": " + activity_text)
+		if not contract.has("routine"):
+			_fail("docs/network-contract.json has no routine section")
+	var audit_path := repo_root.path_join("docs/audits/routine-hardening.md")
+	if FileAccess.get_file_as_string(audit_path).find("Risk") < 0:
+		_fail("docs/audits/routine-hardening.md is missing or has no risk table")
+	var causes := FileAccess.get_file_as_string(repo_root.path_join("plans/knowledge/ci-causes.md"))
+	if causes.find("P5-1") < 0:
+		_fail("plans/knowledge/ci-causes.md has no P5 cause and prevention rule")
 
 
 func _test_players_are_drawn_from_the_palette() -> void:

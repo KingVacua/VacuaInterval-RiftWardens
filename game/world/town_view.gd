@@ -937,8 +937,10 @@ func _draw_townsperson(origin: Vector2, person: Dictionary) -> void:
 			body_name = "cloth_hi"
 		"working":
 			body_name = "cloth_light"
-		"home":
+		"home", "resting", "closed":
 			body_name = "cloth_dark"
+		"eating":
+			body_name = "cloth_mid"
 		"out":
 			body_name = "cloth_hi"
 	var outline := palette.color("outline")
