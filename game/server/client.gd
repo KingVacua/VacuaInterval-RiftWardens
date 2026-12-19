@@ -393,7 +393,8 @@ func submit_command(line: String) -> void:
 				+ "trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
 				+ "shop, buy <item>, sell <item>, use <id>, work, rest, skills, discoveries, "
-				+ "fight <name>, fight accept, fight decline or fight creature."
+				+ "fight <name>, fight accept, fight decline, fight creature, party <name>, "
+				+ "party accept, party decline, party leave or party kick <name>."
 			)
 		)
 		return
@@ -464,6 +465,9 @@ func submit_command(line: String) -> void:
 	if key == "fight":
 		_fight_command(rest)
 		return
+	if key == "party":
+		_party_command(rest)
+		return
 	if key == "exit" or key == "travel" or key == "use_exit":
 		if not rest.is_empty():
 			_refuse_command("Use exit.")
@@ -477,7 +481,8 @@ func submit_command(line: String) -> void:
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
 			+ "drop <item> [count], take <item> [count], shop, buy <item>, "
 			+ "sell <item>, use <id>, work, rest, skills, discoveries, fight <name>, "
-			+ "fight accept, fight decline or fight creature."
+			+ "fight accept, fight decline, fight creature, party <name>, party accept, "
+			+ "party decline, party leave or party kick <name>."
 		)
 	)
 
@@ -591,6 +596,45 @@ func _fight_command(rest: String) -> void:
 		send("fight_creature", {})
 		return
 	send("fight_challenge", {"target": clean})
+
+
+## Plain party commands: party <name> invites a nearby player, party accept,
+## party decline and party leave answer or leave a party, and party kick <name>
+## removes one member while the caller is leader. The server decides every rule.
+func _party_command(rest: String) -> void:
+	var clean := rest.strip_edges()
+	if clean.is_empty():
+		_refuse_command(
+			"Use party <name>, party accept, party decline, party leave or party kick <name>."
+		)
+		return
+	var lower := clean.to_lower()
+	if lower == "accept":
+		send("party_accept", {})
+		return
+	if lower == "decline":
+		send("party_decline", {})
+		return
+	if lower == "leave":
+		send("party_leave", {})
+		return
+	var split := clean.find(" ")
+	if split >= 0:
+		var word := clean.substr(0, split).to_lower()
+		var arg := clean.substr(split + 1).strip_edges()
+		if word == "kick" or word == "remove":
+			if arg.is_empty():
+				_refuse_command("Use party kick <name>.")
+				return
+			send("party_kick", {"target": arg})
+			return
+		if word == "invite":
+			if arg.is_empty():
+				_refuse_command("Use party <name>.")
+				return
+			send("party_invite", {"target": arg})
+			return
+	send("party_invite", {"target": clean})
 
 
 func _on_command_submitted(text: String) -> void:

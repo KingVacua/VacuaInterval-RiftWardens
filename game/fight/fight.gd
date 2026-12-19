@@ -232,6 +232,15 @@ var creature_read_chance := 0
 var creature_read_bonus := 0
 var creature_id := ""
 var awaiting_creature_pick := false
+## Party creature fight state, used only when two to four players share one
+## wild creature fight. Each member keeps a full fighter snapshot; the active
+## member's snapshot is the one in fighters["left"].
+var party_mode := false
+var party_roster: Dictionary = {}
+var party_order: Array = []
+var party_turn := 0
+var party_active := ""
+var party_anchor: Dictionary = {}
 ## The record of external inputs, for an identical replay.
 var journal: Array = []
 var stop_flash := 0
@@ -383,7 +392,8 @@ func start_creature(
 	roles: Array,
 	rpg_skills: Dictionary,
 	style_in := {},
-	kind_id := ""
+	kind_id := "",
+	party_members: Array = []
 ) -> bool:
 	_load_data()
 	if not errors.is_empty() or reading_data.is_empty():
@@ -395,6 +405,12 @@ func start_creature(
 	mode = "creature"
 	_begin_common()
 	creature_mode = true
+	party_mode = false
+	party_roster = {}
+	party_order = []
+	party_turn = 0
+	party_active = ""
+	party_anchor = {}
 	creature_def = cfg.duplicate(true)
 	creature_kind_id = String(cfg.get("id", ""))
 	_build_creature_defs()
@@ -402,7 +418,35 @@ func start_creature(
 		creature_mode = false
 		return false
 	fighters = {}
-	fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills, style_in)
+	for raw_member: Variant in party_members:
+		if typeof(raw_member) != TYPE_DICTIONARY:
+			continue
+		var member: Dictionary = raw_member
+		var member_owner := String(member.get("owner", ""))
+		if member_owner.is_empty() or party_roster.has(member_owner):
+			continue
+		var member_style: Variant = member.get("style", style_in)
+		var style_in_member: Dictionary = (
+			member_style if typeof(member_style) == TYPE_DICTIONARY else style_in
+		)
+		party_roster[member_owner] = _player_fighter(
+			"left",
+			member_owner,
+			String(member.get("role", role)),
+			party,
+			roles,
+			rpg_skills,
+			style_in_member
+		)
+		party_order.append(member_owner)
+	if party_order.size() > 1:
+		party_mode = true
+		party_active = String(party_order[0])
+		fighters["left"] = party_roster[party_active]
+	else:
+		party_roster = {}
+		party_order = []
+		fighters["left"] = _player_fighter("left", owner, role, party, roles, rpg_skills, style_in)
 	fighters["right"] = _creature_fighter(cfg)
 	_start_args = {
 		"kind": "creature",
@@ -414,6 +458,7 @@ func start_creature(
 		"skills": rpg_skills,
 		"style": style_in.duplicate(true),
 		"creature": creature_kind_id,
+		"party_members": party_members.duplicate(true),
 	}
 	_after_start()
 	auto_npc = false
@@ -661,11 +706,18 @@ func _creature_next_round() -> void:
 ## One complete creature round. The player picks one of the ten table moves;
 ## the creature's pending intent was already picked before this call. Both
 ## moves start at the same clock and settle through the shared table path.
-func creature_play(fid: String, move_id: String) -> Dictionary:
+func creature_play(fid: String, move_id: String, owner := "") -> Dictionary:
 	var before := log.size()
 	if not creature_mode or finished:
 		return {"ok": false, "line": "the fight is over"}
-	if fid != "left":
+	if party_mode:
+		var who := owner
+		if who.is_empty():
+			who = String(fighters.get("left", {}).get("owner", ""))
+		if who != party_active:
+			return {"ok": false, "line": "not your turn"}
+		fid = "left"
+	elif fid != "left":
 		return {"ok": false, "line": "you move only your own fighter"}
 	if not awaiting_creature_pick:
 		return {"ok": false, "line": "no pick is open"}
@@ -714,6 +766,8 @@ func creature_play(fid: String, move_id: String) -> Dictionary:
 		creature_pending_tell_clear = false
 		creature_pending_clear_tell = ""
 	else:
+		if party_mode:
+			_party_next_turn()
 		_creature_next_round()
 	last_lines = log.slice(before)
 	return {
@@ -1433,10 +1487,63 @@ func opponent_of(fid: String) -> String:
 func fighter_of(owner: String) -> String:
 	if owner.is_empty():
 		return ""
+	if party_mode and party_roster.has(owner):
+		return "left"
 	for fid: String in fighters:
 		if String(fighters[fid].get("owner", "")) == owner:
 			return fid
 	return ""
+
+
+func party_owners() -> Array:
+	return party_order.duplicate()
+
+
+func party_has(owner: String) -> bool:
+	return party_mode and party_roster.has(owner)
+
+
+func party_fighter_of(owner: String) -> Dictionary:
+	if party_mode and party_roster.has(owner):
+		return party_roster[owner]
+	var fid := fighter_of(owner)
+	if not fid.is_empty() and fighters.has(fid):
+		return fighters[fid]
+	return {}
+
+
+func _party_next_turn() -> void:
+	if not party_mode or party_order.is_empty():
+		return
+	var index := party_order.find(party_active)
+	index = (index + 1) % party_order.size() if index >= 0 else 0
+	party_turn = index
+	party_active = String(party_order[index])
+	fighters["left"] = party_roster[party_active]
+
+
+## Removes one member from an open party creature fight. Returns true while at
+## least one member remains so the fight stays open for them.
+func party_drop(owner: String) -> bool:
+	if not party_mode or not party_roster.has(owner):
+		return false
+	var was_active := owner == party_active
+	party_roster.erase(owner)
+	party_order.erase(owner)
+	if party_order.is_empty():
+		party_active = ""
+		return false
+	if was_active:
+		if party_turn >= party_order.size():
+			party_turn = 0
+		party_active = String(party_order[party_turn])
+		fighters["left"] = party_roster[party_active]
+		if not finished:
+			_creature_next_round()
+	else:
+		var index := party_order.find(party_active)
+		party_turn = index if index >= 0 else 0
+	return true
 
 
 func distance() -> float:
@@ -4760,6 +4867,37 @@ func run_brain_turns() -> Array:
 # --- finish and replay -----------------------------------------------------
 
 
+## Extra result facts for a shared party creature fight: each present member's
+## health, the killing member and one plain share line for each present member.
+func _add_party_result_fields(out: Dictionary, winner_id: String) -> void:
+	if not party_mode:
+		return
+	out["party_mode"] = true
+	out["party_members"] = party_order.duplicate()
+	var health: Dictionary = {}
+	for raw_owner: Variant in party_order:
+		var owner := String(raw_owner)
+		var fighter: Dictionary = party_roster.get(owner, {})
+		if fighter.is_empty():
+			continue
+		health[owner] = maxi(0, int(fighter.get("health", 0)))
+	out["party_health"] = health
+	if winner_id != "left" or party_active.is_empty():
+		return
+	out["killer"] = party_active
+	var lines: Array = []
+	var share_for: Dictionary = {}
+	for raw_owner: Variant in party_order:
+		var owner := String(raw_owner)
+		if not party_roster.has(owner):
+			continue
+		var line := owner + " shares the kill."
+		lines.append(line)
+		share_for[owner] = line
+	out["share_lines"] = lines
+	out["share_for"] = share_for
+
+
 func _finish(winner_id: String, loser_id: String, reason: String) -> void:
 	finished = true
 	result = {
@@ -4784,6 +4922,7 @@ func _finish(winner_id: String, loser_id: String, reason: String) -> void:
 		},
 		"replay": _replay_record(),
 	}
+	_add_party_result_fields(result, winner_id)
 
 
 func _finish_by_rounds() -> void:
@@ -4816,6 +4955,7 @@ func _finish_by_rounds() -> void:
 		},
 		"replay": _replay_record(),
 	}
+	_add_party_result_fields(result, winner)
 
 
 func _replay_record() -> Dictionary:
@@ -4850,7 +4990,8 @@ func replay() -> Dictionary:
 			args["roles"],
 			args["skills"],
 			(args.get("style", {}) as Dictionary).duplicate(true),
-			String(args.get("creature", ""))
+			String(args.get("creature", "")),
+			args.get("party_members", []) as Array
 		)
 	elif String(args.get("kind", "npc")) == "trainer":
 		again.start_training(
@@ -5126,6 +5267,9 @@ func state_for(owner: String) -> Dictionary:
 		if not creature_pending_intent.is_empty():
 			pending_kind = String(table_move_def(creature_pending_intent).get("kind", ""))
 		creature_public = {
+			"party_mode": party_mode,
+			"turn": party_active if party_mode else String(fighters.get("left", {}).get("owner", "")),
+			"party_members": party_order.duplicate(),
 			"id": creature_kind_id,
 			"name": String(right.get("name", "")),
 			"colour": String(right.get("colour", "")),

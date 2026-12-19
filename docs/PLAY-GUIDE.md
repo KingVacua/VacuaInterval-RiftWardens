@@ -108,6 +108,23 @@ Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
 - If you lose a creature fight, you return to your last safe town tile. Your
   health stays saved until you rest or use something that gives health.
 
+## Party
+
+- Type `party <name>` to invite a nearby player to your party. The invited
+  player types `party accept` or `party decline`.
+- Type `party leave` to leave your party, or `party kick <name>` as the leader
+  to remove a member.
+- A party holds up to four players, a player can be in only one party, and an
+  invite expires after 30 seconds.
+- When you or a party member starts a fight with a wild creature, every party
+  member on the same map within four tiles joins one shared fight against the
+  same creature. Each member acts on their own turn with the usual fight
+  commands. Moving out of reach or leaving the party drops only that member
+  out of the fight.
+- The killing member gets the usual skill use and the one item drop. Every
+  present member who took part gets one plain share line in the fight result,
+  and the item is never duplicated.
+
 ## Event schedule
 
 The server has a repeating event schedule. Your game receives the events that

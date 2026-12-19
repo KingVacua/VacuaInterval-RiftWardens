@@ -88,6 +88,19 @@ const CHALLENGE_OPEN_LINE := "a challenge is already open"
 const FIGHT_OVER_LINE := "that fight is over"
 const FIGHT_LEFT_LINE := "the fight ended: "
 const FIGHT_ENDED_NOTICE := "the fight ended"
+## Server-owned parties: up to four players, one party each, invites last 30 seconds.
+const PARTY_MAX := 4
+const PARTY_INVITE_SECONDS := 30.0
+const PARTY_STATE_NAME := "party_state.json"
+const PARTY_FULL_LINE := "the party is full"
+const PARTY_TARGET_IN_PARTY_LINE := "that player is already in a party"
+const PARTY_ALREADY_IN_LINE := "you are already in a party"
+const PARTY_NO_INVITE_LINE := "no party invite"
+const PARTY_EXPIRED_LINE := "party invite expired"
+const PARTY_NO_PARTY_LINE := "you are not in a party"
+const PARTY_NOT_LEADER_LINE := "only the party leader can do that"
+const PARTY_NOT_MEMBER_LINE := "that player is not in your party"
+const PARTY_SELF_LINE := "you cannot invite yourself"
 
 
 ## A plain line for both players when a fight ends before a result.
@@ -355,6 +368,11 @@ var fight_seq := 0
 ## Pending pvp challenges, by id.
 var challenges: Dictionary = {}
 var challenge_seq := 0
+## Server-owned parties, by id, and pending party invites, by id.
+var parties: Dictionary = {}
+var party_invites: Dictionary = {}
+var party_seq := 0
+var party_invite_seq := 0
 ## Seconds on the server clock, set by world.gd before each request.
 var now_time := 0.0
 ## name -> {role, peer, seq, acted, online}
@@ -476,6 +494,10 @@ func start(path: String, save_path := "") -> bool:
 	fight_seq = 0
 	challenges = {}
 	challenge_seq = 0
+	parties = {}
+	party_invites = {}
+	party_seq = 0
+	party_invite_seq = 0
 	env = env_override if env_override != null else WorldEnv.new()
 	world_events = WorldEvents.new()
 	if not world_events.setup(events_path):
@@ -546,6 +568,12 @@ func start(path: String, save_path := "") -> bool:
 			String(store.root).path_join(WorldEvents.JOIN_STATE_NAME),
 			["the event join state is corrupt or unreadable"]
 		)
+	if not _load_party_state():
+		return _config_failure(
+			PARTY_STATE_NAME,
+			String(store.root).path_join(PARTY_STATE_NAME),
+			["the party state is corrupt or unreadable"]
+		)
 	_sync_event_world()
 	_interactive_state_loaded = false
 	_load_interactive_world_state()
@@ -593,6 +621,10 @@ func _abort_start() -> void:
 	order = []
 	fights = {}
 	challenges = {}
+	parties = {}
+	party_invites = {}
+	party_seq = 0
+	party_invite_seq = 0
 	_event_announcements = []
 	_event_ground = {}
 	_event_ground_loaded = {}
@@ -662,7 +694,9 @@ func leave(name: String) -> void:
 	if not players.has(name):
 		return
 	_end_rest(name)
-	if _in_fight(name):
+	if _in_party_fight(name):
+		_party_drop_member(name)
+	elif _in_fight(name):
 		_end_fight_state(name, _fight_left_line(name, "left"))
 	players[name]["online"] = false
 	players[name]["peer"] = 0
@@ -741,6 +775,7 @@ func view(name: String) -> Dictionary:
 		"check_line": Rules.check_line(check) if not check.is_empty() else "",
 		"buttons": _buttons(name),
 		"party": party.duplicate(true),
+		"player_party": _party_view(name),
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"journal": Method.reflection(character),
 		"offer": _offer_of(character),
@@ -1184,6 +1219,8 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 		return _hello(name, seq)
 	if not players.has(name):
 		return {"view": {}, "changed": false, "ignored": "unknown player"}
+	if not fights.is_empty():
+		_party_check_drops()
 	var p: Dictionary = players[name]
 	for fid: Variant in fights:
 		var active_fight = fights[fid]
@@ -1340,6 +1377,7 @@ func save_all() -> void:
 	_save_interactive_world_state()
 	_save_event_world_state()
 	_save_event_join_state()
+	_save_party_state()
 	_save_routine_world_state()
 
 
@@ -1524,6 +1562,16 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _start_fight(name, payload)
 		"fight_creature", "creature_fight":
 			answer = _start_creature_fight(name, payload)
+		"party_invite", "party":
+			answer = _party_invite(name, payload)
+		"party_accept", "party_join":
+			answer = _party_accept(name, payload)
+		"party_decline":
+			answer = _party_decline(name, payload)
+		"party_leave":
+			answer = _party_leave(name, payload)
+		"party_kick", "party_remove":
+			answer = _party_kick(name, payload)
 		"fight_challenge":
 			answer = _challenge(name, payload)
 		"challenge":
@@ -1672,6 +1720,8 @@ func step() -> bool:
 			_grant_reasons[name] = "walk"
 		moved = true
 	_check_trades_after_step()
+	if moved:
+		_party_check_drops()
 	if grant_active and moved:
 		_grant_record(grant_before, _grant_snapshot(), "", "walk")
 		_grant_reasons = {}
@@ -1713,7 +1763,12 @@ func _walk(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, "no way there")
 	_end_rest(name)
 	if _in_fight(name):
-		_end_fight_state(name, _fight_left_line(name, "walked away"))
+		if _in_party_fight(name):
+			# Moving within reach keeps the member in the shared fight; a step
+			# out of reach drops only that member in step().
+			pass
+		else:
+			_end_fight_state(name, _fight_left_line(name, "walked away"))
 	p["path"] = route
 	p["line"] = ""
 	return {"view": view(name), "changed": true, "ignored": ""}
@@ -1722,7 +1777,10 @@ func _walk(name: String, payload: Dictionary) -> Dictionary:
 func _stop(name: String) -> Dictionary:
 	_end_rest(name)
 	if _in_fight(name):
-		_end_fight_state(name, _fight_left_line(name, "walked away"))
+		if _in_party_fight(name):
+			_party_drop_member(name)
+		else:
+			_end_fight_state(name, _fight_left_line(name, "walked away"))
 	players[name]["path"] = []
 	return {"view": view(name), "changed": true}
 
@@ -1862,6 +1920,386 @@ func _release_creature_fight(fight) -> void:
 		creatures.release(cid)
 
 
+## Loads the server-owned party state beside routine_state.json. A missing
+## file is clean. A corrupt or invalid file returns false so start refuses.
+func _load_party_state() -> bool:
+	parties = {}
+	party_invites = {}
+	party_seq = 0
+	party_invite_seq = 0
+	if store == null or String(store.root).is_empty():
+		return true
+	var read: Dictionary = store.read_strict_state(PARTY_STATE_NAME)
+	if not bool(read.get("present", false)):
+		return true
+	if not bool(read.get("ok", false)):
+		return false
+	var data: Dictionary = read.get("data", {})
+	for key: Variant in data:
+		if String(key) != "parties":
+			return false
+	if typeof(data.get("parties", null)) != TYPE_DICTIONARY:
+		return false
+	var raw_parties: Dictionary = data.get("parties", {})
+	if raw_parties.size() > 100000:
+		return false
+	var clean: Dictionary = {}
+	var claimed: Dictionary = {}
+	for raw_pid: Variant in raw_parties:
+		if typeof(raw_pid) != TYPE_STRING or String(raw_pid).is_empty():
+			return false
+		var pid := String(raw_pid)
+		if typeof(raw_parties[raw_pid]) != TYPE_DICTIONARY:
+			return false
+		var entry: Dictionary = raw_parties[raw_pid]
+		for key: Variant in entry:
+			if not ["id", "leader", "members"].has(String(key)):
+				return false
+		if String(entry.get("id", "")) != pid:
+			return false
+		if typeof(entry.get("leader", null)) != TYPE_STRING:
+			return false
+		var leader := String(entry.get("leader", ""))
+		if leader.is_empty() or typeof(entry.get("members", null)) != TYPE_ARRAY:
+			return false
+		var raw_members: Array = entry.get("members", [])
+		if raw_members.is_empty() or raw_members.size() > PARTY_MAX:
+			return false
+		var members: Array = []
+		for raw_member: Variant in raw_members:
+			if typeof(raw_member) != TYPE_STRING or String(raw_member).is_empty():
+				return false
+			var member_name := String(raw_member)
+			if members.has(member_name) or claimed.has(member_name):
+				return false
+			members.append(member_name)
+			claimed[member_name] = true
+		if not members.has(leader):
+			return false
+		clean[pid] = {"id": pid, "leader": leader, "members": members}
+		if pid.begins_with("party-") and pid.trim_prefix("party-").is_valid_int():
+			party_seq = maxi(party_seq, int(pid.trim_prefix("party-")))
+	parties = clean
+	return true
+
+
+## Writes the party state through the store beside routine_state.json.
+func _save_party_state() -> void:
+	if store == null or String(store.root).is_empty():
+		return
+	store.write_json(
+		String(store.root).path_join(PARTY_STATE_NAME), {"parties": parties.duplicate(true)}
+	)
+
+
+func _party_id_of(name: String) -> String:
+	for raw_pid: Variant in parties:
+		var pid := String(raw_pid)
+		var entry: Dictionary = parties[pid]
+		if (entry.get("members", []) as Array).has(name):
+			return pid
+	return ""
+
+
+func _party_of(name: String) -> Dictionary:
+	var pid := _party_id_of(name)
+	if pid.is_empty() or not parties.has(pid):
+		return {}
+	return parties[pid]
+
+
+func _expire_party_invites() -> void:
+	for raw_id: Variant in party_invites.keys():
+		var invite_id := String(raw_id)
+		var invite: Dictionary = party_invites[invite_id]
+		if now_time - float(invite.get("created", 0.0)) >= PARTY_INVITE_SECONDS:
+			party_invites.erase(invite_id)
+
+
+func _party_view(name: String) -> Dictionary:
+	var group := _party_of(name)
+	if group.is_empty():
+		return {}
+	var leader := String(group.get("leader", ""))
+	var members: Array = []
+	var in_fight: Array = []
+	for raw_member: Variant in group.get("members", []):
+		var member_name := String(raw_member)
+		var member_role := ""
+		if players.has(member_name):
+			member_role = String(players[member_name].get("role", ""))
+		var fighting := _in_party_fight(member_name)
+		if fighting:
+			in_fight.append(member_name)
+		members.append({
+			"name": member_name,
+			"role": member_role,
+			"leader": member_name == leader,
+			"in_fight": fighting,
+		})
+	return {
+		"id": String(group.get("id", "")),
+		"leader": leader,
+		"members": members,
+		"in_fight": in_fight,
+	}
+
+
+func _in_party_fight(name: String) -> bool:
+	var fid := String(players.get(name, {}).get("fight_id", ""))
+	if fid.is_empty() or not fights.has(fid):
+		return false
+	var fight = fights[fid]
+	return (
+		fight != null
+		and bool(fight.party_mode)
+		and not bool(fight.finished)
+		and bool(fight.party_has(name))
+	)
+
+
+## Drops one member from a shared party creature fight. The fight stays open
+## for the remaining members, and drops when no member is left.
+func _party_drop_member(name: String) -> void:
+	var fid := String(players.get(name, {}).get("fight_id", ""))
+	if fid.is_empty() or not fights.has(fid):
+		return
+	var fight = fights[fid]
+	if fight == null or not bool(fight.party_mode):
+		return
+	var kept: bool = bool(fight.party_drop(name))
+	players[name]["fight_id"] = ""
+	players[name]["line"] = "you dropped out of the party fight"
+	if not kept:
+		fights.erase(fid)
+		_release_creature_fight(fight)
+
+
+## After any server movement, a party creature fight member who left the map
+## or stepped out of the shared reach drops out without breaking the fight.
+func _party_check_drops() -> void:
+	for raw_name: Variant in players.keys():
+		var member_name := String(raw_name)
+		if not _in_party_fight(member_name):
+			continue
+		var fight = fights.get(String(players[member_name].get("fight_id", "")), null)
+		if fight == null:
+			continue
+		var anchor: Dictionary = fight.party_anchor
+		if anchor.is_empty():
+			continue
+		var here_map := _map_of_player(member_name)
+		var p: Dictionary = players[member_name]
+		var dx := absi(int(p.get("x", 0)) - int(anchor.get("x", 0)))
+		var dy := absi(int(p.get("y", 0)) - int(anchor.get("y", 0)))
+		if here_map != String(anchor.get("map", "")) or dx + dy > FIGHT_REACH:
+			_party_drop_member(member_name)
+
+
+## Invites a nearby player to the caller's party. A leaderless caller starts a
+## new party only after all refusals pass, and an invite expires after 30 s.
+func _party_invite(name: String, payload: Dictionary) -> Dictionary:
+	for key: Variant in payload:
+		if String(key) != "target":
+			return _no_change(name, Fight.SERVER_OWNS)
+	var target := String(payload.get("target", "")).strip_edges()
+	if target.is_empty():
+		return _no_change(name, "name a player to invite")
+	if target == name:
+		return _no_change(name, PARTY_SELF_LINE)
+	var to := _player_by_id(target)
+	if to.is_empty():
+		return _no_change(name, "no such player")
+	if to == name:
+		return _no_change(name, PARTY_SELF_LINE)
+	var pid := _party_id_of(name)
+	var group: Dictionary = {}
+	if not pid.is_empty():
+		group = parties[pid]
+	if not _party_id_of(to).is_empty():
+		return _no_change(name, PARTY_TARGET_IN_PARTY_LINE)
+	var member_count := (group.get("members", []) as Array).size() if not group.is_empty() else 1
+	if member_count >= PARTY_MAX:
+		return _no_change(name, PARTY_FULL_LINE)
+	if not _in_fight_band(name, to):
+		return _no_change(name, TOO_FAR_LINE)
+	if group.is_empty():
+		party_seq += 1
+		pid = "party-" + str(party_seq)
+		group = {"id": pid, "leader": name, "members": [name]}
+		parties[pid] = group
+	_expire_party_invites()
+	for raw_id: Variant in party_invites.keys():
+		var old_id := String(raw_id)
+		var old_invite: Dictionary = party_invites[old_id]
+		if String(old_invite.get("from", "")) == name and String(old_invite.get("to", "")) == to:
+			party_invites.erase(old_id)
+	party_invite_seq += 1
+	var invite_id := "party-invite-" + str(party_invite_seq)
+	party_invites[invite_id] = {
+		"id": invite_id,
+		"from": name,
+		"to": to,
+		"party": pid,
+		"created": now_time,
+		"expires": now_time + PARTY_INVITE_SECONDS,
+	}
+	players[name]["line"] = "party invite sent to " + to
+	players[to]["line"] = name + " invites you to a party. Type party accept or party decline."
+	_save_party_state()
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
+## Accepts the newest open party invite naming this player only.
+func _party_accept(name: String, payload: Dictionary) -> Dictionary:
+	if not payload.is_empty():
+		return _no_change(name, Fight.SERVER_OWNS)
+	if not _party_id_of(name).is_empty():
+		return _no_change(name, PARTY_ALREADY_IN_LINE)
+	var found := ""
+	var found_created := -1.0
+	var had_expired := false
+	for raw_id: Variant in party_invites.keys():
+		var invite_id := String(raw_id)
+		var invite: Dictionary = party_invites[invite_id]
+		if String(invite.get("to", "")) != name:
+			continue
+		if now_time - float(invite.get("created", 0.0)) >= PARTY_INVITE_SECONDS:
+			party_invites.erase(invite_id)
+			had_expired = true
+			continue
+		var created := float(invite.get("created", 0.0))
+		if found.is_empty() or created >= found_created:
+			found = invite_id
+			found_created = created
+	if found.is_empty():
+		var missing := PARTY_EXPIRED_LINE if had_expired else PARTY_NO_INVITE_LINE
+		if had_expired:
+			players[name]["line"] = missing
+		var expired_out: Dictionary = _no_change(name, missing)
+		if had_expired:
+			expired_out["changed"] = true
+			_save_party_state()
+		return expired_out
+	var invite: Dictionary = party_invites[found]
+	var from := String(invite.get("from", ""))
+	var pid := String(invite.get("party", ""))
+	party_invites.erase(found)
+	if pid.is_empty() or not parties.has(pid):
+		return _no_change(name, PARTY_NO_INVITE_LINE)
+	var group: Dictionary = parties[pid]
+	if not _party_id_of(name).is_empty():
+		return _no_change(name, PARTY_ALREADY_IN_LINE)
+	if (group.get("members", []) as Array).size() >= PARTY_MAX:
+		return _no_change(name, PARTY_FULL_LINE)
+	if not _in_fight_band(from, name):
+		players[name]["line"] = TOO_FAR_LINE
+		return {"view": view(name), "changed": true, "ignored": TOO_FAR_LINE}
+	(group["members"] as Array).append(name)
+	for raw_id: Variant in party_invites.keys():
+		var other_id := String(raw_id)
+		if String((party_invites[other_id] as Dictionary).get("to", "")) == name:
+			party_invites.erase(other_id)
+	players[name]["line"] = "you joined the party"
+	if players.has(from):
+		players[from]["line"] = name + " joined the party"
+	_save_party_state()
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
+func _party_decline(name: String, payload: Dictionary) -> Dictionary:
+	if not payload.is_empty():
+		return _no_change(name, Fight.SERVER_OWNS)
+	var found := ""
+	var had_expired := false
+	for raw_id: Variant in party_invites.keys():
+		var invite_id := String(raw_id)
+		var invite: Dictionary = party_invites[invite_id]
+		if String(invite.get("to", "")) != name:
+			continue
+		if now_time - float(invite.get("created", 0.0)) >= PARTY_INVITE_SECONDS:
+			party_invites.erase(invite_id)
+			had_expired = true
+			continue
+		found = invite_id
+		break
+	if found.is_empty():
+		var missing := PARTY_EXPIRED_LINE if had_expired else PARTY_NO_INVITE_LINE
+		if had_expired:
+			players[name]["line"] = missing
+		var expired_out: Dictionary = _no_change(name, missing)
+		if had_expired:
+			expired_out["changed"] = true
+			_save_party_state()
+		return expired_out
+	var invite: Dictionary = party_invites[found]
+	var from := String(invite.get("from", ""))
+	party_invites.erase(found)
+	players[name]["line"] = "party invite declined"
+	if players.has(from):
+		players[from]["line"] = name + " declined the party invite"
+	_save_party_state()
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
+func _party_leave(name: String, payload: Dictionary) -> Dictionary:
+	if not payload.is_empty():
+		return _no_change(name, Fight.SERVER_OWNS)
+	var pid := _party_id_of(name)
+	if pid.is_empty():
+		return _no_change(name, PARTY_NO_PARTY_LINE)
+	if _in_party_fight(name):
+		_party_drop_member(name)
+	var group: Dictionary = parties[pid]
+	var members: Array = group.get("members", [])
+	members.erase(name)
+	for raw_id: Variant in party_invites.keys():
+		var invite_id := String(raw_id)
+		if String((party_invites[invite_id] as Dictionary).get("from", "")) == name:
+			party_invites.erase(invite_id)
+	if members.is_empty():
+		parties.erase(pid)
+	elif String(group.get("leader", "")) == name:
+		group["leader"] = String(members[0])
+	players[name]["line"] = "you left the party"
+	_save_party_state()
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
+func _party_kick(name: String, payload: Dictionary) -> Dictionary:
+	for key: Variant in payload:
+		if String(key) != "target":
+			return _no_change(name, Fight.SERVER_OWNS)
+	var pid := _party_id_of(name)
+	if pid.is_empty():
+		return _no_change(name, PARTY_NO_PARTY_LINE)
+	var group: Dictionary = parties[pid]
+	if String(group.get("leader", "")) != name:
+		return _no_change(name, PARTY_NOT_LEADER_LINE)
+	var target := String(payload.get("target", "")).strip_edges()
+	if target.is_empty():
+		return _no_change(name, "name a player to kick")
+	var members: Array = group.get("members", [])
+	var to := target if members.has(target) else _player_by_id(target)
+	if to == name:
+		return _no_change(name, "you cannot kick yourself")
+	if to.is_empty() or not members.has(to):
+		return _no_change(name, PARTY_NOT_MEMBER_LINE)
+	if _in_party_fight(to):
+		_party_drop_member(to)
+	members.erase(to)
+	for raw_id: Variant in party_invites.keys():
+		var invite_id := String(raw_id)
+		var invite: Dictionary = party_invites[invite_id]
+		if String(invite.get("from", "")) == to or String(invite.get("to", "")) == to:
+			party_invites.erase(invite_id)
+	if players.has(to):
+		players[to]["line"] = "you were removed from the party"
+	players[name]["line"] = to + " was removed from the party"
+	_save_party_state()
+	return {"view": view(name), "changed": true, "ignored": ""}
+
+
 ## Starts a fight with the living wild creature on the player's own tile or an
 ## adjacent tile. The server owns the creature, its seed and its intent stream.
 func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
@@ -1913,8 +2351,29 @@ func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
 	var fight = Fight.new()
 	fight.server_now = now_time
 	var style_in: Dictionary = p.get("last_fight", {}).get("style", {}).get("left", {})
+	var party_members: Array = []
+	var party_id := _party_id_of(name)
+	if not party_id.is_empty():
+		for raw_member: Variant in (parties[party_id].get("members", []) as Array):
+			var member_name := String(raw_member)
+			if member_name == name or not players.has(member_name):
+				continue
+			var member_player: Dictionary = players[member_name]
+			if not bool(member_player.get("online", false)) or _in_fight(member_name):
+				continue
+			if not _in_fight_band(name, member_name):
+				continue
+			var member_style: Variant = (
+				member_player.get("last_fight", {}).get("style", {}).get("left", {})
+			)
+			party_members.append({
+				"owner": member_name,
+				"role": String(member_player.get("role", "")),
+				"style": member_style if typeof(member_style) == TYPE_DICTIONARY else {},
+			})
+	party_members.push_front({"owner": name, "role": role, "style": style_in})
 	if not fight.start_creature(
-		pick, name, role, party, roles, skills, style_in, kind_id
+		pick, name, role, party, roles, skills, style_in, kind_id, party_members
 	):
 		if had_discoveries:
 			character[Discoveries.FIELD] = before_discoveries
@@ -1928,6 +2387,7 @@ func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
 	if bool(met.get("changed", false)):
 		_write_grant(name, ["discovery " + kind_id + " seen"], "creature discovery")
 	fight.creature_id = String(creature.get("id", ""))
+	fight.party_anchor = {"map": map_id, "x": int(p["x"]), "y": int(p["y"])}
 	creatures.engage(fight.creature_id, name)
 	fight_seq += 1
 	var fight_id := "fight-" + str(fight_seq)
@@ -1935,6 +2395,18 @@ func _start_creature_fight(name: String, payload: Dictionary) -> Dictionary:
 	p["fight_id"] = fight_id
 	p["path"] = []
 	p["line"] = ""
+	for raw_entry: Variant in party_members:
+		if typeof(raw_entry) != TYPE_DICTIONARY:
+			continue
+		var member_name := String((raw_entry as Dictionary).get("owner", ""))
+		if member_name.is_empty() or member_name == name or not players.has(member_name):
+			continue
+		if not bool(fight.party_has(member_name)):
+			continue
+		players[member_name]["fight_id"] = fight_id
+		players[member_name]["path"] = []
+		players[member_name]["line"] = ""
+		_end_rest(member_name)
 	return {"view": view(name), "changed": true}
 
 
@@ -2255,7 +2727,7 @@ func _fight_action(name: String, payload: Dictionary) -> Dictionary:
 	if String(fight.mode) == "creature":
 		if not action_id.begins_with("table:"):
 			return _no_change(name, "pick a table move")
-		answer = fight.creature_play(fight.fighter_of(name), action_id)
+		answer = fight.creature_play(fight.fighter_of(name), action_id, name)
 	else:
 		answer = fight.act(fight.fighter_of(name), action_id, target)
 	if not bool(answer.get("ok", false)):
@@ -2283,7 +2755,7 @@ func _fight_pick(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, "no pick")
 	var answer: Dictionary
 	if String(fight.mode) == "creature":
-		answer = fight.creature_play(fight.fighter_of(name), move_id)
+		answer = fight.creature_play(fight.fighter_of(name), move_id, name)
 	else:
 		answer = fight.pick_move(fight.fighter_of(name), move_id)
 	if not bool(answer.get("ok", false)):
@@ -2310,7 +2782,7 @@ func _fight_move(name: String, payload: Dictionary) -> Dictionary:
 	if action_id.is_empty():
 		return _no_change(name, "no move")
 	if String(fight.mode) == "creature":
-		var creature_answer: Dictionary = fight.creature_play(fight.fighter_of(name), action_id)
+		var creature_answer: Dictionary = fight.creature_play(fight.fighter_of(name), action_id, name)
 		if not bool(creature_answer.get("ok", false)):
 			return _no_change(name, String(creature_answer.get("line", "the move cannot start")))
 		return _fight_result(name, fight, creature_answer.get("lines", []).duplicate())
@@ -2418,25 +2890,51 @@ func _record_fight(fight) -> void:
 	fight.recorded = true
 	_commit_fight_skills(fight)
 	var pvp := String(fight.mode) == "pvp"
+	var party_creature := (
+		String(fight.mode) == "creature" and bool(fight.party_mode)
+	)
 	var winner_owner := ""
 	if pvp:
 		var winner_id := String(fight.result.get("winner", ""))
 		if not winner_id.is_empty() and fight.fighters.has(winner_id):
 			winner_owner = String(fight.fighters[winner_id].get("owner", ""))
-	for fid: String in fight.fighters:
-		var owner := String(fight.fighters[fid].get("owner", ""))
+	var owners: Array = []
+	if party_creature:
+		for raw_owner: Variant in fight.party_owners():
+			owners.append(String(raw_owner))
+	else:
+		for fid: String in fight.fighters:
+			var owner := String(fight.fighters[fid].get("owner", ""))
+			if not owner.is_empty() and not owners.has(owner):
+				owners.append(owner)
+	var killer := String(fight.result.get("killer", ""))
+	for raw_owner: Variant in owners:
+		var owner := String(raw_owner)
 		if owner.is_empty() or not players.has(owner):
 			continue
+		var fid_owner := String(fight.fighter_of(owner))
 		var result_copy: Dictionary = fight.result.duplicate(true)
 		var health: Dictionary = result_copy.get("health", {})
 		for side: String in ["left", "right"]:
 			health[side] = maxi(0, int(health.get(side, 0)))
 		result_copy["health"] = health
 		if String(fight.mode) == "creature":
-			_apply_creature_outcome(fight, owner, result_copy)
-			_grant_reasons[owner] = (
-				"fight win" if String(fight.result.get("winner", "")) == "left" else "fight loss"
-			)
+			if party_creature:
+				var winner_side := String(fight.result.get("winner", ""))
+				if winner_side == "left" and owner == killer:
+					_apply_creature_outcome(fight, owner, result_copy)
+					_grant_reasons[owner] = "fight win"
+				elif winner_side == "left":
+					_apply_party_share_outcome(fight, owner, result_copy)
+					_grant_reasons[owner] = "fight share"
+				else:
+					_apply_creature_outcome(fight, owner, result_copy)
+					_grant_reasons[owner] = "fight loss"
+			else:
+				_apply_creature_outcome(fight, owner, result_copy)
+				_grant_reasons[owner] = (
+					"fight win" if String(fight.result.get("winner", "")) == "left" else "fight loss"
+				)
 		elif pvp:
 			_grant_reasons[owner] = "fight win" if owner == winner_owner else "fight loss"
 		else:
@@ -2448,10 +2946,10 @@ func _record_fight(fight) -> void:
 			if not role.is_empty():
 				var limit := maxi(
 					Rules.HEALTH_MAX,
-					int(fight.fighters[fid].get("health_max", Rules.HEALTH_MAX))
+					int(fight.fighters[fid_owner].get("health_max", Rules.HEALTH_MAX))
 				)
 				var saved_health: Dictionary = party.get("health", {})
-				saved_health[role] = clampi(int(health.get(fid, 0)), 0, limit)
+				saved_health[role] = clampi(int(health.get(fid_owner, 0)), 0, limit)
 				party["health"] = saved_health
 			if not winner_owner.is_empty() and owner == winner_owner:
 				var joined: Array = (players[owner].get("fight_log", []) as Array).duplicate()
@@ -2459,6 +2957,30 @@ func _record_fight(fight) -> void:
 				players[owner]["fight_log"] = joined
 		else:
 			players[owner]["fight_log"] = fight.log.duplicate()
+
+
+## A present party member who did not land the killing blow gets the same
+## plain share result and keeps the health used in the fight, with no second
+## item drop and no second creature defeat.
+func _apply_party_share_outcome(fight, owner: String, result_copy: Dictionary) -> void:
+	if not players.has(owner):
+		return
+	var fighter: Dictionary = fight.party_fighter_of(owner)
+	var role := String(players[owner].get("role", ""))
+	var limit := maxi(
+		Rules.HEALTH_MAX, int(fighter.get("health_max", Rules.HEALTH_MAX))
+	)
+	if not role.is_empty():
+		var hp: Variant = (result_copy.get("party_health", {}) as Dictionary).get(
+			owner, fighter.get("health", 1)
+		)
+		var saved: Dictionary = party.get("health", {})
+		saved[role] = clampi(int(hp), 1, limit)
+		party["health"] = saved
+	var share := String((result_copy.get("share_for", {}) as Dictionary).get(owner, ""))
+	result_copy["share_line"] = share
+	if not share.is_empty():
+		players[owner]["line"] = share
 
 
 ## Records one finished creature fight: a win leaves the drop on the creature's
@@ -2471,9 +2993,12 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 	var fid := String(fight.fighter_of(owner))
 	if fid.is_empty():
 		fid = "left"
+	var fighter: Dictionary = fight.fighters.get(fid, {})
+	if bool(fight.party_mode):
+		fighter = fight.party_fighter_of(owner)
 	var role := String(p.get("role", ""))
 	var limit := maxi(
-		Rules.HEALTH_MAX, int(fight.fighters.get(fid, {}).get("health_max", Rules.HEALTH_MAX))
+		Rules.HEALTH_MAX, int(fighter.get("health_max", Rules.HEALTH_MAX))
 	)
 	var winner_side := String(fight.result.get("winner", ""))
 	var line := CREATURE_LOSS_LINE
@@ -2513,6 +3038,10 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 		if not role.is_empty():
 			var saved: Dictionary = party.get("health", {})
 			var left_health := int((result_copy.get("health", {}) as Dictionary).get(fid, 1))
+			if bool(fight.party_mode):
+				left_health = int(
+					(result_copy.get("party_health", {}) as Dictionary).get(owner, left_health)
+				)
 			saved[role] = clampi(left_health, 1, limit)
 			party["health"] = saved
 	else:
@@ -2539,15 +3068,27 @@ func _apply_creature_outcome(fight, owner: String, result_copy: Dictionary) -> v
 ## skills the character had before the fight started.
 func _commit_fight_skills(fight) -> void:
 	var config := Progress.load_config()
+	var fighters_list: Array = []
 	for fid: String in fight.fighters:
-		var fighter: Dictionary = fight.fighters[fid]
+		fighters_list.append(fight.fighters[fid])
+	if bool(fight.party_mode):
+		for raw_owner: Variant in fight.party_owners():
+			var member_fighter: Dictionary = fight.party_fighter_of(String(raw_owner))
+			if not member_fighter.is_empty():
+				fighters_list.append(member_fighter)
+	var seen: Dictionary = {}
+	for raw_fighter: Variant in fighters_list:
+		if typeof(raw_fighter) != TYPE_DICTIONARY:
+			continue
+		var fighter: Dictionary = raw_fighter
 		if bool(fighter.get("npc", false)):
 			continue
 		if int(fighter.get("progress_earned", 0)) <= 0:
 			continue
 		var owner := String(fighter.get("owner", ""))
-		if owner.is_empty() or not players.has(owner):
+		if owner.is_empty() or not players.has(owner) or seen.has(owner):
 			continue
+		seen[owner] = true
 		var role := String(players[owner].get("role", ""))
 		if role.is_empty():
 			continue
@@ -2561,6 +3102,9 @@ func _fight_close(name: String) -> Dictionary:
 		return _no_change(name, FIGHT_OVER_LINE)
 	var fid := String(players[name]["fight_id"])
 	var fight = fights.get(fid, null)
+	if fight != null and bool(fight.party_mode) and not bool(fight.finished):
+		_party_drop_member(name)
+		return {"view": view(name), "changed": true}
 	if fight != null and bool(fight.get("finished")):
 		_record_fight(fight)
 	_end_fight_state(name, _fight_left_line(name, "left"))
@@ -3889,7 +4433,10 @@ func _travel_exit(name: String, from_id: String, exit: Dictionary) -> bool:
 	if _blocked_tiles(to_id, name).has(tile):
 		return false
 	if _in_fight(name):
-		_end_fight_state(name, _fight_left_line(name, "walked away"))
+		if _in_party_fight(name):
+			_party_drop_member(name)
+		else:
+			_end_fight_state(name, _fight_left_line(name, "walked away"))
 	var p: Dictionary = players[name]
 	p["map"] = to_id
 	p["x"] = tile.x
