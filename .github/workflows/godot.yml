@@ -264,6 +264,28 @@ jobs:
             exit 1
           fi
           echo "The crowd cap holds, mixed actions, trade, fight and disconnects clean up, the tick stays under budget and the baseline returns."
+      - name: World coverage (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/world_coverage_check.gd > world_coverage.log 2>&1
+          code=$?
+          set -e
+          cat world_coverage.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=World coverage failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "WORLD COVERAGE OK" world_coverage.log; then
+            echo "::error title=World coverage failed::the log has no WORLD COVERAGE OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error|^ERROR:" world_coverage.log; then
+            echo "::error title=World coverage found an engine error::see the step log"
+            exit 1
+          fi
+          echo "Every map, creature, event, shop row, area, interactive, rest, work and bank entry is covered and the tick stays under budget."
       - name: Account check (blocking)
         shell: bash
         run: |
