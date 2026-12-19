@@ -1,5 +1,7 @@
 name: tmp-p5-apply
 on:
+  push:
+    branches: [p5-routines]
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +17,7 @@ jobs:
         run: curl -fsSL 'https://tmpfiles.org/dl/1797695108.ccb63e20ea399499/wMAHsQ6Tt8DD/p5.patch' -o /tmp/p5.patch && wc -c /tmp/p5.patch
       - name: Apply and push
         run: |
+          if git log -1 --pretty=%s | grep -q "Add P5 daily routines and opening hours"; then echo already; exit 0; fi
           git apply --index /tmp/p5.patch
           rm -f .github/workflows/tmp-p5-apply.yml
           git config user.name "github-actions[bot]"
