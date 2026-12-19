@@ -18,7 +18,7 @@ jobs:
       - name: Apply patch and push
         run: |
           set -euo pipefail
-          curl -fsSL 'https://tmpfiles.org/dl/wqAksYePWcE3/p4.patch' -o /tmp/change.patch
+          curl -fsSL 'https://tmpfiles.org/dl/1797690526.6a0ee0140a181cd0/wqAksYePWcE3/p4.patch' -o /tmp/change.patch
           git apply --check /tmp/change.patch
           git apply /tmp/change.patch
           git config user.name KingVacua
