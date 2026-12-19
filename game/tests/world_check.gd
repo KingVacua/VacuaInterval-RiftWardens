@@ -182,6 +182,14 @@ func _run() -> void:
 	_test_p8_join_once_restart_and_corrupt_state()
 	_test_p8_unknown_event_kind_rejected()
 	_test_p8_client_key_button_and_contract()
+	_test_p9_party_invite_accept_expiry_and_refusals()
+	_test_p9_party_full_and_already_in_party_refusals()
+	_test_p9_party_leave_kick_and_handover()
+	_test_p9_party_view_own_only()
+	_test_p9_party_state_restart_and_corrupt()
+	_test_p9_party_creature_fight_two_and_four()
+	_test_p9_party_member_drop_out_of_reach_and_leave()
+	_test_p9_party_client_docs_and_contract()
 	_test_players_are_drawn_from_the_palette()
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
@@ -3797,8 +3805,8 @@ func _p5_active_event_ids(rules) -> Array:
 
 
 func _test_p5_contract_and_network_shape() -> void:
-	if NetScript.PROTOCOL_VERSION != 20:
-		_fail("the P8 event view should make protocol 20: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 21:
+		_fail("the P8 event view should make protocol 21: " + str(NetScript.PROTOCOL_VERSION))
 	var rules = _rules()
 	rules.join("ann", 1)
 	var people: Array = rules.view("ann").get("townspeople", [])
@@ -3838,7 +3846,7 @@ func _test_p5_contract_and_network_shape() -> void:
 		_fail("docs/network-contract.json did not parse for P5")
 	else:
 		var contract: Dictionary = contract_raw
-		if int(contract.get("protocol_version", -1)) != 20:
+		if int(contract.get("protocol_version", -1)) != 21:
 			_fail("the contract protocol version changed: " + str(contract.get("protocol_version", null)))
 		var town_fields: Dictionary = (contract.get("townspeople", {}) as Dictionary).get("fields", {})
 		var activity_text := String(town_fields.get("townspeople[].activity", ""))
@@ -4100,8 +4108,8 @@ func _test_p8_unknown_event_kind_rejected() -> void:
 
 
 func _test_p8_client_key_button_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 20:
-		_fail("P8 protocol version is not 20: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 21:
+		_fail("P8 protocol version is not 21: " + str(NetScript.PROTOCOL_VERSION))
 	if not ControlsScript.action_ids().has("join_event"):
 		_fail("P8 controls have no join_event action")
 	else:
@@ -4135,8 +4143,8 @@ func _test_p8_client_key_button_and_contract() -> void:
 		_fail("P8 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 20:
-		_fail("P8 network contract protocol is not 20: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 21:
+		_fail("P8 network contract protocol is not 21: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("events", {}).get("fields", {})
 	for field_name: String in ["event_here", "event_here.joined", "events.active[].place", "events.active[].line", "join_event"]:
 		if not fields.has(field_name):
@@ -4144,6 +4152,542 @@ func _test_p8_client_key_button_and_contract() -> void:
 	var ids: Array = contract.get("maps", {}).get("ids", [])
 	if not ids.has("mill_yard"):
 		_fail("P8 network contract maps ids missing mill_yard: " + str(ids))
+
+
+func _p9_names(count: int) -> Array:
+	return ["ann", "bob", "cat", "dan"].slice(0, count)
+
+
+func _p9_party_rule(rules, who: String) -> Dictionary:
+	var raw: Variant = rules.view(who).get("player_party", null)
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	return raw
+
+
+func _p9_members(rules, who: String) -> Array:
+	var out: Array = []
+	for raw: Variant in _p9_party_rule(rules, who).get("members", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			out.append(String((raw as Dictionary).get("name", "")))
+		elif typeof(raw) == TYPE_STRING:
+			out.append(String(raw))
+	return out
+
+
+func _p9_make_party(rules, names: Array) -> bool:
+	if names.is_empty():
+		return false
+	var leader := String(names[0])
+	for index in range(1, names.size()):
+		var who := String(names[index])
+		var sent: Dictionary = rules.handle(leader, "party_invite", {"target": who}, 0)
+		if String(sent.get("ignored", "")) != "":
+			_fail("P9 party invite was refused: " + str(sent.get("ignored", "")))
+			return false
+		var accepted: Dictionary = rules.handle(who, "party_accept", {}, 0)
+		if String(accepted.get("ignored", "")) != "":
+			_fail("P9 party accept was refused: " + str(accepted.get("ignored", "")))
+			return false
+	return true
+
+
+func _p9_wild_party_rules(count: int) -> Variant:
+	var rules = _rules()
+	var names := _p9_names(count)
+	rules.fixed_fight_seed = 7
+	rules.now_time = 1000.0
+	for index in names.size():
+		rules.join(String(names[index]), index + 1)
+	if rules.creatures == null or (rules.creatures.creatures as Array).is_empty():
+		_fail("P9 wild party rules have no creature")
+		return rules
+	var first: Dictionary = rules.creatures.creatures[0]
+	var spawn := Vector2i(int(first.get("x", 0)), int(first.get("y", 0)))
+	var spot := _open_adjacent_to_spawn(rules, spawn)
+	for who: String in names:
+		rules.players[who]["map"] = WorldRules.WILD_MAP
+		rules.players[who]["x"] = spot.x
+		rules.players[who]["y"] = spot.y
+		rules.players[who]["path"] = []
+		_rules_hold_town_safe(rules, who)
+	return rules
+
+
+func _p9_party_finish_creature(rules, names: Array) -> bool:
+	var first := String(names[0])
+	var guard := 0
+	while guard < 120:
+		guard += 1
+		var now: Dictionary = rules.view(first).get("fight", {})
+		if now.is_empty():
+			return false
+		if bool(now.get("finished", false)):
+			return String((now.get("result", {}) as Dictionary).get("winner", "")) == "left"
+		var turn := String((now.get("creature", {}) as Dictionary).get("turn", ""))
+		if turn.is_empty():
+			turn = first
+		var turn_view: Dictionary = rules.view(turn).get("fight", {})
+		var tell := String((turn_view.get("tells", {}) as Dictionary).get("right", ""))
+		var pick := "table:m1"
+		if tell.contains("gives ground"):
+			pick = "table:m2"
+		elif tell.contains("presses"):
+			pick = "table:m3"
+		var played: Dictionary = rules.handle(turn, "fight_move", {"id": pick}, 0)
+		if String(played.get("ignored", "")) != "":
+			_fail("P9 party creature move was refused for " + turn + ": " + str(played.get("ignored", "")))
+			return false
+	return false
+
+
+func _test_p9_party_invite_accept_expiry_and_refusals() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	rules.join("cat", 3)
+	rules.now_time = 500.0
+	var no_invite: Dictionary = rules.handle("bob", "party_accept", {}, 0)
+	if String(no_invite.get("ignored", "")).find("invite") < 0:
+		_fail("P9 accept with no invite was not refused plainly: " + str(no_invite.get("ignored", "")))
+	elif String(no_invite.get("ignored", "")).contains("\n"):
+		_fail("P9 no-invite refusal was not one plain line")
+	if not _p9_party_rule(rules, "bob").is_empty():
+		_fail("P9 an uninvited accept put bob in a party")
+	var far_ans: Dictionary = rules.handle("ann", "party_accept", {}, 0)
+	if String(far_ans.get("ignored", "")).find("invite") < 0:
+		_fail("P9 accept by a non-invited player was not refused: " + str(far_ans.get("ignored", "")))
+	var invite: Dictionary = rules.handle("ann", "party_invite", {"target": "bob"}, 0)
+	if String(invite.get("ignored", "")) != "":
+		_fail("P9 party invite failed: " + str(invite.get("ignored", "")))
+		return
+	# Only bob can accept the invite; cat cannot take it.
+	var stolen: Dictionary = rules.handle("cat", "party_accept", {}, 0)
+	if String(stolen.get("ignored", "")).find("invite") < 0 or not _p9_party_rule(rules, "cat").is_empty():
+		_fail("P9 a player who was not invited accepted: " + str(stolen.get("ignored", "")))
+	var accepted: Dictionary = rules.handle("bob", "party_accept", {}, 0)
+	if String(accepted.get("ignored", "")) != "":
+		_fail("P9 invited player could not accept: " + str(accepted.get("ignored", "")))
+	var members := _p9_members(rules, "ann")
+	if not members.has("ann") or not members.has("bob") or members.size() != 2:
+		_fail("P9 accepted party members are wrong: " + str(members))
+	if String(_p9_party_rule(rules, "bob").get("leader", "")) != "ann":
+		_fail("P9 party leader is wrong: " + str(_p9_party_rule(rules, "bob")))
+	# An invite expires after 30 seconds.
+	var exp_invite: Dictionary = rules.handle("ann", "party_invite", {"target": "cat"}, 0)
+	if String(exp_invite.get("ignored", "")) != "":
+		_fail("P9 second party invite failed: " + str(exp_invite.get("ignored", "")))
+	rules.now_time = 531.0
+	var expired: Dictionary = rules.handle("cat", "party_accept", {}, 0)
+	if String(expired.get("ignored", "")).find("expired") < 0 and String(expired.get("ignored", "")).find("invite") < 0:
+		_fail("P9 expired invite was not refused plainly: " + str(expired.get("ignored", "")))
+	elif String(expired.get("ignored", "")).contains("\n"):
+		_fail("P9 expired invite refusal was not one plain line")
+	if _p9_members(rules, "cat").has("cat"):
+		_fail("P9 an expired invite still joined the target to the party")
+	# Declining an open invite removes it plainly and adds no member.
+	rules.now_time = 600.0
+	rules.handle("ann", "party_invite", {"target": "cat"}, 0)
+	var declined: Dictionary = rules.handle("cat", "party_decline", {}, 0)
+	if String(declined.get("ignored", "")) != "" or _p9_members(rules, "cat").has("cat"):
+		_fail("P9 party decline failed: " + str(declined.get("ignored", "")))
+	var stale_decline: Dictionary = rules.handle("cat", "party_decline", {}, 0)
+	if String(stale_decline.get("ignored", "")).find("invite") < 0:
+		_fail("P9 second party decline was not refused plainly: " + str(stale_decline.get("ignored", "")))
+	# Re-invite for the exact expiry check.
+	rules.handle("ann", "party_invite", {"target": "cat"}, 0)
+	rules.now_time = 631.0
+	var expired2: Dictionary = rules.handle("cat", "party_accept", {}, 0)
+	if String(expired2.get("ignored", "")).find("expired") < 0 and String(expired2.get("ignored", "")).find("invite") < 0:
+		_fail("P9 second expired invite was not refused plainly: " + str(expired2.get("ignored", "")))
+	if _p9_members(rules, "cat").has("cat"):
+		_fail("P9 a second expired invite joined the target")
+	# Out of reach uses the same reach rule as trade and fight.
+	rules.now_time = 700.0
+	rules.players["cat"]["x"] = int(rules.players["ann"]["x"]) + 10
+	rules.players["cat"]["y"] = int(rules.players["ann"]["y"])
+	var too_far: Dictionary = rules.handle("ann", "party_invite", {"target": "cat"}, 0)
+	if String(too_far.get("ignored", "")).find("far") < 0:
+		_fail("P9 out-of-reach party invite was not refused plainly: " + str(too_far.get("ignored", "")))
+	elif String(too_far.get("ignored", "")).contains("\n"):
+		_fail("P9 out-of-reach refusal was not one plain line")
+	if _p9_members(rules, "cat").has("cat"):
+		_fail("P9 an out-of-reach invite added a member")
+
+
+func _test_p9_party_full_and_already_in_party_refusals() -> void:
+	var rules = _rules()
+	var names := _p9_names(4)
+	for index in names.size():
+		rules.join(String(names[index]), index + 1)
+	if not _p9_make_party(rules, names):
+		return
+	var full_members := _p9_members(rules, "ann")
+	if full_members.size() != 4:
+		_fail("P9 party of four did not form: " + str(full_members))
+	# The server seat cap is four, so add a fifth character record only in the test
+	# to prove the party capacity refusal on its own.
+	var extra: Dictionary = (rules.players["dan"] as Dictionary).duplicate(true)
+	extra["online"] = true
+	extra["character"] = "eve-character"
+	rules.players["eve"] = extra
+	var full: Dictionary = rules.handle("ann", "party_invite", {"target": "eve"}, 0)
+	if String(full.get("ignored", "")).find("full") < 0:
+		_fail("P9 full party invite was not refused plainly: " + str(full.get("ignored", "")))
+	elif String(full.get("ignored", "")).contains("\n"):
+		_fail("P9 full party refusal was not one plain line")
+	if _p9_members(rules, "ann").size() != 4:
+		_fail("P9 full party refusal changed the party")
+	# An already-in-a-party target is refused plainly too.
+	var rules2 = _rules()
+	for index in names.size():
+		rules2.join(String(names[index]), index + 1)
+	if not _p9_make_party(rules2, ["ann", "bob"]):
+		return
+	if not _p9_make_party(rules2, ["cat", "dan"]):
+		return
+	var already_target: Dictionary = rules2.handle("ann", "party_invite", {"target": "cat"}, 0)
+	if String(already_target.get("ignored", "")).find("already") < 0 or String(already_target.get("ignored", "")).find("party") < 0:
+		_fail("P9 invite to a player already in a party was not refused plainly: " + str(already_target.get("ignored", "")))
+	elif String(already_target.get("ignored", "")).contains("\n"):
+		_fail("P9 already-in-party refusal was not one plain line")
+	var same_party: Dictionary = rules2.handle("ann", "party_invite", {"target": "bob"}, 0)
+	if String(same_party.get("ignored", "")).find("already") < 0:
+		_fail("P9 invite to a player already in the same party was not refused: " + str(same_party.get("ignored", "")))
+	if _p9_members(rules2, "cat").size() != 2 or _p9_members(rules2, "cat").has("ann"):
+		_fail("P9 already-in-party refusal changed the other party")
+
+
+func _test_p9_party_leave_kick_and_handover() -> void:
+	var rules = _rules()
+	var names := _p9_names(3)
+	for index in names.size():
+		rules.join(String(names[index]), index + 1)
+	if not _p9_make_party(rules, names):
+		return
+	var bob_leave: Dictionary = rules.handle("bob", "party_leave", {}, 0)
+	if String(bob_leave.get("ignored", "")) != "":
+		_fail("P9 party leave failed: " + str(bob_leave.get("ignored", "")))
+	if not _p9_party_rule(rules, "bob").is_empty():
+		_fail("P9 leaving left bob in a party")
+	var left_members := _p9_members(rules, "ann")
+	if left_members.size() != 2 or not left_members.has("ann") or not left_members.has("cat"):
+		_fail("P9 party leave removed the wrong member: " + str(left_members))
+	var kick: Dictionary = rules.handle("ann", "party_kick", {"target": "cat"}, 0)
+	if String(kick.get("ignored", "")) != "":
+		_fail("P9 leader kick failed: " + str(kick.get("ignored", "")))
+	if not _p9_party_rule(rules, "cat").is_empty() or _p9_members(rules, "ann").size() != 1:
+		_fail("P9 kick did not remove the target: " + str(_p9_members(rules, "ann")))
+	# Leadership passes to the next member, and the last member removes the party.
+	var rules2 = _rules()
+	rules2.join("ann", 1)
+	rules2.join("bob", 2)
+	rules2.join("cat", 3)
+	if not _p9_make_party(rules2, ["ann", "bob", "cat"]):
+		return
+	var ann_leave: Dictionary = rules2.handle("ann", "party_leave", {}, 0)
+	if String(ann_leave.get("ignored", "")) != "":
+		_fail("P9 leader leave failed: " + str(ann_leave.get("ignored", "")))
+	var handed: Dictionary = _p9_party_rule(rules2, "bob")
+	if String(handed.get("leader", "")) != "bob":
+		_fail("P9 leadership did not pass to the next member: " + str(handed))
+	if _p9_members(rules2, "bob").size() != 2:
+		_fail("P9 leader leave changed the member count: " + str(_p9_members(rules2, "bob")))
+	var bob_leave2: Dictionary = rules2.handle("bob", "party_leave", {}, 0)
+	if String(bob_leave2.get("ignored", "")) != "":
+		_fail("P9 second leader leave failed: " + str(bob_leave2.get("ignored", "")))
+	if String(_p9_party_rule(rules2, "cat").get("leader", "")) != "cat":
+		_fail("P9 leadership did not pass to the last member: " + str(_p9_party_rule(rules2, "cat")))
+	var last_leave: Dictionary = rules2.handle("cat", "party_leave", {}, 0)
+	if String(last_leave.get("ignored", "")) != "":
+		_fail("P9 last member leave failed: " + str(last_leave.get("ignored", "")))
+	if not _p9_party_rule(rules2, "cat").is_empty():
+		_fail("P9 last member leaving did not remove the party")
+
+
+func _test_p9_party_view_own_only() -> void:
+	var rules = _rules()
+	var names := _p9_names(4)
+	for index in names.size():
+		rules.join(String(names[index]), index + 1)
+	if not _p9_make_party(rules, ["ann", "bob"]):
+		return
+	if not _p9_make_party(rules, ["cat", "dan"]):
+		return
+	var ann_text := JSON.stringify(_p9_party_rule(rules, "ann"))
+	if ann_text.find("cat") >= 0 or ann_text.find("dan") >= 0:
+		_fail("P9 ann view showed another party's members: " + ann_text)
+	var cat_text := JSON.stringify(_p9_party_rule(rules, "cat"))
+	if cat_text.find("ann") >= 0 or cat_text.find("bob") >= 0:
+		_fail("P9 cat view showed another party's members: " + cat_text)
+	var ann_party := _p9_party_rule(rules, "ann")
+	for key: String in ["leader", "members", "in_fight"]:
+		if not ann_party.has(key):
+			_fail("P9 own party view is missing " + key + ": " + str(ann_party))
+	if String(ann_party.get("leader", "")) != "ann":
+		_fail("P9 own party view has the wrong leader: " + str(ann_party))
+	for raw_member: Variant in ann_party.get("members", []):
+		if typeof(raw_member) != TYPE_DICTIONARY or String((raw_member as Dictionary).get("name", "")).is_empty():
+			_fail("P9 own party view member has no name: " + str(raw_member))
+	if rules.view("ann").has("parties") or rules.view("ann").has("party_list"):
+		_fail("P9 view added a global party list")
+
+
+func _test_p9_party_state_restart_and_corrupt() -> void:
+	var temp := _grant_temp_store()
+	var store = temp.store
+	var env = WorldEnv.new()
+	env.set_time(1, 7 * 60 + 10)
+	var rules = WorldRules.new()
+	rules.store = store
+	rules.env_override = env
+	if not rules.start(CHAPTER):
+		_fail("P9 party rules did not start: " + str(rules.errors))
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	rules.join("ann", 1)
+	rules.join("bob", 2)
+	if not _p9_make_party(rules, ["ann", "bob"]):
+		store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+		return
+	rules.save_all()
+	var state_path: String = store.root.path_join("party_state.json")
+	if not FileAccess.file_exists(state_path):
+		_fail("P9 party state file was not saved beside routine_state.json")
+	elif typeof(JSON.parse_string(FileAccess.get_file_as_string(state_path))) != TYPE_DICTIONARY:
+		_fail("P9 party state file is not readable JSON")
+	var again = WorldRules.new()
+	again.store = store
+	again.env_override = env
+	if not again.start(CHAPTER):
+		_fail("P9 restart with saved party state failed: " + str(again.errors))
+	else:
+		again.join("ann", 2)
+		again.join("bob", 3)
+		var members := _p9_members(again, "ann")
+		if not members.has("ann") or not members.has("bob") or String(_p9_party_rule(again, "ann").get("leader", "")) != "ann":
+			_fail("P9 restart lost the saved party state: " + str(_p9_party_rule(again, "ann")))
+	# A corrupt party state is refused plainly with one line naming the file.
+	var bad := FileAccess.open(state_path, FileAccess.WRITE)
+	if bad != null:
+		bad.store_string("{not json")
+		bad.close()
+	var corrupt = WorldRules.new()
+	corrupt.store = store
+	corrupt.env_override = env
+	var corrupt_started: bool = corrupt.start(CHAPTER)
+	if corrupt_started:
+		_fail("P9 corrupt party state still started the server")
+	elif corrupt.errors.size() != 1 or String(corrupt.errors[0]).find("party_state.json") < 0:
+		_fail("P9 corrupt party state was not refused with one plain file line: " + str(corrupt.errors))
+	elif typeof(corrupt.get("parties")) == TYPE_DICTIONARY and not (corrupt.get("parties") as Dictionary).is_empty():
+		_fail("P9 corrupt party state left a half-loaded party")
+	store.clear()
+	store._remove_tree(ProjectSettings.globalize_path(String(temp.get("dir", ""))))
+
+
+func _test_p9_party_creature_fight_two_and_four() -> void:
+	for count: int in [2, 4]:
+		var rules = _p9_wild_party_rules(count)
+		var names := _p9_names(count)
+		if not _p9_make_party(rules, names):
+			continue
+		rules.party["items"] = []
+		var before_scores: Dictionary = {}
+		for who: String in names:
+			before_scores[who] = _skill_score_for(rules, String(who))
+		var first: Dictionary = rules.creatures.creatures[0]
+		var spawn := Vector2i(int(first.get("x", 0)), int(first.get("y", 0)))
+		var started: Dictionary = rules.handle(String(names[0]), "fight_creature", {}, 0)
+		if String(started.get("ignored", "")) != "":
+			_fail("P9 party of " + str(count) + " could not start a creature fight: " + str(started.get("ignored", "")))
+			continue
+		var fid := String(rules.players[String(names[0])].get("fight_id", ""))
+		if fid.is_empty():
+			_fail("P9 party fight did not start")
+			continue
+		for who: String in names:
+			if String(rules.players[who].get("fight_id", "")) != fid:
+				_fail("P9 party member " + who + " did not join the same creature fight")
+		var fv: Dictionary = rules.view(String(names[0])).get("fight", {})
+		if String((fv.get("creature", {}) as Dictionary).get("turn", "")) != String(names[0]):
+			_fail("P9 party fight first turn is not the starter: " + str(fv.get("creature", {})))
+		for who: String in names:
+			var in_fight: Array = _p9_party_rule(rules, who).get("in_fight", [])
+			if not in_fight.has(who):
+				_fail("P9 own party view does not show " + who + " in the fight: " + str(_p9_party_rule(rules, who)))
+		# A member who is not active cannot act out of turn.
+		if count >= 2:
+			var out_of_turn: Dictionary = rules.handle(String(names[1]), "fight_move", {"id": "table:m1"}, 0)
+			if String(out_of_turn.get("ignored", "")).is_empty():
+				_fail("P9 a party member acted out of turn")
+		var health_before := int((fv.get("creature", {}) as Dictionary).get("health", 0))
+		var guard := 0
+		while guard < 120:
+			guard += 1
+			var now: Dictionary = rules.view(String(names[0])).get("fight", {})
+			if now.is_empty() or bool(now.get("finished", false)):
+				break
+			var turn := String((now.get("creature", {}) as Dictionary).get("turn", ""))
+			if turn.is_empty():
+				turn = String(names[0])
+			var turn_view: Dictionary = rules.view(turn).get("fight", {})
+			var tell := String((turn_view.get("tells", {}) as Dictionary).get("right", ""))
+			var pick := "table:m1"
+			if tell.contains("gives ground"):
+				pick = "table:m2"
+			elif tell.contains("presses"):
+				pick = "table:m3"
+			var played: Dictionary = rules.handle(turn, "fight_move", {"id": pick}, 0)
+			if String(played.get("ignored", "")) != "":
+				_fail("P9 party of " + str(count) + " move refused: " + str(played.get("ignored", "")))
+				break
+			if guard == 1:
+				var health_after := int((rules.view(String(names[0])).get("fight", {}).get("creature", {}) as Dictionary).get("health", 0))
+				var other_health := int((rules.view(String(names[1])).get("fight", {}).get("creature", {}) as Dictionary).get("health", 0))
+				if health_after != other_health:
+					_fail("P9 party members see different shared creature health")
+				if health_after > health_before:
+					_fail("P9 party creature health rose after a hit")
+		var done: Dictionary = rules.view(String(names[0])).get("fight", {})
+		if String((done.get("result", {}) as Dictionary).get("winner", "")) != "left":
+			_fail("P9 party of " + str(count) + " did not win the creature fight: " + str(done.get("result", {})))
+			continue
+		var result: Dictionary = done.get("result", {})
+		var shares: Array = result.get("share_lines", [])
+		if shares.size() != count:
+			_fail("P9 party of " + str(count) + " did not give one share line per member: " + str(shares))
+		for who: String in names:
+			var member_view: Dictionary = rules.view(who).get("fight", {})
+			var member_shares: Array = (member_view.get("result", {}) as Dictionary).get("share_lines", [])
+			if member_shares.size() != count:
+				_fail("P9 " + who + " did not see the party share lines: " + str(member_shares))
+			var last: Dictionary = rules.players[who].get("last_fight", {})
+			if (last.get("result", last) as Dictionary).get("share_lines", []).size() != count and last.get("share_lines", []).size() != count:
+				_fail("P9 " + who + " last_fight lost the share lines: " + str(last))
+		if rules.ground.count_at(spawn, "item-might", WorldRules.WILD_MAP) != 1:
+			_fail("P9 party kill duplicated the item drop: " + str(rules.ground.piles_at(spawn, WorldRules.WILD_MAP)))
+		var raised := 0
+		for who: String in names:
+			if _skill_score_for(rules, who) > int(before_scores[who]):
+				raised += 1
+		if raised != count:
+			_fail("P9 acting members did not each get their own skill credit: " + str(raised) + " of " + str(count))
+		for who: String in names:
+			rules.handle(who, "fight_close", {}, 0)
+		if not (rules.view(String(names[0])).get("fight", {}) as Dictionary).is_empty():
+			_fail("P9 closing the party fight left it open")
+
+
+func _test_p9_party_member_drop_out_of_reach_and_leave() -> void:
+	# Moving out of reach drops one member while the fight stays open for the other.
+	var rules = _p9_wild_party_rules(2)
+	if not _p9_make_party(rules, ["ann", "bob"]):
+		return
+	var started: Dictionary = rules.handle("ann", "fight_creature", {}, 0)
+	if String(started.get("ignored", "")) != "":
+		_fail("P9 drop test could not start the party fight: " + str(started.get("ignored", "")))
+		return
+	var spot := Vector2i(int(rules.players["bob"]["x"]), int(rules.players["bob"]["y"]))
+	var far := _p9_far_tile(rules, WorldRules.WILD_MAP, spot)
+	if far.x < 0:
+		_fail("P9 drop test found no far wild tile")
+		return
+	var walk: Dictionary = rules.handle("bob", "walk", {"to": {"x": far.x, "y": far.y}}, 0)
+	if String(walk.get("ignored", "")) != "":
+		_fail("P9 drop test walk was refused: " + str(walk.get("ignored", "")))
+	var steps := 0
+	while steps < 80 and not String(rules.players["bob"].get("fight_id", "")).is_empty() and not (rules.players["bob"].get("path", []) as Array).is_empty():
+		steps += 1
+		rules.step()
+	if not String(rules.players["bob"].get("fight_id", "")).is_empty():
+		_fail("P9 member moving out of reach did not drop out of the fight")
+	if String(rules.players["ann"].get("fight_id", "")).is_empty():
+		_fail("P9 member dropping out of reach broke the fight for the others")
+	if not (rules.view("bob").get("fight", {}) as Dictionary).is_empty():
+		_fail("P9 dropped member still sees the fight")
+	var in_fight_bob: Array = _p9_party_rule(rules, "ann").get("in_fight", [])
+	if in_fight_bob.has("bob") or not in_fight_bob.has("ann"):
+		_fail("P9 own party view has wrong in_fight after a drop: " + str(in_fight_bob))
+	var closed := _p9_party_finish_creature(rules, ["ann"])
+	if not closed:
+		_fail("P9 remaining member could not finish the fight after a drop")
+	else:
+		var shares: Array = (rules.view("ann").get("fight", {}).get("result", {}) as Dictionary).get("share_lines", [])
+		if shares.size() != 1:
+			_fail("P9 dropped member still got a share line: " + str(shares))
+	# Leaving the party during the fight also drops only that member.
+	var rules2 = _p9_wild_party_rules(2)
+	if not _p9_make_party(rules2, ["ann", "bob"]):
+		return
+	var started2: Dictionary = rules2.handle("ann", "fight_creature", {}, 0)
+	if String(started2.get("ignored", "")) != "":
+		_fail("P9 leave-in-fight test could not start: " + str(started2.get("ignored", "")))
+		return
+	var left: Dictionary = rules2.handle("bob", "party_leave", {}, 0)
+	if String(left.get("ignored", "")) != "":
+		_fail("P9 leaving party during a fight failed: " + str(left.get("ignored", "")))
+	if not String(rules2.players["bob"].get("fight_id", "")).is_empty():
+		_fail("P9 leaving the party did not drop the member from the fight")
+	if String(rules2.players["ann"].get("fight_id", "")).is_empty():
+		_fail("P9 leaving the party broke the fight for the others")
+
+
+func _p9_far_tile(rules, map_id: String, from: Vector2i) -> Vector2i:
+	var current = rules._map_of(map_id)
+	if current == null:
+		return Vector2i(-1, -1)
+	for y in int(current.height):
+		for x in int(current.width):
+			var tile := Vector2i(x, y)
+			if not current.walkable(tile.x, tile.y) or current.tile_at(tile.x, tile.y) == "void":
+				continue
+			if not rules.areas.exit_at(map_id, tile).is_empty():
+				continue
+			if absi(tile.x - from.x) + absi(tile.y - from.y) >= WorldRules.FIGHT_REACH + 3:
+				return tile
+	return Vector2i(-1, -1)
+
+
+func _skill_score_for(rules, name: String) -> int:
+	var role := String(rules.players[name].get("role", ""))
+	var holder: Dictionary = rules.party.get("characters", {}).get(role, {})
+	var state := Progress.skills_of(holder, Progress.load_config())
+	var total := 0
+	for sid: Variant in state:
+		total += int(state[sid].get("level", 0)) * 1000 + int(state[sid].get("experience", 0))
+	return total
+
+
+func _test_p9_party_client_docs_and_contract() -> void:
+	if NetScript.PROTOCOL_VERSION != 21:
+		_fail("P9 protocol version is not 21: " + str(NetScript.PROTOCOL_VERSION))
+	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
+	for needle: String in ["party", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick", "party accept", "party leave", "party kick"]:
+		if client_source.find(needle) < 0:
+			_fail("P9 client source is missing " + needle)
+	var repo_root := ProjectSettings.globalize_path("res://").path_join("..")
+	var controls := FileAccess.get_file_as_string(repo_root.path_join("docs/CONTROLS.md"))
+	var options := FileAccess.get_file_as_string(repo_root.path_join("docs/OPTIONS.md"))
+	var guide := FileAccess.get_file_as_string(repo_root.path_join("docs/PLAY-GUIDE.md"))
+	for needle: String in ["party <name>", "party accept", "party decline", "party leave", "party kick"]:
+		if controls.find(needle) < 0:
+			_fail("P9 docs/CONTROLS.md is missing " + needle)
+		if options.find(needle) < 0:
+			_fail("P9 docs/OPTIONS.md is missing " + needle)
+		if guide.find(needle) < 0:
+			_fail("P9 docs/PLAY-GUIDE.md is missing " + needle)
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(repo_root.path_join("docs/network-contract.json")))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("P9 network contract did not parse")
+		return
+	var contract: Dictionary = parsed
+	if int(contract.get("protocol_version", 0)) != 21:
+		_fail("P9 network contract protocol is not 21: " + str(contract.get("protocol_version", null)))
+	var fields: Dictionary = contract.get("parties", {}).get("fields", {})
+	for field_name: String in ["player_party", "player_party.leader", "player_party.members", "player_party.in_fight", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick"]:
+		if not fields.has(field_name):
+			_fail("P9 network contract parties fields missing " + field_name)
 
 
 func _test_players_are_drawn_from_the_palette() -> void:
@@ -7697,8 +8241,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 20:
-		_fail("the event view did not make protocol 20: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 21:
+		_fail("the event view did not make protocol 21: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
@@ -8058,7 +8602,7 @@ func _test_interactives_config_and_contract_drift() -> void:
 	for needle: String in ["interactives.json", "use", "reach", "server", "interactive_state.json"]:
 		if auth_text.find(needle) < 0:
 			_fail("the contract authority interactives text has no " + needle)
-	if int(contract.get("protocol_version", 0)) != 20:
+	if int(contract.get("protocol_version", 0)) != 21:
 		_fail("the contract protocol version changed from 20")
 	var entry_ids: Array = []
 	for raw_entry: Variant in config.get("interactives", []):

@@ -24,9 +24,9 @@
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
     "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
     "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly",
-    "grant_log": "server appends one plain line to owner-only grants.log in the data folder for each change it grants to a character (skills, skill progress, experience, items, wallet, health, traits, chapter position, map and tile position, a creature drop or a creature discovery) with time, character name, what changed, amount and reason; the file rolls over to grants.log.1 at 256 KiB and is never sent to clients; the grant log itself changed no view field or protocol version (it came at protocol 17, current protocol is 20 with the shop and wallet fields); refusals, no-op actions, repeated messages and lost connections write nothing and no game result changes",
+    "grant_log": "server appends one plain line to owner-only grants.log in the data folder for each change it grants to a character (skills, skill progress, experience, items, wallet, health, traits, chapter position, map and tile position, a creature drop or a creature discovery) with time, character name, what changed, amount and reason; the file rolls over to grants.log.1 at 256 KiB and is never sent to clients; the grant log itself changed no view field or protocol version (it came at protocol 17, current protocol is 21 with the shop and wallet fields and player_party); refusals, no-op actions, repeated messages and lost connections write nothing and no game result changes",
     "discoveries": "server owns each character's own wild creature discoveries and the discoveries command; a character records one discovery per creature kind when it first starts a real fight with that kind (seen) and when it first wins against it (beaten); each first event gives one small reward through the existing fight skill experience path only, from game/progress/discoveries.json, once per kind and never on every kill; refused starts, repeated meetings and repeated wins give no reward or discovery, discoveries are saved on the character under discoveries, and nothing is shared between players; the discoveries command prints one plain line per discovered kind and one line for what is still unknown, works in town and wild, is refused with pick your moves first during a fight round that waits for a move pick and follows the rest rule; the top-level discoveries view fields hold only the viewing player's own rows, unknown names, lines and text; these fields make protocol 18",
-    "shop": "server owns each character's own wallet, the existing town shop stock and every buy and sell price; the currency name, starting wallet amount and item buy and sell prices live only in game/world/shop.json with PLACEHOLDER values for Jermont to tune; the shop sits at the existing town shop tile 27, 13 and uses the existing world_life shop stock, restock hours and drain; shop, buy and sell work within 4 tiles of the shop tile in town and never on wild; buying takes money and stock and gives one held item; selling takes one held item, pays the sell price and raises stock up to SHOP_MAX; refusals leave money, items and stock unchanged; clients cannot set a wallet, price or stock directly; the wallet is saved top-level on the character under wallet beside inventory and bank and is never shared in the party; the top-level wallet and shop view fields hold only the viewing player's own wallet, shop stock and prices; these fields make protocol 20",
+    "shop": "server owns each character's own wallet, the existing town shop stock and every buy and sell price; the currency name, starting wallet amount and item buy and sell prices live only in game/world/shop.json with PLACEHOLDER values for Jermont to tune; the shop sits at the existing town shop tile 27, 13 and uses the existing world_life shop stock, restock hours and drain; shop, buy and sell work within 4 tiles of the shop tile in town and never on wild; buying takes money and stock and gives one held item; selling takes one held item, pays the sell price and raises stock up to SHOP_MAX; refusals leave money, items and stock unchanged; clients cannot set a wallet, price or stock directly; the wallet is saved top-level on the character under wallet beside inventory and bank and is never shared in the party; the top-level wallet and shop view fields hold only the viewing player's own wallet, shop stock and prices; these fields made protocol 20",
     "events": "server owns the recurring world event schedule in game/world/events.json and reads it through game/server/world_events.gd; every event has a place, start hour and minute, length, kind from town, rest, work, wild or gather, public line and one small join result (item or skill); events follow the injectable server clock only, so an event never runs outside its own window and starts between 06:00 and 22:00, overlapping events all apply, and a restart restores the right active and next state from the clock alone; world_events.current_at and current_event answer the one event on now in a place with no randomness; the view carries event_here for the player's own place with joined state, and join_event or join gives one real item or one skill use once per player per occurrence, refusing the second join plainly; join state lives in event_join_state.json beside routine_state.json, survives restart, and a corrupt file refuses start plainly; event announcements go through the existing say/chat event delivery path before and at start; the top-level events view field carries general schedule data; malformed events.json or an invalid place, join result or effect target stops server start with clear errors; unknown keys, event kinds outside the five, huge files, non-finite or out-of-range numbers and oversized entry counts also stop start, and direct event set, trigger or join-state actions are refused as server-owned",
     "interactives": "server owns every world interactive from game/world/interactives.json through game/server/world_interactives.gd: sign, door, chest, well, campfire, lever and gate are small data entries with placeholder labels and one effect only; the use action (aliases use_interactive and interact) checks secure handle reach with the same 4-tile x-plus-y rule as the shop, then map and target, and refuses out of range, wrong map, bad target, extra payload, already used, already open, already closed, already lit or full health without changing state, inventory or health and without writing a grant line; shared open/closed door, gate and lever state and lit state are saved through the server store under interactive_state.json and restored on restart; chest taken state is saved with the character and restored on relog, so each character can take a chest once; the view carries only near interactives on the player's own map with id, kind, map, x, y, label, description and state; configs refuse unknown keys, kind-effect mismatches, huge files, non-string text and out-of-range counts, health or radius; direct interactive set, open, claim and reward actions are refused as server-owned; shared state stays atomic through store backup, clear and half-file recovery; protocol remains 19"
   },
@@ -34,7 +34,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 20,
+  "protocol_version": 21,
   "maps": {
     "owner": "server",
     "ids": ["town", "wild", "market_lane", "wood", "shore", "mill_yard"],
@@ -71,7 +71,7 @@
     "client_rules": "the town view loads the matching map file for the map field in the view, uses the same camera, walk and path code, draws the gate tile as a wooden frame with a dark opening in the existing palette, draws every server exit tile as the same frame while keeping the legacy gate draw, and draws bank and work markers and hints on the town map only; the client map panel shows the current map display name and each exit destination name with its tile",
     "saved": "map beside x and y in the character save for every area; reconnect and restart restore the same map and tile; old saves without map or tile load at the town start tile",
     "fields": {
-      "view": "map names the player's map; map_name carries the placeholder display name from areas.json; exits lists plain x, y, to and to_name entries for every exit on the player's map; creatures[] is empty on town and every safe area and lists only the player's wild area; you carries this player's own x and y; protocol is 20 with event_here and the shop and wallet fields",
+      "view": "map names the player's map; map_name carries the placeholder display name from areas.json; exits lists plain x, y, to and to_name entries for every exit on the player's map; creatures[] is empty on town and every safe area and lists only the player's wild area; you carries this player's own x and y; protocol is 21 with event_here, the shop and wallet fields and player_party",
       "map": "map id of the viewing player's own map",
       "map_name": "placeholder display name from areas.json for the viewing player's map",
       "exits[]": "plain exits on the viewing player's own map, each with x, y, to and to_name",
@@ -432,7 +432,7 @@
       "fight_pick": "pick your moves first"
     },
     "fields": {
-      "view": "top-level skills object in every view for the viewing player only; these fields made protocol 17; current protocol is 20 with the shop and wallet fields",
+      "view": "top-level skills object in every view for the viewing player only; these fields made protocol 17; current protocol is 21 with the shop and wallet fields and player_party",
       "skills.nothing_risen": "true when no chapter skill has a use or higher level and every fight skill is still at level 1 with 0 experience",
       "skills.cap_reached": "true when the shared hourly or daily cap is reached at the server clock now",
       "skills.cap_line": "existing cap line or empty",
@@ -503,7 +503,7 @@
     },
     "refused_direct": ["set_wallet", "give_money", "set_shop_stock", "restock_shop"],
     "fields": {
-      "view": "top-level wallet (int) and shop (object) on every view for the viewing player only; these fields make protocol 20",
+      "view": "top-level wallet (int) and shop (object) on every view for the viewing player only; these fields made protocol 20",
       "wallet": "the viewing player's own whole wallet amount",
       "shop.currency": "currency name from shop.json",
       "shop.wallet": "the viewing player's own wallet amount (mirror of top-level wallet)",
@@ -623,6 +623,62 @@
     },
     "client": "the use <id> command (alias interact <id>) sends the use action with id; map_panel_text appends Nearby: label (state) lines from view interactives; town_view draws small palette markers for near interactives",
     "tests": "game/tests/world_check.gd covers reach boundary at 4 and 5, wrong map and bad id and extra payload refusal with no change, chest once per character and relog and server restart state, door, gate and lever open and close modes, movement blocking by people, players and closed doors or gates, rest bonus once per clock minute and light effects, full health refusal, near-only view fields and per-map isolation, malformed interactives.json single-line start refusal, contract drift with self-mutation, client use command and map panel, and map placement validity"
+  },
+  "parties": {
+    "owner": "server",
+    "state_file": "party_state.json beside routine_state.json and event_join_state.json in the data folder; restored on start; a missing file is clean and a corrupt or invalid file refuses start with one plain line naming party_state.json; saved atomically through the store with .bak backup and clear",
+    "max_members": 4,
+    "invite_seconds": 30.0,
+    "one_party_per_player": true,
+    "reach_tiles": 4,
+    "reach_rule": "same map and x plus y tile gap within four tiles, the same reach rule as trade and fight invites",
+    "commands": {
+      "party_invite": "party <name>; invites a nearby player; a leaderless caller starts a new party only after all refusals pass",
+      "party_accept": "party accept; only the invited player named on an open invite can accept",
+      "party_decline": "party decline; removes the caller's open invite",
+      "party_leave": "party leave; drops the caller from a party creature fight, hands leadership to the next member, and removes the party when the last member leaves",
+      "party_kick": "party kick <name>; leader only; drops the target from a party creature fight and removes the target from the party"
+    },
+    "refusals": {
+      "full": "the party is full",
+      "already_in_party": "that player is already in a party",
+      "already_in_own_party": "you are already in a party",
+      "out_of_reach": "too far to fight",
+      "no_invite": "no party invite",
+      "expired": "party invite expired",
+      "no_party": "you are not in a party",
+      "not_leader": "only the party leader can do that",
+      "not_member": "that player is not in your party"
+    },
+    "party_fight": {
+      "start": "when the leader or a member starts a wild creature fight, every online party member on the same map within four tiles of the starter joins the same fight",
+      "creature": "one shared creature with one shared health across all joined members",
+      "turns": "members act one at a time in party order through the existing fight commands; the server refuses a move from the member whose turn it is not",
+      "phases": "the existing winding, active and recovery phases, table moves, percents and fight numbers are unchanged",
+      "credit": "damage, blocks and skill gains stay on the member who acted; skill gains commit for each member who took part",
+      "drop": "a member moving out of reach, leaving the party, being kicked or closing the fight drops out without breaking the fight for the other members; the last member dropping releases the creature",
+      "result": "the killing member gets the existing skill use and the one creature item drop; each present member who took part gets one plain share line in the fight result; no item is duplicated"
+    },
+    "fields": {
+      "player_party": "top-level object in every view for the viewing player's own party only; empty object when the player has no party; no list of other parties and no global party list; protocol is 21 with this field",
+      "player_party.id": "server party id for the viewer's own party only",
+      "player_party.leader": "character name of the viewer's party leader",
+      "player_party.members": "array of own party member objects only, each with name, role, leader and in_fight",
+      "player_party.in_fight": "array of names of own party members currently in the shared party creature fight",
+      "fight.creature.turn": "character name of the party member whose turn it is in a party creature fight",
+      "fight.creature.party_mode": "true while the creature fight is shared by a party",
+      "fight.creature.party_members": "array of joined member character names in party order",
+      "fight.result.share_lines": "one plain share line for each present party member who took part in a group kill",
+      "fight.result.party_health": "map of present member character name to remaining health in a party creature fight",
+      "fight.result.killer": "character name of the killing member in a party creature win",
+      "party_invite": "server action and warning of invite expiry after 30 seconds",
+      "party_accept": "server action; accepts only the caller's open invite",
+      "party_decline": "server action; declines the caller's open invite",
+      "party_leave": "server action; leaves the caller's party",
+      "party_kick": "server action; leader removes a named member"
+    },
+    "client": "client command line accepts party <name>, party accept, party decline, party leave and party kick <name>; server lines set the plain invite and party messages",
+    "tests": "game/tests/world_check.gd covers invite and accept, invite expiry, full party refusal, already-in-party refusal, out-of-reach refusal, leave and kick, leadership handover, own-party-only view, state saved and restored across restart, corrupt state refused with one plain file line, party of two and party of four in one shared creature fight, member dropping out of reach, member leaving during a fight, one share line per present member and one item drop with no duplication, client commands, docs and this contract"
   },
   "fight": {
     "owner": "server",

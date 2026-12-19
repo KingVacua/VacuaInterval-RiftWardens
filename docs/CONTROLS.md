@@ -75,6 +75,22 @@ two actions can be used on the same screen.
 | Rest | `R` | D-pad down | Rest at the rest spot to get your health back. |
 | Join event | `J` | D-pad left | Take part in the world event active in this place. |
 
+### Party
+
+Party commands are typed in the chat line and add no new key binding.
+
+| Command | What it does |
+| --- | --- |
+| `party <name>` | Invite a nearby player to your party. You become the leader when you have no party yet. |
+| `party accept` | Accept the invite that names you. |
+| `party decline` | Decline the invite that names you. |
+| `party leave` | Leave your party. Leadership passes to the next member. |
+| `party kick <name>` | Remove a named member while you are the leader. |
+
+A party holds up to four players, one invite expires after 30 seconds, and a
+player can be in only one party at a time. The server owns the party state and
+returns one plain line for each refusal.
+
 ### Fight
 
 | Action | Keyboard and mouse | Controller | What it does |
