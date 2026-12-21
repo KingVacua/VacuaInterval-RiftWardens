@@ -8,6 +8,7 @@ extends RefCounted
 ## A party is a plain Dictionary, so the host can send it to every player as
 ## JSON. Nothing here knows about a scene, a node or the network.
 
+const Skills := preload("res://rpg/skills.gd")
 const STATS := ["might", "wits", "nerve"]
 const DIE := 6
 const HEALTH_MAX := 10
@@ -34,7 +35,7 @@ static func load_roles(path := ROLES_PATH) -> Array:
 	return out
 
 
-## The items in the data file, by id. An empty Dictionary when it cannot be read.
+## The items in the data file, by id. An empty Dictionary when the file cannot be read.
 static func load_items(path := ITEMS_PATH) -> Dictionary:
 	var text := FileAccess.get_file_as_string(path)
 	if text.is_empty():
@@ -329,10 +330,32 @@ static func raise_stat(party: Dictionary, role_id: String, stat: String) -> Dict
 
 static func add_log(party: Dictionary, line: String) -> void:
 	var log: Array = party.get("log", [])
-	log.append(line)
+	log.append(_plain_level_line(line))
 	while log.size() > LOG_LINES:
 		log.pop_front()
 	party["log"] = log
+
+
+## Turns the old level line into one plain line with the next uses, so every
+## place that logs a risen skill shows the same words to the player.
+static func _plain_level_line(line: String) -> String:
+	var marker := " is now level "
+	var at := line.find(marker)
+	if at <= 0 or not line.ends_with("."):
+		return line
+	var name := line.substr(0, at)
+	var level_text := line.substr(at + marker.length(), line.length() - at - marker.length() - 1)
+	if not level_text.is_valid_int():
+		return line
+	var level := int(level_text)
+	var rules: Dictionary = Skills.load_rules()
+	var cap := int(rules.get("level_cap", 5))
+	if level >= cap:
+		return "%s: level %d (top level)" % [name, level]
+	var next_at: int = Skills.next_at_for_level(level, rules)
+	if next_at <= 0:
+		return line
+	return "%s: level %d (next at %d uses)" % [name, level, next_at]
 
 
 ## The saved totals from the last run. Defaults when the file is missing or bad.
