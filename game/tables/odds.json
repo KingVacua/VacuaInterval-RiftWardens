@@ -1,0 +1,65 @@
+{
+  "baseline": "close distance, fresh fighters with no item, skill or progress bonus, no environment change, opponent in a wind-up",
+  "cells": {
+    "give_ground": {
+      "give_ground": {
+        "block": 40,
+        "land": 70
+      },
+      "hold": {
+        "block": 30,
+        "land": 60
+      },
+      "press": {
+        "block": 50,
+        "land": 80
+      }
+    },
+    "hold": {
+      "give_ground": {
+        "block": 50,
+        "land": 82
+      },
+      "hold": {
+        "block": 40,
+        "land": 72
+      },
+      "press": {
+        "block": 30,
+        "land": 62
+      }
+    },
+    "press": {
+      "give_ground": {
+        "block": 30,
+        "land": 64
+      },
+      "hold": {
+        "block": 50,
+        "land": 84
+      },
+      "press": {
+        "block": 40,
+        "land": 74
+      }
+    }
+  },
+  "generator": "tools/make_odds_table.py",
+  "move_kinds": [
+    "press",
+    "hold",
+    "give_ground"
+  ],
+  "moves": {
+    "give_ground": "m3",
+    "hold": "m2",
+    "press": "m1"
+  },
+  "note": "Coarse odds table for the manual. Each cell is percent to land / percent to block for the first move of that kind against that posture. Lines follow moves.json. Generate with tools/make_odds_table.py; do not edit values by hand.",
+  "postures": [
+    "press",
+    "hold",
+    "give_ground"
+  ],
+  "source": "game/fight/odds.gd"
+}

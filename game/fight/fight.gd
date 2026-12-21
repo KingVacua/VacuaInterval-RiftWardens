@@ -26,6 +26,7 @@ const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
 const Caps := preload("res://server/skill_caps.gd")
+const Odds := preload("res://fight/odds.gd")
 
 const ITEMS_PATH := "res://fight/items.json"
 const SKILLS_PATH := "res://fight/skills.json"
@@ -46,9 +47,6 @@ const SERVER_OWNS := "the server rolls and keeps every number"
 
 const BANDS := ["close", "near", "mid", "far"]
 const BAND_DEFENCE := {"close": 0, "near": 1, "mid": 2, "far": 3}
-const BAND_HIT := {"close": 10, "near": 5, "mid": -5, "far": -15}
-const BAND_BLOCK := {"close": 10, "near": 5, "mid": -5, "far": -15}
-const BAND_PARRY := {"close": 5, "near": 0, "mid": -10, "far": -20}
 const REACH := {"close": 0, "near": 2, "mid": 4, "far": 6}
 
 const STRIKE_BANDS := ["close", "near"]
@@ -2179,15 +2177,6 @@ func _rule_int(key: String, fallback: int) -> int:
 	return int(move_numbers.get(key, fallback))
 
 
-func _distance_hit_mod() -> int:
-	var raw: Variant = move_numbers.get("distance_hit", [])
-	if typeof(raw) != TYPE_ARRAY or (raw as Array).is_empty():
-		return 0
-	var values: Array = raw
-	var index := clampi(distance_int(), 0, values.size() - 1)
-	return int(values[index])
-
-
 func _signal_for(move: Dictionary) -> String:
 	if creature_mode and (bool(move.get("plain_tell", false)) or bool(move.get("creature", false))):
 		return String(move.get("tell", ""))
@@ -3020,62 +3009,11 @@ func _action_info(fid: String, action_id: String) -> Dictionary:
 ## How much the previous move changes this one. A good link raises the percent;
 ## a repeated line or the same beat lowers it. One plain line for the button.
 func link_delta(fid: String, move: Dictionary) -> Dictionary:
-	var f: Dictionary = fighters.get(fid, {})
-	var prev: Dictionary = f.get("last_move", {})
-	if prev.is_empty() or move.is_empty():
-		return {"hit": 0, "text": "first move +0"}
-	var prev_parts: Dictionary = prev.get("parts", {})
-	var parts: Dictionary = move.get("parts", {})
-	var delta := 0
-	var bits: Array = []
-	if String(parts.get("line", "")) == String(prev_parts.get("line", "")):
-		delta -= 10
-		bits.append("repeated line -10")
-	if String(parts.get("when", "")) == String(prev_parts.get("when", "")):
-		delta -= 8
-		bits.append("same beat -8")
-	var follows := String(parts.get("link", "")) == "follow"
-	var good_link := (
-		follows
-		and (
-			String(parts.get("category", "")) == String(prev_parts.get("category", ""))
-			or String(parts.get("distance", "")) == String(prev_parts.get("distance", ""))
-		)
-	)
-	if good_link:
-		delta += 8
-		bits.append("follow +8")
-	if bits.is_empty():
-		bits.append("link +0")
-	return {"hit": delta, "text": ", ".join(PackedStringArray(bits))}
+	return Odds.link_delta(fighters.get(fid, {}), move)
 
 
 func _lateness() -> int:
 	return 0
-
-
-func _lateness_for(fid: String) -> int:
-	if creature_mode:
-		return 0
-	var other: Dictionary = fighters.get(opponent_of(fid), {})
-	if String(other.get("phase", "idle")) != "windup":
-		return 0
-	var span := maxi(1, int(other["phase_end"]) - int(other["phase_start"]))
-	var ratio := clampf(float(clock - int(other["phase_start"])) / float(span), 0.0, 1.0)
-	return int(ratio * 10.0)
-
-
-func _timing_mod(move: Dictionary, other_phase: String) -> int:
-	if move.is_empty():
-		return 0
-	if creature_mode:
-		return 0
-	var when := String(move.get("parts", {}).get("when", "during"))
-	if when == "before":
-		return 5 if other_phase == "windup" else -20
-	if when == "after":
-		return 5 if other_phase == "recovery" else -20
-	return 5 if (other_phase == "idle" or other_phase == "active") else -8
 
 
 func _timing_ok(move: Dictionary, other_phase: String) -> bool:
@@ -3089,142 +3027,54 @@ func _timing_ok(move: Dictionary, other_phase: String) -> bool:
 	return other_phase == "idle" or other_phase == "active"
 
 
-## One point to hit, block and parry for every carried item still in hand.
-func _carried_item_bonus(fid: String) -> int:
-	var f: Dictionary = fighters.get(fid, {})
-	var bonus := 0
-	for item_id: Variant in f.get("items", []):
-		if not (f.get("used_items", []) as Array).has(item_id):
-			bonus += 1
-	return bonus
+func _odds_table_defs() -> Dictionary:
+	var defs := {}
+	for raw: Variant in table_moves():
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		var mid := String(entry.get("id", ""))
+		if not mid.is_empty():
+			defs[mid] = entry
+	for cid: String in creature_defs:
+		defs[cid] = creature_defs[cid]
+	return defs
 
 
+## The one source of the shown and rolled percents. The pure function in
+## game/fight/odds.gd computes both numbers; fight.gd only supplies the state.
 func _percent_core(fid: String, info: Dictionary) -> Dictionary:
+	if not fighters.has(fid):
+		return {"hit": 0, "land": 0, "block": 0, "parry": 0, "lines": []}
+	var other_id := opponent_of(fid)
+	if not fighters.has(other_id):
+		return {"hit": 0, "land": 0, "block": 0, "parry": 0, "lines": []}
 	var f: Dictionary = fighters[fid]
-	var other: Dictionary = fighters[opponent_of(fid)]
-	var band_name := band()
-	var env_s := env_sum(fid)
-	var stamina_adj := (int(f["stamina"]) - 5) * 2
-	var item_adj := _carried_item_bonus(fid)
-	var progress_striking := _progress_bonus(fid, "striking")
-	var progress_guarding := _progress_bonus(fid, "guarding")
+	var other: Dictionary = fighters[other_id]
 	var reading_bonus := 0
 	if creature_mode and fid == "left":
 		reading_bonus = int(f.get("creature_read_bonus", 0))
-	var hit := 0
-	var block := 30
-	var other_table_id := String(other.get("move", {}).get("table_id", ""))
-	if not other_table_id.is_empty():
-		var other_table_def := table_move_def(other_table_id)
-		if not other_table_def.is_empty():
-			block = int(other_table_def.get("block", 30))
-	var parry := 20
-	block += int(BAND_BLOCK.get(band_name, 0))
-	parry += int(BAND_PARRY.get(band_name, 0))
-	block += int(info["skill_level"]) * 3
-	parry += int(info["skill_level"]) * 6
-	block += int(f["stamina"]) - 5
-	parry += int(f["stamina"]) - 5
-	block += item_adj
-	parry += item_adj
-	block += int(env_s["block"])
-	parry += int(env_s["parry"])
-	block += int(info["mods"].get("block", 0))
-	parry += int(info["mods"].get("parry", 0))
-	block += progress_guarding
-	block += reading_bonus
-	if String(f.get("stance", "normal")) == "brace" or int(f.get("guard_defence", 0)) > 0:
-		block += 8
-		parry += 8
-	var late := _lateness_for(fid)
-	parry -= late
-	var table_mods := _table_self_mods(fid, info)
-	var table_lines: Array = table_mods.get("lines", [])
-	block += int(table_mods.get("block_mod", 0))
-	var lines: Array = []
-	var kind := String(info["kind"])
-	if kind == "attack" or kind == "talk":
-		hit = 50
-		lines.append("base 50")
-		var band_hit := int(BAND_HIT.get(band_name, 0))
-		hit += band_hit
-		lines.append("band %s %s" % [band_name, _signed(band_hit)])
-		var skill_hit := int(info["skill_level"]) * 4
-		hit += skill_hit
-		lines.append("skill %s" % _signed(skill_hit))
-		if progress_striking != 0:
-			hit += progress_striking
-			lines.append("striking %s" % _signed(progress_striking))
-		if reading_bonus != 0:
-			hit += reading_bonus
-			lines.append("reading hit %s" % _signed(reading_bonus))
-		hit += int(info["mods"].get("hit", 0))
-		if int(info["mods"].get("hit", 0)) != 0:
-			lines.append("category %s" % _signed(int(info["mods"].get("hit", 0))))
-		if int(info["reach"]) < distance_int():
-			hit -= 30
-			lines.append("out of reach -30")
-		var read := 0
-		if int(f.get("read_edge", 0)) > 0 and String(f.get("read_against", "")) == opponent_of(fid):
-			read = int(f.get("read_edge", 0))
-		hit += read
-		if read != 0:
-			lines.append("read %s" % _signed(read))
-		hit += stamina_adj
-		lines.append("stamina %s" % _signed(stamina_adj))
-		if item_adj != 0:
-			hit += item_adj
-			lines.append("carried items %s" % _signed(item_adj))
-		hit += int(env_s["hit"])
-		lines.append("environment %s" % _signed(int(env_s["hit"])))
-		var link := link_delta(fid, info.get("move", {}))
-		hit += int(link["hit"])
-		lines.append(String(link["text"]))
-		var tmod := _timing_mod(info.get("move", {}), String(other.get("phase", "idle")))
-		hit += tmod
-		lines.append("timing %s" % _signed(tmod))
-		if late != 0:
-			hit -= late
-			lines.append("late answer %s" % _signed(-late))
-		if bool(other.get("open", false)):
-			hit += 10
-			lines.append("defender open +10")
-		var guard := int(other.get("guard_defence", 0))
-		if guard > 0:
-			hit -= guard * 3
-			lines.append("guard %s" % _signed(-guard * 3))
-		hit += int(table_mods.get("hit_mod", 0))
-		for line: Variant in table_lines:
-			lines.append(String(line))
-		hit = clampi(hit, 5, 95)
-	else:
-		hit = 0
-		lines.append("no hit chance")
-		for line: Variant in table_lines:
-			lines.append(String(line))
-	if progress_guarding != 0:
-		lines.append("guarding %s" % _signed(progress_guarding))
-	if reading_bonus != 0:
-		lines.append("reading block %s" % _signed(reading_bonus))
-	block = clampi(block, 5, 95)
-	parry = clampi(parry, 5, 95)
-	var tags: Array = env_tags(fid)
-	for tag: Variant in tags:
-		lines.append("env " + String(tag))
-	return {
-		"hit": hit,
-		"block": block,
-		"parry": parry,
-		"lines": lines,
-		"lateness": late,
-		"env": env_s,
-		"env_tags": tags,
+	var state := {
+		"band": band(),
+		"distance": distance_int(),
+		"env": env_sum(fid),
+		"env_tags": env_tags(fid),
+		"progress_striking": _progress_bonus(fid, "striking"),
+		"progress_guarding": _progress_bonus(fid, "guarding"),
+		"reading_bonus": reading_bonus,
+		"creature_mode": creature_mode,
+		"clock": clock,
+		"rules": move_numbers,
+		"table_defs": _odds_table_defs(),
+		"min_percent": 5,
+		"max_percent": 95,
 	}
+	return Odds.preview(info, f, other, state)
 
 
 func percent_for_action(fid: String, action_id: String) -> Dictionary:
 	if not fighters.has(fid):
-		return {"hit": 0, "block": 0, "parry": 0, "lines": []}
+		return {"hit": 0, "land": 0, "block": 0, "parry": 0, "lines": []}
 	var info := _action_info(fid, action_id)
 	return _percent_core(fid, info)
 
@@ -3232,7 +3082,7 @@ func percent_for_action(fid: String, action_id: String) -> Dictionary:
 func percent_for_move(fid: String, move: Dictionary) -> Dictionary:
 	var f: Dictionary = fighters.get(fid, {})
 	if f.is_empty() or move.is_empty():
-		return {"hit": 0, "block": 0, "parry": 0, "lines": []}
+		return {"hit": 0, "land": 0, "block": 0, "parry": 0, "lines": []}
 	var mid := String(move["id"])
 	var fake: Dictionary = f.get("chosen_moves", {}).get(mid, {})
 	if fake.is_empty():
@@ -3356,162 +3206,17 @@ func choose_ring(fid: String, choice: String, record := true) -> Dictionary:
 
 
 func _ring_winner(a_ring: String, b_ring: String) -> String:
-	if a_ring.is_empty() or b_ring.is_empty() or a_ring == b_ring:
-		return ""
-	if String(RING_BEATS.get(a_ring, "")) == b_ring:
-		return "a"
-	if String(RING_BEATS.get(b_ring, "")) == a_ring:
-		return "b"
-	return ""
+	return Odds.ring_winner(a_ring, b_ring)
 
 
 func _table_moment_start(fid: String) -> int:
 	var f: Dictionary = fighters.get(fid, {})
 	var other: Dictionary = fighters.get(opponent_of(fid), {})
-	if f.is_empty() or other.is_empty():
-		return -1
-	var f_phase := String(f.get("phase", "idle"))
-	var o_phase := String(other.get("phase", "idle"))
-	var f_table := not String(f.get("move", {}).get("table_id", "")).is_empty()
-	var o_table := not String(other.get("move", {}).get("table_id", "")).is_empty()
-	if o_table and o_phase == "active":
-		return int(other["phase_start"])
-	if f_table and f_phase == "active":
-		return int(f["phase_start"])
-	if o_table and o_phase == "windup":
-		return int(other["phase_end"])
-	if f_table and f_phase == "windup":
-		return int(f["phase_end"])
-	return -1
+	return Odds.table_moment_start(f, other, clock)
 
 
 func _valid_ring_at(fid: String, moment_start: int) -> String:
-	var f: Dictionary = fighters.get(fid, {})
-	if f.is_empty() or bool(f.get("ring_late", false)):
-		return ""
-	var ring := String(f.get("ring_choice", ""))
-	if ring.is_empty():
-		return ""
-	var chosen := int(f.get("ring_chosen_clock", -1))
-	if chosen < 0:
-		return ""
-	if moment_start >= 0 and chosen >= moment_start:
-		return ""
-	return ring
-
-
-## The ring, move match-up and distance shifts for one fighter's action.
-## The same helper feeds the shown percent and the rolled percent.
-func _table_self_mods(fid: String, info: Dictionary) -> Dictionary:
-	var f: Dictionary = fighters.get(fid, {})
-	var other: Dictionary = fighters.get(opponent_of(fid), {})
-	var out := {
-		"hit_mod": 0,
-		"block_mod": 0,
-		"lines": [],
-		"ring": "",
-		"ring_win": false,
-		"ring_lose": false,
-		"move_win": false,
-		"move_lose": false,
-		"distance_mod": 0,
-		"late": false,
-	}
-	if f.is_empty() or other.is_empty():
-		return out
-	var moment_start := _table_moment_start(fid)
-	var own_ring := _valid_ring_at(fid, moment_start)
-	var other_ring := _valid_ring_at(opponent_of(fid), moment_start)
-	if creature_mode:
-		own_ring = _move_kind_from_info(info)
-		other_ring = _current_move_kind(opponent_of(fid))
-	var hit_mod := 0
-	var block_mod := 0
-	var lines: Array = []
-	var winner := _ring_winner(own_ring, other_ring)
-	if winner == "a":
-		var bonus := _rule_int("ring_bonus", 10)
-		hit_mod += bonus
-		block_mod += bonus
-		out["ring"] = "win"
-		out["ring_win"] = true
-		lines.append("ring %s beats %s +%d" % [own_ring, other_ring, bonus])
-	elif winner == "b":
-		var penalty := _rule_int("ring_penalty", 10)
-		hit_mod -= penalty
-		block_mod -= penalty
-		out["ring"] = "lose"
-		out["ring_lose"] = true
-		lines.append("ring %s loses to %s -%d" % [own_ring, other_ring, penalty])
-	var own_info_move: Dictionary = info.get("move", {})
-	var own_move_def := table_move_def(String(own_info_move.get("table_id", "")))
-	var other_move: Dictionary = other.get("move", {})
-	var other_phase := String(other.get("phase", "idle"))
-	var other_move_def := table_move_def(String(other_move.get("table_id", "")))
-	var own_late := false
-	if moment_start >= 0 and not own_move_def.is_empty():
-		own_late = int(f.get("move_started", -1)) >= moment_start
-	var other_late := false
-	if (
-		moment_start >= 0
-		and not other_move_def.is_empty()
-		and (other_phase == "windup" or other_phase == "active")
-	):
-		other_late = int(other.get("move_started", -1)) >= moment_start
-	if own_late or other_late:
-		out["late"] = true
-	if (
-		not own_move_def.is_empty()
-		and not other_move_def.is_empty()
-		and (other_phase == "windup" or other_phase == "active")
-		and not own_late
-		and not other_late
-	):
-		var own_id := String(own_move_def.get("id", ""))
-		var other_id := String(other_move_def.get("id", ""))
-		if String(own_move_def.get("beats", "")) == other_id:
-			var bonus2 := _rule_int("matchup_bonus", 15)
-			hit_mod += bonus2
-			block_mod += bonus2
-			out["move_win"] = true
-			lines.append("move beats %s +%d" % [other_id, bonus2])
-		elif String(other_move_def.get("beats", "")) == own_id:
-			var penalty2 := _rule_int("matchup_penalty", 15)
-			hit_mod -= penalty2
-			block_mod -= penalty2
-			out["move_lose"] = true
-			lines.append("move loses to %s -%d" % [other_id, penalty2])
-	if not own_move_def.is_empty():
-		var dist_mod := _distance_hit_mod()
-		hit_mod += dist_mod
-		out["distance_mod"] = dist_mod
-		lines.append("distance %s %s" % [band(), _signed(dist_mod)])
-	out["hit_mod"] = hit_mod
-	out["block_mod"] = block_mod
-	out["lines"] = lines
-	return out
-
-
-func _move_kind_from_info(info: Dictionary) -> String:
-	var move: Dictionary = info.get("move", {})
-	var tid := String(move.get("table_id", ""))
-	if not tid.is_empty():
-		var def := table_move_def(tid)
-		if not def.is_empty():
-			return String(def.get("kind", ""))
-	return String(move.get("kind", ""))
-
-
-func _current_move_kind(fid: String) -> String:
-	var f: Dictionary = fighters.get(fid, {})
-	var move: Dictionary = f.get("move", {})
-	var tid := String(move.get("table_id", ""))
-	if tid.is_empty():
-		return ""
-	var def := table_move_def(tid)
-	if not def.is_empty():
-		return String(def.get("kind", ""))
-	return String(move.get("kind", ""))
+	return Odds.valid_ring(fighters.get(fid, {}), moment_start)
 
 
 # --- picking 10, then 5, then 5 --------------------------------------------
