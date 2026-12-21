@@ -85,6 +85,12 @@ one use under the normal skill cap rules. There is a short wait between work
 acts, and the server remembers the wait when you log in again. You can work
 again after the wait.
 
+## How skills rise
+
+In Unacceptable Online, every skill starts at level 1. Each time you use a skill, it gains one use. At set use counts it rises one level, up to level 5. The skills panel shows a short line with the uses left to the next level, and when a skill rises in play you see one plain line with its new level and the uses needed for the next one. Level 5 is the top level.
+
+A higher skill level gives a bonus to the shown fight percent for hit, block and parry. The same bonus goes into the roll, so the shown percent and the rolled percent stay equal. The percent is always kept between 0 and 100. At the top level the bonus stops growing. The numbers live in game/rpg/skill_rules.json.
+
 ## Trade with the shop
 
 Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
