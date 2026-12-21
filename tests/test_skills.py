@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "game" / "rpg" / "skills.json"
+RULES = ROOT / "game" / "rpg" / "skill_rules.json"
 
 MARK = "PLACEHOLDER:"
 IDS = {
@@ -28,7 +29,7 @@ IDS = {
 BODIES = {"body", "hands", "head", "voice", "odd"}
 TAGS = {"sneak", "talk", "strike", "tend", "study", "carry", "wait", "take"}
 CAPS = [4, 10, 20, 35, 60]
-FIELDS = {"id", "name", "hint", "tag", "body", "cap"}
+FIELDS = {"id", "name", "hint", "tag", "body"}
 
 
 def load():
@@ -63,9 +64,22 @@ class TestSkills:
         for entry in entries():
             assert entry["tag"] in TAGS, entry["id"]
 
-    def test_every_cap_is_the_same_five_levels(self):
+    def test_every_skill_uses_the_shared_rules_file(self):
+        rules = json.loads(RULES.read_text(encoding="utf-8"))
+        assert rules["level_min"] == 1
+        assert rules["level_cap"] == 5
+        assert rules["uses_per_level"] == 4
+        assert rules["bonus_per_level"] == 1
+        steps = rules["level_cap"] - rules["level_min"]
+        assert len(rules["growth_curve"]) >= steps
+        thresholds = []
+        total = 0
+        for index in range(steps):
+            total += rules["uses_per_level"] + rules["growth_curve"][index]
+            thresholds.append(total)
+        assert thresholds == CAPS[:steps], thresholds
         for entry in entries():
-            assert entry["cap"] == CAPS, entry["id"]
+            assert "cap" not in entry, entry["id"]
 
     def test_ids_are_unique(self):
         ids = [entry["id"] for entry in entries()]
