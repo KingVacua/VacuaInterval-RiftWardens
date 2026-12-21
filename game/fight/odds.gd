@@ -35,7 +35,11 @@ static func preview(
 	var max_percent := maxi(min_percent, int(state.get("max_percent", DEFAULT_MAX_PERCENT)))
 	var move_kind := String(move.get("kind", "attack"))
 	var move_dict := _dict_or_empty(move.get("move", {}))
-	var skill_level := int(move.get("skill_level", 0))
+	var skill_bonus := int(move.get("skill_bonus", -1))
+	if skill_bonus < 0:
+		# Old callers that still pass a level get the same bonus rule.
+		var old_level := int(move.get("skill_level", 0))
+		skill_bonus = maxi(0, old_level - 1) if old_level > 0 else 0
 	var mods := _dict_or_empty(move.get("mods", {}))
 	var reach := int(move.get("reach", 0))
 	var stamina := int(attacker.get("stamina", 5))
@@ -50,8 +54,8 @@ static func preview(
 	var parry := 20
 	block += int(BAND_BLOCK.get(band_name, 0))
 	parry += int(BAND_PARRY.get(band_name, 0))
-	block += skill_level * 3
-	parry += skill_level * 6
+	block += skill_bonus * 3
+	parry += skill_bonus * 6
 	block += stamina - 5
 	parry += stamina - 5
 	block += item_adj
@@ -78,7 +82,7 @@ static func preview(
 		var band_hit := int(BAND_HIT.get(band_name, 0))
 		hit += band_hit
 		lines.append("band %s %s" % [band_name, _signed(band_hit)])
-		var skill_hit := skill_level * 4
+		var skill_hit := skill_bonus * 4
 		hit += skill_hit
 		lines.append("skill %s" % _signed(skill_hit))
 		if progress_striking != 0:
