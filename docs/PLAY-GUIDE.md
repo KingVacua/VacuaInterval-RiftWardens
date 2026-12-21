@@ -122,6 +122,16 @@ no final value yet is marked as a placeholder in the panel.
 A new character, an empty bag and a full bag all read plainly. No items says so
 in one line, and a full bag lists every item kind with its count.
 
+## Rare and mystic item caps
+
+In Unacceptable Online, rare and mystic items have a carry cap: the most copies
+one character may hold. If you try to buy, take, withdraw, trade for or receive
+a rare or mystic item past your carry cap, the action is refused with one plain
+line naming the item and its cap. Nothing moves and the item is never silently
+dropped. Banked items are not carried, so they do not count toward the cap.
+The caps are placeholders for Jermont to set and live in
+`game/rpg/rare_limits.json`; see `docs/RARE-LIMITS.md` for the plain rules.
+
 ## Trade with the shop
 
 Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press

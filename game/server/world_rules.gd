@@ -16,6 +16,7 @@ extends RefCounted
 ## that touches a file; a database later replaces that one file.
 
 const Rules := preload("res://rpg/rules.gd")
+const RareLimits := preload("res://rpg/rare_limits.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
@@ -348,6 +349,12 @@ var beats: Dictionary = {}
 var party: Dictionary = {}
 var roles: Array = []
 var items: Dictionary = {}
+## Loaded rare and mystic item caps. Empty when the world is not started.
+var rare_limits: Dictionary = {}
+## The rare limits data path; tests can point it at a temporary file.
+var rare_limits_path := RareLimits.PATH
+## The fight item data path used for effect caps; tests can point it elsewhere.
+var fight_items_path := RareLimits.FIGHT_ITEMS_PATH
 var traits: Dictionary = {}
 var rituals: Dictionary = {}
 var hints: Dictionary = {}
@@ -465,6 +472,14 @@ func start(path: String, save_path := "") -> bool:
 		beats[String(beat["id"])] = beat
 	roles = Rules.load_roles()
 	items = Rules.load_items()
+	rare_limits = RareLimits.load_config(rare_limits_path)
+	var rare_errors: Array = RareLimits.validate(
+		rare_limits, items, RareLimits.load_fight_items(fight_items_path), rare_limits_path
+	)
+	if not rare_errors.is_empty():
+		errors.append_array(rare_errors)
+		_abort_start()
+		return false
 	traits = Method.load_traits()
 	rituals = Method.load_rituals()
 	hints = Method.load_hints()
@@ -511,6 +526,7 @@ func start(path: String, save_path := "") -> bool:
 	talk.setup(env.total_minutes())
 	trade = WorldTrade.new()
 	trade.setup()
+	trade.rare_limits = rare_limits
 	bank = WorldBank.new()
 	bank.setup()
 	ground = WorldGround.new()
@@ -614,6 +630,7 @@ func _abort_start() -> void:
 	ground = null
 	creatures = null
 	shop = null
+	rare_limits = {}
 	interactives = null
 	env = null
 	_routine_state_loaded = false
@@ -1107,6 +1124,9 @@ func _join_event(name: String, payload: Dictionary) -> Dictionary:
 		var moving: Array = []
 		for _i: int in count:
 			moving.append(item_id)
+		var carry: String = trade.carry_refusal(name, moving)
+		if not carry.is_empty():
+			return _no_change(name, carry)
 		trade.add_items(name, moving)
 		if not (party.get("items", []) as Array).has(item_id):
 			(party["items"] as Array).append(item_id)
@@ -3647,6 +3667,17 @@ func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionar
 			"ignored": WorldTrade.NO_ITEM_LINE,
 			"deliver": missing,
 		}
+	var carry: String = trade.carry_refusal(to_name, give)
+	if carry.is_empty():
+		carry = trade.carry_refusal(from_name, want)
+	if not carry.is_empty():
+		var capped := _cancel_trade(id, carry, false)
+		return {
+			"view": view(name),
+			"changed": false,
+			"ignored": carry,
+			"deliver": capped,
+		}
 	trade.remove(id)
 	trade.remove_items(from_name, give)
 	trade.remove_items(to_name, want)
@@ -3784,10 +3815,13 @@ func _bank_withdraw(name: String, payload: Dictionary) -> Dictionary:
 	var item_id := _bank_item(payload)
 	if item_id.is_empty() or bank.count_item(name, item_id) < count:
 		return _no_change(name, WorldBank.BANK_NO_ITEM_LINE)
-	bank.remove_items(name, item_id, count)
 	var moving: Array = []
 	for i in count:
 		moving.append(item_id)
+	var carry: String = trade.carry_refusal(name, moving)
+	if not carry.is_empty():
+		return _no_change(name, carry)
+	bank.remove_items(name, item_id, count)
 	trade.add_items(name, moving)
 	if not (party.get("items", []) as Array).has(item_id):
 		(party["items"] as Array).append(item_id)
@@ -3969,6 +4003,9 @@ func _shop_buy(name: String, payload: Dictionary) -> Dictionary:
 	var price := WorldShop.buy_price(shop_config, item_id)
 	if shop.wallet_of(name) < price:
 		return _no_change(name, WorldShop.NOT_ENOUGH_MONEY_LINE)
+	var carry: String = trade.carry_refusal(name, [item_id])
+	if not carry.is_empty():
+		return _no_change(name, carry)
 	shop.add_wallet(name, -price)
 	life.shop_stock -= 1
 	trade.add_items(name, [item_id])
@@ -4085,6 +4122,9 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 			for _i in count:
 				item_list.append(item_id)
 			if trade != null:
+				var carry: String = trade.carry_refusal(name, item_list)
+				if not carry.is_empty():
+					return _no_change(name, carry)
 				trade.add_items(name, item_list)
 			if not (party.get("items", []) as Array).has(item_id):
 				(party["items"] as Array).append(item_id)
@@ -4244,13 +4284,16 @@ func _take_ground(name: String, payload: Dictionary) -> Dictionary:
 	if have <= 0:
 		return _no_change(name, WorldGround.NOTHING_LINE)
 	var amount := mini(count, have)
+	var moving: Array = []
+	for i in amount:
+		moving.append(item_id)
+	var carry: String = trade.carry_refusal(name, moving)
+	if not carry.is_empty():
+		return _no_change(name, carry)
 	if trade.inventory_of(name).size() + amount > WorldGround.MAX_HELD_ITEMS:
 		return _no_change(name, WorldGround.NO_ROOM_LINE)
 	ground.remove_items(here, item_id, amount, map_id)
 	_note_event_ground_taken(map_id, here, item_id, amount)
-	var moving: Array = []
-	for i in amount:
-		moving.append(item_id)
 	trade.add_items(name, moving)
 	if not (party.get("items", []) as Array).has(item_id):
 		(party["items"] as Array).append(item_id)
@@ -5330,10 +5373,17 @@ func _apply_item(data: Dictionary, owner := "") -> void:
 	var give := String(data.get("give", ""))
 	var take := String(data.get("take", ""))
 	if not give.is_empty():
-		Rules.give_item(party, give)
-		if not owner.is_empty() and players.has(owner):
-			trade.add_items(owner, [give])
-			_cancel_trade_for_player(owner, WorldTrade.INVENTORY_LINE, true)
+		if not owner.is_empty() and players.has(owner) and trade != null:
+			var carry: String = trade.carry_refusal(owner, [give])
+			if not carry.is_empty():
+				Rules.add_log(party, carry)
+				players[owner]["line"] = carry
+			else:
+				Rules.give_item(party, give)
+				trade.add_items(owner, [give])
+				_cancel_trade_for_player(owner, WorldTrade.INVENTORY_LINE, true)
+		else:
+			Rules.give_item(party, give)
 	if not take.is_empty():
 		Rules.take_item(party, take)
 		var holder := owner
