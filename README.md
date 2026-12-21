@@ -2,6 +2,8 @@
 
 Unacceptable Online - a multiplayer massive online game (MMO) tied to the Unacceptable graphic novel, with pre-push audit and role-based member control.
 
+In a fight, Unacceptable Online shows the percent to land your current choice and the percent to block the opponent's visible tell, with the posture triangle press beats hold, hold beats ground, ground beats press.
+
 ## Genre
 
 Multiplayer massive online game (MMO): a persistent shared world, many concurrent players, roles and party/guild-style groups. The current prototype runs 2-4 players on a dedicated authoritative server (see `docs/network-contract.json`) and is growing toward a massive online world.

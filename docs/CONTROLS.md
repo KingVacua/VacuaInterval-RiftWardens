@@ -111,6 +111,13 @@ returns one plain line for each refusal.
 | Fight move 9 | `9` | Right stick down | Use fight move 9. |
 | Fight move 10 | `0` | Right stick right | Use fight move 10. |
 
+Read the fight percents as you play. The fight odds preview shows the percent
+to land your current choice and the percent to block the opponent's visible
+tell, plus the posture triangle: press beats hold, hold beats ground, ground
+beats press. The labels are placeholders until Jermont names them. When the
+opponent hides their intent, it shows a set and range of every posture the
+tell allows, never the hidden choice. It adds no key or button binding.
+
 ### Menus
 
 | Action | Keyboard and mouse | Controller | What it does |
