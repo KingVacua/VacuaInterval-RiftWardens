@@ -4720,6 +4720,71 @@ func _table_fight(seed_in := 7) -> Fight:
 	return f
 
 
+## Drives one creature round like Fight.creature_play and returns the locked
+## active moment for each side, so a test can compare the applied percent
+## with the clock-locked percent during the round.
+func _creature_play_capture(f: Fight, move_id: String) -> Dictionary:
+	var before := f.log.size()
+	if not f.creature_mode or f.finished:
+		return {"ok": false, "line": "the fight is over", "plans": {}}
+	var action_id := String(move_id)
+	if not action_id.begins_with("table:"):
+		action_id = "table:" + action_id
+	var tid := action_id.trim_prefix("table:")
+	if f.table_move_def(tid).is_empty() or tid.begins_with("c_"):
+		return {"ok": false, "line": "that move is not offered", "plans": {}}
+	var check: Dictionary = f.action_check("left", action_id)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "line": String(check.get("reason", "the move cannot work")), "plans": {}}
+	if not f._replaying:
+		f.journal.append({"kind": "creature_play", "fid": "left", "id": action_id})
+	f.awaiting_creature_pick = false
+	var pending := f.creature_pending_intent
+	var left_ans: Dictionary = f.begin_move("left", action_id, false)
+	if not bool(left_ans.get("ok", false)):
+		f.awaiting_creature_pick = true
+		return {"ok": false, "line": String(left_ans.get("line", "the move cannot start")), "plans": {}}
+	if not pending.is_empty():
+		f.begin_move("right", "table:" + pending, false)
+	var plans := {}
+	var guard := 0
+	while (
+		not f.finished
+		and guard < 600
+		and (
+			String(f.fighters["left"]["phase"]) != "idle"
+			or String(f.fighters["right"]["phase"]) != "idle"
+			or bool(f.fighters["left"]["staggered"])
+			or bool(f.fighters["left"]["down"])
+			or bool(f.fighters["right"]["staggered"])
+			or bool(f.fighters["right"]["down"])
+		)
+	):
+		f._advance_one()
+		guard += 1
+		for fid: String in ["left", "right"]:
+			var plan: Dictionary = f.fighters[fid].get("table_plan", {})
+			if not plan.is_empty() and not plans.has(fid):
+				plans[fid] = plan.duplicate(true)
+	if not f.finished and f.creature_round >= Fight.MAX_ROUNDS:
+		f._finish_by_rounds()
+	if f.finished:
+		f.creature_pending_intent = ""
+		f.creature_pending_tell = ""
+		f.creature_pending_tell_clear = false
+		f.creature_pending_clear_tell = ""
+	else:
+		f._creature_next_round()
+	f.last_lines = f.log.slice(before)
+	return {
+		"ok": true,
+		"line": String(f.last_lines[-1]) if not f.last_lines.is_empty() else "",
+		"lines": f.last_lines.duplicate(),
+		"plans": plans,
+		"round": f.creature_round,
+	}
+
+
 func _training_fight(seed_in := 7, step := -1) -> Fight:
 	var party := _party()
 	var f := Fight.new()
@@ -7446,11 +7511,29 @@ func _test_wild_creature_reading_skill() -> void:
 					_fail("the state percent differs from the chosen move button percent")
 				if int(st.get("reading", {}).get("shown_hit", -2)) != shown_h or int(st.get("reading", {}).get("shown_block", -2)) != shown_b:
 					_fail("the reading shown percents differ from the shown move percents")
+			var preview_now: Dictionary = check_fight.percent_for_action("left", pick)
+			if (
+				shown_h != int(preview_now.get("hit", -1))
+				or shown_b != int(preview_now.get("block", -2))
+			):
+				_fail(
+					(
+						"the pick preview percent differs from the odds code in seed "
+						+ str(seed_i)
+						+ ": "
+						+ str(shown_pct)
+						+ " vs "
+						+ str(preview_now)
+					)
+				)
 			var before_lines := check_fight.log.size()
-			var played := check_fight.creature_play("left", pick)
+			var played := _creature_play_capture(check_fight, pick)
 			if not bool(played.get("ok", false)):
 				_fail("a shown percent round was refused: " + str(played))
 				break
+			var plans: Dictionary = played.get("plans", {})
+			var left_plan: Dictionary = plans.get("left", {})
+			var right_plan: Dictionary = plans.get("right", {})
 			var saw_left := false
 			var saw_creature := false
 			for i in range(before_lines, check_fight.log.size()):
@@ -7458,13 +7541,41 @@ func _test_wild_creature_reading_skill() -> void:
 				if line.contains(": vanguard: ") and line.contains("Chance: hit "):
 					saw_left = true
 					var used := _chance_from_line(line)
-					if int(used.get("hit", -1)) != shown_h:
-						_fail("shown hit percent " + str(shown_h) + " differs from applied in seed " + str(seed_i) + ": " + line)
+					if left_plan.is_empty():
+						_fail("the left move had no locked active moment in seed " + str(seed_i))
+					elif (
+						int(used.get("hit", -1)) != int(left_plan.get("hit", -2))
+						or int(used.get("block", -1)) != int(left_plan.get("block", -2))
+					):
+						_fail(
+							(
+								"the applied left percent differs from the locked active moment in seed "
+								+ str(seed_i)
+								+ ": "
+								+ line
+								+ " vs "
+								+ str(left_plan)
+							)
+						)
 				if line.contains(": PLACEHOLDER: Wild Creature 1 ") and line.contains("Chance: hit "):
 					saw_creature = true
 					var used2 := _chance_from_line(line)
-					if int(used2.get("block", -1)) != shown_b:
-						_fail("shown block percent " + str(shown_b) + " differs from applied in seed " + str(seed_i) + ": " + line)
+					if right_plan.is_empty():
+						_fail("the creature move had no locked active moment in seed " + str(seed_i))
+					elif (
+						int(used2.get("hit", -1)) != int(right_plan.get("hit", -2))
+						or int(used2.get("block", -1)) != int(right_plan.get("block", -2))
+					):
+						_fail(
+							(
+								"the applied creature percent differs from the locked active moment in seed "
+								+ str(seed_i)
+								+ ": "
+								+ line
+								+ " vs "
+								+ str(right_plan)
+							)
+						)
 			if not check_fight.finished and (not saw_left or not saw_creature):
 				_fail("a creature round did not use both shared active lines in seed " + str(seed_i))
 				break

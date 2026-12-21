@@ -71,6 +71,7 @@ func _expected_odds(
 	var reading_bonus := 0
 	if f.creature_mode:
 		reading_bonus = int(f.fighters["left"].get("creature_read_bonus", 0))
+	var factors: Dictionary = f.odds_clock_factors("left", other)
 	var state := {
 		"band": f.band(),
 		"distance": f.distance_int(),
@@ -87,6 +88,8 @@ func _expected_odds(
 		"max_percent": 95,
 		"own_ring": own_kind,
 		"posture": posture,
+		"time_factor": factors.get("time_factor", {"hit": 1.0, "block": 1.0}),
+		"stamina_factor": float(factors.get("stamina_factor", 1.0)),
 	}
 	return Odds.preview(info, f.fighters["left"], other, state)
 

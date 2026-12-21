@@ -489,6 +489,9 @@ static func odds_preview_text(state_now: Dictionary) -> String:
 	var triangle := String(preview.get("triangle", ""))
 	if not triangle.is_empty():
 		lines.append("PLACEHOLDER: Posture triangle: " + triangle + ".")
+	var factor_line := String(preview.get("factor_line", ""))
+	if not factor_line.is_empty():
+		lines.append(factor_line)
 	return "\n".join(PackedStringArray(lines))
 
 
@@ -527,6 +530,9 @@ func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> Str
 		"Percent: hit %d%%, block %d%%.\n"
 		% [int(pct_now.get("hit", 0)), int(pct_now.get("block", 0))]
 	).replace("%", "%%")
+	var percent_factor_line := String(pct_now.get("factor_line", ""))
+	if not percent_factor_line.is_empty():
+		percent_line += percent_factor_line + "\n"
 	var lines: Array = state.get("env_lines", [])
 	var env_text := "\n".join(PackedStringArray(lines))
 	var ring: Dictionary = state.get("ring", {})
