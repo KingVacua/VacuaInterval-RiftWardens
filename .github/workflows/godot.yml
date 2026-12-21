@@ -224,6 +224,28 @@ jobs:
             exit 1
           fi
           echo "The skills panel shows every skill, refreshes on the next frame, stops the world, and uses a rebindable key and button."
+      - name: Character sheet check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/character_sheet_check.gd > character_sheet.log 2>&1
+          code=$?
+          set -e
+          cat character_sheet.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Character sheet check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "CHARACTER SHEET OK" character_sheet.log; then
+            echo "::error title=Character sheet check failed::the log has no CHARACTER SHEET OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" character_sheet.log; then
+            echo "::error title=Character sheet check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The character sheet shows stats, experience, skills and carried items, reads item effects from the odds code, and opens from a rebindable key and button."
       - name: Server check (blocking)
         shell: bash
         run: |
