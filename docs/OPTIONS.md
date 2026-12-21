@@ -29,6 +29,9 @@ The Controls tab includes the town event key: **Join event** (`J` or D-pad left)
 takes part in the world event active in your place. It adds no menu; the same
 button is on the town screen when an event is on.
 
+The Controls tab also includes the character sheet panel key: **Character
+sheet** (`V` or right stick up) opens or closes the panel. It adds no setting.
+
 Party commands use the normal chat line and add no key binding. Type `party <name>`
 to invite a nearby player, then the invited player types `party accept` or
 `party decline`. Any member types `party leave` to leave, and the leader types

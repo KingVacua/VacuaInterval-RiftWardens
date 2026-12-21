@@ -105,6 +105,23 @@ restart or a reopen. The panel reads the same skill lines as the sheet from the
 same skill rules in game/rpg/skill_rules.json. An unknown skill in an old save
 is skipped, and the panel never shows a negative or empty number.
 
+## Read the character sheet
+
+Press `V` or right stick up to open or close the character sheet panel. You can
+rebind the Character sheet action in **Controls and options** like every other
+control. The panel stops the world while it is open.
+
+The panel shows your character in one place: stats from the role data,
+experience to spend and in total, every skill with its level and the uses left
+to the next level, each carried item with its count and its fight effect from
+the item data, and one fight carry line. The fight carry line comes from the
+same odds code as the fight odds preview, on the same baseline as the manual
+odds table, so it never adds a second formula. Every name and number that has
+no final value yet is marked as a placeholder in the panel.
+
+A new character, an empty bag and a full bag all read plainly. No items says so
+in one line, and a full bag lists every item kind with its count.
+
 ## Trade with the shop
 
 Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
