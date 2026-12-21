@@ -56,7 +56,7 @@ jobs:
           python-version: '3.12'
       - name: Validate JSON contracts
         run: |
-          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/rpg/characters.json', 'game/rpg/items.json', 'game/rpg/traits.json', 'game/rpg/rituals.json', 'game/rpg/skills.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
+          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/rpg/characters.json', 'game/rpg/items.json', 'game/rpg/rare_limits.json', 'game/rpg/traits.json', 'game/rpg/rituals.json', 'game/rpg/skills.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
           echo "JSON contracts are valid."
 
   headless:
@@ -246,6 +246,28 @@ jobs:
             exit 1
           fi
           echo "The character sheet shows stats, experience, skills and carried items, reads item effects from the odds code, and opens from a rebindable key and button."
+      - name: Rare limits check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/rare_limits_check.gd > rare_limits.log 2>&1
+          code=$?
+          set -e
+          cat rare_limits.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Rare limits check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "RARE LIMITS OK" rare_limits.log; then
+            echo "::error title=Rare limits check failed::the log has no RARE LIMITS OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" rare_limits.log; then
+            echo "::error title=Rare limits check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The rare limits file loads, each bad file refuses start with one plain line, and a carry over the cap is refused without loss."
       - name: Server check (blocking)
         shell: bash
         run: |
