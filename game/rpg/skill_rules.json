@@ -1,0 +1,8 @@
+{
+  "note": "How every skill turns uses into a level and a bonus. The first level costs uses_per_level uses. Each later level costs uses_per_level plus the next growth_curve value. The level never passes level_cap. Every level above level_min adds bonus_per_level to checks and fight odds.",
+  "level_min": 1,
+  "level_cap": 5,
+  "uses_per_level": 4,
+  "growth_curve": [0, 2, 6, 11, 21],
+  "bonus_per_level": 1
+}

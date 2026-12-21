@@ -8,6 +8,8 @@ extends SceneTree
 ## Prints "FIGHT OK" and exits 0, or lists the failures and exits 1.
 
 const Fight := preload("res://fight/fight.gd")
+const Odds := preload("res://fight/odds.gd")
+const OddsReader := preload("res://tables/odds_reader.gd")
 const FightDraw := preload("res://fight/fight_draw.gd")
 const Ink := preload("res://art/ink.gd")
 const Palette := preload("res://world/palette.gd")
@@ -90,6 +92,10 @@ func _run() -> void:
 	_test_ten_start_moves()
 	_test_table_matchups()
 	_test_table_distance_percent_and_late()
+	_test_odds_pure_function_extremes()
+	_test_odds_25_percent_rolls()
+	_test_odds_shown_equals_rolled_every_kind_and_posture()
+	_test_odds_table_matches_function()
 	_test_table_choices_change_the_outcome()
 	_test_table_client_and_server()
 	_test_training_partner_config()
@@ -5584,6 +5590,268 @@ func _test_table_client_and_server() -> void:
 	wclient.link = Callable()
 	wclient.queue_free()
 	world.queue_free()
+
+
+func _odds_attacker() -> Dictionary:
+	return {
+		"id": "you",
+		"stamina": 5,
+		"items": [],
+		"used_items": [],
+		"stance": "normal",
+		"guard_defence": 0,
+		"read_edge": 0,
+		"read_against": "",
+		"last_move": {},
+		"phase": "idle",
+		"phase_start": 0,
+		"phase_end": 0,
+		"move": {},
+		"ring_choice": "",
+		"ring_late": false,
+		"ring_chosen_clock": -1,
+		"move_started": -1,
+	}
+
+
+func _odds_opponent() -> Dictionary:
+	return {
+		"id": "opponent",
+		"stamina": 5,
+		"items": [],
+		"used_items": [],
+		"stance": "normal",
+		"guard_defence": 0,
+		"read_edge": 0,
+		"read_against": "",
+		"last_move": {},
+		"phase": "idle",
+		"phase_start": 0,
+		"phase_end": 0,
+		"move": {},
+		"ring_choice": "",
+		"ring_late": false,
+		"ring_chosen_clock": -1,
+		"move_started": -1,
+	}
+
+
+func _odds_state(extra := {}) -> Dictionary:
+	var doc: Dictionary = {}
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/moves.json"))
+	if typeof(raw) == TYPE_DICTIONARY:
+		doc = raw
+	var defs := {}
+	for raw_move: Variant in doc.get("moves", []):
+		if typeof(raw_move) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw_move
+		defs[String(entry.get("id", ""))] = entry
+	var state := {
+		"band": "close",
+		"distance": 0,
+		"env": {"hit": 0, "block": 0, "parry": 0},
+		"env_tags": [],
+		"progress_striking": 0,
+		"progress_guarding": 0,
+		"reading_bonus": 0,
+		"creature_mode": false,
+		"clock": 0,
+		"rules": doc.get("rules", {}),
+		"table_defs": defs,
+		"own_ring": "press",
+		"posture": "press",
+	}
+	for key: Variant in extra:
+		state[key] = extra[key]
+	return state
+
+
+func _test_odds_pure_function_extremes() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/moves.json"))
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("moves.json did not parse for the pure odds test")
+		return
+	var moves: Array = (raw as Dictionary).get("moves", [])
+	if moves.is_empty() or typeof(moves[0]) != TYPE_DICTIONARY:
+		_fail("moves.json has no first move for the pure odds test")
+		return
+	var base_info: Dictionary = OddsReader.table_move_info(moves[0])
+	var low_info: Dictionary = base_info.duplicate(true)
+	low_info["mods"] = {"hit": -1000, "block": -1000, "parry": -1000}
+	low_info["skill_level"] = 0
+	var low_state: Dictionary = _odds_state({"env": {"hit": -1000, "block": -1000, "parry": -1000}})
+	var low: Dictionary = Odds.preview(low_info, _odds_attacker(), _odds_opponent(), low_state)
+	if int(low.get("land", -1)) != 0 or int(low.get("block", -1)) != 0:
+		_fail("the pure odds function did not return 0 at the low extreme: " + str(low))
+	var high_info: Dictionary = base_info.duplicate(true)
+	high_info["mods"] = {"hit": 1000, "block": 1000, "parry": 1000}
+	high_info["skill_level"] = 100
+	var high_state: Dictionary = _odds_state({"env": {"hit": 1000, "block": 1000, "parry": 1000}})
+	var high: Dictionary = Odds.preview(high_info, _odds_attacker(), _odds_opponent(), high_state)
+	if int(high.get("land", -1)) != 100 or int(high.get("block", -1)) != 100:
+		_fail("the pure odds function did not return 100 at the high extreme: " + str(high))
+	for band_name: String in ["close", "near", "mid", "far"]:
+		for env_value: int in [-1000, 0, 1000]:
+			var state: Dictionary = _odds_state(
+				{
+					"band": band_name,
+					"env": {"hit": env_value, "block": env_value, "parry": env_value},
+				}
+			)
+			var pct: Dictionary = Odds.preview(base_info, _odds_attacker(), _odds_opponent(), state)
+			for key: String in ["land", "block"]:
+				if not pct.has(key):
+					_fail("the pure odds result has no " + key + ": " + str(pct))
+					continue
+				var value := int(pct[key])
+				if value < 0 or value > 100:
+					_fail("the pure odds " + key + " left 0..100: " + str(pct))
+	var first: Dictionary = Odds.preview(base_info, _odds_attacker(), _odds_opponent(), _odds_state())
+	var second: Dictionary = Odds.preview(base_info, _odds_attacker(), _odds_opponent(), _odds_state())
+	if (
+		int(first.get("land", -1)) != int(second.get("land", -2))
+		or int(first.get("block", -1)) != int(second.get("block", -2))
+	):
+		_fail("the pure odds function changed between two calls with the same state")
+
+
+func _test_odds_25_percent_rolls() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://fight/moves.json"))
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("moves.json did not parse for the 25 percent odds test")
+		return
+	var moves: Array = (raw as Dictionary).get("moves", [])
+	if moves.is_empty() or typeof(moves[0]) != TYPE_DICTIONARY:
+		_fail("moves.json has no first move for the 25 percent odds test")
+		return
+	var info: Dictionary = OddsReader.table_move_info(moves[0])
+	info["mods"] = {"hit": -50, "block": 0, "parry": 0}
+	var pct: Dictionary = Odds.preview(info, _odds_attacker(), _odds_opponent(), _odds_state())
+	if int(pct.get("land", -1)) != 25:
+		_fail("the 25 percent test move did not show 25: " + str(pct))
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261021
+	var hits := 0
+	var rolls := 20000
+	for i in rolls:
+		var roll := rng.randi_range(1, 100)
+		if roll <= int(pct["land"]):
+			hits += 1
+	var ratio := float(hits) / float(rolls)
+	print("ODDS 25 PERCENT: %d of %d rolls (%.4f)" % [hits, rolls, ratio])
+	if ratio < 0.23 or ratio > 0.27:
+		_fail(
+			(
+				"the 25 percent move landed "
+				+ str(ratio)
+				+ " over "
+				+ str(rolls)
+				+ " fixed-seed rolls, outside 0.23 to 0.27"
+			)
+		)
+
+
+func _test_odds_shown_equals_rolled_every_kind_and_posture() -> void:
+	var move_for_kind := {"press": "m1", "hold": "m2", "give_ground": "m3"}
+	for kind: String in ["press", "hold", "give_ground"]:
+		for posture: String in ["press", "hold", "give_ground"]:
+			var f := _table_fight(7)
+			f.choose_ring("left", kind)
+			f.choose_ring("right", posture)
+			var action_id := "table:" + String(move_for_kind[kind])
+			var started: Dictionary = f.begin_move("left", action_id)
+			if not bool(started.get("ok", false)):
+				_fail("an odds test move did not start for " + kind + " vs " + posture + ": " + str(started))
+				continue
+			var core: Dictionary = f._percent_core("left", f._action_info("left", action_id))
+			if int(core.get("land", -1)) != int(core.get("hit", -2)):
+				_fail("the pure odds land number differs from the fight hit number: " + str(core))
+			var shown := {}
+			var guard := 0
+			while not f.finished and guard < 20:
+				guard += 1
+				f.advance(1)
+				var moment: Dictionary = f.state_for("you").get("moment", {})
+				if String(moment.get("attacker", "")) == "left" and bool(moment.get("locked", false)):
+					shown = moment.duplicate(true)
+					break
+			if shown.is_empty():
+				_fail("no locked moment for " + kind + " vs " + posture)
+				continue
+			var before_log := f.log.size()
+			var used := {}
+			guard = 0
+			while guard < 20 and used.is_empty() and not f.finished:
+				guard += 1
+				f.advance(1)
+				for i in range(before_log, f.log.size()):
+					var line := String(f.log[i])
+					if line.contains(": vanguard: ") and line.contains("Chance: hit "):
+						used = _chance_from_line(line)
+			if used.is_empty():
+				_fail("no rolled percent line for " + kind + " vs " + posture)
+				continue
+			if (
+				int(shown.get("hit", -1)) != int(used.get("hit", -2))
+				or int(shown.get("block", -1)) != int(used.get("block", -2))
+			):
+				_fail(
+					(
+						"the shown percent differs from the rolled percent for "
+						+ kind
+						+ " vs "
+						+ posture
+						+ ": "
+						+ str(shown)
+						+ " vs "
+						+ str(used)
+					)
+				)
+
+
+func _test_odds_table_matches_function() -> void:
+	var table: Dictionary = OddsReader.load_table()
+	if table.is_empty():
+		_fail("game/tables/odds.json is missing, invalid or empty")
+		return
+	if String(table.get("source", "")) != "game/fight/odds.gd":
+		_fail("odds.json does not name game/fight/odds.gd as its source: " + str(table.get("source", "")))
+	if not String(table.get("generator", "")).contains("tools/make_odds_table.py"):
+		_fail("odds.json does not name tools/make_odds_table.py as its generator")
+	var cells: Variant = table.get("cells", null)
+	if typeof(cells) != TYPE_DICTIONARY or (cells as Dictionary).size() != OddsReader.MOVE_KINDS.size():
+		_fail("odds.json does not have one row per move kind: " + str(cells))
+	var expected: Dictionary = OddsReader.build_cells()
+	for kind: String in OddsReader.MOVE_KINDS:
+		for posture: String in OddsReader.POSTURES:
+			var got: Dictionary = OddsReader.read_cell(table, kind, posture)
+			var raw_want: Variant = expected.get(kind, {}).get(posture, {})
+			if got.is_empty() or typeof(raw_want) != TYPE_DICTIONARY:
+				_fail("odds table cell missing for " + kind + " vs " + posture)
+				continue
+			var want: Dictionary = raw_want
+			if (
+				int(got.get("land", -1)) != int(want.get("land", -2))
+				or int(got.get("block", -1)) != int(want.get("block", -2))
+			):
+				_fail(
+					(
+						"odds table cell drifted from the function for "
+						+ kind
+						+ " vs "
+						+ posture
+						+ ": "
+						+ str(got)
+						+ " vs "
+						+ str(want)
+					)
+				)
+			for key: String in ["land", "block"]:
+				var value := int(got.get(key, -1))
+				if value < 0 or value > 100:
+					_fail("odds table " + key + " left 0..100 for " + kind + " vs " + posture + ": " + str(got))
 
 
 func _test_training_partner_config() -> void:

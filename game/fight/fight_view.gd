@@ -34,6 +34,7 @@ var _timer: Timer
 @onready var _title: Label = $Panel/Margin/Rows/Title
 @onready var _status: Label = $Panel/Margin/Rows/Status
 @onready var _result: Label = $Panel/Margin/Rows/Result
+@onready var _odds: Label = $Panel/Margin/Rows/Odds
 @onready var _notice: Label = $Panel/Margin/Rows/Notice
 @onready var _log: Label = $Panel/Margin/Rows/Scroll/Log
 @onready var _moves: GridContainer = $Panel/Margin/Rows/Moves
@@ -104,6 +105,8 @@ func show_state(new_state: Dictionary, lines: Array = [], refused: String = "") 
 	var right: Dictionary = state.get("fighters", {}).get("right", {})
 	_status.text = _status_text(state, left, right)
 	_result.text = _result_text(state)
+	if _odds != null:
+		_odds.text = odds_preview_text(state)
 	if _notice != null:
 		_notice.text = refusal_line
 	_log.text = _log_text(state)
@@ -400,6 +403,93 @@ func move_button_texts() -> Array:
 
 func log_text() -> String:
 	return _log.text
+
+
+func odds_text() -> String:
+	if _odds == null:
+		return ""
+	return _odds.text
+
+
+## Reads the server's odds preview and writes the fight odds lines. The view
+## adds no number and no formula: every percent comes from game/fight/odds.gd
+## through the server state.
+static func odds_preview_text(state_now: Dictionary) -> String:
+	var raw: Variant = state_now.get("odds_preview", {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return ""
+	var preview: Dictionary = raw
+	var raw_entries: Variant = preview.get("postures", [])
+	if typeof(raw_entries) != TYPE_ARRAY or (raw_entries as Array).is_empty():
+		return ""
+	var entries: Array = raw_entries
+	var choice_name := String(
+		preview.get("choice_name", preview.get("choice", ""))
+	).trim_prefix("PLACEHOLDER: ")
+	var kind_label := String(preview.get("choice_kind", "")).replace("_", " ")
+	var label := choice_name
+	if not kind_label.is_empty():
+		label += " (" + kind_label + ")"
+	var tell := String(preview.get("tell", ""))
+	var hidden := bool(preview.get("hidden", false))
+	var lines: Array = []
+	if hidden:
+		var raw_range: Variant = preview.get("range", {})
+		var range: Dictionary = raw_range if typeof(raw_range) == TYPE_DICTIONARY else {}
+		var mark := String(preview.get("mark", "set"))
+		var head := (
+			"PLACEHOLDER: Odds preview: %s. Opponent intent hidden: %s of allowed postures"
+			% [label, mark]
+		)
+		if not range.is_empty():
+			head += (
+				" (range land %d-%d%%, block %d-%d%%)"
+				% [
+					int(range.get("land_min", 0)),
+					int(range.get("land_max", 0)),
+					int(range.get("block_min", 0)),
+					int(range.get("block_max", 0)),
+				]
+			)
+		if not tell.is_empty():
+			head += " from tell " + tell
+		lines.append(head + ".")
+		for raw_entry: Variant in entries:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw_entry
+			var posture := String(
+				entry.get("posture_label", entry.get("posture", ""))
+			).replace("_", " ")
+			lines.append(
+				"- %s: land %d%%, block %d%%"
+				% [posture, int(entry.get("land", 0)), int(entry.get("block", 0))]
+			)
+	else:
+		for raw_entry: Variant in entries:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw_entry
+			var posture := String(
+				entry.get("posture_label", entry.get("posture", ""))
+			).replace("_", " ")
+			var tell_part := "" if tell.is_empty() else " (tell " + tell + ")"
+			lines.append(
+				(
+					"PLACEHOLDER: Odds preview: %s vs %s%s: land %d%%, block %d%%."
+					% [
+						label,
+						posture,
+						tell_part,
+						int(entry.get("land", 0)),
+						int(entry.get("block", 0)),
+					]
+				)
+			)
+	var triangle := String(preview.get("triangle", ""))
+	if not triangle.is_empty():
+		lines.append("PLACEHOLDER: Posture triangle: " + triangle + ".")
+	return "\n".join(PackedStringArray(lines))
 
 
 func _status_text(state: Dictionary, left: Dictionary, right: Dictionary) -> String:

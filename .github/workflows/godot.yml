@@ -202,6 +202,50 @@ jobs:
             exit 1
           fi
           echo "Skills rise by use, levels hold, the bonus and the penalty land, an old save loads, a tag with no skill is reported."
+      - name: Skill panel check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/skill_panel_check.gd > skill_panel.log 2>&1
+          code=$?
+          set -e
+          cat skill_panel.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Skill panel check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "SKILL PANEL OK" skill_panel.log; then
+            echo "::error title=Skill panel check failed::the log has no SKILL PANEL OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" skill_panel.log; then
+            echo "::error title=Skill panel check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The skills panel shows every skill, refreshes on the next frame, stops the world, and uses a rebindable key and button."
+      - name: Character sheet check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/character_sheet_check.gd > character_sheet.log 2>&1
+          code=$?
+          set -e
+          cat character_sheet.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Character sheet check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "CHARACTER SHEET OK" character_sheet.log; then
+            echo "::error title=Character sheet check failed::the log has no CHARACTER SHEET OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" character_sheet.log; then
+            echo "::error title=Character sheet check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The character sheet shows stats, experience, skills and carried items, reads item effects from the odds code, and opens from a rebindable key and button."
       - name: Server check (blocking)
         shell: bash
         run: |
@@ -358,6 +402,28 @@ jobs:
             exit 1
           fi
           echo "The fight engine, the scene, the server and the save hold."
+      - name: Fight odds view check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_odds_view_check.gd > fight_odds_view.log 2>&1
+          code=$?
+          set -e
+          cat fight_odds_view.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight odds view check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT ODDS VIEW OK" fight_odds_view.log; then
+            echo "::error title=Fight odds view check failed::the log has no FIGHT ODDS VIEW OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" fight_odds_view.log; then
+            echo "::error title=Fight odds view check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The fight view shows the odds code numbers for every posture pair, near and far, fresh and winded, and a hidden tell shows a set and range."
       - name: Play through check (blocking)
         shell: bash
         run: |

@@ -50,6 +50,8 @@ var _perf_readout_timer := 0.0
 @onready var _back: Button = $Bar/Row/Back
 @onready var _perf_readout: Label = $Bar/Row/PerfReadout
 @onready var _options = $Options
+@onready var _skills_panel = $SkillsPanel
+@onready var _character_sheet = $CharacterSheet
 
 
 func _ready() -> void:
@@ -61,6 +63,8 @@ func _ready() -> void:
 	)
 	settings.changed.connect(_on_settings_changed)
 	_options.setup(controls, settings)
+	_skills_panel.setup(controls)
+	_character_sheet.setup(controls)
 	_refresh_device_line()
 	_view.hour = hour
 	_view.load_town()
@@ -83,7 +87,7 @@ func _process(delta: float) -> void:
 		if _perf_readout_timer >= 0.25:
 			_perf_readout_timer = 0.0
 			_refresh_perf_readout()
-	if path.is_empty() or _runner != null or _fight_view != null:
+	if skills_panel_open() or character_sheet_open() or path.is_empty() or _runner != null or _fight_view != null:
 		return
 	_step += delta
 	if _step < STEP_TIME:
@@ -159,6 +163,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if controls == null:
 		return
 	controls.note_event(event)
+	if _skills_panel != null and _skills_panel.is_open():
+		return
+	if _character_sheet != null and _character_sheet.is_open():
+		return
 	if _options != null and _options.is_open():
 		var menu_action: String = controls.action_for_event(event, ["menu"])
 		if menu_action == "options" or menu_action == "cancel":
@@ -192,6 +200,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			press()
 		"attack":
 			start_fight()
+		"skills_panel":
+			if _skills_panel != null:
+				_open_skills_panel()
+			else:
+				handled = false
+		"character_sheet":
+			if _character_sheet != null:
+				_open_character_sheet()
+			else:
+				handled = false
 		"cancel":
 			stop()
 		_:
@@ -260,6 +278,56 @@ func chapter_open() -> bool:
 
 func fight_open() -> bool:
 	return _fight_view != null
+
+
+func skills_panel_open() -> bool:
+	return _skills_panel != null and _skills_panel.is_open()
+
+
+func character_sheet_open() -> bool:
+	return _character_sheet != null and _character_sheet.is_open()
+
+
+func _open_character_sheet() -> void:
+	if _character_sheet == null:
+		return
+	var table: Dictionary = Skills.load_skills()
+	if _runner != null and _runner.has_method("party_state"):
+		var party: Dictionary = _runner.party_state()
+		var role := ""
+		var roles: Array = party.get("roles", [])
+		if not roles.is_empty():
+			role = String(roles[0])
+		_character_sheet.show_party(party, role, table, [])
+	else:
+		var save: Dictionary = Rules.read_save()
+		var roles: Array = Rules.load_roles()
+		var role := "vanguard"
+		var party: Dictionary = save
+		var stats_raw: Variant = save.get("stats", null)
+		if (
+			typeof(stats_raw) != TYPE_DICTIONARY
+			or not (stats_raw as Dictionary).has(role)
+		):
+			party = Rules.new_party([role], roles, save)
+		_character_sheet.show_party(party, role, table, [])
+	_character_sheet.open()
+
+
+func _open_skills_panel() -> void:
+	if _skills_panel == null:
+		return
+	var table: Dictionary = Skills.load_skills()
+	if _runner != null and _runner.has_method("party_state"):
+		var party: Dictionary = _runner.party_state()
+		var role := ""
+		var roles: Array = party.get("roles", [])
+		if not roles.is_empty():
+			role = String(roles[0])
+		_skills_panel.show_save(party, table, role)
+	else:
+		_skills_panel.show_save(Rules.read_save(), table)
+	_skills_panel.open()
 
 
 ## F near the training partner: one fight against the figure in trainer.json,

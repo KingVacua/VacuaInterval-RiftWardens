@@ -85,6 +85,43 @@ one use under the normal skill cap rules. There is a short wait between work
 acts, and the server remembers the wait when you log in again. You can work
 again after the wait.
 
+## How skills rise
+
+In Unacceptable Online, every skill starts at level 1. Each time you use a skill, it gains one use. At set use counts it rises one level, up to level 5. The skills panel shows a short line with the uses left to the next level, and when a skill rises in play you see one plain line with its new level and the uses needed for the next one. Level 5 is the top level.
+
+A higher skill level gives a bonus to the shown fight percent for hit, block and parry. The same bonus goes into the roll, so the shown percent and the rolled percent stay equal. The percent is always kept between 0 and 100. At the top level the bonus stops growing. The numbers live in game/rpg/skill_rules.json.
+
+## Read the skills panel
+
+Press `K` or D-pad right to open or close the skills panel. You can rebind the
+Skills panel action in **Controls and options** like every other control. The
+panel stops the world while it is open.
+
+The panel lists every skill with its level and the uses left to the next level.
+A fresh skill reads PLACEHOLDER: Run: level 1 (4 uses to next level). Level 5 is
+the top level, and a top skill says top level instead of a number. When a skill
+rises while the panel is open, the new level shows on the next frame without a
+restart or a reopen. The panel reads the same skill lines as the sheet from the
+same skill rules in game/rpg/skill_rules.json. An unknown skill in an old save
+is skipped, and the panel never shows a negative or empty number.
+
+## Read the character sheet
+
+Press `V` or right stick up to open or close the character sheet panel. You can
+rebind the Character sheet action in **Controls and options** like every other
+control. The panel stops the world while it is open.
+
+The panel shows your character in one place: stats from the role data,
+experience to spend and in total, every skill with its level and the uses left
+to the next level, each carried item with its count and its fight effect from
+the item data, and one fight carry line. The fight carry line comes from the
+same odds code as the fight odds preview, on the same baseline as the manual
+odds table, so it never adds a second formula. Every name and number that has
+no final value yet is marked as a placeholder in the panel.
+
+A new character, an empty bag and a full bag all read plainly. No items says so
+in one line, and a full bag lists every item kind with its count.
+
 ## Trade with the shop
 
 Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
@@ -107,6 +144,34 @@ Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
   and press `Space` to parry. The server rolls every result.
 - If you lose a creature fight, you return to your last safe town tile. Your
   health stays saved until you rest or use something that gives health.
+
+The coarse table below shows percent to land / percent to block for the first
+move of each kind against each opponent posture at close distance, with fresh
+fighters, no item, skill or progress bonus, no environment change and the
+opponent in a wind-up. The number on screen is the real chance: the fight
+shows the same percent it rolls.
+
+| Your move | Opponent press | Opponent hold | Opponent give ground |
+| --- | --- | --- | --- |
+| Press | 74 / 40 | 84 / 50 | 64 / 30 |
+| Hold | 62 / 30 | 72 / 40 | 82 / 50 |
+| Give ground | 80 / 50 | 70 / 30 | 60 / 40 |
+
+The values are in `game/tables/odds.json` and come from the fight code through
+`tools/make_odds_table.py`.
+
+## Read the fight percents
+
+During a fight, the odds preview shows your current choice against the
+opponent's visible tell. It shows the percent to land your choice and the
+percent to block or avoid the opponent's possible action. It also shows the
+posture triangle: press beats hold, hold beats ground, ground beats press.
+
+The numbers come from the same odds code the fight rolls with and from
+`game/tables/odds.json`; the preview adds no number of its own. Every new
+label is marked as a placeholder. When the opponent hides their intent, the
+preview marks the posture as a set and shows a range with one line for each
+posture the tell allows. It never shows the hidden choice.
 
 ## Party
 
