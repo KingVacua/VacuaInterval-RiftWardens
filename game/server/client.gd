@@ -1462,7 +1462,8 @@ func _on_fight_press() -> void:
 
 
 func _on_fight_tick() -> void:
-	send("fight_tick", {})
+	# The server runs the fight clock on its fixed tick. The client sends no tick.
+	pass
 
 
 func _on_fight_close() -> void:

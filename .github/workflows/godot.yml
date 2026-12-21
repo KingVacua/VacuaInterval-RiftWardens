@@ -290,6 +290,28 @@ jobs:
             exit 1
           fi
           echo "The move windows load, stamina spends once per move, percents follow the clock and stamina inside 5 to 95, and one seed replays the same percents and result."
+      - name: Fight authority check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_authority_check.gd > fight_authority.log 2>&1
+          code=$?
+          set -e
+          cat fight_authority.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight authority check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT AUTHORITY OK" fight_authority.log; then
+            echo "::error title=Fight authority check failed::the log has no FIGHT AUTHORITY OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" fight_authority.log; then
+            echo "::error title=Fight authority check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The server runs one fixed fight tick, refuses every unsafe message with one plain line and no state change, and two clients see the same tick and shown percents."
       - name: Server check (blocking)
         shell: bash
         run: |

@@ -87,6 +87,9 @@ const ALREADY_FIGHTING_LINE := "you are already in a fight"
 const OTHER_FIGHTING_LINE := "the other fighter is already in a fight"
 const CHALLENGE_OPEN_LINE := "a challenge is already open"
 const FIGHT_OVER_LINE := "that fight is over"
+## The one fixed server fight tick rate in Hz. Both sides advance on this step.
+const FIGHT_TICK_RATE_HZ := 30
+const SERVER_CLOCK_LINE := "the server runs the fight clock"
 const FIGHT_LEFT_LINE := "the fight ended: "
 const FIGHT_ENDED_NOTICE := "the fight ended"
 ## Server-owned parties: up to four players, one party each, invites last 30 seconds.
@@ -457,6 +460,10 @@ var _expired_trade_names: Dictionary = {}
 var _board_cleared := false
 ## Per-request grant reason overrides set by a finished fight.
 var _grant_reasons: Dictionary = {}
+## Fractional fight tick accumulator, driven by the fixed server rate.
+var fight_tick_accum := 0.0
+## Set when a fixed fight tick recorded a finished fight and the world must save.
+var _fight_tick_recorded := false
 
 
 ## Reads a chapter and builds an empty party. Returns false and keeps `errors`.
@@ -1577,6 +1584,11 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, "the fight is open")
 	if _map_of_player(name) != TOWN_MAP and CHAPTER_ACTIONS.has(action):
 		return _no_change(name, NO_CHAPTER_LINE)
+	if (
+		(action.begins_with("fight_") or action in ["challenge", "start_fight", "creature_fight"])
+		and not _client_number_refusal(payload).is_empty()
+	):
+		return _no_change(name, Fight.SERVER_OWNS)
 	match action:
 		"start_fight":
 			answer = _start_fight(name, payload)
@@ -2715,6 +2727,26 @@ func _claims_other_side(fight, name: String, payload: Dictionary) -> bool:
 	return false
 
 
+## Refuses any fight message that carries a client percent, phase or stamina
+## number anywhere in its payload. The server never reads or trusts such a number.
+func _client_number_refusal(value: Variant) -> String:
+	if typeof(value) == TYPE_DICTIONARY:
+		var data: Dictionary = value
+		for raw_key: Variant in data:
+			var key := String(raw_key).to_lower()
+			if key == "phase" or key.contains("percent") or key.contains("stamina"):
+				return Fight.SERVER_OWNS
+			var nested := _client_number_refusal(data[raw_key])
+			if not nested.is_empty():
+				return nested
+	elif typeof(value) == TYPE_ARRAY:
+		for item: Variant in value:
+			var nested_item := _client_number_refusal(item)
+			if not nested_item.is_empty():
+				return nested_item
+	return ""
+
+
 ## One fight action, kept for the old action ids. The client sends only the
 ## action id and, when it needs one, the target. Any other key is refused.
 func _fight_action(name: String, payload: Dictionary) -> Dictionary:
@@ -2864,8 +2896,8 @@ func _fight_press(name: String, payload: Dictionary) -> Dictionary:
 	return _fight_result(name, fight, answer.get("lines", []).duplicate())
 
 
-## One tick of the real-time clock. The server advances it; the client sends
-## no number.
+## The client cannot drive the fight clock. The server advances every fight on
+## its fixed tick in advance_fights below.
 func _fight_tick(name: String, payload: Dictionary) -> Dictionary:
 	if not _in_fight(name):
 		return _no_change(name, FIGHT_OVER_LINE)
@@ -2875,13 +2907,58 @@ func _fight_tick(name: String, payload: Dictionary) -> Dictionary:
 	if fight == null:
 		return _no_change(name, FIGHT_OVER_LINE)
 	if bool(fight.get("finished")):
-		if not bool(fight.get("recorded")):
-			return _fight_result(name, fight, [])
 		return _no_change(name, FIGHT_OVER_LINE)
-	if String(fight.mode) == "creature":
-		return {"view": view(name), "changed": false, "ignored": ""}
-	var lines: Array = fight.advance(1)
-	return _fight_result(name, fight, lines)
+	return _no_change(name, SERVER_CLOCK_LINE)
+
+
+## Moves every live fight on the one fixed server tick. Returns true when the
+## server changed a fight and views should go out. Each tick advances the clock
+## for both sides by the same one-step.
+func advance_fights(delta: float) -> bool:
+	if not is_finite(delta) or delta <= 0.0:
+		return false
+	if fights.is_empty():
+		fight_tick_accum = 0.0
+		return false
+	fight_tick_accum += delta * float(FIGHT_TICK_RATE_HZ)
+	var changed := false
+	while fight_tick_accum >= 1.0:
+		fight_tick_accum -= 1.0
+		if _advance_all_fights_one_tick():
+			changed = true
+	return changed
+
+
+## True once after a fixed tick recorded a finished fight, so the server can
+## save the result one time without writing on every clock tick.
+func take_fight_tick_recorded() -> bool:
+	var recorded_now := _fight_tick_recorded
+	_fight_tick_recorded = false
+	return recorded_now
+
+
+func _advance_all_fights_one_tick() -> bool:
+	var changed := false
+	for raw_fid: Variant in fights.keys():
+		var fight = fights.get(String(raw_fid), null)
+		if fight == null:
+			continue
+		fight.server_now = now_time
+		if bool(fight.get("finished")):
+			if not bool(fight.get("recorded")):
+				_record_fight(fight)
+				_fight_tick_recorded = true
+				changed = true
+			continue
+		if String(fight.mode) == "creature":
+			continue
+		var lines: Array = fight.advance(1)
+		fight.last_lines = lines.duplicate()
+		if bool(fight.finished):
+			_record_fight(fight)
+			_fight_tick_recorded = true
+		changed = true
+	return changed
 
 
 func _fight_result(name: String, fight, lines: Array) -> Dictionary:

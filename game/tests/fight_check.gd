@@ -1630,11 +1630,14 @@ func _test_the_server_owns_the_fight() -> void:
 		)
 	if (picked_view.get("log", []) as Array).size() <= old_log:
 		_fail("a pick was not written to the log")
-	# a tick advances the clock by one and sends the new line
-	client.send("fight_tick", {})
+	# the server's fixed tick advances the clock by one and sends the new view
+	var before_tick := int(client.view.get("fight", {}).get("clock", 0))
+	world.advance_fights(1.0 / float(WorldRulesScript.FIGHT_TICK_RATE_HZ))
 	var ticked_view: Dictionary = client.view.get("fight", {})
+	if int(ticked_view.get("clock", 0)) != before_tick + 1:
+		_fail("a server tick did not advance the clock on the client: " + str(ticked_view.get("clock", 0)))
 	if int(ticked_view.get("clock", 0)) != old_clock + Fight.PICK_TICKS + 1:
-		_fail("a tick did not advance the clock on the server: " + str(ticked_view.get("clock", 0)))
+		_fail("a server tick did not advance the clock on the server: " + str(ticked_view.get("clock", 0)))
 	# a move sent with its parts works and the server keeps the numbers
 	var before_move := (fight.log as Array).size()
 	client.send("fight_move", {"id": "brace"})
@@ -1733,7 +1736,10 @@ func _test_the_log_is_saved_and_an_old_save_loads() -> void:
 				break
 			world.rules.handle("Rook", "fight_pick", {"id": pick}, seq)
 		else:
-			world.rules.handle("Rook", "fight_tick", {}, seq)
+			world.rules.players["Rook"]["seq"] = seq
+			world.rules.advance_fights(1.0 / float(WorldRulesScript.FIGHT_TICK_RATE_HZ))
+			if world.rules.take_fight_tick_recorded():
+				world.rules.save_all()
 		guard += 1
 	var final_view: Dictionary = world.rules.view("Rook").get("fight", {})
 	client.receive_view(world.rules.view("Rook"))
@@ -1834,14 +1840,53 @@ func _pvp_pair(path: String, setup_seed := 31415) -> Dictionary:
 	}
 
 
+## Advances one server fight tick for tests that used to send fight_tick. The
+## server owns the clock; this helper steps it directly and redraws clients when
+## asked.
+func _server_tick(world, name: String, redraw := false) -> Dictionary:
+	var seq := int(world.rules.players.get(name, {}).get("seq", 0)) + 1
+	if world.rules.players.has(name):
+		world.rules.players[name]["seq"] = seq
+	var p: Dictionary = world.rules.players.get(name, {})
+	var fid := String(p.get("fight_id", ""))
+	var fight = world.rules.fights.get(fid, null)
+	if fight == null:
+		return {"view": world.rules.view(name), "changed": false, "ignored": WorldRulesScript.FIGHT_OVER_LINE}
+	if bool(fight.get("finished")) and bool(fight.get("recorded")):
+		return {"view": world.rules.view(name), "changed": false, "ignored": WorldRulesScript.FIGHT_OVER_LINE}
+	var delta := 1.0 / float(WorldRulesScript.FIGHT_TICK_RATE_HZ)
+	var ticked := false
+	if redraw:
+		ticked = world.advance_fights(delta)
+	else:
+		ticked = world.rules.advance_fights(delta)
+		if world.rules.take_fight_tick_recorded():
+			world.rules.save_all()
+	var out: Dictionary = {
+		"view": world.rules.view(name),
+		"changed": ticked,
+		"ignored": "",
+	}
+	var fight_view: Dictionary = out["view"].get("fight", {})
+	if not fight_view.is_empty():
+		out["fight_lines"] = (fight_view.get("last_log", []) as Array).duplicate()
+		if bool(fight_view.get("finished", false)):
+			out["result_line"] = String(fight_view.get("result_line", ""))
+	return out
+
+
 ## One request through the real server path, with the next sequence number.
 func _ask(world, name: String, action: String, payload: Dictionary) -> Dictionary:
+	if action == "fight_tick":
+		return _server_tick(world, name, true)
 	var seq := int(world.rules.players.get(name, {}).get("seq", 0)) + 1
 	return world.receive(name, {"action": action, "payload": payload, "seq": seq})
 
 
 ## One request straight to the rules, without redrawing clients on every tick.
 func _rule_ask(world, name: String, action: String, payload: Dictionary) -> Dictionary:
+	if action == "fight_tick":
+		return _server_tick(world, name, false)
 	var seq := int(world.rules.players.get(name, {}).get("seq", 0)) + 1
 	return world.rules.handle(name, action, payload, seq)
 
@@ -2294,10 +2339,10 @@ func _test_pvp_out_of_window_reach_stamina_and_fake_numbers() -> void:
 		_fail("a legal move was refused: " + str(started.get("ignored", "")))
 	var during := JSON.stringify([fight.log, fight.clock, fight.fighters])
 	var early: Dictionary = _ask(world, "Rook", "fight_move", {"id": "table:m2"})
-	if String(early.get("ignored", "")) != "no window":
-		_fail("a move outside its window was not refused: " + str(early.get("ignored", "")))
+	if String(early.get("ignored", "")) != Fight.ONE_START_LINE:
+		_fail("a second move start in one tick was not refused: " + str(early.get("ignored", "")))
 	if JSON.stringify([fight.log, fight.clock, fight.fighters]) != during:
-		_fail("a move outside its window changed the fight")
+		_fail("a second move start in one tick changed the fight")
 	var guard := 0
 	while (
 		guard < 80
@@ -4445,9 +4490,11 @@ func _test_the_client_and_the_start_keys() -> void:
 	var kinds: Array = []
 	for message: Dictionary in sent:
 		kinds.append(String(message.get("action", "")))
-	for want: String in ["fight_pick", "fight_move", "fight_press", "fight_tick"]:
+	for want: String in ["fight_pick", "fight_move", "fight_press"]:
 		if not kinds.has(want):
 			_fail("the client does not send " + want + ": " + str(kinds))
+	if kinds.has("fight_tick"):
+		_fail("the client still sends a fight tick: " + str(kinds))
 	var creature_fight := Fight.new()
 	creature_fight.start_creature(7, "you", "vanguard", _creature_party(60), roles, rpg_skills, {}, "wild creature 1")
 	var creature_state: Dictionary = creature_fight.state_for("you")
