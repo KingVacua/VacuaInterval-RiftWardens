@@ -143,6 +143,19 @@ shows the same percent it rolls.
 The values are in `game/tables/odds.json` and come from the fight code through
 `tools/make_odds_table.py`.
 
+## Read the fight percents
+
+During a fight, the odds preview shows your current choice against the
+opponent's visible tell. It shows the percent to land your choice and the
+percent to block or avoid the opponent's possible action. It also shows the
+posture triangle: press beats hold, hold beats ground, ground beats press.
+
+The numbers come from the same odds code the fight rolls with and from
+`game/tables/odds.json`; the preview adds no number of its own. Every new
+label is marked as a placeholder. When the opponent hides their intent, the
+preview marks the posture as a set and shows a range with one line for each
+posture the tell allows. It never shows the hidden choice.
+
 ## Party
 
 - Type `party <name>` to invite a nearby player to your party. The invited

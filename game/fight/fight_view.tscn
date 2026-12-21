@@ -78,6 +78,11 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 15
 autowrap_mode = 3
 
+[node name="Odds" type="Label" parent="Panel/Margin/Rows"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+
 [node name="Notice" type="Label" parent="Panel/Margin/Rows"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 14

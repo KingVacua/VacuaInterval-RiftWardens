@@ -3043,14 +3043,21 @@ func _odds_table_defs() -> Dictionary:
 
 ## The one source of the shown and rolled percents. The pure function in
 ## game/fight/odds.gd computes both numbers; fight.gd only supplies the state.
-func _percent_core(fid: String, info: Dictionary) -> Dictionary:
+func _percent_core(
+	fid: String,
+	info: Dictionary,
+	overrides: Dictionary = {},
+	other_override: Dictionary = {}
+) -> Dictionary:
 	if not fighters.has(fid):
 		return {"hit": 0, "land": 0, "block": 0, "parry": 0, "lines": []}
 	var other_id := opponent_of(fid)
 	if not fighters.has(other_id):
 		return {"hit": 0, "land": 0, "block": 0, "parry": 0, "lines": []}
 	var f: Dictionary = fighters[fid]
-	var other: Dictionary = fighters[other_id]
+	var other: Dictionary = (
+		other_override if not other_override.is_empty() else fighters[other_id]
+	)
 	var reading_bonus := 0
 	if creature_mode and fid == "left":
 		reading_bonus = int(f.get("creature_read_bonus", 0))
@@ -3069,6 +3076,8 @@ func _percent_core(fid: String, info: Dictionary) -> Dictionary:
 		"min_percent": 5,
 		"max_percent": 95,
 	}
+	for key: Variant in overrides:
+		state[key] = overrides[key]
 	return Odds.preview(info, f, other, state)
 
 
@@ -3110,6 +3119,158 @@ func percent_for_move(fid: String, move: Dictionary) -> Dictionary:
 func percent_breakdown(fid: String, action_id: String) -> Array:
 	var pct := percent_for_action(fid, action_id)
 	return pct.get("lines", [])
+
+
+## The posture kinds the opponent's visible tell allows, in triangle order.
+## An empty list means no visible tell narrowed them.
+func _preview_tell_kinds(tell: String) -> Array:
+	var found := []
+	if tell.is_empty():
+		return found
+	for raw: Variant in table_moves():
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var def: Dictionary = raw
+		var kind := String(def.get("kind", ""))
+		if not RING_CHOICES.has(kind):
+			continue
+		if _signal_for(_table_move_from_def(def)).to_upper() != tell.to_upper():
+			continue
+		if not found.has(kind):
+			found.append(kind)
+	var out: Array = []
+	for kind: String in RING_CHOICES:
+		if found.has(kind):
+			out.append(kind)
+	return out
+
+
+func _preview_creature_kinds() -> Array:
+	var found := []
+	for raw: Variant in creature_intents:
+		var def := table_move_def(String(raw))
+		var kind := String(def.get("kind", ""))
+		if RING_CHOICES.has(kind) and not found.has(kind):
+			found.append(kind)
+	var out: Array = []
+	for kind: String in RING_CHOICES:
+		if found.has(kind):
+			out.append(kind)
+	if out.is_empty():
+		out = RING_CHOICES.duplicate()
+	return out
+
+
+## The opponent postures the player can read now, and whether the intent is
+## hidden. A committed ring is public; a creature clear tell names its kind;
+## otherwise the visible tell allows a set of kinds.
+func _preview_postures(me: String, other_id: String, tell: String) -> Dictionary:
+	var other: Dictionary = fighters.get(other_id, {})
+	var known := ""
+	if not creature_mode:
+		var ring := String(other.get("ring_choice", ""))
+		if RING_CHOICES.has(ring) and not bool(other.get("ring_late", false)):
+			known = ring
+	if known.is_empty() and creature_mode and me == "left":
+		if creature_pending_tell_clear and not creature_pending_intent.is_empty():
+			var pending := table_move_def(creature_pending_intent)
+			var kind := String(pending.get("kind", ""))
+			if RING_CHOICES.has(kind):
+				known = kind
+	if not known.is_empty():
+		return {"postures": [known], "hidden": false, "mark": ""}
+	var kinds: Array = []
+	if creature_mode and me == "left":
+		kinds = _preview_creature_kinds()
+	else:
+		kinds = _preview_tell_kinds(tell)
+		if kinds.is_empty():
+			kinds = RING_CHOICES.duplicate()
+	return {
+		"postures": kinds,
+		"hidden": true,
+		"mark": "set",
+	}
+
+
+## The fight view preview: the current choice's percent to land and percent to
+## block against each opponent posture the visible tell allows. Every number
+## comes from Odds.preview through _percent_core. The opponent's hidden move
+## is cleared so no hidden choice changes the preview.
+func odds_preview_for(owner: String) -> Dictionary:
+	var me := fighter_of(owner)
+	if me.is_empty() and not fighters.is_empty():
+		me = "left"
+	if me.is_empty() or finished:
+		return {}
+	var other_id := opponent_of(me)
+	if not fighters.has(other_id) or not fighters.has(me):
+		return {}
+	var f: Dictionary = fighters[me]
+	var action_id := String(f.get("action_id", ""))
+	if action_id.is_empty():
+		action_id = "table:m1" if creature_mode else "strike"
+	var info := _action_info(me, action_id)
+	var table_defs := _odds_table_defs()
+	var own_kind := Odds.move_kind_from_info(info, table_defs)
+	if not RING_CHOICES.has(own_kind):
+		own_kind = ""
+	var tell := _public_tell(other_id)
+	var allowed := _preview_postures(me, other_id, tell)
+	var other_copy: Dictionary = fighters[other_id].duplicate(true)
+	other_copy["move"] = {}
+	other_copy["ring_choice"] = ""
+	other_copy["ring_late"] = false
+	var entries: Array = []
+	var land_min := 100
+	var land_max := 0
+	var block_min := 100
+	var block_max := 0
+	for raw: Variant in allowed.get("postures", []):
+		var posture := String(raw)
+		var pct := _percent_core(
+			me,
+			info,
+			{"own_ring": own_kind, "posture": posture},
+			other_copy
+		)
+		var land := int(pct.get("land", 0))
+		var block := int(pct.get("block", 0))
+		land_min = mini(land_min, land)
+		land_max = maxi(land_max, land)
+		block_min = mini(block_min, block)
+		block_max = maxi(block_max, block)
+		entries.append(
+			{
+				"posture": posture,
+				"posture_label": posture.replace("_", " "),
+				"land": land,
+				"block": block,
+				"hit": int(pct.get("hit", 0)),
+				"parry": int(pct.get("parry", 0)),
+				"lines": (pct.get("lines", []) as Array).duplicate(),
+			}
+		)
+	if entries.is_empty():
+		return {}
+	return {
+		"choice": action_id,
+		"choice_name": String(info.get("label", action_id)),
+		"choice_kind": own_kind,
+		"tell": tell,
+		"hidden": bool(allowed.get("hidden", false)),
+		"mark": String(allowed.get("mark", "")),
+		"range":
+		{
+			"land_min": land_min,
+			"land_max": land_max,
+			"block_min": block_min,
+			"block_max": block_max,
+		},
+		"postures": entries,
+		"triangle": RING_RULE,
+		"choices": RING_CHOICES.duplicate(),
+	}
 
 
 # --- reads and tells -------------------------------------------------------
@@ -5073,6 +5234,7 @@ func state_for(owner: String) -> Dictionary:
 			},
 		},
 		"percent": pct_current,
+		"odds_preview": odds_preview_for(owner),
 		"progress": Progress.public_state(fighters[me] if not me.is_empty() else {}, progress_data),
 		"progress_line":
 		Progress.status_line(fighters[me] if not me.is_empty() else {}, progress_data),
