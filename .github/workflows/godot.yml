@@ -56,7 +56,7 @@ jobs:
           python-version: '3.12'
       - name: Validate JSON contracts
         run: |
-          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/rpg/characters.json', 'game/rpg/items.json', 'game/rpg/rare_limits.json', 'game/rpg/traits.json', 'game/rpg/rituals.json', 'game/rpg/skills.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
+          python -c "import json; [json.load(open(f, encoding='utf-8')) for f in ('docs/network-contract.json', 'roles.json', 'game/progression.json', 'game/chapters/chapter_01.json', 'game/rpg/characters.json', 'game/rpg/items.json', 'game/rpg/rare_limits.json', 'game/rpg/traits.json', 'game/rpg/rituals.json', 'game/rpg/skills.json', 'game/fight/move_windows.json', 'game/tests/fixtures/plan_issue_1_open.json')]"
           echo "JSON contracts are valid."
 
   headless:
@@ -268,6 +268,28 @@ jobs:
             exit 1
           fi
           echo "The rare limits file loads, each bad file refuses start with one plain line, and a carry over the cap is refused without loss."
+      - name: Fight clock check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_clock_check.gd > fight_clock.log 2>&1
+          code=$?
+          set -e
+          cat fight_clock.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight clock check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT CLOCK OK" fight_clock.log; then
+            echo "::error title=Fight clock check failed::the log has no FIGHT CLOCK OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" fight_clock.log; then
+            echo "::error title=Fight clock check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The move windows load, stamina spends once per move, percents follow the clock and stamina inside 5 to 95, and one seed replays the same percents and result."
       - name: Server check (blocking)
         shell: bash
         run: |
