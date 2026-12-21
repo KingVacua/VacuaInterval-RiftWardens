@@ -108,6 +108,21 @@ Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
 - If you lose a creature fight, you return to your last safe town tile. Your
   health stays saved until you rest or use something that gives health.
 
+The coarse table below shows percent to land / percent to block for the first
+move of each kind against each opponent posture at close distance, with fresh
+fighters, no item, skill or progress bonus, no environment change and the
+opponent in a wind-up. The number on screen is the real chance: the fight
+shows the same percent it rolls.
+
+| Your move | Opponent press | Opponent hold | Opponent give ground |
+| --- | --- | --- | --- |
+| Press | 74 / 40 | 84 / 50 | 64 / 30 |
+| Hold | 62 / 30 | 72 / 40 | 82 / 50 |
+| Give ground | 80 / 50 | 70 / 30 | 60 / 40 |
+
+The values are in `game/tables/odds.json` and come from the fight code through
+`tools/make_odds_table.py`.
+
 ## Party
 
 - Type `party <name>` to invite a nearby player to your party. The invited
