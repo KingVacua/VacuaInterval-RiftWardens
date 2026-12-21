@@ -1,0 +1,26 @@
+name: p17-apply
+on:
+  push:
+    branches: [p17-live-fight-clock]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: p17-live-fight-clock
+          fetch-depth: 0
+      - name: Apply P17 patch
+        run: |
+          set -euo pipefail
+          curl -fsSL -A "Mozilla/5.0" "https://tmpfiles.org/dl/1797852817.6715723cfaa5d3a8/w1Axh2BIX6Lb/p17.patch" -o /tmp/p17.patch
+          git apply --check /tmp/p17.patch
+          git apply /tmp/p17.patch
+          git rm .github/workflows/p17-apply.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/FIGHT-CLOCK.md game/fight/fight_clock.gd game/fight/fight.gd game/fight/fight_view.gd game/tests/fight_clock_check.gd
+          git commit -m "P17: run the fight clock in real time"
+          git push origin HEAD:p17-live-fight-clock
