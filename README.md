@@ -6,6 +6,8 @@ In a fight, Unacceptable Online shows the percent to land your current choice an
 
 Press V or right stick up to open the character sheet panel: stats, experience, skills, carried items, and the item fight carry line from the fight odds code.
 
+In Unacceptable Online, rare and mystic items have placeholder carry, world and fight effect caps in `game/rpg/rare_limits.json`; the server refuses to start with a bad cap file and refuses to add a carried item over its cap.
+
 ## Genre
 
 Multiplayer massive online game (MMO): a persistent shared world, many concurrent players, roles and party/guild-style groups. The current prototype runs 2-4 players on a dedicated authoritative server (see `docs/network-contract.json`) and is growing toward a massive online world.

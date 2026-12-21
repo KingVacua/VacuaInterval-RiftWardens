@@ -1,0 +1,21 @@
+{
+  "notes": "PLACEHOLDER: Rare and mystic item caps for Unacceptable Online. Every rank, cap and number in this file is a placeholder for Jermont to set. Change values and notes here freely; no code edits are needed. Only items listed here are rare or mystic and capped; other items are common and have no rare or mystic cap.",
+  "items": [
+    {
+      "id": "item-wits",
+      "rank": "rare",
+      "carry_max": 2,
+      "world_max": 4,
+      "effect_max": 1,
+      "notes": "PLACEHOLDER: id, rank, carry_max, world_max and effect_max are placeholders for Jermont to set."
+    },
+    {
+      "id": "item-rest",
+      "rank": "mystic",
+      "carry_max": 2,
+      "world_max": 4,
+      "effect_max": 2,
+      "notes": "PLACEHOLDER: id, rank, carry_max, world_max and effect_max are placeholders for Jermont to set."
+    }
+  ]
+}

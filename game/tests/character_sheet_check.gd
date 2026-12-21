@@ -16,7 +16,7 @@ const PanelScene := preload("res://rpg/character_sheet_panel.tscn")
 const ControlsScript := preload("res://controls/controls.gd")
 const TownScene := preload("res://world/town.tscn")
 
-## game/rpg/rare_limits.json is not in the repo today, so the two existing
+## game/rpg/rare_limits.json caps rare and mystic items; the two existing
 ## placeholder items stand in for the common and rare sets.
 const COMMON_ITEM := "item-might"
 const RARE_ITEM := "item-wits"

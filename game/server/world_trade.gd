@@ -12,6 +12,7 @@ extends RefCounted
 ## trade moves items one-for-one, or when a player explicitly drops or uses an
 ## item outside the trade. A trade step never creates or removes an item.
 
+const RareLimits := preload("res://rpg/rare_limits.gd")
 const TRADE_DISTANCE := 4
 const TRADE_SECONDS := 30.0
 const NO_PLAYER_LINE := "no such player"
@@ -39,6 +40,8 @@ var offers: Dictionary = {}
 ## character name -> Array of item ids, with repeats kept as counts
 var inventories: Dictionary = {}
 var seq := 0
+## Loaded rare and mystic caps. Empty means no rare carry cap is active.
+var rare_limits: Dictionary = {}
 
 
 func setup() -> void:
@@ -91,10 +94,24 @@ func remove_items(name: String, item_list: Array) -> void:
 		inventory.erase(String(entry))
 
 
-func add_items(name: String, item_list: Array) -> void:
+## The plain refusal line when adding item_list to one held inventory would
+## pass a rare or mystic carry cap. Empty means the add is allowed.
+func carry_refusal(name: String, item_list: Array) -> String:
+	if rare_limits.is_empty():
+		return ""
+	return RareLimits.add_refusal(inventory_of(name), item_list, rare_limits)
+
+
+## Adds every item in item_list, or adds none and returns the plain refusal
+## line when a rare or mystic carry cap would be passed. Never drops an item.
+func add_items(name: String, item_list: Array) -> String:
+	var refusal := carry_refusal(name, item_list)
+	if not refusal.is_empty():
+		return refusal
 	var inventory: Array = inventory_of(name)
 	for entry: Variant in item_list:
 		inventory.append(String(entry))
+	return ""
 
 
 func open_offer(from_name: String, to_name: String, give: Array, now: float) -> Dictionary:
