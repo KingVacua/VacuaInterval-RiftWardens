@@ -380,6 +380,28 @@ jobs:
             exit 1
           fi
           echo "The fight engine, the scene, the server and the save hold."
+      - name: Fight odds view check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_odds_view_check.gd > fight_odds_view.log 2>&1
+          code=$?
+          set -e
+          cat fight_odds_view.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight odds view check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT ODDS VIEW OK" fight_odds_view.log; then
+            echo "::error title=Fight odds view check failed::the log has no FIGHT ODDS VIEW OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" fight_odds_view.log; then
+            echo "::error title=Fight odds view check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The fight view shows the odds code numbers for every posture pair, near and far, fresh and winded, and a hidden tell shows a set and range."
       - name: Play through check (blocking)
         shell: bash
         run: |
