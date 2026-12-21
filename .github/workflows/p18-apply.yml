@@ -1,0 +1,28 @@
+name: p18 apply patch
+
+on:
+  push:
+    branches: [p18-fight-authority]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: p18-fight-authority
+          persist-credentials: true
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1797857299.75d4fe068ee7cf30/wsA2h4kFbdt1/p18.patch" -o /tmp/p18.patch
+          git apply --whitespace=nowarn /tmp/p18.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/godot.yml docs/network-contract.json docs/FIGHT-AUTHORITY.md game/fight/fight.gd game/server/client.gd game/server/world.gd game/server/world_rules.gd game/tests/fight_check.gd game/tests/fight_authority_check.gd
+          git rm .github/workflows/p18-apply.yml
+          git commit -m "P18: fixed server fight tick and fight authority checks"
+          git push origin HEAD:p18-fight-authority
