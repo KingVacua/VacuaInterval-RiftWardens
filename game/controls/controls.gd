@@ -205,6 +205,15 @@ const BASE_ACTIONS := [
 		"controller": [{"kind": "joy_button", "button": JOY_BUTTON_DPAD_LEFT}],
 	},
 	{
+		"id": "skills_panel",
+		"name": "Skills panel",
+		"description": "Open or close the skills panel.",
+		"section": "Town",
+		"contexts": ["town"],
+		"keyboard": [{"kind": "key", "code": KEY_K}],
+		"controller": [{"kind": "joy_button", "button": JOY_BUTTON_DPAD_RIGHT}],
+	},
+	{
 		"id": "fight_parry",
 		"name": "Parry",
 		"description": "Press in the open window to parry the next hit.",
