@@ -411,6 +411,15 @@ func odds_text() -> String:
 	return _odds.text
 
 
+## The hit and block percent pair the view shows. It reads the server state
+## and keeps no clock copy and no number of its own.
+func shown_percent() -> Dictionary:
+	var pct: Variant = state.get("percent", {})
+	if typeof(pct) != TYPE_DICTIONARY:
+		return {}
+	return pct
+
+
 ## Reads the server's odds preview and writes the fight odds lines. The view
 ## adds no number and no formula: every percent comes from game/fight/odds.gd
 ## through the server state.

@@ -6,11 +6,16 @@ extends SceneTree
 ## Checks: windows load, stamina spends once per move, percents are full at
 ## full stamina, percents drop with low stamina, wind-up is lower than active,
 ## percents stay inside 5 to 95, and one seed gives the same percents and the
-## same result twice. Prints "FIGHT CLOCK OK" and exits 0, or lists failures
-## and exits 1.
+## same result twice. Then checks the live clock: pure deterministic time step,
+## a seeded delta sequence gives the same phases and percents twice, recovery
+## cannot hit, a wind-up press gets the early line, one real fight shows the
+## same hit and block percents the resolution applies at wind-up, active and
+## recovery, and stamina is spent once per move. Prints "FIGHT CLOCK OK", then
+## "FIGHT CLOCK REAL OK", and exits 0, or lists failures and exits 1.
 
 const Fight := preload("res://fight/fight.gd")
 const FightClock := preload("res://fight/fight_clock.gd")
+const FightViewScene := preload("res://fight/fight_view.tscn")
 const Odds := preload("res://fight/odds.gd")
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
@@ -38,12 +43,28 @@ func _run() -> void:
 	_test_windup_active_and_recovery(config)
 	_test_percent_bounds_and_factor_lines(config)
 	_test_same_seed_same_result()
-	_finish()
+	var real_tests_ran := false
+	if failures.is_empty():
+		_test_live_clock_step(config)
+		_test_live_seeded_deltas()
+		_test_live_recovery_cannot_hit()
+		_test_live_press_windows()
+		var view = FightViewScene.instantiate()
+		root.add_child(view)
+		await process_frame
+		_test_live_shown_equals_applied(view)
+		_test_live_stamina_once(config)
+		real_tests_ran = true
+		view.queue_free()
+		await process_frame
+	_finish(real_tests_ran)
 
 
-func _finish() -> void:
+func _finish(real_tests_ran := false) -> void:
 	if failures.is_empty():
 		print("FIGHT CLOCK OK")
+		if real_tests_ran:
+			print("FIGHT CLOCK REAL OK")
 		quit(0)
 		return
 	for failure: String in failures:
@@ -462,3 +483,242 @@ func _test_same_seed_same_result() -> void:
 			% [trace_one.size(), str(one.get("finished", false))]
 		)
 	)
+
+
+func _clock_step_rows(config: Dictionary, windows: Dictionary, deltas: Array) -> Array:
+	var state: Dictionary = FightClock.start_state(windows)
+	var rows: Array = []
+	for raw: Variant in deltas:
+		state = FightClock.step(config, state, int(raw))
+		var phase := String(state.get("phase", "idle"))
+		var progress := FightClock.state_progress(state)
+		var tf: Dictionary = FightClock.time_factor(config, phase, progress, "idle")
+		rows.append(
+			{
+				"phase": phase,
+				"remaining": int(state.get("remaining", 0)),
+				"ended": bool(state.get("ended", false)),
+				"events": (state.get("events", []) as Array).duplicate(),
+				"hit_factor": float(tf.get("hit", 1.0)),
+				"block_factor": float(tf.get("block", 1.0)),
+			}
+		)
+	return rows
+
+
+func _test_live_clock_step(config: Dictionary) -> void:
+	var windows: Dictionary = FightClock.windows_for(config, "move", "m1")
+	var deltas: Array = [0, 1, 2, 1, 2, 1, 1, 2, 1, 2]
+	var state: Dictionary = FightClock.start_state(windows)
+	var before := state.duplicate(true)
+	FightClock.step(config, state, 1)
+	if JSON.stringify(state) != JSON.stringify(before):
+		_fail("the clock step changed its input state")
+	var one := _clock_step_rows(config, windows, deltas)
+	var two := _clock_step_rows(config, windows, deltas)
+	if JSON.stringify(one) != JSON.stringify(two):
+		_fail("the same delta sequence gave different clock states twice")
+	var phases := {}
+	var ended := false
+	for entry: Variant in one:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = entry
+		phases[String(row.get("phase", ""))] = true
+		if bool(row.get("ended", false)):
+			ended = true
+	for phase: String in ["windup", "active", "recovery", "idle"]:
+		if not phases.has(phase):
+			_fail("the clock step sequence never reached " + phase)
+	if not ended:
+		_fail("the clock step sequence never ended the move when recovery finished")
+
+
+func _live_delta_rows(seed_in: int, deltas: Array) -> Dictionary:
+	var f := _table_fight(seed_in)
+	var started: Dictionary = f.begin_move("left", "table:m1")
+	if not bool(started.get("ok", false)):
+		_fail("the live delta fight move did not start: " + str(started))
+		return {}
+	var rows: Array = []
+	for raw: Variant in deltas:
+		f.advance(int(raw))
+		var state: Dictionary = f.state_for("you")
+		var left: Dictionary = state.get("fighters", {}).get("left", {})
+		var pct: Dictionary = state.get("percent", {})
+		rows.append(
+			{
+				"clock": f.clock,
+				"phase": String(left.get("phase", "")),
+				"hit": int(pct.get("hit", 0)),
+				"block": int(pct.get("block", 0)),
+				"factor_line": String(pct.get("factor_line", "")),
+			}
+		)
+	return {"rows": rows, "finished": f.finished}
+
+
+func _test_live_seeded_deltas() -> void:
+	var deltas: Array = [0, 1, 2, 1, 2, 1, 1, 2, 1, 2]
+	var one := _live_delta_rows(11, deltas)
+	var two := _live_delta_rows(11, deltas)
+	if JSON.stringify(one) != JSON.stringify(two):
+		_fail("the same seeded delta sequence gave different percents twice")
+	var rows: Array = one.get("rows", [])
+	var phases := {}
+	for entry: Variant in rows:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = entry
+		phases[String(row.get("phase", ""))] = true
+		for key: String in ["hit", "block"]:
+			var value := int(row.get(key, 0))
+			if value < FightClock.MIN_PERCENT or value > FightClock.MAX_PERCENT:
+				_fail("a live delta percent left 5 to 95: " + str(row))
+				break
+		var factor_line := String(row.get("factor_line", ""))
+		if not factor_line.contains("time") and not factor_line.contains("stamina"):
+			_fail("a live delta percent does not name time or stamina: " + str(row))
+	for phase: String in ["windup", "active", "recovery", "idle"]:
+		if not phases.has(phase):
+			_fail("the live delta sequence never showed " + phase)
+
+
+func _test_live_recovery_cannot_hit() -> void:
+	var f := _table_fight(7)
+	var started: Dictionary = f.begin_move("left", "table:m1")
+	if not bool(started.get("ok", false)):
+		_fail("the recovery hit test move did not start: " + str(started))
+		return
+	var windows: Dictionary = FightClock.windows_for(f.clock_config, "move", "m1")
+	var before_health := int(f.fighters["right"]["health"])
+	var before_log := f.log.size()
+	f._resolve_active("left")
+	if int(f.fighters["right"]["health"]) != before_health or f.log.size() != before_log:
+		_fail("a side in wind-up landed a hit")
+	f.advance(int(windows["windup"]))
+	if String(f.fighters["left"]["phase"]) != "active":
+		_fail("the recovery hit test did not reach active")
+		return
+	f.advance(int(windows["active"]))
+	if String(f.fighters["left"]["phase"]) != "recovery":
+		_fail("the recovery hit test did not reach recovery")
+		return
+	var recovery_health := int(f.fighters["right"]["health"])
+	var recovery_log := f.log.size()
+	f._resolve_active("left")
+	if int(f.fighters["right"]["health"]) != recovery_health or f.log.size() != recovery_log:
+		_fail("a side in recovery landed a hit")
+
+
+func _test_live_press_windows() -> void:
+	var f := _table_fight(7)
+	var started: Dictionary = f.begin_move("right", "table:m1")
+	if not bool(started.get("ok", false)):
+		_fail("the early press test move did not start: " + str(started))
+		return
+	var early: Dictionary = f.timed_press("left")
+	if bool(early.get("ok", false)) or String(early.get("line", "")) != "press is too early":
+		_fail("a press during wind-up did not give the early line: " + str(early))
+	if bool(f.fighters["left"]["parry_ready"]):
+		_fail("a press before the parry window made parry ready")
+	print("FIGHT CLOCK EARLY: " + String(early.get("line", "")))
+	var win: Dictionary = f._parry_window_for("left", "right")
+	f.advance(int(win["open"]) - f.clock)
+	var inside: Dictionary = f.timed_press("left")
+	if not bool(inside.get("ok", false)) or not bool(f.fighters["left"]["parry_ready"]):
+		_fail("a press inside the active parry window did not count: " + str(inside))
+	var late_f := _table_fight(7)
+	if bool(late_f.begin_move("right", "table:m1").get("ok", false)):
+		late_f.fighters["right"]["phase_end"] = int(late_f.fighters["right"]["phase_end"]) + 10
+		var late_win: Dictionary = late_f._parry_window_for("left", "right")
+		var late_clock := int(late_win["close"]) + 1
+		if late_clock < int(late_f.fighters["right"]["phase_end"]):
+			late_f.advance(late_clock - late_f.clock)
+			var late: Dictionary = late_f.timed_press("left")
+			if bool(late.get("ok", false)) or String(late.get("line", "")) != "press is too late":
+				_fail("a press after the parry window did not keep the late line: " + str(late))
+
+
+func _shown_pair_from_status(view) -> Array:
+	var re := RegEx.new()
+	re.compile("Percent: hit (\\d+)%+, block (\\d+)%+")
+	var m := re.search(String(view._status.text))
+	if m == null:
+		return []
+	return [int(m.get_string(1)), int(m.get_string(2))]
+
+
+func _check_live_instant(view, f: Fight, label: String, want_phase: String) -> void:
+	var state: Dictionary = f.state_for("you")
+	var public_left: Dictionary = state.get("fighters", {}).get("left", {})
+	if String(public_left.get("phase", "")) != want_phase:
+		_fail(label + " instant is not in phase " + want_phase + ": " + str(public_left))
+		return
+	view.show_state(state)
+	var shown: Dictionary = view.shown_percent()
+	var applied: Dictionary = f.applied_percent("left")
+	var shown_hit := int(shown.get("hit", -1))
+	var shown_block := int(shown.get("block", -1))
+	if (
+		shown_hit != int(applied.get("hit", -2))
+		or shown_block != int(applied.get("block", -2))
+	):
+		_fail(
+			(
+				label
+				+ " view percent differs from applied percent: shown %d/%d applied %d/%d"
+				% [shown_hit, shown_block, int(applied.get("hit", -2)), int(applied.get("block", -2))]
+			)
+		)
+	var status_pair := _shown_pair_from_status(view)
+	if status_pair.is_empty():
+		_fail(label + " view status has no percent line: " + String(view._status.text))
+	elif int(status_pair[0]) != shown_hit or int(status_pair[1]) != shown_block:
+		_fail(label + " view status percent differs from its state: " + str(status_pair))
+	if (
+		shown_hit < FightClock.MIN_PERCENT
+		or shown_hit > FightClock.MAX_PERCENT
+		or shown_block < FightClock.MIN_PERCENT
+		or shown_block > FightClock.MAX_PERCENT
+	):
+		_fail(label + " view percent left 5 to 95: " + str(shown))
+	var factor_line := String(shown.get("factor_line", ""))
+	if not factor_line.contains("time") and not factor_line.contains("stamina"):
+		_fail(label + " view factor line does not name time or stamina: " + factor_line)
+
+
+func _test_live_shown_equals_applied(view) -> void:
+	var f := _table_fight(11)
+	var started: Dictionary = f.begin_move("left", "table:m1")
+	if not bool(started.get("ok", false)):
+		_fail("the three-instant fight move did not start: " + str(started))
+		return
+	f.advance(1)
+	_check_live_instant(view, f, "wind-up", "windup")
+	f.advance(int(f.fighters["left"]["phase_end"]) - f.clock)
+	_check_live_instant(view, f, "active", "active")
+	f.advance(int(f.fighters["left"]["phase_end"]) - f.clock)
+	_check_live_instant(view, f, "recovery", "recovery")
+
+
+func _test_live_stamina_once(config: Dictionary) -> void:
+	var f := _table_fight(7)
+	var cost := FightClock.move_cost(config, "m1")
+	var before := int(f.fighters["left"]["stamina"])
+	var started: Dictionary = f.begin_move("left", "table:m1")
+	if not bool(started.get("ok", false)):
+		_fail("the live stamina test move did not start: " + str(started))
+		return
+	var after := int(f.fighters["left"]["stamina"])
+	if before - after != cost:
+		_fail("the live move did not spend its stamina once at the start: %d to %d cost %d" % [before, after, cost])
+	var windows: Dictionary = FightClock.windows_for(config, "move", "m1")
+	var total := int(windows["windup"]) + int(windows["active"]) + int(windows["recovery"])
+	for tick in range(total):
+		f.advance(1)
+		if int(f.fighters["left"]["stamina"]) != after:
+			_fail("stamina changed again inside the move at tick " + str(tick))
+			break
+	if String(f.fighters["left"]["phase"]) != "idle":
+		_fail("the live stamina test move did not end after recovery")
