@@ -1,0 +1,29 @@
+name: p14-upload
+on:
+  push:
+    branches: [p14-character-sheet]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Apply P14 patch
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/wQA3h1FqMVNu/p14.patch" -o /tmp/p14.patch
+          echo "3717e75cb577446ae92281a901147f54d940d755ac51974554b5317f77cd1fef  /tmp/p14.patch" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/p14.patch
+          git config user.name "P14 Upload"
+          git config user.email "noreply@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          git commit -m "P14: add the character sheet panel"
+          git push origin HEAD:p14-character-sheet
