@@ -374,28 +374,6 @@ jobs:
             exit 1
           fi
           echo "The crowd cap holds, mixed actions, trade, fight and disconnects clean up, the tick stays under budget and the baseline returns."
-      - name: World coverage (blocking)
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          set +e
-          godot --headless --path game --script res://tests/world_coverage_check.gd > world_coverage.log 2>&1
-          code=$?
-          set -e
-          cat world_coverage.log
-          if [ "$code" -ne 0 ]; then
-            echo "::error title=World coverage failed::godot returned $code"
-            exit 1
-          fi
-          if ! grep -q "WORLD COVERAGE OK" world_coverage.log; then
-            echo "::error title=World coverage failed::the log has no WORLD COVERAGE OK"
-            exit 1
-          fi
-          if grep -E "SCRIPT ERROR|Parse Error|^ERROR:" world_coverage.log; then
-            echo "::error title=World coverage found an engine error::see the step log"
-            exit 1
-          fi
-          echo "Every map, creature, event, shop row, area, interactive, rest, work and bank entry is covered and the tick stays under budget."
       - name: Account check (blocking)
         shell: bash
         run: |
@@ -508,3 +486,61 @@ jobs:
             exit 1
           fi
           echo "Two players use the living world, restart the server, and keep their map, tile, chest, door, lever, light, event and skills."
+
+  world-coverage:
+    name: world-coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: barichello/godot-ci:4.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Godot is on PATH (blocking)
+        run: |
+          command -v godot >/dev/null || { echo "::error title=No engine::godot not found on PATH"; exit 1; }
+          godot --version
+      - name: Import the project (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --import > import.log 2>&1
+          code=$?
+          set -e
+          tail -20 import.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Import failed::godot returned $code"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then
+            echo "::error title=Import found a script error::see the step log"
+            exit 1
+          fi
+          echo "The import passed with exit code 0."
+      - name: World coverage (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/world_coverage_check.gd > world_coverage.log 2>&1
+          code=$?
+          set -e
+          cat world_coverage.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=World coverage failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "WORLD COVERAGE OK" world_coverage.log; then
+            echo "::error title=World coverage failed::the log has no WORLD COVERAGE OK"
+            exit 1
+          fi
+          if ! grep -q "WORLD COVERAGE REPEAT OK (20 runs, same result)" world_coverage.log; then
+            echo "::error title=World coverage failed::the log has no WORLD COVERAGE REPEAT OK line"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error|^ERROR:" world_coverage.log; then
+            echo "::error title=World coverage found an engine error::see the step log"
+            exit 1
+          fi
+          echo "Every map, creature, event, shop row, area, interactive, rest, work and bank entry is covered, all 20 repeats match, and the tick stays under budget."
