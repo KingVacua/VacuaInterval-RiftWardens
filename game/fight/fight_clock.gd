@@ -5,7 +5,9 @@ extends RefCounted
 ## All durations, the stamina pool, the move cost and the factor numbers come
 ## from game/fight/move_windows.json. Those numbers are placeholders until
 ## Jermont sets the final numbers. The clock is pure and deterministic: the
-## same clock and the same stamina always give the same factor.
+## same clock and the same stamina always give the same factor. `step` takes
+## one delta and moves a move through idle, wind-up, active and recovery;
+## finishing recovery ends the move and returns the state to idle.
 
 const WINDOWS_PATH := "res://fight/move_windows.json"
 const PHASES := ["idle", "windup", "active", "recovery"]
@@ -108,10 +110,111 @@ static func windows_for(
 	return out
 
 
+## A fresh clock state for one move at the start of its wind-up. The state
+## holds the three windows, the current phase, ticks remaining and the span of
+## the current phase. The window numbers come from move_windows.json.
+static func start_state(windows: Dictionary) -> Dictionary:
+	var windup := maxi(1, int(windows.get("windup", 1)))
+	var active := maxi(1, int(windows.get("active", 1)))
+	var recovery := maxi(1, int(windows.get("recovery", 1)))
+	return {
+		"phase": "windup",
+		"remaining": windup,
+		"span": windup,
+		"windup": windup,
+		"active": active,
+		"recovery": recovery,
+		"ended": false,
+		"events": [],
+	}
+
+
+## One time step for the clock. Takes the last delta in ticks (whole and zero
+## or more), moves the current move through idle, wind-up, active and recovery,
+## and ends the move when recovery finishes. Pure and deterministic: the input
+## state is not changed and the same delta sequence always gives the same state.
+## `events` lists each phase entered during this step and `ended` is true when
+## recovery finishes in this step.
+static func step(config: Dictionary, state_in: Dictionary, delta: int) -> Dictionary:
+	var defaults: Variant = config.get("default", {})
+	var default_row: Dictionary = defaults if typeof(defaults) == TYPE_DICTIONARY else {}
+	var windup := maxi(1, int(state_in.get("windup", default_row.get("windup", 1))))
+	var active := maxi(1, int(state_in.get("active", default_row.get("active", 1))))
+	var recovery := maxi(1, int(state_in.get("recovery", default_row.get("recovery", 1))))
+	var phase := String(state_in.get("phase", "idle"))
+	var phase_span := 0
+	if phase != "idle":
+		phase_span = maxi(1, int(state_in.get("span", _duration_for(phase, windup, active, recovery))))
+	var remaining := 0
+	if phase != "idle":
+		remaining = mini(phase_span, maxi(0, int(state_in.get("remaining", phase_span))))
+	var out := {
+		"phase": phase,
+		"remaining": remaining,
+		"span": phase_span,
+		"windup": windup,
+		"active": active,
+		"recovery": recovery,
+		"ended": bool(state_in.get("ended", false)),
+		"events": [],
+	}
+	var left := maxi(0, delta)
+	if phase == "idle":
+		out["remaining"] = 0
+		out["span"] = 0
+		return out
+	while left > 0 and phase != "idle":
+		var use := mini(left, remaining)
+		remaining -= use
+		left -= use
+		if remaining > 0:
+			break
+		if phase == "windup":
+			phase = "active"
+			phase_span = active
+			remaining = active
+			(out["events"] as Array).append("active")
+		elif phase == "active":
+			phase = "recovery"
+			phase_span = recovery
+			remaining = recovery
+			(out["events"] as Array).append("recovery")
+		elif phase == "recovery":
+			phase = "idle"
+			phase_span = 0
+			remaining = 0
+			out["ended"] = true
+			(out["events"] as Array).append("idle")
+	out["phase"] = phase
+	out["remaining"] = remaining
+	out["span"] = phase_span
+	return out
+
+
+static func _duration_for(phase: String, windup: int, active: int, recovery: int) -> int:
+	if phase == "windup":
+		return windup
+	if phase == "active":
+		return active
+	if phase == "recovery":
+		return recovery
+	return 0
+
+
 ## How far through its window a phase is, from 0 at the start to 1 at the end.
 static func phase_progress(phase_start: int, phase_end: int, clock: int) -> float:
 	var span := maxi(1, phase_end - phase_start)
 	return clampf(float(clock - phase_start) / float(span), 0.0, 1.0)
+
+
+## How far through the current window a clock state is, from 0 to 1.
+static func state_progress(state: Dictionary) -> float:
+	var phase := String(state.get("phase", "idle"))
+	if phase == "idle":
+		return 0.0
+	var span := maxi(1, int(state.get("span", 1)))
+	var remaining := clampi(int(state.get("remaining", 0)), 0, span)
+	return clampf(float(span - remaining) / float(span), 0.0, 1.0)
 
 
 ## The time-in-window factor for one fighter. Full is 1.0. A wind-up lowers

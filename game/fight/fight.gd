@@ -4039,23 +4039,32 @@ func _tick_fighter(fid: String) -> void:
 	var phase := String(f["phase"])
 	if phase == "idle":
 		return
-	if clock < int(f["phase_end"]):
+	var move_for_clock: Dictionary = f.get("move", {})
+	var phase_span := maxi(1, int(f["phase_end"]) - int(f["phase_start"]))
+	var remaining_before := maxi(0, int(f["phase_end"]) - (clock - 1))
+	var step_state := {
+		"phase": phase,
+		"remaining": remaining_before,
+		"span": phase_span,
+		"windup": maxi(1, int(move_for_clock.get("windup", 1))),
+		"active": maxi(1, int(move_for_clock.get("active", 1))),
+		"recovery": maxi(1, int(move_for_clock.get("recovery", 1))),
+	}
+	var stepped: Dictionary = FightClock.step(clock_config, step_state, 1)
+	var next_phase := String(stepped.get("phase", "idle"))
+	if next_phase == phase:
 		return
-	if phase == "windup":
+	var next_remaining := maxi(1, int(stepped.get("remaining", 1)))
+	if next_phase == "active":
 		f["phase"] = "active"
 		f["phase_start"] = clock
-		var move: Dictionary = f["move"]
-		var active_len := maxi(1, int(move.get("active", 1)))
-		f["phase_end"] = clock + active_len
-		if not String(move.get("table_id", "")).is_empty():
+		f["phase_end"] = clock + next_remaining
+		if not String(move_for_clock.get("table_id", "")).is_empty():
 			_lock_table_plan(fid)
 			return
 		_resolve_active(fid)
-		if finished:
-			return
-		_tick_fighter(fid)
 		return
-	if phase == "active":
+	if next_phase == "recovery":
 		var active_move: Dictionary = f["move"]
 		if (
 			not String(active_move.get("table_id", "")).is_empty()
@@ -4066,13 +4075,11 @@ func _tick_fighter(fid: String) -> void:
 				return
 		f["phase"] = "recovery"
 		f["phase_start"] = clock
-		var move2: Dictionary = f["move"]
 		var extra := int(f.get("recovery_extra", 0))
 		f["recovery_extra"] = 0
-		f["phase_end"] = clock + maxi(1, int(move2.get("recovery", 1)) + extra)
-		_tick_fighter(fid)
+		f["phase_end"] = clock + next_remaining + extra
 		return
-	if phase == "recovery":
+	if next_phase == "idle":
 		f["phase"] = "idle"
 		f["phase_start"] = clock
 		f["phase_end"] = clock
@@ -4160,26 +4167,68 @@ func timed_press(fid: String) -> Dictionary:
 # --- physical resolution ---------------------------------------------------
 
 
+## The hit and block pair the resolution applies for one fighter at this clock.
+## During a table move's wind-up and active phases, hit is the attacker's
+## chance and block is the defender's chance to block. Once the plan is locked
+## the active pair stays. In idle and recovery both come from the fighter's own
+## action percent, so the shown and applied numbers share one source.
+func applied_percent(fid: String) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty():
+		return {"hit": 0, "block": 0, "lines": [], "factor_line": "", "factor": "none"}
+	var action_id := String(f.get("action_id", ""))
+	if action_id.is_empty():
+		action_id = "table:m1" if creature_mode else "strike"
+	var pct := _percent_core(fid, _action_info(fid, action_id))
+	var phase := String(f.get("phase", "idle"))
+	var is_table := not String(f.get("move", {}).get("table_id", "")).is_empty()
+	if is_table and (phase == "windup" or phase == "active"):
+		var plan: Dictionary = f.get("table_plan", {})
+		if phase == "active" and not plan.is_empty():
+			return {
+				"hit": int(plan.get("hit", 0)),
+				"block": int(plan.get("block", 0)),
+				"lines": (plan.get("lines", []) as Array).duplicate(),
+				"factor_line": String(plan.get("factor_line", "")),
+				"factor": String(pct.get("factor", "none")),
+			}
+		var other_id := opponent_of(fid)
+		if fighters.has(other_id):
+			var other: Dictionary = fighters[other_id]
+			var other_action := String(other.get("action_id", ""))
+			if other_action.is_empty():
+				other_action = "strike"
+			var other_pct := _percent_core(other_id, _action_info(other_id, other_action))
+			return {
+				"hit": int(pct.get("hit", 0)),
+				"block": int(other_pct.get("block", 0)),
+				"lines": (pct.get("lines", []) as Array).duplicate(),
+				"factor_line": String(pct.get("factor_line", "")),
+				"factor": String(pct.get("factor", "none")),
+			}
+	return {
+		"hit": int(pct.get("hit", 0)),
+		"block": int(pct.get("block", 0)),
+		"lines": (pct.get("lines", []) as Array).duplicate(),
+		"factor_line": String(pct.get("factor_line", "")),
+		"factor": String(pct.get("factor", "none")),
+	}
+
+
 func _lock_table_plan(fid: String) -> Dictionary:
 	var f: Dictionary = fighters[fid]
 	var other_id := opponent_of(fid)
-	var other: Dictionary = fighters.get(other_id, {})
-	var info := _action_info(fid, String(f.get("action_id", "")))
-	var pct := _percent_core(fid, info)
-	var other_action := String(other.get("action_id", ""))
-	if other_action.is_empty():
-		other_action = "strike"
-	var other_info := _action_info(other_id, other_action)
-	var other_pct := _percent_core(other_id, other_info)
+	var moment := applied_percent(fid)
 	var move: Dictionary = f.get("move", {})
 	var plan := {
 		"attacker": fid,
 		"defender": other_id,
 		"move": String(move.get("table_id", "")),
-		"hit": int(pct.get("hit", 0)),
-		"block": int(other_pct.get("block", 0)),
-		"lines": (pct.get("lines", []) as Array).duplicate(),
-		"factor_line": String(pct.get("factor_line", "")),
+		"hit": int(moment.get("hit", 0)),
+		"block": int(moment.get("block", 0)),
+		"lines": (moment.get("lines", []) as Array).duplicate(),
+		"factor_line": String(moment.get("factor_line", "")),
+		"factor": String(moment.get("factor", "none")),
 		"distance": distance_int(),
 		"locked_clock": clock,
 	}
@@ -4202,28 +4251,13 @@ func _current_moment() -> Dictionary:
 		return {}
 	var f: Dictionary = fighters[attacker]
 	var defender_id := opponent_of(attacker)
-	var defender: Dictionary = fighters[defender_id]
 	var plan: Dictionary = f.get("table_plan", {})
 	var locked := String(f.get("phase", "")) == "active" and not plan.is_empty()
-	var hit := 0
-	var block := 0
-	var lines: Array = []
-	var factor_line := String(plan.get("factor_line", ""))
-	if locked:
-		hit = int(plan.get("hit", 0))
-		block = int(plan.get("block", 0))
-		lines = (plan.get("lines", []) as Array).duplicate()
-	else:
-		var info := _action_info(attacker, String(f.get("action_id", "")))
-		var pct := _percent_core(attacker, info)
-		hit = int(pct.get("hit", 0))
-		factor_line = String(pct.get("factor_line", ""))
-		lines = (pct.get("lines", []) as Array).duplicate()
-		var defender_action := String(defender.get("action_id", ""))
-		if defender_action.is_empty():
-			defender_action = "strike"
-		var defender_info := _action_info(defender_id, defender_action)
-		block = int(_percent_core(defender_id, defender_info).get("block", 0))
+	var moment_pct := applied_percent(attacker)
+	var hit := int(moment_pct.get("hit", 0))
+	var block := int(moment_pct.get("block", 0))
+	var lines: Array = (moment_pct.get("lines", []) as Array).duplicate()
+	var factor_line := String(moment_pct.get("factor_line", ""))
 	var def := table_move_def(String(f.get("move", {}).get("table_id", "")))
 	return {
 		"attacker": attacker,
@@ -4283,6 +4317,8 @@ func _blocked_by_guard(
 
 func _resolve_table_active(fid: String) -> void:
 	var f: Dictionary = fighters[fid]
+	if String(f.get("phase", "idle")) != "active":
+		return
 	var other: Dictionary = fighters[opponent_of(fid)]
 	var move: Dictionary = f.get("move", {})
 	if move.is_empty():
@@ -4433,6 +4469,8 @@ func _resolve_table_active(fid: String) -> void:
 
 func _resolve_active(fid: String) -> void:
 	var f: Dictionary = fighters[fid]
+	if String(f.get("phase", "idle")) != "active":
+		return
 	var other: Dictionary = fighters[opponent_of(fid)]
 	var move: Dictionary = f.get("move", {})
 	if move.is_empty():
@@ -5232,6 +5270,8 @@ func state_for(owner: String) -> Dictionary:
 		pct_current["block"] = int(moment.get("block", 0))
 		if not String(moment.get("factor_line", "")).is_empty():
 			pct_current["factor_line"] = String(moment.get("factor_line", ""))
+		pct_current["lines"] = (moment.get("lines", []) as Array).duplicate()
+		pct_current["percent_line"] = percent_line(pct_current)
 		pct_current["moment"] = moment.duplicate(true)
 	return {
 		"mode": mode,
