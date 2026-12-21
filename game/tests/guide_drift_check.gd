@@ -56,7 +56,7 @@ const COMMANDS := [
 	"use_exit",
 ]
 const KEY_WORDS := [
-	"J","W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0"]
+	"J", "W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0", "K"]
 const STATE_WORDS := ["taken", "ready", "open", "closed", "lit"]
 
 var failures: Array = []

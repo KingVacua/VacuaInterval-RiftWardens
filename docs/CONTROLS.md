@@ -4,6 +4,9 @@ You can play Unacceptable Online with a keyboard and mouse, or with a controller
 The game shows the input it last saw on the line `Input: Keyboard and mouse` or
 `Input: Controller`, so you always know which one is active.
 
+Press `K` or D-pad right to open or close the **Skills panel**. You can rebind
+this action like every other control in **Controls and options**.
+
 Press `O` or the `Start` button to open **Controls and options**. Every action
 is listed there with its keyboard and mouse binding, its controller binding,
 and a short description. You can change any binding, reset one action, or reset
@@ -15,8 +18,8 @@ all actions. Changes are saved on disk as soon as you make them.
 - Use or interact with `E` or the middle mouse button.
 - Pick a tile or card with a left click or `Space`.
 - Talk with `T`, or press `Enter` to type in the chat line.
-- Open your bag with `I`, your character and skills with `C`, and the map with
-  `M`.
+- Open your bag with `I`, your character and skills with `C`, the skills panel
+  with `K`, and the map with `M`.
 - Use the town services: shop `P`, bank `B`, work `G`, rest `R`, join an event `J`.
 - Start a fight with the training partner using `F`.
 - In a fight, use moves 1 to 10 with the number keys `1` to `0`, and parry with
@@ -31,8 +34,8 @@ all actions. Changes are saved on disk as soon as you make them.
 - Confirm and interact with `A` (Cross), and cancel or close with `B`
   (Circle).
 - Pick with `Y`; talk with `L3` and chat with `R3`.
-- Use the bag on `LB` and the character sheet on `RB`. Open the map with
-  `Back`.
+- Use the bag on `LB` and the character sheet on `RB`. Open the skills panel
+  with D-pad right. Open the map with `Back`.
 - Use the shop on `LT`, the bank on `RT`, work on `D-pad up`, rest on
   `D-pad down`, and join an event on `D-pad left`.
 - Start a fight with the training partner using `X`.
@@ -74,6 +77,7 @@ two actions can be used on the same screen.
 | Work | `G` | D-pad up | Do a work shift at the work spot. |
 | Rest | `R` | D-pad down | Rest at the rest spot to get your health back. |
 | Join event | `J` | D-pad left | Take part in the world event active in this place. |
+| Skills panel | `K` | D-pad right | Open or close the skills panel. |
 
 ### Party
 
