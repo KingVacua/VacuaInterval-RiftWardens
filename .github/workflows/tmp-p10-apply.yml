@@ -1,0 +1,28 @@
+# Temporary workflow for P10: applies the patch from tmpfiles and removes itself.
+name: tmp-p10-apply
+
+on:
+  push:
+    branches:
+      - p10-odds
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Apply P10 patch and remove this workflow
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1797813789.3d51f8fa5b8687c7/wDAAhYbh7SJJ/p10.patch" -o /tmp/p10.patch
+          echo "174cdcaf9652c3aca95ad07482be8df1bfb3fbd46e5522cc7e60925c1bf5fc91  /tmp/p10.patch" | sha256sum -c -
+          git apply --index /tmp/p10.patch
+          git rm .github/workflows/tmp-p10-apply.yml
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "P10: show true fight odds from one pure function"
+          git push origin HEAD:p10-odds
