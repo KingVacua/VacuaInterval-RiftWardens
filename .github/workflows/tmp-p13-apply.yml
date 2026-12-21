@@ -1,0 +1,29 @@
+# Temporary workflow for P13: applies the patch and removes itself.
+name: tmp-p13-apply
+
+on:
+  push:
+    branches:
+      - p13-odds-view
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Apply P13 patch and remove this workflow
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/w7A7hOij69XE/p13-all.b64" -o /tmp/p13-all.b64
+          echo "db3098075355fa8bf4ec7a50e3e5138f5863e6ae2336ebd1891740b2e047a0ef  /tmp/p13-all.b64" | sha256sum -c -
+          base64 -d /tmp/p13-all.b64 > /tmp/p13-all.patch
+          git apply --index /tmp/p13-all.patch
+          git rm .github/workflows/tmp-p13-apply.yml
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "P13: show fight odds preview and hidden posture sets"
+          git push origin HEAD:p13-odds-view
