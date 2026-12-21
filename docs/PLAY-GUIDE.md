@@ -91,6 +91,20 @@ In Unacceptable Online, every skill starts at level 1. Each time you use a skill
 
 A higher skill level gives a bonus to the shown fight percent for hit, block and parry. The same bonus goes into the roll, so the shown percent and the rolled percent stay equal. The percent is always kept between 0 and 100. At the top level the bonus stops growing. The numbers live in game/rpg/skill_rules.json.
 
+## Read the skills panel
+
+Press `K` or D-pad right to open or close the skills panel. You can rebind the
+Skills panel action in **Controls and options** like every other control. The
+panel stops the world while it is open.
+
+The panel lists every skill with its level and the uses left to the next level.
+A fresh skill reads PLACEHOLDER: Run: level 1 (4 uses to next level). Level 5 is
+the top level, and a top skill says top level instead of a number. When a skill
+rises while the panel is open, the new level shows on the next frame without a
+restart or a reopen. The panel reads the same skill lines as the sheet from the
+same skill rules in game/rpg/skill_rules.json. An unknown skill in an old save
+is skipped, and the panel never shows a negative or empty number.
+
 ## Trade with the shop
 
 Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
