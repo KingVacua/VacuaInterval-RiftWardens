@@ -88,6 +88,48 @@ static func build_cells(moves_doc: Dictionary = {}) -> Dictionary:
 	return cells
 
 
+## One baseline odds result with carried items. It uses the same baseline as the
+## manual table and calls Odds.preview, never a second formula. Item ids are
+## deduplicated the way a fight setup deduplicates carried items.
+static func baseline_preview(item_ids: Array, move_kind := "press", posture := "press") -> Dictionary:
+	var doc := _moves_doc()
+	if doc.is_empty():
+		return {}
+	var rules := _dict_or_empty(doc.get("rules", {}))
+	var defs_by_id := {}
+	var first_by_kind := {}
+	var raw_moves: Variant = doc.get("moves", [])
+	if typeof(raw_moves) == TYPE_ARRAY:
+		for raw: Variant in raw_moves:
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw
+			var mid := String(entry.get("id", ""))
+			if not mid.is_empty():
+				defs_by_id[mid] = entry
+			var kind := String(entry.get("kind", ""))
+			if not kind.is_empty() and not first_by_kind.has(kind):
+				first_by_kind[kind] = entry
+	var def: Dictionary = _dict_or_empty(first_by_kind.get(move_kind, {}))
+	if def.is_empty():
+		return {}
+	var attacker := _baseline_attacker()
+	var held: Array = []
+	for raw: Variant in item_ids:
+		var item_id := String(raw)
+		if item_id.is_empty() or held.has(item_id):
+			continue
+		held.append(item_id)
+	attacker["items"] = held
+	var info := table_move_info(def)
+	return Odds.preview(
+		info,
+		attacker,
+		_baseline_opponent(),
+		_baseline_state(rules, defs_by_id, move_kind, posture)
+	)
+
+
 static func build_doc() -> Dictionary:
 	var doc := _moves_doc()
 	var rules := _dict_or_empty(doc.get("rules", {}))

@@ -1,9 +1,10 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://world/town.gd" id="1_town"]
 [ext_resource type="PackedScene" path="res://world/town_view.tscn" id="2_view"]
 [ext_resource type="PackedScene" path="res://controls/options_panel.tscn" id="3_options"]
 [ext_resource type="PackedScene" path="res://rpg/skills_panel.tscn" id="4_skills"]
+[ext_resource type="PackedScene" path="res://rpg/character_sheet_panel.tscn" id="5_character_sheet"]
 
 [node name="Town" type="Control"]
 layout_mode = 3
@@ -73,5 +74,9 @@ visible = false
 layout_mode = 1
 
 [node name="SkillsPanel" parent="." instance=ExtResource("4_skills")]
+visible = false
+layout_mode = 1
+
+[node name="CharacterSheet" parent="." instance=ExtResource("5_character_sheet")]
 visible = false
 layout_mode = 1
