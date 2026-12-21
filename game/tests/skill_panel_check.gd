@@ -13,6 +13,24 @@ const PanelScene := preload("res://rpg/skills_panel.tscn")
 const ControlsScript := preload("res://controls/controls.gd")
 const TownScene := preload("res://world/town.tscn")
 
+class FakeHost extends Control:
+	var controls
+	var skills: Dictionary = {}
+	var view: Dictionary = {}
+
+	func town_visible() -> bool:
+		return true
+
+	func game_visible() -> bool:
+		return true
+
+	func fight_visible() -> bool:
+		return false
+
+	func options_open() -> bool:
+		return false
+
+
 var skills: Dictionary = {}
 var failures: Array = []
 
@@ -33,6 +51,7 @@ func _run() -> void:
 		await _test_live_refresh_and_pause()
 		_test_key_button_and_rebind()
 		await _test_town_host_wiring()
+		await _test_client_host_wiring()
 		_test_host_sources()
 	_finish()
 
@@ -196,6 +215,7 @@ func _test_live_refresh_and_pause() -> void:
 func _test_key_button_and_rebind() -> void:
 	var controls_path := "user://skill_panel_controls.json"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path + ".bak"))
 	var controls = ControlsScript.new(controls_path)
 	var panel = _new_panel()
 	panel.setup(controls)
@@ -245,12 +265,14 @@ func _test_key_button_and_rebind() -> void:
 		_fail("the old controller button still opens the skills panel after a rebind")
 	panel.queue_free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path + ".bak"))
 
 
 func _test_town_host_wiring() -> void:
 	var controls_path := "user://skill_panel_town_controls.json"
 	var settings_path := "user://skill_panel_town_settings.json"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path + ".bak"))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
 	var town = TownScene.instantiate()
 	town.controls_path = controls_path
@@ -278,14 +300,60 @@ func _test_town_host_wiring() -> void:
 	await process_frame
 	paused = false
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path + ".bak"))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
 
 
+func _test_client_host_wiring() -> void:
+	var controls_path := "user://skill_panel_client_controls.json"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path + ".bak"))
+	var controls = ControlsScript.new(controls_path)
+	var host := FakeHost.new()
+	host.controls = controls
+	host.skills = skills
+	host.view = {
+		"role": "vanguard",
+		"party": {"characters": {"vanguard": {"skills": {"run": {"uses": 4, "level": 2}}}}},
+	}
+	root.add_child(host)
+	var panel = PanelScene.instantiate()
+	host.add_child(panel)
+	await process_frame
+	var key_k := InputEventKey.new()
+	key_k.keycode = KEY_K
+	key_k.pressed = true
+	panel._input(key_k)
+	if not panel.is_open():
+		_fail("the panel did not open from the client host key")
+	if not paused:
+		_fail("the client host panel did not stop the world")
+	if not panel.text_now().contains("PLACEHOLDER: Run: level 2 (6 uses to next level)"):
+		_fail("the client host panel did not read the client view: " + panel.text_now())
+	host.view["party"]["characters"]["vanguard"]["skills"]["run"] = {"uses": 10, "level": 3}
+	var updated := false
+	for _i in 4:
+		await process_frame
+		if panel.text_now().contains("PLACEHOLDER: Run: level 3 (10 uses to next level)"):
+			updated = true
+			break
+	if not updated:
+		_fail("the open client host panel did not show the risen level: " + panel.text_now())
+	panel._input(key_k)
+	if panel.is_open():
+		_fail("the client host panel did not close from its key")
+	host.queue_free()
+	await process_frame
+	paused = false
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls_path + ".bak"))
+
+
 func _test_host_sources() -> void:
-	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
-	for needle: String in ["skills_panel", "SkillsPanel", "show_save"]:
-		if client_source.find(needle) < 0:
-			_fail("server/client.gd is missing the skills panel wiring: " + needle)
+	var panel_source := FileAccess.get_file_as_string("res://rpg/skills_panel.gd")
+	for needle: String in ["_sync_client_view", "town_visible", "show_save"]:
+		if panel_source.find(needle) < 0:
+			_fail("rpg/skills_panel.gd is missing the client host wiring: " + needle)
 	var town_source := FileAccess.get_file_as_string("res://world/town.gd")
 	for needle: String in ["skills_panel", "SkillsPanel", "show_save"]:
 		if town_source.find(needle) < 0:

@@ -16,6 +16,7 @@ var _lines: Array = []
 var _built := false
 var _was_paused := false
 var _pause_owned := false
+var _host: Node = null
 
 @onready var _title: Label = $Margin/Rows/Header/Title
 @onready var _hint: Label = $Margin/Rows/Hint
@@ -43,8 +44,52 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	_bind_host()
+	_sync_client_view()
 	if visible:
 		refresh()
+
+
+## The online client holds the server view and the controls manager. Bind to it
+## when this panel is a child of the client, so the client scene needs no extra
+## wiring code of its own.
+func _bind_host() -> void:
+	if _host != null:
+		return
+	if not is_inside_tree():
+		return
+	var parent := get_parent()
+	if parent == null or not parent.has_method("town_visible"):
+		return
+	var host_controls: Variant = parent.get("controls")
+	if host_controls == null:
+		return
+	_host = parent
+	if _controls == null:
+		_controls = host_controls
+
+
+func _sync_client_view() -> void:
+	if _host == null:
+		return
+	if _controls == null:
+		_controls = _host.get("controls")
+	if visible and not _host.town_visible() and not _host.game_visible():
+		close()
+	var view_raw: Variant = _host.get("view")
+	var view_now: Dictionary = view_raw if typeof(view_raw) == TYPE_DICTIONARY else {}
+	var party_view: Dictionary = {}
+	var raw_party: Variant = view_now.get("party", null)
+	if typeof(raw_party) == TYPE_DICTIONARY:
+		party_view = raw_party
+	var role := String(view_now.get("role", ""))
+	var table_raw: Variant = _host.get("skills")
+	var table: Dictionary = (
+		table_raw
+		if typeof(table_raw) == TYPE_DICTIONARY and not (table_raw as Dictionary).is_empty()
+		else skill_table
+	)
+	show_save(party_view, table, role)
 
 
 func setup(controls_manager = null) -> void:
@@ -255,7 +300,23 @@ func _release_pause() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or _controls == null:
+	_bind_host()
+	if _controls == null:
+		return
+	if not visible:
+		if _host == null:
+			return
+		if not _host.town_visible() or _host.fight_visible():
+			return
+		if _host.has_method("options_open") and _host.options_open():
+			return
+		var open_action: String = _controls.action_for_event(event, ["town", "menu"])
+		if open_action == "skills_panel":
+			_sync_client_view()
+			open()
+			var opened_viewport := get_viewport()
+			if opened_viewport != null:
+				opened_viewport.set_input_as_handled()
 		return
 	var action: String = _controls.action_for_event(event, ["town", "menu"])
 	if action == "skills_panel" or action == "cancel":
