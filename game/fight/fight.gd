@@ -48,6 +48,11 @@ const PROGRESS_PATH := "res://progress/skills.json"
 const MODES := ["npc", "pvp"]
 const PVP_REFUSED := "two players cannot fight yet"
 const SERVER_OWNS := "the server rolls and keeps every number"
+const PRESS_WINDUP_LINE := "cannot press during wind-up"
+const PRESS_RECOVERY_LINE := "cannot press during recovery"
+const RECOVERY_HIT_LINE := "cannot hit during recovery"
+const ONE_START_LINE := "one move start per tick"
+const LATE_PRESS_LINE := "press is too late"
 
 const BANDS := ["close", "near", "mid", "far"]
 const BAND_DEFENCE := {"close": 0, "near": 1, "mid": 2, "far": 3}
@@ -3933,9 +3938,13 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 ## Starts a move. The clock runs; the wind-up, active and recovery windows
 ## settle on later ticks. `act` below runs one action to its end for tests.
 func begin_move(fid: String, action_id: String, record := true) -> Dictionary:
-	if record and _replaying == false:
-		journal.append({"kind": "move", "fid": fid, "id": action_id})
 	var before := log.size()
+	var f: Dictionary = fighters.get(fid, {})
+	if not f.is_empty():
+		if String(f.get("phase", "idle")) == "recovery":
+			return {"ok": false, "line": RECOVERY_HIT_LINE}
+		if int(f.get("move_started", -1)) == clock:
+			return {"ok": false, "line": ONE_START_LINE}
 	var check := action_check(fid, action_id)
 	if not bool(check.get("ok", false)):
 		return {"ok": false, "line": String(check.get("reason", "the action cannot work"))}
@@ -3945,6 +3954,8 @@ func begin_move(fid: String, action_id: String, record := true) -> Dictionary:
 	var started := _start_windup(fid, action_id, info)
 	if not bool(started.get("ok", false)):
 		return started
+	if record and _replaying == false:
+		journal.append({"kind": "move", "fid": fid, "id": action_id})
 	last_lines = log.slice(before)
 	return {"ok": true, "line": String(started.get("line", "")), "lines": last_lines.duplicate()}
 
@@ -4123,8 +4134,6 @@ func _parry_window_for(defender_id: String, attacker_id: String) -> Dictionary:
 
 ## A timed press. Only a press inside the parry window the tell shows lands.
 func timed_press(fid: String) -> Dictionary:
-	if _replaying == false:
-		journal.append({"kind": "press", "fid": fid})
 	var before := log.size()
 	if finished:
 		return {"ok": false, "line": "the fight is over"}
@@ -4133,15 +4142,27 @@ func timed_press(fid: String) -> Dictionary:
 	var f: Dictionary = fighters[fid]
 	if bool(f["staggered"]) or bool(f["down"]):
 		return {"ok": false, "line": "cannot answer"}
+	var my_phase := String(f.get("phase", "idle"))
+	if my_phase == "windup":
+		return {"ok": false, "line": PRESS_WINDUP_LINE}
+	if my_phase == "recovery":
+		return {"ok": false, "line": PRESS_RECOVERY_LINE}
 	var other_id := opponent_of(fid)
 	var other: Dictionary = fighters[other_id]
-	if String(other["phase"]) != "windup":
+	var other_phase := String(other.get("phase", "idle"))
+	if other_phase == "recovery":
+		return {"ok": false, "line": LATE_PRESS_LINE}
+	if other_phase == "idle" and not (other.get("last_move", {}) as Dictionary).is_empty():
+		return {"ok": false, "line": LATE_PRESS_LINE}
+	if other_phase != "windup":
 		return {"ok": false, "line": "no tell to answer"}
 	var win := _parry_window_for(fid, other_id)
 	if clock < int(win["open"]):
 		return {"ok": false, "line": "press is too early"}
 	if clock > int(win["close"]):
-		return {"ok": false, "line": "press is too late"}
+		return {"ok": false, "line": LATE_PRESS_LINE}
+	if _replaying == false:
+		journal.append({"kind": "press", "fid": fid})
 	f["parry_ready"] = true
 	(
 		log

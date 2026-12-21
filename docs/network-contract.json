@@ -682,6 +682,10 @@
   },
   "fight": {
     "owner": "server",
+    "tick_rate_hz": 30,
+    "tick_rate_constant": "WorldRules.FIGHT_TICK_RATE_HZ",
+    "fixed_tick": "the server advances every live fight on one fixed 30 Hz tick; each tick moves fight.clock for both sides by the same one step; the client sends no tick and no numbers",
+    "authority": "the server is the only judge of fight timing, stamina and percents; shown percents stay server-owned inside 5 to 95 and the view shown_percent reads the server state with no number of its own; two clients on one fight see the same tick number and the same shown percents for the same tick",
     "start": "a player walking the town challenges another player with fight_challenge and target; the server checks that both are within fighting reach (4 tiles, the same as talk and trade) and that neither is already in a fight, sends the open challenge to both players as challenge, and the other answers with fight_answer and accept true or false; a declined challenge says challenge declined and starts no fight; one player cannot start a fight alone",
     "challenge_range_tiles": 4,
     "challenge_fields": {
@@ -690,9 +694,16 @@
       "challenge.to": "challenged character name",
       "challenge.remaining": "seconds left before the 20 second expiry"
     },
-    "same_tick": "the tell (HEAD, BODY or LEGS), the shown percents and the result come from the same server fight state at the same tick and go to both players; the same inputs always replay to the same fight",
+    "same_tick": "the tell (HEAD, BODY or LEGS), the shown percents, the tick number and the result come from the same server fight state at the same tick and go to both players; the same inputs always replay to the same fight",
     "refusals": {
       "outside_window": "no window",
+      "press_in_windup": "cannot press during wind-up",
+      "press_in_recovery": "cannot press during recovery",
+      "hit_in_recovery": "cannot hit during recovery",
+      "second_move_start_same_tick": "one move start per tick",
+      "press_early": "press is too early",
+      "press_late_after_window": "press is too late",
+      "server_clock": "the server runs the fight clock",
       "out_of_reach": "out of reach",
       "out_of_stamina": "not enough stamina",
       "not_in_fight": "that fight is over",

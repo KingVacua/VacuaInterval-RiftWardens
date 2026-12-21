@@ -270,6 +270,7 @@ func _process(delta: float) -> void:
 	_expire_idle_sessions(now)
 	if listen and rules != null:
 		advance_world(delta)
+		advance_fights(delta)
 	if rules == null or not listen:
 		return
 	_step_time += delta
@@ -311,6 +312,19 @@ func advance_world(delta: float) -> bool:
 	if rules.take_board_cleared():
 		_broadcast_board()
 	elif changed:
+		_broadcast()
+	return changed
+
+
+## Advances every live fight on the server's fixed tick and sends the same tick
+## and shown percents to every player in the fight.
+func advance_fights(delta: float) -> bool:
+	if rules == null:
+		return false
+	var changed: bool = rules.advance_fights(delta)
+	if rules.take_fight_tick_recorded():
+		rules.save_all()
+	if changed:
 		_broadcast()
 	return changed
 
