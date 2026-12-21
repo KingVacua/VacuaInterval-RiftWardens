@@ -4,6 +4,11 @@ extends RefCounted
 ## Returns the two numbers the player sees: percent to land and percent to
 ## block. It reads only existing stats, move data and state, never rolls dice
 ## and has no Godot imports or preloads, so headless tests can call it directly.
+##
+## The state may carry a time-in-window factor (hit and block multipliers) and
+## a stamina factor (one multiplier). Both at 1.0 return the same percent pair
+## as before. With factors present the result stays inside 5 to 95, and
+## factor_line says whether time, stamina or both moved the number.
 
 const RING_CHOICES := ["press", "hold", "give_ground"]
 const RING_BEATS := {"press": "hold", "hold": "give_ground", "give_ground": "press"}
@@ -12,6 +17,8 @@ const BAND_BLOCK := {"close": 10, "near": 5, "mid": -5, "far": -15}
 const BAND_PARRY := {"close": 5, "near": 0, "mid": -10, "far": -20}
 const DEFAULT_MIN_PERCENT := 0
 const DEFAULT_MAX_PERCENT := 100
+const FACTOR_MIN_PERCENT := 5
+const FACTOR_MAX_PERCENT := 95
 
 
 ## Percent to land and percent to block for `move` (an action info dictionary
@@ -33,6 +40,22 @@ static func preview(
 	var table_defs := _dict_or_empty(state.get("table_defs", {}))
 	var min_percent := int(state.get("min_percent", DEFAULT_MIN_PERCENT))
 	var max_percent := maxi(min_percent, int(state.get("max_percent", DEFAULT_MAX_PERCENT)))
+	var has_time_factor := state.has("time_factor")
+	var has_stamina_factor := state.has("stamina_factor")
+	var has_clock_factor := has_time_factor or has_stamina_factor
+	var time_hit := 1.0
+	var time_block := 1.0
+	var raw_time: Variant = state.get("time_factor", 1.0)
+	if typeof(raw_time) == TYPE_DICTIONARY:
+		time_hit = float((raw_time as Dictionary).get("hit", 1.0))
+		time_block = float((raw_time as Dictionary).get("block", 1.0))
+	elif typeof(raw_time) == TYPE_INT or typeof(raw_time) == TYPE_FLOAT:
+		time_hit = float(raw_time)
+		time_block = float(raw_time)
+	var stamina_factor := float(state.get("stamina_factor", 1.0))
+	var floor_percent := maxi(min_percent, FACTOR_MIN_PERCENT) if has_clock_factor else min_percent
+	var ceil_percent := mini(max_percent, FACTOR_MAX_PERCENT) if has_clock_factor else max_percent
+	ceil_percent = maxi(floor_percent, ceil_percent)
 	var move_kind := String(move.get("kind", "attack"))
 	var move_dict := _dict_or_empty(move.get("move", {}))
 	var skill_bonus := int(move.get("skill_bonus", -1))
@@ -130,7 +153,6 @@ static func preview(
 		hit += int(table_mods.get("hit_mod", 0))
 		for line: Variant in table_lines:
 			lines.append(String(line))
-		hit = clampi(hit, min_percent, max_percent)
 	else:
 		hit = 0
 		lines.append("no hit chance")
@@ -140,8 +162,37 @@ static func preview(
 		lines.append("guarding %s" % _signed(progress_guarding))
 	if reading_bonus != 0:
 		lines.append("reading block %s" % _signed(reading_bonus))
-	block = clampi(block, min_percent, max_percent)
-	parry = clampi(parry, min_percent, max_percent)
+	var hit_plain := clampi(hit, floor_percent, ceil_percent)
+	var hit_time := _scaled(hit, time_hit, floor_percent, ceil_percent)
+	var hit_stamina := _scaled(hit, stamina_factor, floor_percent, ceil_percent)
+	var hit_both := _scaled(hit, time_hit * stamina_factor, floor_percent, ceil_percent)
+	var block_plain := clampi(block, floor_percent, ceil_percent)
+	var block_time := _scaled(block, time_block, floor_percent, ceil_percent)
+	var block_stamina := _scaled(block, stamina_factor, floor_percent, ceil_percent)
+	var block_both := _scaled(block, time_block * stamina_factor, floor_percent, ceil_percent)
+	var parry_plain := clampi(parry, floor_percent, ceil_percent)
+	var parry_time := _scaled(parry, time_block, floor_percent, ceil_percent)
+	var parry_stamina := _scaled(parry, stamina_factor, floor_percent, ceil_percent)
+	var parry_both := _scaled(parry, time_block * stamina_factor, floor_percent, ceil_percent)
+	var time_moved := (
+		hit_time != hit_plain or block_time != block_plain or parry_time != parry_plain
+	)
+	var stamina_moved := (
+		hit_stamina != hit_plain or block_stamina != block_plain or parry_stamina != parry_plain
+	)
+	hit = hit_both
+	block = block_both
+	parry = parry_both
+	var factor := "none"
+	if time_moved and stamina_moved:
+		factor = "both"
+	elif time_moved:
+		factor = "time"
+	elif stamina_moved:
+		factor = "stamina"
+	var factor_line := factor_line_for(time_moved, stamina_moved)
+	if factor != "none":
+		lines.append(factor_line)
 	var tags: Array = []
 	var raw_tags: Variant = state.get("env_tags", [])
 	if typeof(raw_tags) == TYPE_ARRAY:
@@ -158,7 +209,26 @@ static func preview(
 		"lateness": late,
 		"env": env_s,
 		"env_tags": tags,
+		"factor": factor,
+		"factor_line": factor_line,
+		"time_factor": {"hit": time_hit, "block": time_block},
+		"stamina_factor": stamina_factor,
 	}
+
+
+## One plain line that says which factor moved the number.
+static func factor_line_for(time_moved: bool, stamina_moved: bool) -> String:
+	if time_moved and stamina_moved:
+		return "Percent moved by time and stamina."
+	if time_moved:
+		return "Percent moved by time."
+	if stamina_moved:
+		return "Percent moved by stamina."
+	return "Percent moved by neither time nor stamina."
+
+
+static func _scaled(value: int, factor: float, low: int, high: int) -> int:
+	return clampi(int(round(float(value) * factor)), low, high)
 
 
 ## How much the previous move changes this one. Pure and no dice.

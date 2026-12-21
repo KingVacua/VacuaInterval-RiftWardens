@@ -1,0 +1,42 @@
+{
+  "note": "PLACEHOLDER: Move clock numbers for Jermont. Every move has a wind-up, active moment and recovery in ticks (tenths of a second), plus the stamina pool, move stamina cost, stamina low factor and the time factors used by the odds code. Jermont sets the final numbers.",
+  "stamina_pool": 10,
+  "move_stamina_cost": 1,
+  "stamina_low_factor": 0.6,
+  "phase_factors": {
+    "idle": {"hit": 1.0, "block": 1.0},
+    "windup": {"hit_start": 0.8, "hit_end": 0.95, "block_start": 0.9, "block_end": 1.0},
+    "active": {"hit": 1.0, "block": 1.0},
+    "recovery": {"hit_start": 0.7, "hit_end": 0.85, "block_start": 0.7, "block_end": 0.8}
+  },
+  "incoming_factors": {
+    "idle": {"hit": 1.0, "block": 1.0},
+    "windup": {"hit": 1.0, "block": 1.15},
+    "active": {"hit": 1.0, "block": 1.0},
+    "recovery": {"hit": 1.3, "block": 1.0}
+  },
+  "default": {"windup": 4, "active": 3, "recovery": 4},
+  "moves": {
+    "m1": {"windup": 4, "active": 3, "recovery": 4},
+    "m2": {"windup": 5, "active": 3, "recovery": 5},
+    "m3": {"windup": 6, "active": 3, "recovery": 6},
+    "m4": {"windup": 7, "active": 3, "recovery": 8},
+    "m5": {"windup": 8, "active": 3, "recovery": 9},
+    "m6": {"windup": 9, "active": 3, "recovery": 11},
+    "m7": {"windup": 5, "active": 3, "recovery": 7},
+    "m8": {"windup": 6, "active": 4, "recovery": 5},
+    "m9": {"windup": 4, "active": 2, "recovery": 5},
+    "m10": {"windup": 3, "active": 3, "recovery": 4}
+  },
+  "categories": {
+    "offence_high": {"windup": 6, "active": 3, "recovery": 5},
+    "offence_low": {"windup": 6, "active": 3, "recovery": 5},
+    "defence_high": {"windup": 4, "active": 4, "recovery": 6},
+    "defence_low": {"windup": 4, "active": 4, "recovery": 6},
+    "magic": {"windup": 18, "active": 4, "recovery": 10},
+    "sacred": {"windup": 10, "active": 4, "recovery": 8},
+    "powerful": {"windup": 12, "active": 3, "recovery": 12},
+    "weapon": {"windup": 8, "active": 3, "recovery": 7},
+    "surroundings": {"windup": 7, "active": 3, "recovery": 6}
+  }
+}

@@ -15,9 +15,11 @@ extends RefCounted
 ## weight, link) plus a category, and its plain name comes from those parts.
 ##
 ## Every percent comes from the read edge, the skill, the band, the environment,
-## stamina, link and lateness. Every result is settled by distance, reach,
-## mass, speed, balance, stamina and the ground before a frame is drawn. The
-## same seed and the same inputs always replay to the same result.
+## stamina, link and lateness. The move clock adds a time-in-window factor and
+## a stamina factor from game/fight/move_windows.json; the clock decides the
+## result and the view only draws it. Every result is settled by distance,
+## reach, mass, speed, balance, stamina and the ground before a frame is drawn.
+## The same seed and the same inputs always replay to the same result.
 ##
 ## The engine has two modes: "npc" and "pvp". In pvp the engine holds both
 ## sides and both owners; each owner sends only his own pick and his own press.
@@ -27,8 +29,10 @@ const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
 const Caps := preload("res://server/skill_caps.gd")
 const Odds := preload("res://fight/odds.gd")
+const FightClock := preload("res://fight/fight_clock.gd")
 
 const ITEMS_PATH := "res://fight/items.json"
+const MOVE_WINDOWS_PATH := "res://fight/move_windows.json"
 const SKILLS_PATH := "res://fight/skills.json"
 const PROPS_PATH := "res://fight/props.json"
 const PLACES_PATH := "res://fight/places.json"
@@ -202,6 +206,7 @@ var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
 var moves_data: Dictionary = {}
 var move_numbers: Dictionary = {}
+var clock_config: Dictionary = {}
 var errors: Array = []
 ## Tests can turn the opponent's brain off and drive both bodies by hand.
 var auto_npc := true
@@ -606,8 +611,9 @@ func _creature_fighter(cfg: Dictionary) -> Dictionary:
 	f["health_max"] = hp
 	f["poise"] = POISE_MAX
 	f["poise_max"] = POISE_MAX
-	f["stamina"] = STAMINA_MAX
-	f["stamina_max"] = STAMINA_MAX
+	var pool := FightClock.pool_of(clock_config, STAMINA_MAX)
+	f["stamina"] = pool
+	f["stamina_max"] = pool
 	f["balance"] = BALANCE_START
 	f["balance_max"] = BALANCE_MAX
 	return f
@@ -850,6 +856,9 @@ func _load_data() -> void:
 	env_data = _read(ENV_PATH)
 	moves_data = _read(MOVES_PATH)
 	move_numbers = moves_data.get("rules", {})
+	clock_config = FightClock.load_config(MOVE_WINDOWS_PATH)
+	for error: Variant in FightClock.validate(clock_config):
+		errors.append(String(error))
 	for path: String in [
 		ITEMS_PATH,
 		SKILLS_PATH,
@@ -863,6 +872,7 @@ func _load_data() -> void:
 		CATEGORIES_PATH,
 		ENV_PATH,
 		MOVES_PATH,
+		MOVE_WINDOWS_PATH,
 	]:
 		if not FileAccess.file_exists(path):
 			errors.append("no fight data at " + path)
@@ -1417,8 +1427,8 @@ func _fighter_base(
 		"health_max": Rules.HEALTH_MAX,
 		"poise": poise,
 		"poise_max": POISE_MAX,
-		"stamina": STAMINA_START,
-		"stamina_max": STAMINA_MAX,
+		"stamina": FightClock.pool_of(clock_config, STAMINA_START),
+		"stamina_max": FightClock.pool_of(clock_config, STAMINA_MAX),
 		"balance": BALANCE_START,
 		"balance_max": BALANCE_MAX,
 		"pos": 0.0,
@@ -2240,6 +2250,8 @@ func _table_move_from_def(def: Dictionary) -> Dictionary:
 	var dmg_default := maxi(0, int(def.get("damage", _rule_int("damage", 1))))
 	var dmg_min := maxi(1, int(def.get("damage_min", dmg_default if dmg_default > 0 else 1)))
 	var dmg_max := maxi(dmg_min, int(def.get("damage_max", dmg_default if dmg_default > 0 else 1)))
+	var windows := FightClock.windows_for(clock_config, "move", mid, def)
+	var stamina_cost := FightClock.move_cost(clock_config, mid, maxi(0, _rule_int("stamina", 0)))
 	return {
 		"id": "table:" + mid,
 		"table_id": mid,
@@ -2258,10 +2270,10 @@ func _table_move_from_def(def: Dictionary) -> Dictionary:
 			"link": "reset",
 			"category": "table",
 		},
-		"windup": maxi(1, int(def.get("windup", 1))),
-		"active": maxi(1, int(def.get("active", _rule_int("active", 3)))),
-		"recovery": maxi(1, int(def.get("recovery", 1))),
-		"stamina": maxi(0, _rule_int("stamina", 0)),
+		"windup": int(windows["windup"]),
+		"active": int(windows["active"]),
+		"recovery": int(windows["recovery"]),
+		"stamina": stamina_cost,
 		"damage": dmg_max,
 		"damage_min": dmg_min,
 		"damage_max": dmg_max,
@@ -2316,6 +2328,7 @@ func build_move(parts: Dictionary) -> Dictionary:
 	var reach_key := "close"
 	var far_band := String(bands[bands.size() - 1]) if not bands.is_empty() else "close"
 	reach_key = far_band
+	var windows := FightClock.windows_for(clock_config, "category", category, def)
 	return {
 		"id": move_id_for(parts),
 		"name": name,
@@ -2323,9 +2336,9 @@ func build_move(parts: Dictionary) -> Dictionary:
 		"category": category,
 		"category_name": String(def.get("name", category)),
 		"parts": parts.duplicate(true),
-		"windup": int(def.get("windup", 6)),
-		"active": int(def.get("active", 3)),
-		"recovery": int(def.get("recovery", 5)),
+		"windup": int(windows["windup"]),
+		"active": int(windows["active"]),
+		"recovery": int(windows["recovery"]),
 		"stamina": int(def.get("stamina", 1)),
 		"damage": int(def.get("damage", 1)),
 		"poise": int(def.get("poise", 1)),
@@ -2718,6 +2731,10 @@ static func percent_line(pct: Dictionary) -> String:
 	var tags: Array = pct.get("env_tags", [])
 	if not tags.is_empty():
 		line += " | " + ", ".join(PackedStringArray(tags))
+	if String(pct.get("factor", "none")) != "none":
+		var factor_line := String(pct.get("factor_line", ""))
+		if not factor_line.is_empty():
+			line += " | " + factor_line
 	return line
 
 
@@ -3041,6 +3058,31 @@ func _odds_table_defs() -> Dictionary:
 	return defs
 
 
+## The time-in-window factor and the stamina factor for one fighter, read
+## from the move clock. Both are 1.0 at full. The view never computes these.
+func odds_clock_factors(fid: String, other: Dictionary = {}) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	if f.is_empty():
+		return {"time_factor": {"hit": 1.0, "block": 1.0}, "stamina_factor": 1.0}
+	var other_dict: Dictionary = (
+		other if not other.is_empty() else fighters.get(opponent_of(fid), {})
+	)
+	var phase := String(f.get("phase", "idle"))
+	var progress := 0.0
+	if phase != "idle":
+		progress = FightClock.phase_progress(
+			int(f.get("phase_start", 0)), int(f.get("phase_end", 0)), clock
+		)
+	var time := FightClock.time_factor(
+		clock_config, phase, progress, String(other_dict.get("phase", "idle"))
+	)
+	var pool := maxi(1, int(f.get("stamina_max", FightClock.pool_of(clock_config, STAMINA_MAX))))
+	var stamina := FightClock.stamina_factor(
+		clock_config, int(f.get("stamina", pool)), pool
+	)
+	return {"time_factor": time, "stamina_factor": stamina}
+
+
 ## The one source of the shown and rolled percents. The pure function in
 ## game/fight/odds.gd computes both numbers; fight.gd only supplies the state.
 func _percent_core(
@@ -3061,6 +3103,7 @@ func _percent_core(
 	var reading_bonus := 0
 	if creature_mode and fid == "left":
 		reading_bonus = int(f.get("creature_read_bonus", 0))
+	var clock_factors := odds_clock_factors(fid, other)
 	var state := {
 		"band": band(),
 		"distance": distance_int(),
@@ -3075,6 +3118,8 @@ func _percent_core(
 		"table_defs": _odds_table_defs(),
 		"min_percent": 5,
 		"max_percent": 95,
+		"time_factor": clock_factors.get("time_factor", {"hit": 1.0, "block": 1.0}),
+		"stamina_factor": float(clock_factors.get("stamina_factor", 1.0)),
 	}
 	for key: Variant in overrides:
 		state[key] = overrides[key]
@@ -3249,12 +3294,15 @@ func odds_preview_for(owner: String) -> Dictionary:
 				"hit": int(pct.get("hit", 0)),
 				"parry": int(pct.get("parry", 0)),
 				"lines": (pct.get("lines", []) as Array).duplicate(),
+				"factor_line": String(pct.get("factor_line", "")),
 			}
 		)
 	if entries.is_empty():
 		return {}
+	var preview_factor_line := String((entries[0] as Dictionary).get("factor_line", ""))
 	return {
 		"choice": action_id,
+		"factor_line": preview_factor_line,
 		"choice_name": String(info.get("label", action_id)),
 		"choice_kind": own_kind,
 		"tell": tell,
@@ -4131,6 +4179,7 @@ func _lock_table_plan(fid: String) -> Dictionary:
 		"hit": int(pct.get("hit", 0)),
 		"block": int(other_pct.get("block", 0)),
 		"lines": (pct.get("lines", []) as Array).duplicate(),
+		"factor_line": String(pct.get("factor_line", "")),
 		"distance": distance_int(),
 		"locked_clock": clock,
 	}
@@ -4159,6 +4208,7 @@ func _current_moment() -> Dictionary:
 	var hit := 0
 	var block := 0
 	var lines: Array = []
+	var factor_line := String(plan.get("factor_line", ""))
 	if locked:
 		hit = int(plan.get("hit", 0))
 		block = int(plan.get("block", 0))
@@ -4167,6 +4217,7 @@ func _current_moment() -> Dictionary:
 		var info := _action_info(attacker, String(f.get("action_id", "")))
 		var pct := _percent_core(attacker, info)
 		hit = int(pct.get("hit", 0))
+		factor_line = String(pct.get("factor_line", ""))
 		lines = (pct.get("lines", []) as Array).duplicate()
 		var defender_action := String(defender.get("action_id", ""))
 		if defender_action.is_empty():
@@ -4183,6 +4234,7 @@ func _current_moment() -> Dictionary:
 		"hit": hit,
 		"block": block,
 		"lines": lines,
+		"factor_line": factor_line,
 		"phase": String(f.get("phase", "")),
 		"active": String(f.get("phase", "")) == "active",
 		"locked": locked,
@@ -5178,6 +5230,8 @@ func state_for(owner: String) -> Dictionary:
 	if not moment.is_empty():
 		pct_current["hit"] = int(moment.get("hit", 0))
 		pct_current["block"] = int(moment.get("block", 0))
+		if not String(moment.get("factor_line", "")).is_empty():
+			pct_current["factor_line"] = String(moment.get("factor_line", ""))
 		pct_current["moment"] = moment.duplicate(true)
 	return {
 		"mode": mode,
