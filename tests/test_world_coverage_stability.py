@@ -12,6 +12,24 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECK = ROOT / "game" / "tests" / "world_coverage_check.gd"
 BASE = ROOT / "game" / "tests" / "world_coverage_base.gd"
 DOC = ROOT / "docs" / "WORLD-COVERAGE.md"
+WORKFLOW = ROOT / ".github" / "workflows" / "godot.yml"
+AUDIT = ROOT / "docs" / "audits" / "world-coverage-hardening.md"
+
+
+def job_block(text: str, name: str) -> str:
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line == f"  {name}:":
+            start = index
+            break
+    assert start is not None, name
+    block = []
+    for line in lines[start + 1 :]:
+        if line.startswith("  ") and not line.startswith("   ") and line.strip():
+            break
+        block.append(line)
+    return "\n".join(block)
 
 
 def source() -> str:
@@ -88,5 +106,52 @@ class TestWorldCoverageStability:
             "Shared temp path",
             "Work past a time limit",
             "Wall-clock single-tick max",
+        ):
+            assert needed in doc, needed
+
+    def test_world_coverage_job_shape_is_guarded(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        assert "  pull_request:" in text
+        block = job_block(text, "world-coverage")
+        timeout_match = re.search(r"^    timeout-minutes: (\d+)$", block, re.MULTILINE)
+        assert timeout_match, "world-coverage job has no timeout-minutes"
+        timeout_minutes = int(timeout_match.group(1))
+        check_budget_seconds = constant(source(), "TOTAL_BUDGET_MS") / 1000.0
+        assert timeout_minutes * 60 > check_budget_seconds
+        assert timeout_minutes >= 15
+        assert "if:" not in block
+        assert "continue-on-error: true" not in block
+        assert "play_through_check.gd" not in block
+        assert "play_breaks.py" not in block
+        assert "world_coverage_check.gd" in block
+        assert 'if [ "$code" -ne 0 ]' in block
+        assert 'grep -q "WORLD COVERAGE OK"' in block
+        assert 'grep -q "WORLD COVERAGE REPEAT OK (20 runs, same result)"' in block
+
+    def test_hardening_audit_and_docs_record_attacks_and_job_shape(self):
+        audit = AUDIT.read_text(encoding="utf-8")
+        for needed in (
+            "WORLD COVERAGE REPEAT OK (20 runs, same result)",
+            "WORLD COVERAGE FAIL: res://world/creatures.json: file is missing",
+            "WORLD COVERAGE FAIL: res://world/maps/mill_yard.txt: map is empty or too large",
+            "WORLD COVERAGE FAIL: res://world/areas.json: area town exit 19,29 leads to no area: nowhere",
+            (
+                "WORLD COVERAGE FAIL: res://world/areas.json: area wild spawn kind has no entry in "
+                "res://world/creatures.json: ghost creature"
+            ),
+            "temp folder cannot be created or written",
+            "WORLD COVERAGE FAIL: gather day event is not active at day 5 10:30",
+            "timeout-minutes: 15",
+            "CI-2",
+        ):
+            assert needed in audit, needed
+        doc = DOC.read_text(encoding="utf-8")
+        for needed in (
+            "WORLD_COVERAGE_TEMP_ROOT",
+            "MAX_TICKS_PER_RUN",
+            "WORLD COVERAGE FAIL: <file>: <problem>",
+            "test_world_coverage_job_shape_is_guarded",
+            "scripts/world_coverage_attacks.py",
+            "scripts/world_coverage_breaks.py",
         ):
             assert needed in doc, needed

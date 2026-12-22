@@ -11,12 +11,27 @@ func _run() -> void:
     for index: int in REPEAT_RUNS:
         var report := _run_once(index)
         if index == 0:
+            if not String(report.get("refused", "")).is_empty():
+                printerr("WORLD COVERAGE FAIL: " + String(report["refused"]))
+                quit(1)
+                return
             baseline = report
             _print_report(report)
             if _report_failed(report):
                 _finish(report, false)
                 return
         else:
+            if not String(report.get("refused", "")).is_empty():
+                print(
+                    (
+                        "WORLD COVERAGE REPEAT FAIL run="
+                        + str(index + 1)
+                        + " first_differing_field=refused"
+                    )
+                )
+                _print_report(report)
+                _finish(report, true)
+                return
             var difference := _first_difference(baseline, report, "")
             if not difference.is_empty():
                 print(
@@ -51,13 +66,15 @@ func _run_once(index: int) -> Dictionary:
     _reset_run_state()
     started_ms = Time.get_ticks_msec()
     base = _temp_base(index)
-    _remove(base)
-    _load_data()
-    _prepare_coverage()
-    _collect_orphans()
-    if failures.is_empty():
+    if refused.is_empty():
+        _remove(base)
+        _load_data()
+    if refused.is_empty():
+        _prepare_coverage()
+        _collect_orphans()
+    if refused.is_empty() and failures.is_empty():
         world = _start_server(base + "/store")
-    if world != null:
+    if refused.is_empty() and world != null:
         world.set_process(false)
         world.offload_hashing = false
         world.now_override = FIXED_NOW
@@ -70,28 +87,57 @@ func _run_once(index: int) -> Dictionary:
             world.rules.fixed_fight_seed = -1
             _drive_world()
     var elapsed := Time.get_ticks_msec() - started_ms
-    _check_budgets(elapsed)
+    if refused.is_empty():
+        _check_budgets(elapsed)
     var report := _build_report(elapsed)
+    report["refused"] = refused
     _cleanup()
     return report
+
+
+func _make_writable_temp(path: String) -> bool:
+    if path.is_empty():
+        return false
+    if DirAccess.make_dir_recursive_absolute(path) != OK:
+        return false
+    if not DirAccess.dir_exists_absolute(path):
+        return false
+    var probe := path.path_join(".write_probe")
+    var file := FileAccess.open(probe, FileAccess.WRITE)
+    if file == null:
+        return false
+    file.store_string("probe")
+    file.close()
+    if not FileAccess.file_exists(probe):
+        return false
+    return DirAccess.remove_absolute(probe) == OK
 
 
 func _temp_base(index: int) -> String:
     var name := (
         "world_coverage_" + str(OS.get_process_id()) + "_" + str(index + 1)
     )
-    var shared := "/dev/shm"
-    var temp_root := shared.path_join(name)
-    if (
-        DirAccess.dir_exists_absolute(shared)
-        and DirAccess.make_dir_recursive_absolute(temp_root) == OK
-    ):
-        return temp_root
-    return "user://" + name
+    var candidates: Array = []
+    var override := OS.get_environment(TEMP_ROOT_ENV).strip_edges()
+    if not override.is_empty():
+        candidates.append(override.path_join(name))
+    else:
+        candidates.append("/dev/shm".path_join(name))
+        candidates.append("user://" + name)
+    for raw_candidate: Variant in candidates:
+        var candidate := String(raw_candidate)
+        if _make_writable_temp(candidate):
+            return candidate
+    var shown := "temp"
+    if not candidates.is_empty():
+        shown = String(candidates[candidates.size() - 1])
+    _refuse(shown, "temp folder cannot be created or written")
+    return ""
 
 
 func _reset_run_state() -> void:
     failures = []
+    refused = ""
     world = null
     client = null
     base = ""
@@ -122,25 +168,28 @@ func _check_budgets(elapsed: int) -> void:
     var avg := tick_total_ms / float(maxi(tick_count, 1))
     tick_p95_ms = _p95_ms(tick_times)
     if avg > TICK_AVG_BUDGET_MS:
-        _fail(
-            "server tick average "
-            + "%.3f" % avg
-            + " ms is over the 25 ms budget"
+        _refuse(
+            "world_coverage_check.gd",
+            "server tick average " + "%.3f" % avg + " ms is over the 25 ms budget"
         )
+        return
     if tick_p95_ms > TICK_BUDGET_MS:
-        _fail(
-            "server tick p95 "
-            + "%.3f" % tick_p95_ms
-            + " ms is over the 50 ms budget"
+        _refuse(
+            "world_coverage_check.gd",
+            "server tick p95 " + "%.3f" % tick_p95_ms + " ms is over the 50 ms budget"
         )
+        return
     if tick_max_ms > TICK_SPIKE_CEILING_MS:
-        _fail(
-            "server tick max "
-            + "%.3f" % tick_max_ms
-            + " ms is over the 150 ms spike ceiling"
+        _refuse(
+            "world_coverage_check.gd",
+            "server tick max " + "%.3f" % tick_max_ms + " ms is over the 150 ms spike ceiling"
         )
+        return
     if elapsed >= TOTAL_BUDGET_MS:
-        _fail("world coverage took " + str(elapsed) + " ms, over the 60 s budget")
+        _refuse(
+            "world_coverage_check.gd",
+            "world coverage took " + str(elapsed) + " ms, over the 60 s budget"
+        )
 
 
 func _p95_ms(times: Array) -> float:

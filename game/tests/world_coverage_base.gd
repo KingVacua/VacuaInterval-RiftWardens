@@ -59,6 +59,9 @@ const TOTAL_BUDGET_MS := 60000
 const ACCOUNT_TIMEOUT_MS := 15000
 const MAX_WALK_TICKS := 800
 const MAX_FIGHT_ROUNDS := 40
+const MAX_TICKS_PER_RUN := 5000
+const MAX_INPUT_BYTES := 262144
+const TEMP_ROOT_ENV := "WORLD_COVERAGE_TEMP_ROOT"
 const PASSWORD := "correct horse battery"
 const CHECK_NAME := "Coverage"
 const CHECK_EMAIL := "coverage@example.com"
@@ -72,6 +75,7 @@ const CONTENT_FILES := [
 ]
 
 var failures: Array = []
+var refused := ""
 var world = null
 var client = null
 var base := ""
@@ -105,6 +109,16 @@ func _fail(line: String) -> void:
         failures.append(line)
 
 
+func _refuse(file_name: String, problem: String) -> void:
+    var clean := problem.replace("\n", " ").replace("\r", " ").strip_edges()
+    if clean.is_empty():
+        clean = "refused"
+    var line := file_name + ": " + clean
+    if refused.is_empty():
+        refused = line
+    _fail(line)
+
+
 func _cleanup() -> void:
     if client != null and is_instance_valid(client):
         client.set_process(false)
@@ -118,6 +132,8 @@ func _cleanup() -> void:
 
 
 func _remove(path: String) -> void:
+    if path.is_empty():
+        return
     var dir := DirAccess.open(path)
     if dir == null:
         return
@@ -133,35 +149,90 @@ func _remove(path: String) -> void:
 
 
 func _read_json(path: String) -> Dictionary:
-    var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-    if typeof(parsed) != TYPE_DICTIONARY:
-        _fail("JSON file is missing or not an object: " + path)
+    if not FileAccess.file_exists(path):
+        _refuse(path, "file is missing")
         return {}
-    return parsed
+    var file := FileAccess.open(path, FileAccess.READ)
+    if file == null:
+        _refuse(path, "file cannot be read")
+        return {}
+    if file.get_length() <= 0:
+        file.close()
+        _refuse(path, "file is empty")
+        return {}
+    if file.get_length() > MAX_INPUT_BYTES:
+        file.close()
+        _refuse(path, "file is too large")
+        return {}
+    var text := file.get_as_text()
+    file.close()
+    var json := JSON.new()
+    if json.parse(text) != OK:
+        _refuse(path, "file is not valid JSON")
+        return {}
+    if typeof(json.data) != TYPE_DICTIONARY:
+        _refuse(path, "file is not a JSON object")
+        return {}
+    return json.data
+
+
+func _map_error_problem(raw_error: Variant) -> String:
+    var text := String(raw_error).replace("\n", " ").replace("\r", " ").strip_edges()
+    if text.is_empty():
+        return "map cannot be loaded"
+    var marker := " at res://"
+    var at := text.find(marker)
+    if at >= 0:
+        return text.substr(0, at).strip_edges()
+    return text
 
 
 func _load_data() -> void:
     var areas_doc := _read_json(AREAS_PATH)
-    for raw: Variant in areas_doc.get("areas", []):
+    if not refused.is_empty():
+        return
+    var raw_areas: Variant = areas_doc.get("areas", null)
+    if typeof(raw_areas) != TYPE_ARRAY or (raw_areas as Array).is_empty():
+        _refuse(AREAS_PATH, "areas list is missing or empty")
+        return
+    var seen_areas: Dictionary = {}
+    for raw: Variant in (raw_areas as Array):
         if typeof(raw) != TYPE_DICTIONARY:
-            continue
+            _refuse(AREAS_PATH, "area entry is not an object")
+            return
         var entry: Dictionary = raw
         var id := String(entry.get("id", ""))
         if id.is_empty():
-            continue
+            _refuse(AREAS_PATH, "area entry has no id")
+            return
+        if seen_areas.has(id):
+            _refuse(AREAS_PATH, "two areas share id " + id)
+            return
+        seen_areas[id] = true
         area_entries[id] = entry
         area_order.append(id)
-        var map = MapLoader.new()
         var map_path := String(entry.get("file", ""))
-        if map_path.is_empty() or not map.load_file(map_path):
-            _fail("area " + id + " has no readable map at " + map_path)
-            continue
-        for raw_error: Variant in map.errors:
-            _fail("map " + id + ": " + String(raw_error))
+        if map_path.is_empty():
+            _refuse(AREAS_PATH, "area " + id + " has no map file")
+            return
+        var map = MapLoader.new()
+        if not map.load_file(map_path):
+            var problem := "map cannot be loaded"
+            if not map.errors.is_empty():
+                problem = _map_error_problem(map.errors[0])
+            _refuse(map_path, problem)
+            return
+        if not map.errors.is_empty():
+            _refuse(map_path, _map_error_problem(map.errors[0]))
+            return
+        if map.width <= 0 or map.height <= 0:
+            _refuse(map_path, "map has no tiles")
+            return
         maps[id] = map
         for raw_spawn: Variant in entry.get("creature_spawns", []):
             if typeof(raw_spawn) != TYPE_DICTIONARY:
-                continue
+                _refuse(AREAS_PATH, "area " + id + " has a spawn that is not an object")
+                return
             var spawn: Dictionary = raw_spawn
             (
                 spawns
@@ -177,7 +248,8 @@ func _load_data() -> void:
             )
         for raw_exit: Variant in entry.get("exits", []):
             if typeof(raw_exit) != TYPE_DICTIONARY:
-                continue
+                _refuse(AREAS_PATH, "area " + id + " has an exit that is not an object")
+                return
             var exit: Dictionary = raw_exit
             (
                 exits
@@ -194,59 +266,251 @@ func _load_data() -> void:
     # Every map text file must belong to an area entry; an extra file is a gap.
     var dir := DirAccess.open(MAPS_DIR)
     if dir == null:
-        _fail("map directory is missing: " + MAPS_DIR)
-    else:
-        var map_files: Array = dir.get_files()
-        map_files.sort()
-        for raw_file: Variant in map_files:
-            var file_name := String(raw_file)
-            if not file_name.ends_with(".txt"):
-                continue
-            var map_id := file_name.trim_suffix(".txt")
-            if not area_entries.has(map_id):
-                _fail("map file " + file_name + " has no area entry in areas.json")
+        _refuse(MAPS_DIR, "map directory is missing")
+        return
+    var map_files: Array = dir.get_files()
+    map_files.sort()
+    for raw_file: Variant in map_files:
+        var file_name := String(raw_file)
+        if not file_name.ends_with(".txt"):
+            continue
+        var map_id := file_name.trim_suffix(".txt")
+        if not seen_areas.has(map_id):
+            _refuse(MAPS_DIR + "/" + file_name, "map file has no area entry in " + AREAS_PATH)
+            return
+    if _area("town").is_empty():
+        _refuse(AREAS_PATH, "town area is missing")
+        return
+    if _area("wild").is_empty():
+        _refuse(AREAS_PATH, "wild area is missing")
+        return
+    for raw_exit: Variant in exits:
+        var exit: Dictionary = raw_exit
+        var from_id := String(exit.get("from", ""))
+        var to_id := String(exit.get("to", ""))
+        var tile := Vector2i(int(exit.get("x", -1)), int(exit.get("y", -1)))
+        if not area_entries.has(to_id):
+            _refuse(
+                AREAS_PATH,
+                "area " + from_id + " exit " + _tile_text(tile) + " leads to no area: " + to_id
+            )
+            return
+        var from_map = maps.get(from_id, null)
+        if from_map == null or not from_map.walkable(tile.x, tile.y):
+            _refuse(
+                AREAS_PATH,
+                "area " + from_id + " exit " + _tile_text(tile) + " is on a blocked tile"
+            )
+            return
+        var has_return := false
+        var back_list: Variant = (area_entries[to_id] as Dictionary).get("exits", [])
+        if typeof(back_list) == TYPE_ARRAY:
+            for raw_back: Variant in (back_list as Array):
+                if typeof(raw_back) == TYPE_DICTIONARY and String((raw_back as Dictionary).get("to", "")) == from_id:
+                    has_return = true
+                    break
+        if not has_return:
+            _refuse(
+                AREAS_PATH,
+                "area " + from_id + " exit " + _tile_text(tile) + " to " + to_id + " has no return exit"
+            )
+            return
     var creatures_doc := _read_json(CREATURES_PATH)
-    for raw: Variant in creatures_doc.get("creatures", []):
+    if not refused.is_empty():
+        return
+    var raw_creatures: Variant = creatures_doc.get("creatures", null)
+    if typeof(raw_creatures) != TYPE_ARRAY or (raw_creatures as Array).is_empty():
+        _refuse(CREATURES_PATH, "creature list is missing or empty")
+        return
+    for raw: Variant in (raw_creatures as Array):
         if typeof(raw) != TYPE_DICTIONARY:
-            continue
+            _refuse(CREATURES_PATH, "creature entry is not an object")
+            return
         var id := String((raw as Dictionary).get("id", ""))
-        if not id.is_empty():
-            creature_kind_ids.append(id)
+        if id.is_empty():
+            _refuse(CREATURES_PATH, "creature entry has no id")
+            return
+        if creature_kind_ids.has(id):
+            _refuse(CREATURES_PATH, "two creatures share id " + id)
+            return
+        creature_kind_ids.append(id)
+    for raw_spawn: Variant in spawns:
+        var spawn: Dictionary = raw_spawn
+        var kind := String(spawn.get("kind", ""))
+        if not creature_kind_ids.has(kind):
+            _refuse(
+                AREAS_PATH,
+                "area "
+                + String(spawn.get("map", ""))
+                + " spawn kind has no entry in "
+                + CREATURES_PATH
+                + ": "
+                + kind
+            )
+            return
+    var item_defs := _read_json(ITEMS_PATH)
+    if not refused.is_empty():
+        return
+    var known_items: Dictionary = {}
+    var raw_items: Variant = item_defs.get("items", null)
+    if typeof(raw_items) != TYPE_ARRAY or (raw_items as Array).is_empty():
+        _refuse(ITEMS_PATH, "item definitions are missing or empty")
+        return
+    for raw_item: Variant in (raw_items as Array):
+        if typeof(raw_item) != TYPE_DICTIONARY:
+            _refuse(ITEMS_PATH, "item entry is not an object")
+            return
+        var item_id := String((raw_item as Dictionary).get("id", ""))
+        if item_id.is_empty():
+            _refuse(ITEMS_PATH, "item entry has no id")
+            return
+        known_items[item_id] = true
     var events_doc := _read_json(EVENTS_PATH)
-    for raw: Variant in events_doc.get("events", []):
-        if typeof(raw) == TYPE_DICTIONARY:
-            events_list.append(raw)
-    var interactives_doc := _read_json(INTERACTIVES_PATH)
-    for raw: Variant in interactives_doc.get("interactives", []):
+    if not refused.is_empty():
+        return
+    var raw_events: Variant = events_doc.get("events", null)
+    if typeof(raw_events) != TYPE_ARRAY or (raw_events as Array).is_empty():
+        _refuse(EVENTS_PATH, "event list is missing or empty")
+        return
+    for raw: Variant in (raw_events as Array):
         if typeof(raw) != TYPE_DICTIONARY:
-            continue
+            _refuse(EVENTS_PATH, "event entry is not an object")
+            return
+        var event: Dictionary = raw
+        var id := String(event.get("id", ""))
+        if id.is_empty():
+            _refuse(EVENTS_PATH, "event entry has no id")
+            return
+        events_list.append(event)
+        var place_id := String(event.get("place", ""))
+        if not area_entries.has(place_id) or not maps.has(place_id):
+            _refuse(EVENTS_PATH, "event " + id + " place has no world area: " + place_id)
+            return
+        var join: Variant = event.get("join", {})
+        if typeof(join) == TYPE_DICTIONARY:
+            var join_data: Dictionary = join
+            if String(join_data.get("kind", "")) == "item":
+                var join_item := String(join_data.get("item", ""))
+                if not known_items.has(join_item):
+                    _refuse(
+                        EVENTS_PATH,
+                        "event " + id + " join item has no entry in " + ITEMS_PATH + ": " + join_item
+                    )
+                    return
+        var raw_effects: Variant = event.get("effects", [])
+        if typeof(raw_effects) != TYPE_ARRAY:
+            _refuse(EVENTS_PATH, "event " + id + " effects are not a list")
+            return
+        for raw_effect: Variant in (raw_effects as Array):
+            if typeof(raw_effect) != TYPE_DICTIONARY:
+                _refuse(EVENTS_PATH, "event " + id + " has an effect that is not an object")
+                return
+            var effect: Dictionary = raw_effect
+            var effect_kind := String(effect.get("kind", ""))
+            if effect_kind == "extra_creature_spawn":
+                var spawn_kind := String(effect.get("creature_kind", ""))
+                if not creature_kind_ids.has(spawn_kind):
+                    _refuse(
+                        EVENTS_PATH,
+                        "event "
+                        + id
+                        + " creature kind has no entry in "
+                        + CREATURES_PATH
+                        + ": "
+                        + spawn_kind
+                    )
+                    return
+                var spawn_tile := Vector2i(int(effect.get("x", -1)), int(effect.get("y", -1)))
+                if not _walkable("wild", spawn_tile.x, spawn_tile.y):
+                    _refuse(
+                        EVENTS_PATH,
+                        "event " + id + " spawn tile is not walkable in wild: " + _tile_text(spawn_tile)
+                    )
+                    return
+            elif effect_kind == "gather_node":
+                var gather_item := String(effect.get("item", ""))
+                if not known_items.has(gather_item):
+                    _refuse(
+                        EVENTS_PATH,
+                        "event " + id + " gather item has no entry in " + ITEMS_PATH + ": " + gather_item
+                    )
+                    return
+                var gather_tile := Vector2i(int(effect.get("x", -1)), int(effect.get("y", -1)))
+                if not _walkable(place_id, gather_tile.x, gather_tile.y):
+                    _refuse(
+                        EVENTS_PATH,
+                        "event "
+                        + id
+                        + " gather tile is not walkable in "
+                        + place_id
+                        + ": "
+                        + _tile_text(gather_tile)
+                    )
+                    return
+    var interactives_doc := _read_json(INTERACTIVES_PATH)
+    if not refused.is_empty():
+        return
+    var raw_interactives: Variant = interactives_doc.get("interactives", null)
+    if typeof(raw_interactives) != TYPE_ARRAY or (raw_interactives as Array).is_empty():
+        _refuse(INTERACTIVES_PATH, "interactive list is missing or empty")
+        return
+    var seen_interactives: Dictionary = {}
+    for raw: Variant in (raw_interactives as Array):
+        if typeof(raw) != TYPE_DICTIONARY:
+            _refuse(INTERACTIVES_PATH, "interactive entry is not an object")
+            return
         var entry: Dictionary = raw
-        interactives.append(entry)
         var id := String(entry.get("id", ""))
-        if not id.is_empty():
-            interactive_by_id[id] = entry
+        if id.is_empty():
+            _refuse(INTERACTIVES_PATH, "interactive entry has no id")
+            return
+        if seen_interactives.has(id):
+            _refuse(INTERACTIVES_PATH, "two interactives share id " + id)
+            return
+        seen_interactives[id] = true
+        var map_id := String(entry.get("map", ""))
+        var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+        if not area_entries.has(map_id) or not maps.has(map_id):
+            _refuse(
+                INTERACTIVES_PATH,
+                "interactive " + id + " names map " + map_id + ", which no area holds"
+            )
+            return
+        var map = maps[map_id]
+        if not map.walkable(tile.x, tile.y):
+            _refuse(
+                INTERACTIVES_PATH,
+                "interactive " + id + " tile is blocked in " + map_id + " at " + _tile_text(tile)
+            )
+            return
+        interactives.append(entry)
+        interactive_by_id[id] = entry
     var shop_doc := _read_json(SHOP_PATH)
-    var items_config: Dictionary = shop_doc.get("items", {})
+    if not refused.is_empty():
+        return
+    var raw_shop: Variant = shop_doc.get("items", null)
+    if typeof(raw_shop) != TYPE_DICTIONARY or (raw_shop as Dictionary).is_empty():
+        _refuse(SHOP_PATH, "shop item list is missing or empty")
+        return
+    var items_config: Dictionary = raw_shop
     var ids: Array = []
     for raw_key: Variant in items_config:
         ids.append(String(raw_key))
     ids.sort()
     shop_item_ids = ids
-    rest_config = _read_json(REST_PATH)
-    var item_defs := _read_json(ITEMS_PATH)
-    var known_items: Dictionary = {}
-    for raw_item: Variant in item_defs.get("items", []):
-        if typeof(raw_item) == TYPE_DICTIONARY:
-            known_items[String((raw_item as Dictionary).get("id", ""))] = true
-    if known_items.is_empty():
-        _fail("item definitions are missing or invalid")
     for raw_id: Variant in shop_item_ids:
         if not known_items.has(String(raw_id)):
-            _fail("shop item has no item definition: " + String(raw_id))
-    if _area("town").is_empty():
-        _fail("town is missing from areas.json")
+            _refuse(
+                SHOP_PATH,
+                "shop item has no entry in " + ITEMS_PATH + ": " + String(raw_id)
+            )
+            return
+    rest_config = _read_json(REST_PATH)
+    if not refused.is_empty():
+        return
     if rest_config.is_empty():
-        _fail("rest.json is missing or empty")
+        _refuse(REST_PATH, "rest configuration is empty")
+        return
 
 
 func _area(id: String) -> Dictionary:
@@ -413,6 +677,20 @@ func _mark_spawn(map_id: String, kind: String, tile: Vector2i) -> void:
             return
 
 
+func _server_error_line(raw_error: Variant) -> void:
+    var text := String(raw_error).replace("\n", " ").replace("\r", " ").strip_edges()
+    var open := text.find(" (")
+    var close := text.find("): ", open)
+    if open > 0 and close > open:
+        var file_path := text.substr(open + 2, close - open - 2).strip_edges()
+        var problem := text.substr(close + 3).strip_edges()
+        if file_path.is_empty():
+            file_path = text.substr(0, open).strip_edges()
+        _refuse(file_path, problem)
+        return
+    _refuse("world_coverage_check.gd", "server refused start: " + text)
+
+
 func _start_server(path: String):
     for attempt: int in 6:
         var port := (
@@ -431,14 +709,29 @@ func _start_server(path: String):
         root.add_child(candidate)
         candidate.set_process(false)
         candidate.offload_hashing = false
-        if candidate.rules != null and candidate.multiplayer.has_multiplayer_peer():
+        if candidate.rules != null and not candidate.rules.errors.is_empty():
+            _server_error_line(candidate.rules.errors[0])
+            candidate.set_process(false)
+            candidate.free()
+            return null
+        if (
+            candidate.rules != null
+            and candidate.rules.env != null
+            and candidate.rules.map != null
+            and candidate.multiplayer.has_multiplayer_peer()
+        ):
             return candidate
-        if candidate.rules != null:
-            for raw_error: Variant in candidate.rules.errors:
-                _fail("server: " + String(raw_error))
+        if not candidate.multiplayer.has_multiplayer_peer():
+            _refuse(
+                "world_coverage_check.gd",
+                "the real server did not start on a free port for " + path
+            )
+        else:
+            _refuse("world_coverage_check.gd", "the real server did not finish starting")
         candidate.set_process(false)
         candidate.free()
-    _fail("the real server did not start on a free port")
+        return null
+    _refuse("world_coverage_check.gd", "the real server did not start on a free port")
     return null
 
 
@@ -557,6 +850,16 @@ func _command(action: String, payload: Dictionary = {}) -> Dictionary:
 
 
 func _tick() -> void:
+    if not refused.is_empty():
+        return
+    if tick_count >= MAX_TICKS_PER_RUN:
+        _refuse(
+            "world_coverage_check.gd",
+            "tick cap of "
+            + str(MAX_TICKS_PER_RUN)
+            + " reached before coverage finished (a longer gate or slow path did not finish)"
+        )
+        return
     var before := Time.get_ticks_usec()
     world._process(STEP_SECONDS)
     var took := float(Time.get_ticks_usec() - before) / 1000.0
@@ -1180,4 +1483,3 @@ func _rest_until_full(expect_gain: int, label: String) -> bool:
         _fail(label + ": health did not rise")
         return false
     return true
-

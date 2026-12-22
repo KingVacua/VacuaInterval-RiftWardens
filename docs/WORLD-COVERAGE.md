@@ -123,3 +123,58 @@ frames, unseeded RNG, unsorted files/dicts, wall-clock temp paths and float
 time), keep the intended per-tick target as p95 with an average guard and a
 measured spike ceiling (`CI-1`), and prove repeatability by running the whole
 check 20 times in one process and failing on the first differing field.
+
+## Hardening for slow or strange runners (P20)
+
+The check now follows CI-2 before it starts the server. Every world JSON file,
+item definition, map text file and cross-file content id is validated in
+preflight. A missing or empty file, an empty map, an exit that leads to no
+area, a blocked exit with no return, a creature kind or item id that no world
+file holds, or an interactive whose map no area holds stops the run with one
+plain refusal line that names the file and the problem:
+
+```text
+WORLD COVERAGE FAIL: <file>: <problem>
+```
+
+Examples from the real attack runs:
+
+```text
+WORLD COVERAGE FAIL: res://world/creatures.json: file is missing
+WORLD COVERAGE FAIL: res://world/maps/mill_yard.txt: map is empty or too large
+WORLD COVERAGE FAIL: res://world/areas.json: area town exit 19,29 leads to no area: nowhere
+WORLD COVERAGE FAIL: res://world/areas.json: area wild spawn kind has no entry in res://world/creatures.json: ghost creature
+```
+
+An unwritable temp folder is refused with one line naming the temp path and
+`temp folder cannot be created or written`. The check tries `/dev/shm` then
+`user://` as before; the optional test-only `WORLD_COVERAGE_TEMP_ROOT`
+environment variable points attack tests at an unwritable path. Empty-path
+cleanup is a no-op.
+
+The check keeps fixed loop caps and adds a deterministic
+`MAX_TICKS_PER_RUN = 5000` tick cap, so a longer gate or slow path cannot hang;
+normal passes use about 600 ticks. A slower host that pushes the measured tick
+average over 25 ms, p95 over 50 ms, max over 150 ms or total over 60 s gives
+one refusal line naming `world_coverage_check.gd` and the problem. Coverage
+results never depend on wall-clock time; only those measured timing guards do.
+
+Repeatable tests for these cases live in `scripts/world_coverage_attacks.py`.
+A break test in `scripts/world_coverage_breaks.py` moves the real
+`PLACEHOLDER gather day` event window off day 5 in a temporary copy, requires
+`WORLD COVERAGE FAIL: gather day event is not active at day 5 10:30`, restores
+the copied file, and requires the full 20-run pass again:
+
+```text
+WORLD COVERAGE BREAK OK [event_window_closed] gather day event is moved off day 5 so its one real coverage item is missed: WORLD COVERAGE FAIL: gather day event is not active at day 5 10:30
+WORLD COVERAGE RESTORE OK [event_window_closed] world/events.json: WORLD COVERAGE OK / WORLD COVERAGE REPEAT OK (20 runs, same result)
+```
+
+The full attack and job review is in
+`docs/audits/world-coverage-hardening.md`. The blocking `world-coverage` job
+keeps `timeout-minutes: 15` (more than the 60 s check budget), runs only
+`world_coverage_check.gd` (no nested end-to-end tests), and has no
+pull-request skip. `tests/test_world_coverage_stability.py` adds
+`test_world_coverage_job_shape_is_guarded` to lock the job, its timeout lower
+bound, the pull-request trigger and the blocking checks so a later edit cannot
+quietly drop the job or shorten its timeout.
