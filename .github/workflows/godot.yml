@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   gdscript:
+    permissions:
+      contents: read
     name: gdscript
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -44,6 +46,8 @@ jobs:
         run: gdformat --check game
 
   contracts:
+    permissions:
+      contents: read
     name: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -60,6 +64,8 @@ jobs:
           echo "JSON contracts are valid."
 
   headless:
+    permissions:
+      contents: read
     name: headless
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -488,6 +494,8 @@ jobs:
           echo "Two players use the living world, restart the server, and keep their map, tile, chest, door, lever, light, event and skills."
 
   world-coverage:
+    permissions:
+      contents: read
     name: world-coverage
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -546,6 +554,8 @@ jobs:
           echo "Every map, creature, event, shop row, area, interactive, rest, work and bank entry is covered, all 20 repeats match, and the tick stays under budget."
 
   fight-rules:
+    permissions:
+      contents: read
     name: fight-rules
     runs-on: ubuntu-latest
     timeout-minutes: 10

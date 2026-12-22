@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   audit:
+    permissions:
+      contents: read
     name: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
