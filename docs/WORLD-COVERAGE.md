@@ -1,6 +1,7 @@
 # World coverage check
 
-Scope: `game/tests/world_coverage_check.gd` and the blocking world coverage
+Scope: `game/tests/world_coverage_check.gd`, its inherited helpers in
+`game/tests/world_coverage_base.gd`, and the blocking world coverage
 check in `.github/workflows/godot.yml`. The check drives one real listening
 `WorldScene` through one scripted player using normal client commands only:
 no teleport, no direct position write, no direct inventory write and no rule

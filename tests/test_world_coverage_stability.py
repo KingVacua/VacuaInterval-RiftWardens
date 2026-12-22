@@ -10,11 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECK = ROOT / "game" / "tests" / "world_coverage_check.gd"
+BASE = ROOT / "game" / "tests" / "world_coverage_base.gd"
 DOC = ROOT / "docs" / "WORLD-COVERAGE.md"
 
 
 def source() -> str:
-    return CHECK.read_text(encoding="utf-8")
+    return CHECK.read_text(encoding="utf-8") + BASE.read_text(encoding="utf-8")
 
 
 def constant(text: str, name: str) -> float:
