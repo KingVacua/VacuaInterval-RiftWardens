@@ -4,6 +4,8 @@ Unacceptable Online - a multiplayer massive online game (MMO) tied to the Unacce
 
 In a fight, Unacceptable Online shows the percent to land your current choice and the percent to block the opponent's visible tell, with the posture triangle press beats hold, hold beats ground, ground beats press.
 
+In Unacceptable Online, the ring rules and fixed fight clock guard is in [docs/FIGHT-RULES-GUARD.md](docs/FIGHT-RULES-GUARD.md).
+
 Press V or right stick up to open the character sheet panel: stats, experience, skills, carried items, and the item fight carry line from the fight odds code.
 
 In Unacceptable Online, rare and mystic items have placeholder carry, world and fight effect caps in `game/rpg/rare_limits.json`; the server refuses to start with a bad cap file and refuses to add a carried item over its cap.

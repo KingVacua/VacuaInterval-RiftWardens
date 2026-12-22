@@ -544,3 +544,57 @@ jobs:
             exit 1
           fi
           echo "Every map, creature, event, shop row, area, interactive, rest, work and bank entry is covered, all 20 repeats match, and the tick stays under budget."
+
+  fight-rules:
+    name: fight-rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: barichello/godot-ci:4.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Godot is on PATH (blocking)
+        run: |
+          command -v godot >/dev/null || { echo "::error title=No engine::godot not found on PATH"; exit 1; }
+          godot --version
+      - name: Import the project (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --import > import.log 2>&1
+          code=$?
+          set -e
+          tail -20 import.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Import failed::godot returned $code"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then
+            echo "::error title=Import found a script error::see the step log"
+            exit 1
+          fi
+          echo "The import passed with exit code 0."
+      - name: Fight rules guard (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_rules_guard_check.gd > fight_rules.log 2>&1
+          code=$?
+          set -e
+          cat fight_rules.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight rules guard failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT RULES GUARD OK" fight_rules.log; then
+            echo "::error title=Fight rules guard failed::the log has no FIGHT RULES GUARD OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error|^ERROR:" fight_rules.log; then
+            echo "::error title=Fight rules guard found an engine error::see the step log"
+            exit 1
+          fi
+          echo "The Unacceptable Online ring triangle holds and the fight clock keeps its fixed tick rate without drift."
