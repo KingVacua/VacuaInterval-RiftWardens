@@ -440,6 +440,8 @@ var people
 var life
 ## Per-character shop wallets, owned by the server and saved with the character.
 var shop
+## The last shop stock written to shop_state.json. Saves skip the file when equal.
+var _saved_shop_stock := -1
 ## Nearby talk and the town board, owned by the server.
 var talk
 ## Per-character inventories and the open trades, owned by the server.
@@ -607,6 +609,7 @@ func start(path: String, save_path := "") -> bool:
 	_routine_state_loaded = false
 	_load_routine_world_state()
 	_load_shop_state()
+	_saved_shop_stock = life.shop_stock if life != null else -1
 	return true
 
 
@@ -4418,14 +4421,17 @@ func _load_shop_state() -> void:
 			life.shop_stock = clampi(int(number), 0, WorldLife.SHOP_MAX)
 
 
-## Writes the shared shop stock beside the other shared world state files.
+## Writes the shared shop stock beside the other shared world state files. It
+## skips the write when the stock has not changed since the last save.
 func _save_shop_state() -> void:
 	var path := _shop_state_path()
 	if path.is_empty() or life == null:
 		return
-	store.write_json(
-		path, {"shop_stock": clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)}
-	)
+	var current := clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
+	if current == _saved_shop_stock:
+		return
+	if store.write_json(path, {"shop_stock": current}):
+		_saved_shop_stock = current
 
 
 ## Buys the requested count of one configured item when the character can pay,
