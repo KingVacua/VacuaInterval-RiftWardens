@@ -151,6 +151,11 @@ func _run() -> void:
 	_test_shop_hardening_server_owned_and_bounds()
 	_test_shop_hardening_refusals_and_last_item()
 	_test_shop_hardening_config_and_validation()
+	_test_shop_restock_on_read_and_clock()
+	_test_shop_restock_caps_at_table_max()
+	_test_shop_restock_saves_only_on_change()
+	_test_shop_restock_buy_save_reload()
+	_test_shop_restock_refusal_lines()
 	_test_grant_log_records_grants_only()
 	_test_grant_log_rotation_and_privacy()
 	_test_events_config_and_contract_drift()
@@ -6741,7 +6746,7 @@ func _test_shop_count_and_refusals() -> void:
 	rules.shop.set_wallet("ann", 12)
 	rules.life.shop_stock = 1
 	_shop_assert_refusal(
-		rules, store, "ann", "buy", {"item": buy_item, "count": 2}, WorldShop.NO_STOCK_LINE, "buy a count above stock"
+		rules, store, "ann", "buy", {"item": buy_item, "count": 2}, WorldShop.only_stock_line(1), "buy a count above stock"
 	)
 	_shop_assert_refusal(
 		rules, store, "ann", "sell", {"item": sell_item, "count": 2}, WorldShop.NO_ITEM_LINE, "sell a count above carried"
@@ -7290,7 +7295,13 @@ func _test_shop_hardening_server_owned_and_bounds() -> void:
 			"direct " + action
 		)
 	_shop_assert_refusal(
-		rules, store, "ann", "buy", {"item": item, "count": 999}, WorldShop.NO_STOCK_LINE, "buy a count above stock"
+		rules,
+		store,
+		"ann",
+		"buy",
+		{"item": item, "count": 999},
+		WorldShop.only_stock_line(rules.life.shop_stock),
+		"buy a count above stock"
 	)
 	_shop_assert_refusal(
 		rules, store, "ann", "sell", {"item": item, "count": 999}, WorldShop.NO_ITEM_LINE, "sell a count above carried"
@@ -7725,6 +7736,227 @@ func _test_shop_hardening_config_and_validation() -> void:
 		_fail("a bad shop config start did not report a shop config error: " + str(bad_rules.errors))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_tmp))
 
+
+func _shop_restock_longest_seconds(table: Dictionary, config: Dictionary) -> int:
+	var longest := 0
+	for raw_id: Variant in WorldShop.item_ids(config):
+		var row: Dictionary = WorldShop.restock_row(table, String(raw_id))
+		longest = maxi(longest, int(row.get("seconds", 0)))
+	return longest
+
+
+func _test_shop_restock_on_read_and_clock() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	if table.is_empty():
+		_fail("the server loaded no shop restock table")
+		return
+	if not WorldShop.validate_restock(table, rules.shop_config, Rules.load_items()).is_empty():
+		_fail("the server did not accept the shop restock table")
+	if WorldShop.validate_restock({}, rules.shop_config, Rules.load_items()).is_empty():
+		_fail("an empty shop restock table was accepted")
+	var bad: Dictionary = table.duplicate(true)
+	bad["note"] = "not a placeholder"
+	if WorldShop.validate_restock(bad, rules.shop_config, Rules.load_items()).is_empty():
+		_fail("a restock table with a non-placeholder note was accepted")
+	var bad_row: Dictionary = table.duplicate(true)
+	(bad_row["items"] as Dictionary)["item-might"] = {"units": 0, "seconds": 60}
+	if WorldShop.validate_restock(bad_row, rules.shop_config, Rules.load_items()).is_empty():
+		_fail("a restock table with zero units was accepted")
+	var max_stock := WorldShop.restock_max(table)
+	var rows: Array = []
+	var longest := 0
+	for raw_id: Variant in WorldShop.item_ids(rules.shop_config):
+		var row: Dictionary = WorldShop.restock_row(table, String(raw_id))
+		if row.is_empty():
+			_fail("the shop restock table has no row for " + String(raw_id))
+			return
+		rows.append(row)
+		longest = maxi(longest, int(row.get("seconds", 0)))
+	rules.life.shop_stock = 1
+	var clock := [2000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != 1:
+		_fail("the first shop read restocked without elapsed time")
+	clock[0] = 2001.0
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != 1:
+		_fail("a shop read before the restock time changed stock")
+	clock[0] = 2000.0 + float(longest)
+	var expected := 1
+	for raw_row: Variant in rows:
+		var row: Dictionary = raw_row
+		var steps := int(floor(float(longest) / float(int(row.get("seconds", 1)))))
+		expected += steps * int(row.get("units", 0))
+	expected = mini(max_stock, expected)
+	var second: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if String(second.get("ignored", "")) != "":
+		_fail("the restocked shop read was refused: " + str(second.get("ignored", "")))
+	if rules.life.shop_stock != expected:
+		_fail(
+			"shop stock did not come back after the restock time: "
+			+ str(rules.life.shop_stock)
+			+ " expected "
+			+ str(expected)
+		)
+	if not bool(second.get("changed", false)):
+		_fail("a shop read that restocked did not report a change")
+	var again: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if bool(again.get("changed", false)) or rules.life.shop_stock != expected:
+		_fail("a second shop read at the same clock restocked again")
+
+
+func _test_shop_restock_caps_at_table_max() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var cap := WorldShop.restock_max(table)
+	if cap <= 1:
+		_fail("the shop restock table cap is too low for the cap test: " + str(cap))
+		return
+	var longest := _shop_restock_longest_seconds(table, rules.shop_config)
+	rules.life.shop_stock = cap - 1
+	var clock := [3000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 3000.0 + float(longest) * 5.0
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != cap:
+		_fail("restock did not reach the table max: " + str(rules.life.shop_stock))
+		return
+	clock[0] += float(longest) * 5.0
+	var capped: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != cap:
+		_fail("restock went past the table max: " + str(rules.life.shop_stock))
+	if bool(capped.get("changed", false)):
+		_fail("a restock at the table max reported a change")
+
+
+func _test_shop_restock_saves_only_on_change() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	var state_path: String = store.root.path_join(WorldShop.STATE_NAME)
+	var global_state := ProjectSettings.globalize_path(state_path)
+	var table: Dictionary = rules.restock_config
+	var longest := _shop_restock_longest_seconds(table, rules.shop_config)
+	rules.life.shop_stock = 1
+	var clock := [4000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	if FileAccess.file_exists(state_path):
+		_fail("a shop read with no elapsed restock wrote the shop state file")
+	clock[0] = 4001.0
+	rules.handle("ann", "shop", {}, 0)
+	if FileAccess.file_exists(state_path):
+		_fail("a shop read before the restock time wrote the shop state file")
+	clock[0] = 4000.0 + float(longest)
+	rules.handle("ann", "shop", {}, 0)
+	var restocked: int = rules.life.shop_stock
+	if restocked <= 1:
+		_fail("the restock write test did not restock: " + str(restocked))
+	if not FileAccess.file_exists(state_path):
+		_fail("the shop state file was not written after a restock")
+	else:
+		var saved: Dictionary = store.read_json(state_path)
+		if int(saved.get("shop_stock", -1)) != restocked:
+			_fail("the shop state file did not hold the restocked amount: " + str(saved))
+	DirAccess.remove_absolute(global_state)
+	var quiet: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if bool(quiet.get("changed", false)) or FileAccess.file_exists(state_path):
+		_fail("a shop read at the same clock wrote the shop state file again")
+	store.clear()
+
+
+func _test_shop_restock_buy_save_reload() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	var table: Dictionary = rules.restock_config
+	var longest := _shop_restock_longest_seconds(table, rules.shop_config)
+	rules.life.shop_stock = 1
+	var clock := [5000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 5000.0 + float(longest)
+	rules.handle("ann", "shop", {}, 0)
+	var restocked: int = rules.life.shop_stock
+	if restocked <= 1:
+		_fail("the buy save reload test did not restock: " + str(restocked))
+		store.clear()
+		return
+	rules.trade.set_inventory("ann", [])
+	(rules.party["items"] as Array).clear()
+	var item := "item-might"
+	if rules.shop.wallet_of("ann") < WorldShop.buy_price(rules.shop_config, item):
+		rules.shop.set_wallet("ann", WorldShop.buy_price(rules.shop_config, item) + 10)
+	var bought: Dictionary = rules.handle("ann", "buy", {"item": item}, 0)
+	if String(bought.get("ignored", "")) != "":
+		_fail("the restocked buy was refused: " + str(bought.get("ignored", "")))
+	var after_buy := restocked - 1
+	if rules.life.shop_stock != after_buy:
+		_fail("the restocked buy left a wrong stock: " + str(rules.life.shop_stock))
+	rules.save_all()
+	var reloaded = WorldRules.new()
+	reloaded.store = store
+	if not reloaded.start(CHAPTER):
+		_fail("the server did not reload the restocked shop state: " + str(reloaded.errors))
+	elif reloaded.life.shop_stock != after_buy:
+		_fail(
+			"the reloaded shop did not keep the restocked amount: "
+			+ str(reloaded.life.shop_stock)
+			+ " expected "
+			+ str(after_buy)
+		)
+	store.clear()
+
+
+func _test_shop_restock_refusal_lines() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	var cfg: Dictionary = rules.shop_config
+	var item := "item-might"
+	var price := WorldShop.buy_price(cfg, item)
+	rules.trade.set_inventory("ann", [])
+	(rules.party["items"] as Array).clear()
+	rules.life.shop_stock = 1
+	rules.shop.set_wallet("ann", 999)
+	_shop_assert_refusal(
+		rules,
+		store,
+		"ann",
+		"buy",
+		{"item": item, "count": 2},
+		WorldShop.only_stock_line(1),
+		"buy more than the shop has"
+	)
+	if WorldShop.only_stock_line(1) != "the shop has only 1 of that":
+		_fail("the only-stock refusal line is wrong: " + WorldShop.only_stock_line(1))
+	rules.life.shop_stock = 4
+	rules.shop.set_wallet("ann", price * 2 - 1)
+	_shop_assert_refusal(
+		rules,
+		store,
+		"ann",
+		"buy",
+		{"item": item, "count": 2},
+		WorldShop.NOT_ENOUGH_MONEY_LINE,
+		"buy with less coin than the total"
+	)
+	rules.shop.set_wallet("ann", price * 2)
+	rules.trade.set_inventory("ann", [])
+	(rules.party["items"] as Array).clear()
+	_shop_assert_refusal(
+		rules,
+		store,
+		"ann",
+		"sell",
+		{"item": item},
+		WorldShop.NO_ITEM_LINE,
+		"sell an item the player does not carry"
+	)
+	store.clear()
 
 func _grant_temp_store() -> Dictionary:
 	var dir := "user://grant_check_" + str(Time.get_ticks_usec())

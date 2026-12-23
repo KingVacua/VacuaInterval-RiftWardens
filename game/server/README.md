@@ -560,17 +560,26 @@ the shop has that much stock, lowers the stock by the count and adds the items
 to held items. `sell <item> [count]` takes the requested count of carried
 items, pays the sell price for each and raises the stock up to `SHOP_MAX`;
 at the cap it still pays and takes the item. The server refuses with plain
-lines: `not near the shop`, `not enough money`, `shop has none in stock`, `you
-do not carry that`, `unknown item`, and the same busy or fight lines other town
+lines: `not near the shop`, `not enough money`, `shop has none in stock`, `the shop
+has only N of that`, `you do not carry that`, `unknown item`, and the same busy or fight lines other town
 commands use (`the chapter is open`, `you are trading`, `you are banking`, `you
 are working`, `the fight is open`). A refusal changes no money, item or stock
 and writes no grant line. Two players who act on the last stock item in the
 same tick cannot both get it: only the first buy succeeds, and the second is
-refused with `shop has none in stock`. Selling one player's copy never removes
+refused with `shop has none in stock`. A buy that asks for more than the shop has
+gets `the shop has only N of that`; a buy whose total price is above the wallet
+gets `not enough money`; selling an item the player does not carry gets `you do
+not carry that`. Selling one player's copy never removes
 the carried party item while another player still holds it.
 
 The server loads the config and builds the plain view in
 `game/server/world_shop.gd`, and `game/server/world_rules.gd` owns the commands.
+The restock table in `game/tables/shop_restock.json` holds, for each item the
+shop sells, how many units come back and how many seconds between restocks,
+plus the stock cap. Restock runs on a shop read or trade, driven by an injected
+clock function on `WorldRules.shop_clock`; there is no timer and no wall clock
+read in the shop logic. `shop_state.json` is written only when the stock count
+actually changes.
 Every view carries a top-level `wallet` amount and a top-level `shop` object
 (`currency`, `wallet`, `stock`, `max_stock`, `rows`, `lines` and `text`) for the
 viewing player only; another player's wallet and shop command text never appear

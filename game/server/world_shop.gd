@@ -1,5 +1,5 @@
 extends RefCounted
-## Server-owned town shop wallet and shop view text.
+## Server-owned town shop wallet, restock table and shop view text.
 ##
 ## The shop sits at the existing shop tile 27, 13 in town and uses the existing
 ## server shop stock in server/world_life.gd. The currency name, starting wallet
@@ -7,12 +7,19 @@ extends RefCounted
 ## Jermont can tune them without touching this script. A character can trade
 ## within the same 4-tile reach as trade (sum of the x and y gaps).
 ##
+## The restock table game/tables/shop_restock.json holds, for each item the
+## shop sells, how many units come back at one restock and how many seconds
+## between restocks, plus the stock cap. Restock runs on read of the shop and
+## on a shop trade, driven by an injected clock function. There is no timer and
+## no wall clock read here: the caller passes `now` into restock().
+##
 ## Each character owns one wallet amount. It is saved with the character under
 ## `wallet` beside `inventory` and `bank`, and it survives relog and restart.
 ## The shop stock is world state like the rest of town life and is not saved
 ## with a character. A client never sets a wallet, a price or a stock count.
 
 const CONFIG_PATH := "res://world/shop.json"
+const RESTOCK_PATH := "res://tables/shop_restock.json"
 const STATE_NAME := "shop_state.json"
 const SHOP_DISTANCE := 4
 const SHOPKEEPER_ID := "shopkeeper"
@@ -22,6 +29,7 @@ const SHOPKEEPER_GREETING := "Welcome to the shop. I buy and sell goods."
 const NO_SHOP_LINE := "not near the shop"
 const NOT_ENOUGH_MONEY_LINE := "not enough money"
 const NO_STOCK_LINE := "shop has none in stock"
+const ONLY_STOCK_PREFIX := "the shop has only "
 const NO_ITEM_LINE := "you do not carry that"
 const UNKNOWN_ITEM_LINE := "unknown item"
 const BAD_COUNT_LINE := "the count must be one or more"
@@ -32,6 +40,8 @@ const FIELD := "wallet"
 var wallets: Dictionary = {}
 ## The wallet amount a character with no saved wallet starts with.
 var default_wallet := 0
+## item id -> last restock clock time in seconds, from the injected clock.
+var _restock_at: Dictionary = {}
 
 
 static func load_config(path := CONFIG_PATH) -> Dictionary:
@@ -53,6 +63,71 @@ static func _whole(raw: Variant) -> int:
 		if is_finite(number) and number == floor(number):
 			return int(number)
 	return -1
+
+
+static func load_restock(path := RESTOCK_PATH) -> Dictionary:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		return {}
+	var data: Variant = JSON.parse_string(text)
+	if typeof(data) != TYPE_DICTIONARY:
+		return {}
+	return data
+
+
+static func restock_max(table: Dictionary) -> int:
+	return maxi(0, _whole(table.get("max_stock", 0)))
+
+
+static func restock_rows(table: Dictionary) -> Dictionary:
+	var raw: Variant = table.get("items", {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	return raw
+
+
+static func restock_row(table: Dictionary, item_id: String) -> Dictionary:
+	var raw: Variant = restock_rows(table).get(item_id, {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	return raw
+
+
+## What is wrong with the restock table. An empty list means it can be used.
+static func validate_restock(table: Dictionary, config: Dictionary, items: Dictionary) -> Array:
+	var errors: Array = []
+	if table.is_empty():
+		errors.append("shop restock table is missing or invalid: " + RESTOCK_PATH)
+		return errors
+	if not String(table.get("note", "")).begins_with("PLACEHOLDER:"):
+		errors.append("shop restock table note is not a placeholder")
+	if _whole(table.get("max_stock", -1)) <= 0:
+		errors.append("shop restock table has a bad max_stock")
+	var rows := restock_rows(table)
+	if rows.is_empty():
+		errors.append("shop restock table has no items")
+	var stock_ids := item_ids(config)
+	for raw_id: Variant in stock_ids:
+		var item_id := String(raw_id)
+		if not rows.has(item_id):
+			errors.append("shop restock table has no row for item: " + item_id)
+	for raw_id: Variant in rows:
+		var item_id := String(raw_id)
+		if not stock_ids.has(item_id):
+			errors.append("shop restock table names an item the shop does not sell: " + item_id)
+		if not items.has(item_id):
+			errors.append("shop restock table names an unknown item: " + item_id)
+		var raw_row: Variant = rows[raw_id]
+		if typeof(raw_row) != TYPE_DICTIONARY:
+			errors.append("shop restock table row is not a dictionary: " + item_id)
+			continue
+		var row: Dictionary = raw_row
+		for side: String in ["units", "seconds"]:
+			if _whole(row.get(side, -1)) < 1:
+				errors.append(
+					"shop restock table has a bad " + side + " value for item: " + item_id
+				)
+	return errors
 
 
 static func currency_name(config: Dictionary) -> String:
@@ -130,6 +205,45 @@ static func validate(config: Dictionary, items: Dictionary) -> Array:
 func setup(starting := 0) -> void:
 	wallets = {}
 	default_wallet = maxi(0, starting)
+	_restock_at = {}
+
+
+## Brings shared stock forward for the restock table at clock time `now`.
+## Each item adds `units` for every full `seconds` interval since its last
+## restock. The first call for an item sets its start time and adds nothing.
+## Stock never passes the table max_stock. Returns the new stock and whether it
+## changed. The clock is passed in; nothing here reads a wall clock.
+func restock(stock: int, now: float, table: Dictionary, item_list: Array) -> Dictionary:
+	var cap := restock_max(table)
+	var current := clampi(stock, 0, maxi(cap, 0))
+	if cap <= 0 or table.is_empty():
+		return {"stock": current, "changed": false}
+	var added := 0
+	for raw_id: Variant in item_list:
+		var item_id := String(raw_id)
+		var row := restock_row(table, item_id)
+		if row.is_empty():
+			continue
+		var units := _whole(row.get("units", 0))
+		var seconds := _whole(row.get("seconds", 0))
+		if units <= 0 or seconds <= 0:
+			continue
+		if not _restock_at.has(item_id):
+			_restock_at[item_id] = now
+			continue
+		var last := float(_restock_at[item_id])
+		if now < last:
+			_restock_at[item_id] = now
+			continue
+		var steps := int(floor((now - last) / float(seconds)))
+		if steps <= 0:
+			continue
+		_restock_at[item_id] = last + float(steps * seconds)
+		added += steps * units
+	if added <= 0 or current >= cap:
+		return {"stock": current, "changed": false}
+	var next := mini(cap, current + added)
+	return {"stock": next, "changed": next != current}
 
 
 ## The wallet amount of one character. Missing entries start at the configured
@@ -216,6 +330,11 @@ static func shopkeeper_text(config: Dictionary) -> String:
 			item_id + ": buy " + str(buy_price(config, item_id)) + " " + currency + "."
 		)
 	return "\n".join(PackedStringArray(lines))
+
+
+## Plain refusal when the shop has some stock but less than the count asked.
+static func only_stock_line(available: int) -> String:
+	return ONLY_STOCK_PREFIX + str(maxi(0, available)) + " of that"
 
 
 static func buy_line(item_id: String, price: int, currency: String, count := 1) -> String:
