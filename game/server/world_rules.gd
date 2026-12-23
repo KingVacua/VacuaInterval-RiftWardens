@@ -606,6 +606,7 @@ func start(path: String, save_path := "") -> bool:
 	_load_interactive_world_state()
 	_routine_state_loaded = false
 	_load_routine_world_state()
+	_load_shop_state()
 	return true
 
 
@@ -770,6 +771,8 @@ func view(name: String) -> Dictionary:
 		else [],
 		"wallet": wallet,
 		"shop": shop_facts,
+		"shopkeeper":
+		WorldShop.shopkeeper_view(shop_config) if player_map == TOWN_MAP else {},
 		"world": env.state() if env != null else {},
 		"events":
 		world_events.view(env.total_minutes()) if world_events != null and env != null else {},
@@ -850,8 +853,12 @@ func advance_world(delta: float) -> bool:
 	if env == null:
 		return false
 	var changed: bool = env.advance(delta)
+	var life_changed := false
 	if life != null and life.advance(env.total_minutes()):
 		changed = true
+		life_changed = true
+	if life_changed:
+		_save_shop_state()
 	if people != null:
 		if people.advance(delta, env.total_minutes(), Callable(self, "_blocked_for_person")):
 			changed = true
@@ -1421,6 +1428,7 @@ func save_all() -> void:
 	_save_event_join_state()
 	_save_party_state()
 	_save_routine_world_state()
+	_save_shop_state()
 
 
 func _save_one(name: String) -> void:
@@ -1713,6 +1721,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _shop_buy(name, payload)
 		"sell":
 			answer = _shop_sell(name, payload)
+		"talk", "talk_shopkeeper", "talk_to_shopkeeper", "greet", "greet_shopkeeper", "speak_shopkeeper":
+			answer = _shopkeeper_talk(name, payload)
 		"use", "use_interactive", "interact":
 			answer = _use_interactive(name, payload)
 		"skills":
@@ -4276,12 +4286,12 @@ func shop_tile() -> Vector2i:
 	return WorldLife.SHOP_TILE
 
 
-## Only the `item` key is allowed on buy and sell; `shop` takes no keys. Any
-## other key is a client try to set a price, stock or wallet directly.
+## Only `item` and `count` are allowed on buy and sell; `shop` takes no keys.
+## Any other key is a client try to set a price, stock or wallet directly.
 func _shop_payload_allowed(payload: Dictionary, item_ok: bool) -> bool:
 	for key: Variant in payload:
 		var name := String(key)
-		if item_ok and name == "item":
+		if item_ok and (name == "item" or name == "count"):
 			continue
 		return false
 	return true
@@ -4291,6 +4301,20 @@ func _shop_item(payload: Dictionary) -> String:
 	if typeof(payload.get("item", null)) == TYPE_STRING:
 		return String(payload.get("item", "")).strip_edges()
 	return ""
+
+
+## The requested count, 1 when absent, or -1 for a malformed value.
+func _shop_count(payload: Dictionary) -> int:
+	if not payload.has("count"):
+		return 1
+	var raw: Variant = payload.get("count", null)
+	if typeof(raw) == TYPE_INT:
+		return int(raw)
+	if typeof(raw) == TYPE_FLOAT:
+		var number := float(raw)
+		if is_finite(number) and number == floor(number):
+			return int(number)
+	return -1
 
 
 ## The shop refusal for being away, in another map or busy. Empty when the
@@ -4331,9 +4355,83 @@ func _shop_anyone_holds(item_id: String) -> bool:
 	return false
 
 
-## Buys one configured item when the character can pay and the shop has stock.
-## The server lowers the stock by one, takes the price from the wallet and adds
-## the item to held inventory. A refusal changes nothing.
+## True when a character stands within 4 tiles of the fixed shopkeeper in town.
+func _at_shopkeeper(name: String) -> bool:
+	if not players.has(name):
+		return false
+	if _map_of_player(name) != TOWN_MAP:
+		return false
+	var p: Dictionary = players[name]
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var dx := absi(here.x - WorldShop.SHOPKEEPER_TILE.x)
+	var dy := absi(here.y - WorldShop.SHOPKEEPER_TILE.y)
+	return dx + dy <= WorldShop.SHOP_DISTANCE
+
+
+## Talking to the fixed shopkeeper shows the short greeting and the list of
+## what the shop sells. It changes nothing and never trades.
+func _shopkeeper_talk(name: String, payload: Dictionary) -> Dictionary:
+	for key: Variant in payload:
+		if String(key) != "target":
+			return _no_change(name, Fight.SERVER_OWNS)
+	if payload.has("target"):
+		if typeof(payload.get("target", null)) != TYPE_STRING:
+			return _no_change(name, WorldShop.NO_TALK_LINE)
+		var target := String(payload.get("target", "")).strip_edges().to_lower()
+		if not target.is_empty() and target != "shopkeeper" and target != "shop keeper" and target != "keeper":
+			return _no_change(name, WorldShop.NO_TALK_LINE)
+	if not _at_shopkeeper(name):
+		return _no_change(name, WorldShop.NO_SHOP_LINE)
+	var blocked := _town_busy_line(name)
+	if not blocked.is_empty():
+		return _no_change(name, blocked)
+	var line := WorldShop.shopkeeper_text(shop_config)
+	players[name]["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+func _shop_state_path() -> String:
+	if store == null or String(store.root).is_empty():
+		return ""
+	return String(store.root).path_join(WorldShop.STATE_NAME)
+
+
+## Restores the saved shared shop stock so it survives a restart.
+func _load_shop_state() -> void:
+	if store == null or life == null or String(store.root).is_empty():
+		return
+	store.recover_state_file(WorldShop.STATE_NAME)
+	var path := _shop_state_path()
+	if path.is_empty():
+		return
+	var data: Dictionary = store.read_json(path)
+	if data.is_empty():
+		return
+	var raw: Variant = data.get("shop_stock", null)
+	if typeof(raw) == TYPE_INT:
+		life.shop_stock = clampi(int(raw), 0, WorldLife.SHOP_MAX)
+	elif typeof(raw) == TYPE_FLOAT:
+		var number := float(raw)
+		if is_finite(number) and number == floor(number):
+			life.shop_stock = clampi(int(number), 0, WorldLife.SHOP_MAX)
+
+
+## Writes the shared shop stock beside the other shared world state files.
+func _save_shop_state() -> void:
+	var path := _shop_state_path()
+	if path.is_empty() or life == null:
+		return
+	store.write_json(
+		path, {"shop_stock": clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)}
+	)
+
+
+## Buys the requested count of one configured item when the character can pay,
+## the shop has that much stock and the inventory holds the whole count. The
+## server lowers the stock and wallet at once and adds every item. A refusal
+## changes nothing.
 func _shop_buy(name: String, payload: Dictionary) -> Dictionary:
 	if not _shop_payload_allowed(payload, true):
 		return _no_change(name, Fight.SERVER_OWNS)
@@ -4343,32 +4441,43 @@ func _shop_buy(name: String, payload: Dictionary) -> Dictionary:
 	var item_id := _shop_item(payload)
 	if not WorldShop.has_item(shop_config, item_id):
 		return _no_change(name, WorldShop.UNKNOWN_ITEM_LINE)
+	var count := _shop_count(payload)
+	if count <= 0:
+		return _no_change(name, WorldShop.BAD_COUNT_LINE)
 	if life == null:
 		return _no_change(name, WorldShop.NO_STOCK_LINE)
 	life.shop_stock = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
-	if life.shop_stock <= 0:
+	if life.shop_stock < count:
 		return _no_change(name, WorldShop.NO_STOCK_LINE)
-	var price := WorldShop.buy_price(shop_config, item_id)
+	var price := WorldShop.buy_price(shop_config, item_id) * count
 	if shop.wallet_of(name) < price:
 		return _no_change(name, WorldShop.NOT_ENOUGH_MONEY_LINE)
-	var carry: String = trade.carry_refusal(name, [item_id])
+	var incoming: Array = []
+	for i in count:
+		incoming.append(item_id)
+	var carry: String = trade.carry_refusal(name, incoming)
+	if carry.is_empty():
+		carry = trade.limit_refusal(name, incoming, [])
 	if not carry.is_empty():
 		return _no_change(name, carry)
 	shop.add_wallet(name, -price)
-	life.shop_stock -= 1
-	trade.add_items(name, [item_id])
+	life.shop_stock -= count
+	trade.add_items(name, incoming)
 	if not (party.get("items", []) as Array).has(item_id):
 		(party["items"] as Array).append(item_id)
-	var line := WorldShop.buy_line(item_id, price, WorldShop.currency_name(shop_config))
+	var line := WorldShop.buy_line(
+		item_id, price, WorldShop.currency_name(shop_config), count
+	)
 	players[name]["line"] = line
 	var out := view(name)
 	out["line"] = line
 	return {"view": out, "changed": true, "ignored": ""}
 
 
-## Sells one carried configured item for the sell price. The item leaves held
-## inventory, the wallet rises by the sell price and the shop stock rises by one
-## up to the existing SHOP_MAX. A refusal changes nothing.
+## Sells the requested count of one carried configured item for the sell price.
+## The items leave held inventory, the wallet rises by the total sell price and
+## the shop stock rises by the count up to the existing SHOP_MAX. A refusal
+## changes nothing.
 func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
 	if not _shop_payload_allowed(payload, true):
 		return _no_change(name, Fight.SERVER_OWNS)
@@ -4378,22 +4487,29 @@ func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
 	var item_id := _shop_item(payload)
 	if not WorldShop.has_item(shop_config, item_id):
 		return _no_change(name, WorldShop.UNKNOWN_ITEM_LINE)
-	if trade.count_item(name, item_id) <= 0:
+	var count := _shop_count(payload)
+	if count <= 0:
+		return _no_change(name, WorldShop.BAD_COUNT_LINE)
+	if trade.count_item(name, item_id) < count:
 		return _no_change(name, WorldShop.NO_ITEM_LINE)
-	trade.remove_items(name, [item_id])
+	var outgoing: Array = []
+	for i in count:
+		outgoing.append(item_id)
+	trade.remove_items(name, outgoing)
 	if (
 		trade.count_item(name, item_id) <= 0
 		and not _shop_anyone_holds(item_id)
 		and (party.get("items", []) as Array).has(item_id)
 	):
 		(party["items"] as Array).erase(item_id)
-	var price := WorldShop.sell_price(shop_config, item_id)
+	var price := WorldShop.sell_price(shop_config, item_id) * count
 	shop.add_wallet(name, price)
 	if life != null:
 		life.shop_stock = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
-		if life.shop_stock < WorldLife.SHOP_MAX:
-			life.shop_stock += 1
-	var line := WorldShop.sell_line(item_id, price, WorldShop.currency_name(shop_config))
+		life.shop_stock = mini(WorldLife.SHOP_MAX, life.shop_stock + count)
+	var line := WorldShop.sell_line(
+		item_id, price, WorldShop.currency_name(shop_config), count
+	)
 	players[name]["line"] = line
 	var out := view(name)
 	out["line"] = line

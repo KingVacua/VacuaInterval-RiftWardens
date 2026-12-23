@@ -38,6 +38,8 @@ const COMMANDS := [
 	"skills",
 	"discoveries",
 	"shop",
+	"talk",
+	"talk shopkeeper",
 	"use",
 	"interact",
 	"buy",

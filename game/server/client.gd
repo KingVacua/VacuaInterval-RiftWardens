@@ -392,9 +392,10 @@ func submit_command(line: String) -> void:
 				"Type say <text>, who, board, board add <text>, board remove <number>, "
 				+ "trade <name> <item>, bank, bank deposit <item> [count], "
 				+ "bank withdraw <item> [count], drop <item> [count], take <item> [count], "
-				+ "shop, buy <item>, sell <item>, use <id>, work, rest, skills, discoveries, "
-				+ "fight <name>, fight accept, fight decline, fight creature, party <name>, "
-				+ "party accept, party decline, party leave or party kick <name>."
+				+ "shop, talk shopkeeper, buy <item> [count], sell <item> [count], use <id>, "
+				+ "work, rest, skills, discoveries, fight <name>, fight accept, fight decline, "
+				+ "fight creature, party <name>, party accept, party decline, party leave or "
+				+ "party kick <name>."
 			)
 		)
 		return
@@ -450,6 +451,13 @@ func submit_command(line: String) -> void:
 			return
 		send("shop", {})
 		return
+	if key == "talk" or key == "speak":
+		var target := rest.to_lower()
+		if not target.is_empty() and target != "shopkeeper" and target != "shop keeper" and target != "keeper":
+			_refuse_command("Use talk shopkeeper.")
+			return
+		send("talk", {"target": "shopkeeper"})
+		return
 	if key == "use" or key == "interact":
 		if rest.is_empty():
 			_refuse_command("Use use <id>.")
@@ -457,10 +465,17 @@ func submit_command(line: String) -> void:
 		send("use", {"id": rest})
 		return
 	if key == "buy" or key == "sell":
-		if rest.is_empty() or rest.contains(" "):
+		var parts := rest.split(" ", false)
+		if parts.is_empty() or parts.size() > 2:
 			_refuse_command("Use buy <item> or sell <item>.")
 			return
-		send(key, {"item": rest})
+		var payload: Dictionary = {"item": parts[0]}
+		if parts.size() == 2:
+			if not parts[1].is_valid_int():
+				_refuse_command("Use buy <item> or sell <item>.")
+				return
+			payload["count"] = int(parts[1])
+		send(key, payload)
 		return
 	if key == "fight":
 		_fight_command(rest)
@@ -479,8 +494,9 @@ func submit_command(line: String) -> void:
 			"Unknown command. Use say <text>, who, board, board add <text>, "
 			+ "board remove <number>, trade <name> <item>, bank, "
 			+ "bank deposit <item> [count], bank withdraw <item> [count], "
-			+ "drop <item> [count], take <item> [count], shop, buy <item>, "
-			+ "sell <item>, use <id>, work, rest, skills, discoveries, fight <name>, "
+			+ "drop <item> [count], take <item> [count], shop, talk shopkeeper, "
+			+ "buy <item> [count], sell <item> [count], use <id>, work, rest, "
+			+ "skills, discoveries, fight <name>, "
 			+ "fight accept, fight decline, fight creature, party <name>, party accept, "
 			+ "party decline, party leave or party kick <name>."
 		)

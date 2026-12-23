@@ -114,6 +114,7 @@ func _run() -> void:
 	await _test_discoveries_survive_relog_and_restart()
 	await _test_shop_wallet_items_and_stock_relog_restart()
 	await _test_shop_hardening_ledger_relog_restart()
+	await _test_shopkeeper_buy_save_reload_and_restart()
 	_test_the_client_waits_without_a_clock()
 	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
@@ -1907,8 +1908,8 @@ func _test_the_grant_log_stays_on_the_server() -> void:
 				_fail("the " + label + " received the grant log")
 			if data.has("grants") or data.has("grant_log") or data.has("grant"):
 				_fail("the " + label + " has a grant log field")
-	if NetScript.PROTOCOL_VERSION != 22:
-		_fail("the event view did not make protocol 22: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 23:
+		_fail("the event view did not keep protocol 23: " + str(NetScript.PROTOCOL_VERSION))
 	a.queue_free()
 	world.queue_free()
 
@@ -4171,8 +4172,8 @@ func _test_shop_wallet_items_and_stock_relog_restart() -> void:
 		_fail("the wallet did not load after the shop restart: " + str(again.rules.shop.wallet_of("Shopper")))
 	if again.rules.trade.inventory_of("Shopper") != [buy_item]:
 		_fail("held items did not load after the shop restart: " + str(again.rules.trade.inventory_of("Shopper")))
-	if again.rules.life.shop_stock != stock_at_start:
-		_fail("the shop stock did not reset to world life start after restart: " + str(again.rules.life.shop_stock))
+	if again.rules.life.shop_stock != stock_after_buy:
+		_fail("the saved shop stock did not load after restart: " + str(again.rules.life.shop_stock))
 	b.last_refusal = ""
 	b.submit_command("sell " + buy_item)
 	if b.last_refusal != "":
@@ -4181,7 +4182,7 @@ func _test_shop_wallet_items_and_stock_relog_restart() -> void:
 		_fail("the sell after restart did not pay the sell price: " + str(again.rules.shop.wallet_of("Shopper")))
 	if again.rules.trade.count_item("Shopper", buy_item) != 0:
 		_fail("the sell after restart did not take the held item")
-	var expected_stock := mini(WorldLifeScript.SHOP_MAX, stock_at_start + 1)
+	var expected_stock := mini(WorldLifeScript.SHOP_MAX, stock_after_buy + 1)
 	if again.rules.life.shop_stock != expected_stock:
 		_fail("the sell after restart did not raise shop stock up to the cap: " + str(again.rules.life.shop_stock))
 	var final_saved: Dictionary = again.store.load_character(id)
@@ -4332,14 +4333,14 @@ func _test_shop_hardening_ledger_relog_restart() -> void:
 		_fail("the wallet did not load after restart: " + str(again.rules.shop.wallet_of("Hard")))
 	if again.rules.trade.inventory_of("Hard") != [item1, item2]:
 		_fail("the held items did not load after restart: " + str(again.rules.trade.inventory_of("Hard")))
-	if again.rules.life.shop_stock != WorldLifeScript.START_STOCK:
-		_fail("the shop stock did not reset to START_STOCK after restart: " + str(again.rules.life.shop_stock))
+	if again.rules.life.shop_stock != stock:
+		_fail("the saved shop stock did not load after restart: " + str(again.rules.life.shop_stock))
 	b.last_refusal = ""
 	b.submit_command("sell " + item2)
 	if b.last_refusal != "":
 		_fail("the hardening sell after restart was refused: " + b.last_refusal)
 	var after_sell_wallet := wallet + sell2
-	var after_sell_stock := mini(WorldLifeScript.SHOP_MAX, WorldLifeScript.START_STOCK + 1)
+	var after_sell_stock := mini(WorldLifeScript.SHOP_MAX, stock + 1)
 	if again.rules.shop.wallet_of("Hard") != after_sell_wallet:
 		_fail("the hardening sell after restart paid a wrong amount: " + str(again.rules.shop.wallet_of("Hard")))
 	if again.rules.trade.inventory_of("Hard") != [item1]:
@@ -4376,10 +4377,118 @@ func _test_shop_hardening_ledger_relog_restart() -> void:
 		third.rules.shop.wallet_of("Hard") != 0
 		or int(c.view.get("wallet", -1)) != 0
 		or third.rules.trade.inventory_of("Hard") != [item1]
-		or third.rules.life.shop_stock != WorldLifeScript.START_STOCK
+		or third.rules.life.shop_stock != after_sell_stock
 	):
 		_fail("a negative saved wallet did not clamp to zero or damaged items or stock")
 	third.queue_free()
+
+
+func _test_shopkeeper_buy_save_reload_and_restart() -> void:
+	var path := base + "/shopkeeper_reload"
+	var world = _world(path)
+	world.now_override = 7200.0
+	var a = _sign_in(world, 1, "keeper@example.com", "correct horse", "Keeper")
+	world.links["Keeper"] = a.receive_view
+	var id := String(world.rules.players.get("Keeper", {}).get("character", ""))
+	if id.is_empty() or world.rules.shop == null:
+		_fail("the shopkeeper reload test did not get a character and shop")
+		a.queue_free()
+		world.queue_free()
+		return
+	var cfg: Dictionary = world.rules.shop_config
+	var start_wallet := WorldShopScript.starting_wallet(cfg)
+	var item := "item-wits"
+	var price := WorldShopScript.buy_price(cfg, item)
+	if start_wallet < price * 2:
+		_fail("the placeholder starting wallet is too low for a counted buy: " + str(start_wallet))
+	world.rules.players["Keeper"]["x"] = WorldLifeScript.SHOP_TILE.x
+	world.rules.players["Keeper"]["y"] = WorldLifeScript.SHOP_TILE.y
+	world.rules.players["Keeper"]["path"] = []
+	var stock_at_start: int = world.rules.life.shop_stock
+	a.last_refusal = ""
+	a.submit_command("talk shopkeeper")
+	if a.last_refusal != "":
+		_fail("the shopkeeper talk command was refused: " + a.last_refusal)
+	if String(a.view.get("line", "")).find(WorldShopScript.SHOPKEEPER_GREETING) < 0:
+		_fail("the shopkeeper talk command showed no greeting: " + String(a.view.get("line", "")))
+	if String(a.view.get("line", "")).find(item) < 0:
+		_fail("the shopkeeper talk command showed no item list: " + String(a.view.get("line", "")))
+	a.last_refusal = ""
+	a.submit_command("buy " + item + " 2")
+	if a.last_refusal != "":
+		_fail("the counted shop buy was refused: " + a.last_refusal)
+	var after_buy_wallet := start_wallet - price * 2
+	var after_buy_stock := stock_at_start - 2
+	if (
+		world.rules.shop.wallet_of("Keeper") != after_buy_wallet
+		or world.rules.life.shop_stock != after_buy_stock
+		or world.rules.trade.inventory_of("Keeper") != [item, item]
+	):
+		_fail("the counted shop buy left wrong coins, stock or items")
+	var saved: Dictionary = world.store.load_character(id)
+	if (
+		int(saved.get("wallet", -1)) != after_buy_wallet
+		or saved.get("inventory", []) != [item, item]
+	):
+		_fail("the counted shop buy was not saved with the character: " + str(saved))
+	var state_path: String = world.store.root.path_join(WorldShopScript.STATE_NAME)
+	if not FileAccess.file_exists(state_path):
+		_fail("the shop state file was not written after a buy")
+	a.send("logout", {})
+	a.send("login", {"email": "keeper@example.com", "password": "correct horse"})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the login after the counted shop buy failed")
+	a.send("enter", {"character": id})
+	if not bool(a.login_result.get("ok", false)):
+		_fail("the character did not reload after the counted shop buy: " + String(a.login_result.get("line", "")))
+	elif (
+		world.rules.shop.wallet_of("Keeper") != after_buy_wallet
+		or world.rules.life.shop_stock != after_buy_stock
+		or world.rules.trade.inventory_of("Keeper") != [item, item]
+	):
+		_fail("the counted shop buy changed across reload")
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	again.now_override = 7205.0
+	var b = _client(again, 2)
+	again.links["Keeper"] = b.receive_view
+	b.send("login", {"email": "keeper@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id})
+	if not bool(b.login_result.get("ok", false)):
+		_fail("the character did not come back after the shopkeeper restart: " + String(b.login_result.get("line", "")))
+		again.queue_free()
+		return
+	if (
+		again.rules.shop.wallet_of("Keeper") != after_buy_wallet
+		or again.rules.life.shop_stock != after_buy_stock
+		or again.rules.trade.inventory_of("Keeper") != [item, item]
+	):
+		_fail("coins, items or shop stock did not survive the restart")
+	var keeper_view: Variant = again.rules.view("Keeper").get("shopkeeper", null)
+	if typeof(keeper_view) != TYPE_DICTIONARY or (keeper_view as Dictionary).is_empty():
+		_fail("the shopkeeper view did not load after restart")
+	var before_refusal := JSON.stringify(
+		{
+			"wallet": again.rules.shop.wallet_of("Keeper"),
+			"inventory": again.rules.trade.inventory_of("Keeper"),
+			"stock": again.rules.life.shop_stock,
+		}
+	)
+	b.last_refusal = ""
+	b.submit_command("buy " + item + " 0")
+	if b.last_refusal != WorldShopScript.BAD_COUNT_LINE:
+		_fail("a zero count buy gave a wrong refusal: " + b.last_refusal)
+	var after_refusal := JSON.stringify(
+		{
+			"wallet": again.rules.shop.wallet_of("Keeper"),
+			"inventory": again.rules.trade.inventory_of("Keeper"),
+			"stock": again.rules.life.shop_stock,
+		}
+	)
+	if after_refusal != before_refusal:
+		_fail("a zero count refusal changed coins, items or stock")
+	again.queue_free()
 
 
 func _test_the_client_waits_without_a_clock() -> void:

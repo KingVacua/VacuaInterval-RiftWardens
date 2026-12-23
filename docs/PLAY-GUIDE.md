@@ -138,8 +138,9 @@ Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
 `P` to see your wallet, the shop stock and each price in the placeholder money
 `PLACEHOLDER: Coin`. Then:
 
-- Type `buy <item>` to buy one item if the shop has stock and you can pay.
-- Type `sell <item>` to sell one held item for the sell price.
+- Type `talk shopkeeper` to hear the shopkeeper's greeting and the list of what it sells.
+- Type `buy <item> [count]` to buy one or more items if the shop has stock and you can pay.
+- Type `sell <item> [count]` to sell one or more held items for the sell price.
 - The shop stock starts low, restocks at the set hours, and is shared by every
   player. Your wallet and inventory belong to your character alone.
 
