@@ -286,13 +286,27 @@ not open`.
 The offer is open for 30 seconds. When both sides have accepted the same offer,
 the server moves the items in one step and sends `trade complete` to both. A
 trade moves each listed item one-for-one, so the total count of each item across
-both inventories stays the same; it never duplicates or loses an item. If a
-player declines, walks out of range, goes offline, drops or uses an item, or the
-30 second limit passes, the offer closes and nothing moves. Both online sides
-get a plain line: `trade declined`, `the trade stopped: too far away`, `the
-trade stopped: a player left`, `the trade stopped: inventory changed`, or `that
-trade expired`. The server holds the inventories and trades; a direct item or
-trade set action is refused with `the server holds the items`.
+both inventories stays the same; it never duplicates or loses an item. Each
+accept records the exact inventory and coins that side accepted. If either
+side's inventory or coins change after that acceptance, the trade is refused
+with `trade refused: your side changed after you accepted` and nothing moves.
+Coins are checked against the player's real wallet at the moment of the swap.
+A finished offer is applied once; applying the same offer again gives `trade
+refused: that offer was already applied`. A second open offer that touches the
+same item gives `trade refused: that item is already in another trade`. A
+player who dies or is jailed during an offer closes it with `trade refused: a
+player died` or `trade refused: a player was jailed`, and nothing moves.
+If a player declines, walks out of range, goes offline, drops or uses an item,
+or the 30 second limit passes, the offer closes and nothing moves. Both online
+sides get a plain line: `trade declined`, `the trade stopped: too far away`,
+`the trade stopped: a player left`, `the trade stopped: inventory changed`, or
+`that trade expired`. The server holds the inventories and trades; a direct
+item or trade set action is refused with `the server holds the items`. Every
+completed trade writes one server log line with both names, both sides, the
+time and `trade completed`. Every refused trade writes one `trade refused` log
+line with both names, both sides, the time and the reason. Neither line holds a
+password or a session key. This hardening changes no wire field or shape, so
+the protocol stays 22.
 
 | Field | Meaning |
 | --- | --- |

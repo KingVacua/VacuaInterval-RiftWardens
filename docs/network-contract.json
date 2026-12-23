@@ -295,7 +295,7 @@
     "offer_rule": "the offerer names one or more items they hold and/or a whole coin amount within MAX_TRADE_COINS and their wallet; the server checks ownership, coin amount and limits before opening the offer",
     "accept_rule": "both sides see the offer and the per-side preview; each side may accept, decline or change its own side; a change on either side marks the offer changed and clears both accepts, so both must accept again; a confirm that claims the other side is refused with that is not your side of the trade and closes the offer",
     "move_rule": "items and coins move in one server step only when both sides accepted the same offer and both still hold the listed items and coins and both stay under the held, stack and rare carry limits; each item moves one-for-one and the combined coin total across both wallets never changes in a trade step; if either side changed since the offer, the deal is refused with one plain reason, the offer closes and nothing moves",
-    "stop_rule": "a wrong-side confirm, a missing item or coin, a full stack, walking out of range, going offline or disconnecting, dropping or using an item, declining or the 30 second limit closes the offer, moves nothing and leaves nothing open; both online sides get a plain trade_line",
+    "stop_rule": "a wrong-side confirm, a missing item or coin, a full stack, walking out of range, going offline or disconnecting, dying, being jailed, dropping or using an item, declining or the 30 second limit closes the offer, moves nothing and leaves nothing open; both online sides get a plain trade_line; applying the same finished offer again is refused with trade refused: that offer was already applied; two open offers that touch the same item are refused with trade refused: that item is already in another trade; a side that changes its inventory or coins after accepting is refused with trade refused: your side changed after you accepted; coins are checked against the real wallet at the swap; no wire field or shape changed so protocol stays 22",
     "preview_rule": "the open trade state carries preview.from and preview.to with each player's carried weight (held item copies) as a percent of MAX_HELD_ITEMS and coin change percent, computed from the current inventories and wallets before either confirm; the preview carries percents only and no absolute wallet amount of either player; the client shows both sides' percents",
     "log_rule": "a completed trade writes one plain server log line with both character names, the items each side gave and the coin amount each side gave; it never writes a password, session key or other account secret",
     "actions": {
@@ -331,7 +331,7 @@
       "declined": "trade declined"
     },
     "fields": {
-      "view": "trade (one-shot offer state, {} when closed), trade_line (one-shot plain notice), refused (one-shot refusal line), inventory[] (own items); these trade fields made protocol 22",
+      "view": "trade (one-shot offer state, {} when closed), trade_line (one-shot plain notice), refused (one-shot refusal line), inventory[] (own items); these trade fields made protocol 22; P23 hardens trade refusals and logging with no wire field or shape change, so protocol stays 22",
       "trade.id": "server trade id",
       "trade.from": "offerer character name",
       "trade.to": "other character name",
@@ -350,7 +350,7 @@
       ,"trade.changed": "true after either side changed the offer; both accepts were cleared"
       ,"trade.remaining": "seconds left before the 30 second limit"
       ,"trade.open": "true while the offer is open"
-      ,"trade_line": "plain notice sent to both sides, for example one side changed the trade or trade complete"
+      ,"trade_line": "plain notice sent to both sides, for example one side changed the trade, trade complete, trade refused: your side changed after you accepted, trade refused: that offer was already applied, trade refused: that item is already in another trade, trade refused: a player died or trade refused: a player was jailed"
     }
   },
   "bank": {

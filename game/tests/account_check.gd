@@ -103,6 +103,7 @@ func _run() -> void:
 	_test_talk_and_board_between_two_clients()
 	_test_trade_between_two_clients()
 	_test_trade_coins_preview_log_and_wrong_side()
+	await _test_trade_saved_after_reload_and_restart()
 	await _test_bank_survives_reconnect_and_restart()
 	await _test_work_survives_reconnect_and_restart()
 	await _test_rest_health_survives_relog_and_restart()
@@ -4891,3 +4892,83 @@ func _test_trade_coins_preview_log_and_wrong_side() -> void:
 	a.queue_free()
 	b.queue_free()
 	world.queue_free()
+
+
+func _test_trade_saved_after_reload_and_restart() -> void:
+	var path := base + "/trade_save"
+	var world = _world(path)
+	world.now_override = 8100.0
+	var a = _sign_in(world, 1, "trade-a@example.com", "correct horse", "Rook")
+	var b = _sign_in(world, 2, "trade-b@example.com", "correct horse", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.rules.trade.set_inventory("Rook", ["item-might", "item-rest"])
+	world.rules.trade.set_inventory("Wren", ["item-wits"])
+	world.rules.shop.set_wallet("Rook", 100)
+	world.rules.shop.set_wallet("Wren", 50)
+	var id_a := String(world.rules.players["Rook"].get("character", ""))
+	var id_b := String(world.rules.players["Wren"].get("character", ""))
+	a.submit_command("trade Wren item-might coins 25")
+	b.submit_command("trade change item-wits coins 5")
+	b.submit_command("trade accept")
+	a.submit_command("trade accept")
+	if world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
+		_fail("the saved trade test has the wrong Rook inventory")
+	if world.rules.trade.inventory_of("Wren") != ["item-might"]:
+		_fail("the saved trade test has the wrong Wren inventory")
+	if world.rules.shop.wallet_of("Rook") != 80 or world.rules.shop.wallet_of("Wren") != 70:
+		_fail("the saved trade test has the wrong wallets")
+	var saved_a: Dictionary = world.store.load_character(id_a)
+	var saved_b: Dictionary = world.store.load_character(id_b)
+	if saved_a.get("inventory", []) != ["item-rest", "item-wits"] or int(saved_a.get("wallet", -1)) != 80:
+		_fail("the trade coin and item save for Rook is wrong: " + str(saved_a))
+	if saved_b.get("inventory", []) != ["item-might"] or int(saved_b.get("wallet", -1)) != 70:
+		_fail("the trade coin and item save for Wren is wrong: " + str(saved_b))
+	a.send("logout", {})
+	b.send("logout", {})
+	a.send("login", {"email": "trade-a@example.com", "password": "correct horse"})
+	a.send("enter", {"character": id_a})
+	b.send("login", {"email": "trade-b@example.com", "password": "correct horse"})
+	b.send("enter", {"character": id_b})
+	if not bool(a.login_result.get("ok", false)) or not bool(b.login_result.get("ok", false)):
+		_fail("the trade characters did not come back after reload")
+	else:
+		if world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
+			_fail("Rook items changed after reload")
+		if world.rules.trade.inventory_of("Wren") != ["item-might"]:
+			_fail("Wren items changed after reload")
+		if world.rules.shop.wallet_of("Rook") != 80 or world.rules.shop.wallet_of("Wren") != 70:
+			_fail("wallets changed after reload")
+	a.queue_free()
+	b.queue_free()
+	world.queue_free()
+	await process_frame
+	var again = _world(path)
+	again.now_override = 8105.0
+	var c = _client(again, 3)
+	var d = _client(again, 4)
+	again.links["Rook"] = c.receive_view
+	again.links["Wren"] = d.receive_view
+	c.send("login", {"email": "trade-a@example.com", "password": "correct horse"})
+	c.send("enter", {"character": id_a})
+	d.send("login", {"email": "trade-b@example.com", "password": "correct horse"})
+	d.send("enter", {"character": id_b})
+	if not bool(c.login_result.get("ok", false)) or not bool(d.login_result.get("ok", false)):
+		_fail("the trade characters did not come back after restart")
+	else:
+		if again.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]:
+			_fail("Rook items changed after restart: " + str(again.rules.trade.inventory_of("Rook")))
+		if again.rules.trade.inventory_of("Wren") != ["item-might"]:
+			_fail("Wren items changed after restart: " + str(again.rules.trade.inventory_of("Wren")))
+		if again.rules.shop.wallet_of("Rook") != 80 or again.rules.shop.wallet_of("Wren") != 70:
+			_fail("wallets changed after restart: " + str(again.rules.shop.wallet_of("Rook")))
+		var restart_a: Dictionary = again.store.load_character(id_a)
+		var restart_b: Dictionary = again.store.load_character(id_b)
+		if restart_a.get("inventory", []) != ["item-rest", "item-wits"] or int(restart_a.get("wallet", -1)) != 80:
+			_fail("Rook saved trade state changed after restart")
+		if restart_b.get("inventory", []) != ["item-might"] or int(restart_b.get("wallet", -1)) != 70:
+			_fail("Wren saved trade state changed after restart")
+	c.queue_free()
+	d.queue_free()
+	again.queue_free()
+	await process_frame

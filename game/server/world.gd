@@ -1177,6 +1177,8 @@ func _broadcast_except(skip: Array) -> void:
 func _flush_trade_pending() -> void:
 	if rules == null:
 		return
+	for line: Variant in rules.take_trade_logs():
+		_note_event(String(line))
 	_flush_trade_deliver(rules.take_trade_pending())
 
 
