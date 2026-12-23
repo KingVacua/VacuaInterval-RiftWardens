@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 19). A client with another version gets
+`PROTOCOL_VERSION`, now 23). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -552,12 +552,13 @@ server restocks the shop`, and extra payload keys on `shop`, `buy` or `sell`
 are refused with `the server rolls and keeps every number`.
 
 Within 4 tiles of the shop tile in town (the sum of the x and y gaps, the same
-reach as trade), the town command line takes `shop`, `buy <item>` and
-`sell <item>`. `shop` prints plain lines for the wallet amount with the currency
+reach as trade), the town command line takes `shop`, `talk shopkeeper`, `buy <item> [count]` and
+`sell <item> [count]`. `shop` prints plain lines for the wallet amount with the currency
 name, the shop stock count and each configured item's buy and sell price.
-`buy <item>` takes one item when the character can pay and the shop has stock,
-lowers the stock by one and adds the item to held items. `sell <item>` takes one
-carried item, pays the sell price and raises the stock by one up to `SHOP_MAX`;
+`buy <item> [count]` takes the requested count when the character can pay and
+the shop has that much stock, lowers the stock by the count and adds the items
+to held items. `sell <item> [count]` takes the requested count of carried
+items, pays the sell price for each and raises the stock up to `SHOP_MAX`;
 at the cap it still pays and takes the item. The server refuses with plain
 lines: `not near the shop`, `not enough money`, `shop has none in stock`, `you
 do not carry that`, `unknown item`, and the same busy or fight lines other town
@@ -573,11 +574,18 @@ The server loads the config and builds the plain view in
 Every view carries a top-level `wallet` amount and a top-level `shop` object
 (`currency`, `wallet`, `stock`, `max_stock`, `rows`, `lines` and `text`) for the
 viewing player only; another player's wallet and shop command text never appear
-in a view. These fields make protocol 19. Each wallet change writes one plain
+in a view. On town the view also carries the fixed `shopkeeper` object (id,
+name, x, y, activity, greeting and text) at tile 27, 12; `talk shopkeeper`
+shows the greeting and the list of what the shop sells from `shop.json` and
+changes nothing. The shop stock is saved in `shop_state.json` and survives a
+restart. These fields make protocol 19 and the shopkeeper and counted buy/sell
+change made protocol 23. Each wallet change writes one plain
 grant line with the old and new wallet amount and reason `shop`; buy and sell
 item changes use the ordinary inventory grant lines. The client command line
-takes `shop`, `buy <item>` and `sell <item>`, and bad arguments are refused with
-`Use shop.` or `Use buy <item> or sell <item>.`. The client draws a plain shop stall mark on tile 27, 13 in the same palette
+takes `shop`, `talk shopkeeper`, `buy <item> [count]` and `sell <item> [count]`,
+and bad arguments are refused with `Use shop.`, `Use talk shopkeeper.` or
+`Use buy <item> or sell <item>.`. The client draws a plain shop stall mark on
+tile 27, 13 and the fixed server shopkeeper in the same palette
 style as the bank, work and rest marks. `SHOP_TILE` in
 `game/world/town_view.gd` matches the server shop tile in
 `game/server/world_life.gd`, and a headless drift test fails if they differ.

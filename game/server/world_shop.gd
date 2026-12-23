@@ -13,12 +13,19 @@ extends RefCounted
 ## with a character. A client never sets a wallet, a price or a stock count.
 
 const CONFIG_PATH := "res://world/shop.json"
+const STATE_NAME := "shop_state.json"
 const SHOP_DISTANCE := 4
+const SHOPKEEPER_ID := "shopkeeper"
+const SHOPKEEPER_NAME := "shopkeeper"
+const SHOPKEEPER_TILE := Vector2i(27, 12)
+const SHOPKEEPER_GREETING := "Welcome to the shop. I buy and sell goods."
 const NO_SHOP_LINE := "not near the shop"
 const NOT_ENOUGH_MONEY_LINE := "not enough money"
 const NO_STOCK_LINE := "shop has none in stock"
 const NO_ITEM_LINE := "you do not carry that"
 const UNKNOWN_ITEM_LINE := "unknown item"
+const BAD_COUNT_LINE := "the count must be one or more"
+const NO_TALK_LINE := "there is no one here to talk to"
 const FIELD := "wallet"
 
 ## character name -> whole wallet amount
@@ -184,9 +191,40 @@ static func build_view(
 	}
 
 
-static func buy_line(item_id: String, price: int, currency: String) -> String:
-	return "you buy " + item_id + " for " + str(price) + " " + currency
+## The fixed shopkeeper view. The tile comes from the server only; the client
+## draws the keeper where this view says.
+static func shopkeeper_view(config: Dictionary = {}) -> Dictionary:
+	return {
+		"id": SHOPKEEPER_ID,
+		"name": SHOPKEEPER_NAME,
+		"x": SHOPKEEPER_TILE.x,
+		"y": SHOPKEEPER_TILE.y,
+		"activity": SHOPKEEPER_ID,
+		"greeting": SHOPKEEPER_GREETING,
+		"text": shopkeeper_text(config),
+	}
 
 
-static func sell_line(item_id: String, price: int, currency: String) -> String:
-	return "you sell " + item_id + " for " + str(price) + " " + currency
+## The short greeting and the list of what the shop sells, from the one shop
+## config table.
+static func shopkeeper_text(config: Dictionary) -> String:
+	var lines: Array = [SHOPKEEPER_GREETING, "For sale:"]
+	var currency := currency_name(config)
+	for raw_id: Variant in item_ids(config):
+		var item_id := String(raw_id)
+		lines.append(
+			item_id + ": buy " + str(buy_price(config, item_id)) + " " + currency + "."
+		)
+	return "\n".join(PackedStringArray(lines))
+
+
+static func buy_line(item_id: String, price: int, currency: String, count := 1) -> String:
+	if count == 1:
+		return "you buy " + item_id + " for " + str(price) + " " + currency
+	return "you buy " + str(count) + " " + item_id + " for " + str(price) + " " + currency
+
+
+static func sell_line(item_id: String, price: int, currency: String, count := 1) -> String:
+	if count == 1:
+		return "you sell " + item_id + " for " + str(price) + " " + currency
+	return "you sell " + str(count) + " " + item_id + " for " + str(price) + " " + currency

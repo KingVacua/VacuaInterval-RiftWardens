@@ -143,6 +143,8 @@ func _run() -> void:
 	_test_discoveries_config_rewards_and_placeholders()
 	_test_discoveries_record_view_and_isolation()
 	_test_shop_config_prices_and_view()
+	_test_shopkeeper_greeting_and_list()
+	_test_shop_count_and_refusals()
 	_test_shop_buy_sell_limits_refusals_and_grant()
 	_test_shop_client_commands_and_isolation()
 	_test_shop_client_panel_and_hint()
@@ -3811,8 +3813,8 @@ func _p5_active_event_ids(rules) -> Array:
 
 
 func _test_p5_contract_and_network_shape() -> void:
-	if NetScript.PROTOCOL_VERSION != 22:
-		_fail("the P8 event view should make protocol 22: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 23:
+		_fail("the P24 shopkeeper view should make protocol 23: " + str(NetScript.PROTOCOL_VERSION))
 	var rules = _rules()
 	rules.join("ann", 1)
 	var people: Array = rules.view("ann").get("townspeople", [])
@@ -3852,7 +3854,7 @@ func _test_p5_contract_and_network_shape() -> void:
 		_fail("docs/network-contract.json did not parse for P5")
 	else:
 		var contract: Dictionary = contract_raw
-		if int(contract.get("protocol_version", -1)) != 22:
+		if int(contract.get("protocol_version", -1)) != 23:
 			_fail("the contract protocol version changed: " + str(contract.get("protocol_version", null)))
 		var town_fields: Dictionary = (contract.get("townspeople", {}) as Dictionary).get("fields", {})
 		var activity_text := String(town_fields.get("townspeople[].activity", ""))
@@ -4114,8 +4116,8 @@ func _test_p8_unknown_event_kind_rejected() -> void:
 
 
 func _test_p8_client_key_button_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 22:
-		_fail("P8 protocol version is not 22: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 23:
+		_fail("P24 protocol version is not 23: " + str(NetScript.PROTOCOL_VERSION))
 	if not ControlsScript.action_ids().has("join_event"):
 		_fail("P8 controls have no join_event action")
 	else:
@@ -4149,8 +4151,8 @@ func _test_p8_client_key_button_and_contract() -> void:
 		_fail("P8 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 22:
-		_fail("P8 network contract protocol is not 22: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 23:
+		_fail("P24 network contract protocol is not 23: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("events", {}).get("fields", {})
 	for field_name: String in ["event_here", "event_here.joined", "events.active[].place", "events.active[].line", "join_event"]:
 		if not fields.has(field_name):
@@ -4666,8 +4668,8 @@ func _skill_score_for(rules, name: String) -> int:
 
 
 func _test_p9_party_client_docs_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 22:
-		_fail("P9 protocol version is not 22: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 23:
+		_fail("P24 protocol version is not 23: " + str(NetScript.PROTOCOL_VERSION))
 	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
 	for needle: String in ["party", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick", "party accept", "party leave", "party kick"]:
 		if client_source.find(needle) < 0:
@@ -4688,8 +4690,8 @@ func _test_p9_party_client_docs_and_contract() -> void:
 		_fail("P9 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 22:
-		_fail("P9 network contract protocol is not 22: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 23:
+		_fail("P24 network contract protocol is not 23: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("parties", {}).get("fields", {})
 	for field_name: String in ["player_party", "player_party.leader", "player_party.members", "player_party.in_fight", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick"]:
 		if not fields.has(field_name):
@@ -6605,6 +6607,148 @@ func _shop_snapshot(rules, name: String) -> String:
 	)
 
 
+func _test_shopkeeper_greeting_and_list() -> void:
+	var rules = _rules()
+	rules.join("ann", 1)
+	rules.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+	rules.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+	var view: Dictionary = rules.view("ann")
+	var keeper_raw: Variant = view.get("shopkeeper", null)
+	if typeof(keeper_raw) != TYPE_DICTIONARY:
+		_fail("the town view has no shopkeeper")
+		return
+	var keeper: Dictionary = keeper_raw
+	var here := Vector2i(int(keeper.get("x", -1)), int(keeper.get("y", -1)))
+	if here != WorldShop.SHOPKEEPER_TILE:
+		_fail("the shopkeeper is not at its fixed spot: " + str(here))
+	if String(keeper.get("id", "")) != WorldShop.SHOPKEEPER_ID or String(keeper.get("name", "")) == "":
+		_fail("the shopkeeper has no id or name: " + str(keeper))
+	var cfg: Dictionary = rules.shop_config
+	var ids: Array = WorldShop.item_ids(cfg)
+	if ids.size() < 2 or ids.size() > 4:
+		_fail("the shop does not stock 2 to 4 items: " + str(ids))
+	var defs := Rules.load_items()
+	for raw_id: Variant in ids:
+		var item_id := String(raw_id)
+		if not defs.has(item_id):
+			_fail("the shop stocks an item that does not exist: " + item_id)
+		if WorldShop.buy_price(cfg, item_id) <= 0:
+			_fail("a shop item has no coin price: " + item_id)
+		if WorldShop.sell_price(cfg, item_id) >= WorldShop.buy_price(cfg, item_id):
+			_fail("the shop sell price is not lower than its buy price: " + item_id)
+	var talked: Dictionary = rules.handle("ann", "talk", {"target": "shopkeeper"}, 0)
+	if String(talked.get("ignored", "")) != "" or bool(talked.get("changed", true)):
+		_fail(
+			"talking to the shopkeeper was refused or changed state: "
+			+ str(talked.get("ignored", ""))
+		)
+	var line := String(talked.get("view", {}).get("line", ""))
+	if line.find(WorldShop.SHOPKEEPER_GREETING) < 0:
+		_fail("the shopkeeper greeting is missing: " + line)
+	for raw_id: Variant in ids:
+		var item_id := String(raw_id)
+		var price_line := item_id + ": buy " + str(WorldShop.buy_price(cfg, item_id))
+		if line.find(price_line) < 0:
+			_fail("the shopkeeper list misses " + price_line + ": " + line)
+	var bare: Dictionary = rules.handle("ann", "talk", {}, 0)
+	if String(bare.get("ignored", "")) != "":
+		_fail("talking to the shopkeeper without a target was refused: " + str(bare.get("ignored", "")))
+	var wrong: Dictionary = rules.handle("ann", "talk", {"target": "bob"}, 0)
+	if String(wrong.get("ignored", "")) != WorldShop.NO_TALK_LINE:
+		_fail("talking to a missing target gave a wrong line: " + str(wrong.get("ignored", "")))
+	rules.players["ann"]["x"] = 2
+	rules.players["ann"]["y"] = 25
+	var away: Dictionary = rules.handle("ann", "talk", {"target": "shopkeeper"}, 0)
+	if String(away.get("ignored", "")) != WorldShop.NO_SHOP_LINE:
+		_fail("talking to the shopkeeper from far away gave a wrong line: " + str(away.get("ignored", "")))
+	var wild = _rules()
+	wild.join("ann", 1)
+	wild.players["ann"]["map"] = WorldRules.WILD_MAP
+	var wild_keeper: Variant = wild.view("ann").get("shopkeeper", null)
+	if typeof(wild_keeper) != TYPE_DICTIONARY or not (wild_keeper as Dictionary).is_empty():
+		_fail("the shopkeeper view showed outside town")
+
+
+func _test_shop_count_and_refusals() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	var cfg: Dictionary = rules.shop_config
+	var buy_item := "item-might"
+	var sell_item := "item-rest"
+	var buy := WorldShop.buy_price(cfg, buy_item)
+	var sell := WorldShop.sell_price(cfg, sell_item)
+	var currency := WorldShop.currency_name(cfg)
+	rules.life.shop_stock = 4
+	rules.shop.set_wallet("ann", buy * 2 + 1)
+	rules.trade.set_inventory("ann", [])
+	(rules.party["items"] as Array).clear()
+	var bought: Dictionary = rules.handle("ann", "buy", {"item": buy_item, "count": 2}, 0)
+	if String(bought.get("ignored", "")) != "" or not bool(bought.get("changed", false)):
+		_fail("a counted buy was refused: " + str(bought.get("ignored", "")))
+	if rules.shop.wallet_of("ann") != 1:
+		_fail("a counted buy took a wrong coin amount: " + str(rules.shop.wallet_of("ann")))
+	if rules.life.shop_stock != 2:
+		_fail("a counted buy lowered stock by a wrong amount: " + str(rules.life.shop_stock))
+	if rules.trade.count_item("ann", buy_item) != 2:
+		_fail("a counted buy did not add two items: " + str(rules.trade.inventory_of("ann")))
+	if rules.party.get("items", []) != [buy_item]:
+		_fail("a counted buy changed carried fight items wrongly: " + str(rules.party.get("items", [])))
+	var line := String(bought.get("view", {}).get("line", ""))
+	if line.find(WorldShop.buy_line(buy_item, buy * 2, currency, 2)) < 0:
+		_fail("a counted buy line is wrong: " + line)
+	rules.trade.add_items("ann", [sell_item, sell_item])
+	(rules.party["items"] as Array).append(sell_item)
+	rules.life.shop_stock = 1
+	var wallet_before: int = rules.shop.wallet_of("ann")
+	var sold: Dictionary = rules.handle("ann", "sell", {"item": sell_item, "count": 2}, 0)
+	if String(sold.get("ignored", "")) != "" or not bool(sold.get("changed", false)):
+		_fail("a counted sell was refused: " + str(sold.get("ignored", "")))
+	if rules.shop.wallet_of("ann") != wallet_before + sell * 2:
+		_fail("a counted sell paid a wrong amount: " + str(rules.shop.wallet_of("ann")))
+	if rules.trade.count_item("ann", sell_item) != 0:
+		_fail("a counted sell left carried items behind")
+	if rules.life.shop_stock != 3:
+		_fail("a counted sell raised stock by a wrong amount: " + str(rules.life.shop_stock))
+	rules.life.shop_stock = 4
+	rules.trade.set_inventory("ann", [])
+	(rules.party["items"] as Array).clear()
+	rules.shop.set_wallet("ann", 1)
+	_shop_assert_refusal(
+		rules, store, "ann", "buy", {"item": buy_item}, WorldShop.NOT_ENOUGH_MONEY_LINE, "buy with too few coins"
+	)
+	rules.shop.set_wallet("ann", 12)
+	for bad_count: Variant in [0, -1, -5, "two", 1.5]:
+		_shop_assert_refusal(
+			rules, store, "ann", "buy", {"item": buy_item, "count": bad_count}, WorldShop.BAD_COUNT_LINE, "buy with bad count"
+		)
+		_shop_assert_refusal(
+			rules, store, "ann", "sell", {"item": sell_item, "count": bad_count}, WorldShop.BAD_COUNT_LINE, "sell with bad count"
+		)
+	for unknown_action: String in ["buy", "sell"]:
+		_shop_assert_refusal(
+			rules, store, "ann", unknown_action, {"item": "item-not-stocked"}, WorldShop.UNKNOWN_ITEM_LINE, unknown_action + " an item the shop does not stock"
+		)
+	var full: Array = []
+	for i in range(WorldGround.MAX_HELD_ITEMS):
+		full.append("item-might")
+	rules.trade.set_inventory("ann", full)
+	rules.shop.set_wallet("ann", 100)
+	_shop_assert_refusal(
+		rules, store, "ann", "buy", {"item": buy_item}, WorldTrade.NO_ROOM_LINE, "buy with a full inventory"
+	)
+	rules.trade.set_inventory("ann", [])
+	rules.shop.set_wallet("ann", 12)
+	rules.life.shop_stock = 1
+	_shop_assert_refusal(
+		rules, store, "ann", "buy", {"item": buy_item, "count": 2}, WorldShop.NO_STOCK_LINE, "buy a count above stock"
+	)
+	_shop_assert_refusal(
+		rules, store, "ann", "sell", {"item": sell_item, "count": 2}, WorldShop.NO_ITEM_LINE, "sell a count above carried"
+	)
+	store.clear()
+
+
 func _test_shop_config_prices_and_view() -> void:
 	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://world/shop.json"))
 	if typeof(raw) != TYPE_DICTIONARY:
@@ -6996,6 +7140,38 @@ func _test_shop_client_commands_and_isolation() -> void:
 	client.submit_command("sell item-rest extra")
 	if client.last_refusal != "Use buy <item> or sell <item>.":
 		_fail("the client accepted an extra sell argument: " + client.last_refusal)
+	sent.clear()
+	client.submit_command("talk shopkeeper")
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "talk"
+		or String(sent[sent.size() - 1].get("payload", {}).get("target", "")) != "shopkeeper"
+	):
+		_fail("the plain command talk shopkeeper did not send talk: " + str(sent))
+	sent.clear()
+	client.submit_command("talk")
+	if sent.is_empty() or String(sent[sent.size() - 1].get("action", "")) != "talk":
+		_fail("the plain command talk did not send talk: " + str(sent))
+	client.submit_command("talk bob")
+	if client.last_refusal != "Use talk shopkeeper.":
+		_fail("the client accepted talk to another name: " + client.last_refusal)
+	sent.clear()
+	client.submit_command("buy item-might 2")
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "buy"
+		or String(sent[sent.size() - 1].get("payload", {}).get("item", "")) != "item-might"
+		or int(sent[sent.size() - 1].get("payload", {}).get("count", 0)) != 2
+	):
+		_fail("the plain command buy with a count did not send the count: " + str(sent))
+	sent.clear()
+	client.submit_command("sell item-rest 2")
+	if (
+		sent.is_empty()
+		or String(sent[sent.size() - 1].get("action", "")) != "sell"
+		or int(sent[sent.size() - 1].get("payload", {}).get("count", 0)) != 2
+	):
+		_fail("the plain command sell with a count did not send the count: " + str(sent))
 	client.queue_free()
 
 
@@ -7113,6 +7289,12 @@ func _test_shop_hardening_server_owned_and_bounds() -> void:
 			WorldRules.SERVER_OWNS_SHOP,
 			"direct " + action
 		)
+	_shop_assert_refusal(
+		rules, store, "ann", "buy", {"item": item, "count": 999}, WorldShop.NO_STOCK_LINE, "buy a count above stock"
+	)
+	_shop_assert_refusal(
+		rules, store, "ann", "sell", {"item": item, "count": 999}, WorldShop.NO_ITEM_LINE, "sell a count above carried"
+	)
 	for key: String in [
 		"price",
 		"buy",
@@ -7121,7 +7303,6 @@ func _test_shop_hardening_server_owned_and_bounds() -> void:
 		"wallet",
 		"amount",
 		"quantity",
-		"count",
 		"currency",
 		"cost",
 		"unit_price",
@@ -8247,8 +8428,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 22:
-		_fail("the event view did not make protocol 22: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 23:
+		_fail("the event view did not keep protocol 23: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
@@ -8608,8 +8789,8 @@ func _test_interactives_config_and_contract_drift() -> void:
 	for needle: String in ["interactives.json", "use", "reach", "server", "interactive_state.json"]:
 		if auth_text.find(needle) < 0:
 			_fail("the contract authority interactives text has no " + needle)
-	if int(contract.get("protocol_version", 0)) != 22:
-		_fail("the contract protocol version changed from 21")
+	if int(contract.get("protocol_version", 0)) != 23:
+		_fail("the contract protocol version changed from 23")
 	var entry_ids: Array = []
 	for raw_entry: Variant in config.get("interactives", []):
 		entry_ids.append(String((raw_entry as Dictionary).get("id", "")))

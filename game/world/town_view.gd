@@ -55,6 +55,8 @@ var light := Light.new()
 var players: Array = []
 ## [{id, x, y, activity}] from the server view. Empty when the server sent none.
 var townspeople: Array = []
+## The fixed server shopkeeper on town, or {} when absent or not on town.
+var shopkeeper: Dictionary = {}
 ## [{x, y, item, count}] from the server view. Empty when the server sent none.
 var ground_piles: Array = []
 ## Wild creatures from the server view: plain fields only. Empty on town.
@@ -190,6 +192,7 @@ func set_view(view: Dictionary) -> void:
 			)
 		)
 	townspeople = _people_list(view.get("townspeople", null))
+	shopkeeper = _shopkeeper_form(view.get("shopkeeper", null))
 	ground_piles = _ground_piles_list(view.get("ground_piles", null))
 	creatures = _creatures_list(view.get("creatures", null))
 	exits = _exits_list(view.get("exits", null))
@@ -395,6 +398,7 @@ func _draw() -> void:
 	_draw_ground_piles(origin)
 	_draw_creatures(origin)
 	_draw_path(origin)
+	_draw_shopkeeper(origin)
 	_draw_townspeople(origin)
 	_draw_players(origin)
 
@@ -1013,6 +1017,38 @@ func _draw_crowd(origin: Vector2) -> void:
 		)
 
 
+## Reads the fixed shopkeeper the server sent. Missing or malformed data is
+## ignored; the client never picks a tile itself.
+func _shopkeeper_form(raw: Variant) -> Dictionary:
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	var out: Dictionary = raw
+	var x_raw: Variant = out.get("x", null)
+	var y_raw: Variant = out.get("y", null)
+	if typeof(x_raw) != TYPE_INT and typeof(x_raw) != TYPE_FLOAT:
+		return {}
+	if typeof(y_raw) != TYPE_INT and typeof(y_raw) != TYPE_FLOAT:
+		return {}
+	var x := int(x_raw)
+	var y := int(y_raw)
+	if x < 0 or y < 0:
+		return {}
+	return {
+		"id": String(out.get("id", "")),
+		"name": String(out.get("name", "")),
+		"x": x,
+		"y": y,
+		"activity": String(out.get("activity", "shopkeeper")),
+	}
+
+
+## Draws the fixed shopkeeper from the server field only.
+func _draw_shopkeeper(origin: Vector2) -> void:
+	if not _is_town() or shopkeeper.is_empty():
+		return
+	_draw_townsperson(origin, shopkeeper)
+
+
 ## Draws only the townspeople the server sent. A person with no tile from the
 ## server is left out; the client never picks a tile itself.
 func _draw_townspeople(origin: Vector2) -> void:
@@ -1040,6 +1076,8 @@ func _draw_townsperson(origin: Vector2, person: Dictionary) -> void:
 		"eating":
 			body_name = "cloth_mid"
 		"out":
+			body_name = "cloth_hi"
+		"shopkeeper":
 			body_name = "cloth_hi"
 	var outline := palette.color("outline")
 	var cx := r.position.x + t * 0.5
