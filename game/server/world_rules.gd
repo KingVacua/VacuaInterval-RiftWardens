@@ -457,6 +457,8 @@ var creatures
 var owner_name := ""
 var _trade_pending: Dictionary = {}
 var _expired_trade_names: Dictionary = {}
+## Plain trade result lines made by a cancel or timeout, for the server log.
+var _trade_logs: Array = []
 var _board_cleared := false
 ## Per-request grant reason overrides set by a finished fight.
 var _grant_reasons: Dictionary = {}
@@ -578,6 +580,7 @@ func start(path: String, save_path := "") -> bool:
 			trainer_conf = parsed_trainer
 	_trade_pending = {}
 	_expired_trade_names = {}
+	_trade_logs = []
 	_board_cleared = false
 	_event_announcements = []
 	_event_ground = {}
@@ -659,6 +662,7 @@ func _abort_start() -> void:
 	_interactive_state_loaded = false
 	_trade_pending = {}
 	_expired_trade_names = {}
+	_trade_logs = []
 	_board_cleared = false
 
 
@@ -1257,6 +1261,7 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 	var expired_deliver := expire_trades()
 	var answer := {"view": view(name), "changed": false, "ignored": ""}
 	var grant_before: Dictionary = {}
+	var trade_before: Dictionary = {}
 	var grant_active := store != null and not INTERACTIVE_ACTIONS.has(action)
 	var previous_seq := int(p.get("seq", 0))
 	if seq > 0 and seq == int(p.get("seq", 0)):
@@ -1267,6 +1272,7 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 		if seq > 0:
 			p["seq"] = seq
 		var was_resting := bool(p.get("resting", false))
+		trade_before = _trade_log_snapshot(name, action)
 		if grant_active:
 			grant_before = _grant_snapshot()
 			_grant_reasons = {}
@@ -1283,6 +1289,14 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 			_grant_reasons = {}
 	if not expired_deliver.is_empty():
 		answer = _merge_trade_deliver(answer, expired_deliver)
+	if not _trade_logs.is_empty() and not answer.has("trade_log"):
+		answer["trade_log"] = _trade_logs.pop_front()
+	if (
+		action.begins_with("trade_")
+		and not answer.has("trade_log")
+		and String(answer.get("ignored", "")) != ""
+	):
+		answer["trade_log"] = _trade_refusal_log(name, action, payload, answer, trade_before)
 	return answer
 
 
@@ -3502,6 +3516,18 @@ func expire_trades() -> Dictionary:
 	var deliver := {}
 	for entry: Variant in expired:
 		var offer: Dictionary = entry
+		_push_trade_log(
+			WorldTrade.refused_log_line(
+				String(offer.get("from", "")),
+				String(offer.get("to", "")),
+				offer.get("give", []),
+				offer.get("want", []),
+				int(offer.get("coins_give", 0)),
+				int(offer.get("coins_want", 0)),
+				WorldTrade.EXPIRED_LINE,
+				now_time
+			)
+		)
 		for who: String in [String(offer.get("from", "")), String(offer.get("to", ""))]:
 			if not players.has(who):
 				continue
@@ -3541,6 +3567,18 @@ func take_trade_pending() -> Dictionary:
 	var out := _trade_pending
 	_trade_pending = {}
 	return out
+
+
+## Trade result lines queued by a cancel or timeout, for the server log.
+func take_trade_logs() -> Array:
+	var out: Array = _trade_logs
+	_trade_logs = []
+	return out
+
+
+func _push_trade_log(line: String) -> void:
+	if not line.is_empty():
+		_trade_logs.append(line)
 
 
 func _queue_trade(who: String, extra: Dictionary) -> void:
@@ -3585,6 +3623,18 @@ func _cancel_trade(id: String, line: String, use_pending := false) -> Dictionary
 	var offer: Dictionary = trade.offer_of(id)
 	if offer.is_empty():
 		return {}
+	_push_trade_log(
+		WorldTrade.refused_log_line(
+			String(offer.get("from", "")),
+			String(offer.get("to", "")),
+			offer.get("give", []),
+			offer.get("want", []),
+			int(offer.get("coins_give", 0)),
+			int(offer.get("coins_want", 0)),
+			line,
+			now_time
+		)
+	)
 	trade.remove(id)
 	var deliver := _trade_deliver(offer, line, true)
 	if use_pending:
@@ -3624,34 +3674,111 @@ func _check_trades_after_step() -> void:
 		var offer: Dictionary = trade.offer_of(String(id))
 		if offer.is_empty():
 			continue
-		var a := String(offer.get("from", ""))
-		var b := String(offer.get("to", ""))
-		var line := ""
-		if (
-			not players.has(a)
-			or not players.has(b)
-			or not bool(players[a].get("online", false))
-			or not bool(players[b].get("online", false))
-		):
-			line = WorldTrade.LEFT_LINE
-		elif not _within_trade_distance(a, b):
-			line = WorldTrade.WALKED_LINE
+		var line := _trade_pair_line(offer)
 		if not line.is_empty():
 			_cancel_trade(String(id), line, true)
 
 
-## The plain line when an offer cannot continue, or "" when both are close and
-## online.
+## The plain line when one player cannot trade: gone, offline, dead or jailed.
+func _trade_stop_line_for(name: String) -> String:
+	if not players.has(name):
+		return WorldTrade.LEFT_LINE
+	var p: Dictionary = players[name]
+	if not bool(p.get("online", false)):
+		return WorldTrade.LEFT_LINE
+	if bool(p.get("dead", false)) or bool(p.get("is_dead", false)):
+		return WorldTrade.DEAD_LINE
+	if bool(p.get("jailed", false)) or bool(p.get("in_jail", false)) or bool(p.get("jail", false)):
+		return WorldTrade.JAILED_LINE
+	if _health_of(name) <= 0:
+		return WorldTrade.DEAD_LINE
+	return ""
+
+
+## Marks one player dead and closes any open offer at once. Nothing moves.
+func mark_dead(name: String, dead := true) -> void:
+	if not players.has(name):
+		return
+	players[name]["dead"] = dead
+	if not dead:
+		return
+	var line := WorldTrade.DEAD_LINE
+	players[name]["line"] = line
+	_cancel_trade_for_player(name, line, true)
+	if store != null:
+		_save_one(name)
+
+
+## Marks one player jailed and closes any open offer at once. Nothing moves.
+func mark_jailed(name: String, jailed := true) -> void:
+	if not players.has(name):
+		return
+	players[name]["jailed"] = jailed
+	if not jailed:
+		return
+	var line := WorldTrade.JAILED_LINE
+	players[name]["line"] = line
+	_cancel_trade_for_player(name, line, true)
+	if store != null:
+		_save_one(name)
+
+
+## The plain line when an offer cannot continue, or "" when both can trade.
 func _trade_pair_line(offer: Dictionary) -> String:
 	var a := String(offer.get("from", ""))
 	var b := String(offer.get("to", ""))
-	if not players.has(a) or not players.has(b):
-		return WorldTrade.LEFT_LINE
-	if not bool(players[a].get("online", false)) or not bool(players[b].get("online", false)):
-		return WorldTrade.LEFT_LINE
+	var stopped := _trade_stop_line_for(a)
+	if stopped.is_empty():
+		stopped = _trade_stop_line_for(b)
+	if not stopped.is_empty():
+		return stopped
 	if not _within_trade_distance(a, b):
 		return WorldTrade.WALKED_LINE
 	return ""
+
+
+## The open offer (or last completed one) that names this player, for one log.
+func _trade_log_snapshot(name: String, action: String) -> Dictionary:
+	if trade == null or not action.begins_with("trade_"):
+		return {}
+	var id: String = trade.offer_id_for(name)
+	if not id.is_empty():
+		return trade.offer_of(id).duplicate(true)
+	if action in ["trade_accept", "trade_answer", "trade_respond", "trade_decline"]:
+		return trade.last_completed_offer(name).duplicate(true)
+	return {}
+
+
+func _trade_refusal_log(
+	name: String, action: String, payload: Dictionary, answer: Dictionary, offer: Dictionary
+) -> String:
+	var info: Dictionary = offer.duplicate(true)
+	if info.is_empty():
+		var raw_items: Variant = payload.get("items", [])
+		var raw_coins: Variant = payload.get("coins", 0)
+		info = {
+			"from": name,
+			"to": String(payload.get("target", "")),
+			"give": raw_items if typeof(raw_items) == TYPE_ARRAY else [],
+			"want": [],
+			"coins_give": int(raw_coins) if typeof(raw_coins) == TYPE_INT else 0,
+			"coins_want": 0,
+		}
+	var reason := String(answer.get("ignored", ""))
+	if reason.is_empty():
+		var shown: Variant = answer.get("view", {})
+		if typeof(shown) == TYPE_DICTIONARY:
+			reason = String((shown as Dictionary).get("trade_line", ""))
+	return WorldTrade.refused_log_line(
+		String(info.get("from", name)),
+		String(info.get("to", "")),
+		info.get("give", []),
+		info.get("want", []),
+		int(info.get("coins_give", 0)),
+		int(info.get("coins_want", 0)),
+		reason,
+		now_time
+	)
 
 
 func _trade_items_from_payload(payload: Dictionary) -> Array:
@@ -3721,6 +3848,8 @@ func _trade_offer(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, WorldTrade.NOT_ENOUGH_COINS_LINE)
 	if not trade.offer_id_for(name).is_empty() or not trade.offer_id_for(target).is_empty():
 		return _no_change(name, WorldTrade.ALREADY_OPEN_LINE)
+	if trade.conflicts_with_other("", name, target, list):
+		return _no_change(name, WorldTrade.ITEM_CONFLICT_LINE)
 	var offer: Dictionary = trade.open_offer(name, target, list, now_time, coins)
 	_end_rest(target)
 	var out := view(name)
@@ -3749,10 +3878,21 @@ func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionar
 		accept = not bool(payload.get("decline", false))
 	else:
 		return _no_change(name, WorldTrade.SAY_ACCEPT_LINE)
+	var claimed_id := ""
+	for key: String in ["offer_id", "trade_id", "id"]:
+		if payload.has(key) and typeof(payload.get(key)) == TYPE_STRING:
+			claimed_id = String(payload.get(key))
+			break
 	var id: String = trade.offer_id_for(name)
 	if id.is_empty():
+		if not claimed_id.is_empty() and trade.was_applied(claimed_id):
+			return _no_change(name, WorldTrade.DOUBLE_APPLY_LINE)
 		if _expired_trade_names.has(name):
 			return _no_change(name, WorldTrade.EXPIRED_LINE)
+		return _no_change(name, WorldTrade.NOT_OPEN_LINE)
+	if not claimed_id.is_empty() and claimed_id != id:
+		if trade.was_applied(claimed_id):
+			return _no_change(name, WorldTrade.DOUBLE_APPLY_LINE)
 		return _no_change(name, WorldTrade.NOT_OPEN_LINE)
 	var offer: Dictionary = trade.offer_of(id)
 	var stopped := _trade_pair_line(offer)
@@ -3780,10 +3920,7 @@ func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionar
 	if not accept:
 		var closed := _cancel_trade(id, WorldTrade.DECLINED_LINE, false)
 		return {"view": view(name), "changed": false, "ignored": "", "deliver": closed}
-	if own_side == "from":
-		offer["from_accepted"] = true
-	else:
-		offer["to_accepted"] = true
+	trade.mark_accepted(id, name)
 	if not (bool(offer.get("from_accepted", false)) and bool(offer.get("to_accepted", false))):
 		var state: Dictionary = trade.state_for(id, now_time)
 		var deliver := _trade_deliver(offer, WorldTrade.ACCEPTED_LINE, false)
@@ -3797,6 +3934,30 @@ func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionar
 	var want: Array = (offer.get("want", []) as Array).duplicate()
 	var coins_give := int(offer.get("coins_give", 0))
 	var coins_want := int(offer.get("coins_want", 0))
+	if trade.was_applied(id):
+		var repeated := _cancel_trade(id, WorldTrade.DOUBLE_APPLY_LINE, false)
+		return {
+			"view": view(name),
+			"changed": false,
+			"ignored": WorldTrade.DOUBLE_APPLY_LINE,
+			"deliver": repeated,
+		}
+	if trade.side_changed_after_accept(offer):
+		var altered := _cancel_trade(id, WorldTrade.SIDE_CHANGED_LINE, false)
+		return {
+			"view": view(name),
+			"changed": false,
+			"ignored": WorldTrade.SIDE_CHANGED_LINE,
+			"deliver": altered,
+		}
+	if trade.conflicts_with_other(id, from_name, to_name, give + want):
+		var other_trade := _cancel_trade(id, WorldTrade.ITEM_CONFLICT_LINE, false)
+		return {
+			"view": view(name),
+			"changed": false,
+			"ignored": WorldTrade.ITEM_CONFLICT_LINE,
+			"deliver": other_trade,
+		}
 	if not trade.holds(from_name, give) or not trade.holds(to_name, want):
 		var missing := _cancel_trade(id, WorldTrade.NO_ITEM_LINE, false)
 		return {
@@ -3839,6 +4000,7 @@ func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionar
 			"ignored": carry,
 			"deliver": capped,
 		}
+	trade.record_completed(offer)
 	trade.remove(id)
 	trade.remove_items(from_name, give)
 	trade.remove_items(to_name, want)
@@ -3857,7 +4019,7 @@ func _trade_answer(name: String, payload: Dictionary, forced := "") -> Dictionar
 		"ignored": "",
 		"deliver": complete,
 		"trade_log": WorldTrade.completed_log_line(
-			from_name, to_name, give, want, coins_give, coins_want
+			from_name, to_name, give, want, coins_give, coins_want, now_time
 		),
 	}
 
@@ -3887,6 +4049,10 @@ func _trade_change(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, WorldTrade.NO_ITEM_LINE)
 	if coins > 0 and (shop == null or shop.wallet_of(name) < coins):
 		return _no_change(name, WorldTrade.NOT_ENOUGH_COINS_LINE)
+	if trade.conflicts_with_other(
+		id, String(offer.get("from", "")), String(offer.get("to", "")), list
+	):
+		return _no_change(name, WorldTrade.ITEM_CONFLICT_LINE)
 	trade.change_side(id, name, list, coins)
 	var state: Dictionary = trade.state_for(id, now_time)
 	var deliver := _trade_deliver(offer, WorldTrade.CHANGED_LINE, false)

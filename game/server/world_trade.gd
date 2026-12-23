@@ -50,10 +50,26 @@ const COINS_WHOLE_LINE := "coins must be a whole number"
 const COINS_TOO_LARGE_LINE := "coins amount is too large"
 const NOT_ENOUGH_COINS_LINE := "not enough coins"
 const WRONG_SIDE_LINE := "that is not your side of the trade"
+## A side changed after that side accepted the current offer.
+const SIDE_CHANGED_LINE := "trade refused: your side changed after you accepted"
+const YOUR_SIDE_CHANGED_LINE := SIDE_CHANGED_LINE
+## The same finished offer can never be applied a second time.
+const DOUBLE_APPLY_LINE := "trade refused: that offer was already applied"
+const OFFER_APPLIED_LINE := DOUBLE_APPLY_LINE
+## Two open offers may never touch the same item.
+const ITEM_CONFLICT_LINE := "trade refused: that item is already in another trade"
+const ITEM_IN_OTHER_TRADE_LINE := ITEM_CONFLICT_LINE
+## A player died or was jailed while the offer was open.
+const DEAD_LINE := "trade refused: a player died"
+const JAILED_LINE := "trade refused: a player was jailed"
 
 ## id -> {id, from, to, give, want, coins_give, coins_want, from_accepted,
-## to_accepted, changed, created, expires}
+## to_accepted, from_snapshot, to_snapshot, changed, created, expires}
 var offers: Dictionary = {}
+## Offer ids that already moved items and coins. Kept so a repeat cannot apply.
+var completed: Dictionary = {}
+## Character name -> the last finished offer id that named that character.
+var last_completed: Dictionary = {}
 ## character name -> Array of item ids, with repeats kept as counts
 var inventories: Dictionary = {}
 var seq := 0
@@ -65,6 +81,8 @@ var shop = null
 
 func setup() -> void:
 	offers = {}
+	completed = {}
+	last_completed = {}
 	inventories = {}
 	seq = 0
 
@@ -224,6 +242,95 @@ func _preview_for(offer: Dictionary) -> Dictionary:
 	}
 
 
+## The current inventory and coin count of one player, used to detect a side
+## change after that side accepted.
+func snapshot_of(name: String) -> Dictionary:
+	return {
+		"inventory": inventory_of(name).duplicate(),
+		"coins": _wallet_of(name),
+	}
+
+
+## True when an open offer would touch an item or player already in another
+## open offer. The excluded id lets a change ignore its own open offer.
+func conflicts_with_other(
+	id: String, from_name: String, to_name: String, item_list: Array
+) -> bool:
+	for other_id: Variant in offers:
+		if String(other_id) == id:
+			continue
+		var other: Dictionary = offers[other_id]
+		if (
+			String(other.get("from", "")) == from_name
+			or String(other.get("to", "")) == to_name
+			or String(other.get("from", "")) == to_name
+			or String(other.get("to", "")) == from_name
+		):
+			return true
+		var claimed: Array = []
+		claimed.append_array(other.get("give", []))
+		claimed.append_array(other.get("want", []))
+		for entry: Variant in item_list:
+			if claimed.has(String(entry)):
+				return true
+	return false
+
+
+## Records one side's acceptance together with the exact side it accepted.
+func mark_accepted(id: String, name: String) -> bool:
+	if not offers.has(id):
+		return false
+	var offer: Dictionary = offers[id]
+	if String(offer.get("from", "")) == name:
+		offer["from_accepted"] = true
+		offer["from_snapshot"] = snapshot_of(name)
+		return true
+	if String(offer.get("to", "")) == name:
+		offer["to_accepted"] = true
+		offer["to_snapshot"] = snapshot_of(name)
+		return true
+	return false
+
+
+## True when either accepted side's inventory or coins changed since it
+## accepted. A missing snapshot is not treated as a change.
+func side_changed_after_accept(offer: Dictionary) -> bool:
+	for side: String in ["from", "to"]:
+		var raw: Variant = offer.get(side + "_snapshot", null)
+		if typeof(raw) != TYPE_DICTIONARY or (raw as Dictionary).is_empty():
+			continue
+		var snapshot: Dictionary = raw
+		var name := String(offer.get(side, ""))
+		if inventory_of(name) != snapshot.get("inventory", []):
+			return true
+		if _wallet_of(name) != int(snapshot.get("coins", 0)):
+			return true
+	return false
+
+
+## Keeps one applied offer so a repeat apply can never move anything again.
+func record_completed(offer: Dictionary) -> void:
+	var id := String(offer.get("id", ""))
+	if id.is_empty():
+		return
+	completed[id] = offer.duplicate(true)
+	for who: String in [String(offer.get("from", "")), String(offer.get("to", ""))]:
+		if not who.is_empty():
+			last_completed[who] = id
+
+
+func was_applied(id: String) -> bool:
+	return completed.has(id)
+
+
+## The last finished offer that named this player, or {}.
+func last_completed_offer(name: String) -> Dictionary:
+	var id := String(last_completed.get(name, ""))
+	if id.is_empty() or not completed.has(id):
+		return {}
+	return completed[id]
+
+
 func open_offer(
 	from_name: String, to_name: String, give: Array, now: float, coins_give := 0
 ) -> Dictionary:
@@ -243,6 +350,8 @@ func open_offer(
 		"created": now,
 		"expires": now + TRADE_SECONDS,
 	}
+	last_completed.erase(from_name)
+	last_completed.erase(to_name)
 	offers[id] = offer
 	return offer
 
@@ -281,6 +390,8 @@ func change_side(id: String, name: String, item_list: Array, coins := 0) -> Dict
 		return {}
 	offer["from_accepted"] = false
 	offer["to_accepted"] = false
+	offer.erase("from_snapshot")
+	offer.erase("to_snapshot")
 	offer["changed"] = true
 	return offer
 
@@ -338,10 +449,13 @@ static func _log_items(list: Array) -> String:
 	return ", ".join(parts)
 
 
-## One plain server log line for a completed trade. It names both characters,
-## the items each side gave and the coin amount each side gave. It never
-## includes a password, a session key or any account secret.
-static func completed_log_line(
+static func _log_time(when: float) -> String:
+	if when > 0.0:
+		return Time.get_datetime_string_from_unix_time(int(when), true)
+	return Time.get_datetime_string_from_system(true)
+
+
+static func _log_sides(
 	from_name: String,
 	to_name: String,
 	give: Array,
@@ -350,8 +464,7 @@ static func completed_log_line(
 	coins_want: int
 ) -> String:
 	return (
-		"trade completed: "
-		+ from_name
+		from_name
 		+ " gives "
 		+ _log_items(give)
 		+ " and "
@@ -363,4 +476,47 @@ static func completed_log_line(
 		+ " and "
 		+ str(coins_want)
 		+ " coins"
+	)
+
+
+## One plain server log line for a completed trade. It names both characters,
+## both sides, the time and the result. It never includes a password, a session
+## key or any account secret.
+static func completed_log_line(
+	from_name: String,
+	to_name: String,
+	give: Array,
+	want: Array,
+	coins_give: int,
+	coins_want: int,
+	when := -1.0
+) -> String:
+	return (
+		"trade completed at "
+		+ _log_time(when)
+		+ ": "
+		+ _log_sides(from_name, to_name, give, want, coins_give, coins_want)
+	)
+
+
+## One plain server log line for a refused trade. It names both characters,
+## both sides, the time and the refusal result in one line.
+static func refused_log_line(
+	from_name: String,
+	to_name: String,
+	give: Array,
+	want: Array,
+	coins_give: int,
+	coins_want: int,
+	reason: String,
+	when := -1.0
+) -> String:
+	var why := reason if not reason.is_empty() else "trade refused"
+	return (
+		"trade refused at "
+		+ _log_time(when)
+		+ ": "
+		+ _log_sides(from_name, to_name, give, want, coins_give, coins_want)
+		+ "; reason: "
+		+ why
 	)

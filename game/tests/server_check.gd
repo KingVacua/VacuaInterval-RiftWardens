@@ -345,7 +345,7 @@ func _test_trade_completes_under_load() -> void:
 			)
 		)
 	var expected_log := WorldTradeScript.completed_log_line(
-		"A", "B", ["item-might"], ["item-wits"], 0, 0
+		"A", "B", ["item-might"], ["item-wits"], 0, 0, world.rules.now_time
 	)
 	if _event_count(world, expected_log) != 1:
 		_fail("the trade completion log did not appear once: " + str(world.events))

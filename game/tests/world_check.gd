@@ -97,6 +97,9 @@ func _run() -> void:
 	_test_trade_coins_and_preview()
 	_test_trade_coin_and_stack_refusals()
 	_test_trade_wrong_side_and_changed_state()
+	_test_trade_refuses_double_apply_and_same_item()
+	_test_trade_refuses_changed_side_after_accept()
+	_test_trade_refuses_dead_jailed_and_writes_log()
 	_test_bank_tile_is_free_near_centre_and_reachable()
 	_test_bank_deposit_list_withdraw_and_refusals()
 	_test_bank_separate_from_trade_fight_and_other_players()
@@ -11340,3 +11343,210 @@ func _test_trade_wrong_side_and_changed_state() -> void:
 		or spent.trade.inventory_of("bob") != ["item-wits"]
 	):
 		_fail("a refused coin confirm moved items")
+
+
+func _test_trade_refuses_double_apply_and_same_item() -> void:
+	var rules = _trade_rules()
+	rules.join("cam", 3)
+	rules.join("dan", 4)
+	rules.players["cam"]["x"] = 16
+	rules.players["cam"]["y"] = 15
+	rules.players["dan"]["x"] = 17
+	rules.players["dan"]["y"] = 15
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.trade.set_inventory("cam", ["item-might"])
+	rules.trade.set_inventory("dan", ["item-rest"])
+	rules.shop.set_wallet("ann", 50)
+	rules.shop.set_wallet("bob", 50)
+	var offered: Dictionary = rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"], "coins": 10}, 0
+	)
+	if String(offered.get("ignored", "")) != "":
+		_fail("the first double-apply offer was refused: " + str(offered.get("ignored", "")))
+	var same_item: Dictionary = rules.handle(
+		"cam", "trade_offer", {"target": "dan", "items": ["item-might"]}, 0
+	)
+	if String(same_item.get("ignored", "")) != WorldTrade.ITEM_CONFLICT_LINE:
+		_fail("a second trade on the same item was not refused: " + str(same_item))
+	if rules.trade.offers.size() != 1:
+		_fail("the refused same-item trade opened an offer")
+	if _trade_item_totals(rules, ["cam", "dan"]) != {"item-might": 1, "item-rest": 1}:
+		_fail("the refused same-item trade moved items")
+	if String(same_item.get("trade_log", "")).find("trade refused") < 0:
+		_fail("a refused same-item offer wrote no trade log line")
+	rules.handle("bob", "trade_change", {"items": ["item-wits"], "coins": 5}, 0)
+	rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	var old_id: String = rules.trade.offer_id_for("ann")
+	var done: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(done.get("ignored", "")) != "" or not bool(done.get("changed", false)):
+		_fail("the double-apply test trade did not complete: " + str(done))
+	if rules.shop.wallet_of("ann") != 45 or rules.shop.wallet_of("bob") != 55:
+		_fail("the double-apply test trade moved the wrong coins")
+	var done_log := String(done.get("trade_log", ""))
+	for needle: String in [
+		"trade completed", " at ", "ann", "bob", "item-might", "item-wits", "10", "5"
+	]:
+		if done_log.find(needle) < 0:
+			_fail("the completed trade log is missing " + needle + ": " + done_log)
+	var inv_a: Array = rules.trade.inventory_of("ann").duplicate()
+	var inv_b: Array = rules.trade.inventory_of("bob").duplicate()
+	var again: Dictionary = rules.handle(
+		"ann", "trade_accept", {"accept": true, "id": old_id}, 0
+	)
+	if String(again.get("ignored", "")) != WorldTrade.DOUBLE_APPLY_LINE:
+		_fail("applying the same offer again was not refused: " + str(again.get("ignored", "")))
+	if rules.trade.inventory_of("ann") != inv_a or rules.trade.inventory_of("bob") != inv_b:
+		_fail("the double apply moved items again")
+	if rules.shop.wallet_of("ann") != 45 or rules.shop.wallet_of("bob") != 55:
+		_fail("the double apply moved coins again")
+	if rules.trade.offers.size() != 0:
+		_fail("the double apply left an offer open")
+	var refused_log := String(again.get("trade_log", ""))
+	for needle: String in [
+		"trade refused", " at ", "ann", "bob", "item-might", "item-wits", "reason"
+	]:
+		if refused_log.find(needle) < 0:
+			_fail("the refused trade log is missing " + needle + ": " + refused_log)
+	var again_bob: Dictionary = rules.handle(
+		"bob", "trade_accept", {"accept": true, "id": old_id}, 0
+	)
+	if String(again_bob.get("ignored", "")) != WorldTrade.DOUBLE_APPLY_LINE:
+		_fail("a second player could apply the finished offer again: " + str(again_bob))
+	if rules.shop.wallet_of("ann") != 45 or rules.shop.wallet_of("bob") != 55:
+		_fail("the second double apply moved coins again")
+
+
+func _test_trade_refuses_changed_side_after_accept() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might", "item-rest"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.shop.set_wallet("ann", 100)
+	rules.shop.set_wallet("bob", 50)
+	rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"], "coins": 25}, 0
+	)
+	rules.handle("bob", "trade_change", {"items": ["item-wits"], "coins": 5}, 0)
+	var first: Dictionary = rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(first.get("ignored", "")) != "":
+		_fail("the side-change test first accept was refused: " + str(first.get("ignored", "")))
+	rules.trade.set_inventory("ann", ["item-might"])
+	var changed: Dictionary = rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	if String(changed.get("ignored", "")) != WorldTrade.SIDE_CHANGED_LINE:
+		_fail("an inventory change after accept was not refused: " + str(changed.get("ignored", "")))
+	if not _trade_told_both(changed.get("deliver", {}), WorldTrade.SIDE_CHANGED_LINE):
+		_fail("the side-change refusal did not reach both players: " + str(changed.get("deliver", {})))
+	if not rules.trade.offers.is_empty():
+		_fail("the changed-side refusal left the trade open")
+	if rules.trade.inventory_of("bob") != ["item-wits"]:
+		_fail("the changed-side refusal moved the other item")
+	if rules.shop.wallet_of("ann") != 100 or rules.shop.wallet_of("bob") != 50:
+		_fail("the changed-side refusal moved coins")
+	var coin_rules = _trade_rules()
+	coin_rules.trade.set_inventory("ann", ["item-might"])
+	coin_rules.trade.set_inventory("bob", ["item-wits"])
+	coin_rules.shop.set_wallet("ann", 100)
+	coin_rules.shop.set_wallet("bob", 50)
+	coin_rules.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"], "coins": 25}, 0
+	)
+	coin_rules.handle("bob", "trade_change", {"items": ["item-wits"], "coins": 5}, 0)
+	coin_rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	coin_rules.shop.set_wallet("ann", 60)
+	var coins_changed: Dictionary = coin_rules.handle("bob", "trade_accept", {"accept": true}, 0)
+	if String(coins_changed.get("ignored", "")) != WorldTrade.SIDE_CHANGED_LINE:
+		_fail("a coin change after accept was not refused: " + str(coins_changed.get("ignored", "")))
+	if coin_rules.shop.wallet_of("ann") != 60 or coin_rules.shop.wallet_of("bob") != 50:
+		_fail("the changed-coin refusal moved coins")
+	if (
+		coin_rules.trade.inventory_of("ann") != ["item-might"]
+		or coin_rules.trade.inventory_of("bob") != ["item-wits"]
+	):
+		_fail("the changed-coin refusal moved items")
+	var low = _trade_rules()
+	low.trade.set_inventory("ann", ["item-might"])
+	low.trade.set_inventory("bob", ["item-wits"])
+	low.shop.set_wallet("ann", 100)
+	low.shop.set_wallet("bob", 50)
+	low.handle(
+		"ann", "trade_offer", {"target": "bob", "items": ["item-might"], "coins": 25}, 0
+	)
+	low.handle("bob", "trade_change", {"items": ["item-wits"], "coins": 5}, 0)
+	low.handle("bob", "trade_accept", {"accept": true}, 0)
+	low.shop.set_wallet("ann", 10)
+	var low_answer: Dictionary = low.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(low_answer.get("ignored", "")) != WorldTrade.NOT_ENOUGH_COINS_LINE:
+		_fail("the swap did not check the real current coins: " + str(low_answer.get("ignored", "")))
+	if low.shop.wallet_of("ann") != 10 or low.shop.wallet_of("bob") != 50:
+		_fail("the low-coin refusal moved coins")
+
+
+func _test_trade_refuses_dead_jailed_and_writes_log() -> void:
+	var rules = _trade_rules()
+	rules.trade.set_inventory("ann", ["item-might"])
+	rules.trade.set_inventory("bob", ["item-wits"])
+	rules.shop.set_wallet("ann", 50)
+	rules.shop.set_wallet("bob", 50)
+	rules.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	rules.handle("bob", "trade_change", {"items": ["item-wits"]}, 0)
+	rules.handle("ann", "trade_accept", {"accept": true}, 0)
+	rules.mark_dead("bob")
+	var dead_pending: Dictionary = rules.take_trade_pending()
+	if not _trade_told_both(dead_pending, WorldTrade.DEAD_LINE):
+		_fail("a death did not tell both players: " + str(dead_pending))
+	if not rules.trade.offers.is_empty():
+		_fail("a death kept the trade open")
+	if rules.trade.inventory_of("ann") != ["item-might"]:
+		_fail("a death moved the offerer item")
+	if rules.trade.inventory_of("bob") != ["item-wits"]:
+		_fail("a death moved the other item")
+	if rules.shop.wallet_of("ann") != 50 or rules.shop.wallet_of("bob") != 50:
+		_fail("a death moved coins")
+	var dead_logs: Array = rules.take_trade_logs()
+	if dead_logs.is_empty():
+		_fail("a trade stopped by death wrote no log line")
+	else:
+		var dead_log := String(dead_logs[0])
+		for needle: String in [
+			"trade refused", " at ", "ann", "bob", "item-might", "item-wits", "died"
+		]:
+			if dead_log.find(needle) < 0:
+				_fail("the death trade log is missing " + needle + ": " + dead_log)
+	var jail = _trade_rules()
+	jail.trade.set_inventory("ann", ["item-might"])
+	jail.trade.set_inventory("bob", ["item-wits"])
+	jail.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	jail.handle("bob", "trade_accept", {"accept": true}, 0)
+	jail.mark_jailed("ann")
+	var jail_pending: Dictionary = jail.take_trade_pending()
+	if not _trade_told_both(jail_pending, WorldTrade.JAILED_LINE):
+		_fail("a jail did not tell both players: " + str(jail_pending))
+	if not jail.trade.offers.is_empty():
+		_fail("a jail kept the trade open")
+	if jail.trade.inventory_of("ann") != ["item-might"]:
+		_fail("a jail moved the offerer item")
+	if jail.trade.inventory_of("bob") != ["item-wits"]:
+		_fail("a jail moved the other item")
+	var flag = _trade_rules()
+	flag.trade.set_inventory("ann", ["item-might"])
+	flag.trade.set_inventory("bob", ["item-wits"])
+	flag.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	flag.players["bob"]["dead"] = true
+	var flag_answer: Dictionary = flag.handle("ann", "trade_accept", {"accept": true}, 0)
+	if String(flag_answer.get("ignored", "")) != WorldTrade.DEAD_LINE:
+		_fail("a dead player's accept was not refused: " + str(flag_answer.get("ignored", "")))
+	if not flag.trade.offers.is_empty():
+		_fail("a dead player's confirm left the trade open")
+	if flag.trade.inventory_of("bob") != ["item-wits"]:
+		_fail("a dead player's confirm moved items")
+	var left = _trade_rules()
+	left.trade.set_inventory("ann", ["item-might"])
+	left.trade.set_inventory("bob", ["item-wits"])
+	left.handle("ann", "trade_offer", {"target": "bob", "items": ["item-might"]}, 0)
+	left.handle("ann", "trade_accept", {"accept": true}, 0)
+	left.leave("bob")
+	var left_pending: Dictionary = left.take_trade_pending()
+	if not left_pending.has("ann") or String(left_pending["ann"].get("trade_line", "")) != WorldTrade.LEFT_LINE:
+		_fail("a disconnect did not close the trade with one line: " + str(left_pending))
+	if not left.trade.offers.is_empty() or left.trade.inventory_of("ann") != ["item-might"]:
+		_fail("a disconnect moved items or left the trade open")
