@@ -24,7 +24,7 @@
     "town_life": "server owns the market hours, shop stock and restock hours, crowd size and who is out at night; clients cannot change any of them",
     "talk": "server owns speech distance, line cleaning, sender attribution and the nearby name list; a client cannot set who hears a line or sign it as another player or an NPC",
     "board": "server holds the notices, the tile and the clear hour; only the configured owner character can add or remove a notice; clients cannot set or clear the board directly",
-    "grant_log": "server appends one plain line to owner-only grants.log in the data folder for each change it grants to a character (skills, skill progress, experience, items, wallet, health, traits, chapter position, map and tile position, a creature drop or a creature discovery) with time, character name, what changed, amount and reason; the file rolls over to grants.log.1 at 256 KiB and is never sent to clients; the grant log itself changed no view field or protocol version (it came at protocol 17, current protocol is 21 with the shop and wallet fields and player_party); refusals, no-op actions, repeated messages and lost connections write nothing and no game result changes",
+    "grant_log": "server appends one plain line to owner-only grants.log in the data folder for each change it grants to a character (skills, skill progress, experience, items, wallet, health, traits, chapter position, map and tile position, a creature drop or a creature discovery) with time, character name, what changed, amount and reason; the file rolls over to grants.log.1 at 256 KiB and is never sent to clients; the grant log itself changed no view field or protocol version (it came at protocol 17, current protocol is 22 with trade coins and the per-side preview); refusals, no-op actions, repeated messages and lost connections write nothing and no game result changes",
     "discoveries": "server owns each character's own wild creature discoveries and the discoveries command; a character records one discovery per creature kind when it first starts a real fight with that kind (seen) and when it first wins against it (beaten); each first event gives one small reward through the existing fight skill experience path only, from game/progress/discoveries.json, once per kind and never on every kill; refused starts, repeated meetings and repeated wins give no reward or discovery, discoveries are saved on the character under discoveries, and nothing is shared between players; the discoveries command prints one plain line per discovered kind and one line for what is still unknown, works in town and wild, is refused with pick your moves first during a fight round that waits for a move pick and follows the rest rule; the top-level discoveries view fields hold only the viewing player's own rows, unknown names, lines and text; these fields make protocol 18",
     "shop": "server owns each character's own wallet, the existing town shop stock and every buy and sell price; the currency name, starting wallet amount and item buy and sell prices live only in game/world/shop.json with PLACEHOLDER values for Jermont to tune; the shop sits at the existing town shop tile 27, 13 and uses the existing world_life shop stock, restock hours and drain; shop, buy and sell work within 4 tiles of the shop tile in town and never on wild; buying takes money and stock and gives one held item; selling takes one held item, pays the sell price and raises stock up to SHOP_MAX; refusals leave money, items and stock unchanged; clients cannot set a wallet, price or stock directly; the wallet is saved top-level on the character under wallet beside inventory and bank and is never shared in the party; the top-level wallet and shop view fields hold only the viewing player's own wallet, shop stock and prices; these fields made protocol 20",
     "events": "server owns the recurring world event schedule in game/world/events.json and reads it through game/server/world_events.gd; every event has a place, start hour and minute, length, kind from town, rest, work, wild or gather, public line and one small join result (item or skill); events follow the injectable server clock only, so an event never runs outside its own window and starts between 06:00 and 22:00, overlapping events all apply, and a restart restores the right active and next state from the clock alone; world_events.current_at and current_event answer the one event on now in a place with no randomness; the view carries event_here for the player's own place with joined state, and join_event or join gives one real item or one skill use once per player per occurrence, refusing the second join plainly; join state lives in event_join_state.json beside routine_state.json, survives restart, and a corrupt file refuses start plainly; event announcements go through the existing say/chat event delivery path before and at start; the top-level events view field carries general schedule data; malformed events.json or an invalid place, join result or effect target stops server start with clear errors; unknown keys, event kinds outside the five, huge files, non-finite or out-of-range numbers and oversized entry counts also stop start, and direct event set, trigger or join-state actions are refused as server-owned",
@@ -34,7 +34,7 @@
   "send_rate_hz": 20,
   "transport": {"pc": "WebSocket (ws:// on a local network, wss:// with TLS for online play)", "web": "WebSocket", "console": "TBD (adapter)"},
   "auth": "email and password on the server; a new account needs the invite code when the server has one; an account email change needs a code sent to the new address",
-  "protocol_version": 21,
+  "protocol_version": 22,
   "maps": {
     "owner": "server",
     "ids": ["town", "wild", "market_lane", "wood", "shore", "mill_yard"],
@@ -71,7 +71,7 @@
     "client_rules": "the town view loads the matching map file for the map field in the view, uses the same camera, walk and path code, draws the gate tile as a wooden frame with a dark opening in the existing palette, draws every server exit tile as the same frame while keeping the legacy gate draw, and draws bank and work markers and hints on the town map only; the client map panel shows the current map display name and each exit destination name with its tile",
     "saved": "map beside x and y in the character save for every area; reconnect and restart restore the same map and tile; old saves without map or tile load at the town start tile",
     "fields": {
-      "view": "map names the player's map; map_name carries the placeholder display name from areas.json; exits lists plain x, y, to and to_name entries for every exit on the player's map; creatures[] is empty on town and every safe area and lists only the player's wild area; you carries this player's own x and y; protocol is 21 with event_here, the shop and wallet fields and player_party",
+      "view": "map names the player's map; map_name carries the placeholder display name from areas.json; exits lists plain x, y, to and to_name entries for every exit on the player's map; creatures[] is empty on town and every safe area and lists only the player's wild area; you carries this player's own x and y; protocol is 22 with event_here, the shop and wallet fields, player_party and the trade coins and preview fields",
       "map": "map id of the viewing player's own map",
       "map_name": "placeholder display name from areas.json for the viewing player's map",
       "exits[]": "plain exits on the viewing player's own map, each with x, y, to and to_name",
@@ -286,12 +286,18 @@
   "trade": {
     "owner": "server",
     "distance_tiles": 4,
-    "distance_rule": "sum of x and y gaps on the same map; only nearby online players on the same map may trade",
+    "distance_rule": "sum of x and y gaps on the same map; only nearby online players on the same map may trade; an offline target gives no such player and a player already in a trade gives a trade is already open",
     "time_limit_seconds": 30,
-    "offer_rule": "the offerer names one or more items they hold; the server checks counts before opening the offer",
-    "accept_rule": "the other player sees the offer and may accept, decline or change their own side; a change on either side marks the offer changed and clears both accepts, so both must accept again",
-    "move_rule": "items move in one server step only when both sides accepted the same changed offer and both still hold the listed items; each item moves one-for-one so the combined count of each item across both inventories never changes in a trade step",
-    "stop_rule": "walking out of range, going offline, dropping or using an item, declining or the 30 second limit closes the offer and moves nothing; both online sides get a plain trade_line",
+    "stack_limit": 10,
+    "stack_limit_constant": "STACK_LIMIT in game/server/world_trade.gd (placeholder for Jermont to tune); a trade that would put one player's stack over it is refused with that would put a stack over its limit and moves nothing",
+    "max_coins": 1000000,
+    "max_coins_constant": "MAX_TRADE_COINS in game/server/world_trade.gd",
+    "offer_rule": "the offerer names one or more items they hold and/or a whole coin amount within MAX_TRADE_COINS and their wallet; the server checks ownership, coin amount and limits before opening the offer",
+    "accept_rule": "both sides see the offer and the per-side preview; each side may accept, decline or change its own side; a change on either side marks the offer changed and clears both accepts, so both must accept again; a confirm that claims the other side is refused with that is not your side of the trade and closes the offer",
+    "move_rule": "items and coins move in one server step only when both sides accepted the same offer and both still hold the listed items and coins and both stay under the held, stack and rare carry limits; each item moves one-for-one and the combined coin total across both wallets never changes in a trade step; if either side changed since the offer, the deal is refused with one plain reason, the offer closes and nothing moves",
+    "stop_rule": "a wrong-side confirm, a missing item or coin, a full stack, walking out of range, going offline or disconnecting, dropping or using an item, declining or the 30 second limit closes the offer, moves nothing and leaves nothing open; both online sides get a plain trade_line",
+    "preview_rule": "the open trade state carries preview.from and preview.to with each player's carried weight (held item copies) as a percent of MAX_HELD_ITEMS and coin change percent, computed from the current inventories and wallets before either confirm; the preview carries percents only and no absolute wallet amount of either player; the client shows both sides' percents",
+    "log_rule": "a completed trade writes one plain server log line with both character names, the items each side gave and the coin amount each side gave; it never writes a password, session key or other account secret",
     "actions": {
       "offer": ["trade_offer"],
       "answer": ["trade_accept", "trade_answer", "trade_respond", "trade_decline"],
@@ -301,12 +307,23 @@
       "no_player": "no such player",
       "too_far": "that player is too far away",
       "missing_item": "you do not have that item",
+      "already_open": "a trade is already open",
+      "need_items": "name at least one item or coins",
       "not_open": "that trade is not open",
       "bad_answer": "say accept or decline",
       "changed": "one side changed the trade",
-      "expired": "that trade expired"
+      "expired": "that trade expired",
+      "coins_negative": "coins cannot be negative",
+      "coins_whole": "coins must be a whole number",
+      "coins_too_large": "coins amount is too large",
+      "not_enough_coins": "not enough coins",
+      "stack_limit": "that would put a stack over its limit",
+      "no_room": "no room",
+      "wrong_side": "that is not your side of the trade"
     },
     "notices": {
+      "offered": "trade offered",
+      "accepted": "trade accepted",
       "left": "the trade stopped: a player left",
       "inventory": "the trade stopped: inventory changed",
       "walked": "the trade stopped: too far away",
@@ -314,18 +331,26 @@
       "declined": "trade declined"
     },
     "fields": {
-      "view": "trade (one-shot offer state, {} when closed), trade_line (one-shot plain notice), refused (one-shot refusal line), inventory[] (own items)",
+      "view": "trade (one-shot offer state, {} when closed), trade_line (one-shot plain notice), refused (one-shot refusal line), inventory[] (own items); these trade fields made protocol 22",
       "trade.id": "server trade id",
       "trade.from": "offerer character name",
       "trade.to": "other character name",
       "trade.give[]": "item ids the offerer gives",
       "trade.want[]": "item ids the other player gives",
-      "trade.from_accepted": "true after the offerer accepts the current offer",
-      "trade.to_accepted": "true after the other player accepts the current offer",
-      "trade.changed": "true after either side changed the offer; both accepts were cleared",
-      "trade.remaining": "seconds left before the 30 second limit",
-      "trade.open": "true while the offer is open",
-      "trade_line": "plain notice sent to both sides, for example one side changed the trade or trade complete"
+      "trade.coins_give": "whole coin amount the offerer gives",
+      "trade.coins_want": "whole coin amount the other player gives",
+      "trade.preview": "object with from and to entries computed before either confirm; each entry has name, weight_before, weight_after, weight_percent_before, weight_percent_after, weight_change_percent and coins_percent; it carries no absolute wallet amount",
+      "trade.preview.from.weight_percent_before": "offerer carried weight (held item copies) as a whole percent of MAX_HELD_ITEMS before the deal",
+      "trade.preview.from.weight_percent_after": "offerer carried weight percent after the deal"
+      ,"trade.preview.from.weight_change_percent": "offerer weight percent change from the deal"
+      ,"trade.preview.from.coins_percent": "offerer wallet change as a whole percent of the current wallet, 0 when the wallet starts empty and stays empty; no absolute wallet amount is sent"
+      ,"trade.preview.to": "same preview keys for the other player; the client shows both sides' weight and coin percents"
+      ,"trade.from_accepted": "true after the offerer accepts the current offer"
+      ,"trade.to_accepted": "true after the other player accepts the current offer"
+      ,"trade.changed": "true after either side changed the offer; both accepts were cleared"
+      ,"trade.remaining": "seconds left before the 30 second limit"
+      ,"trade.open": "true while the offer is open"
+      ,"trade_line": "plain notice sent to both sides, for example one side changed the trade or trade complete"
     }
   },
   "bank": {
@@ -432,7 +457,7 @@
       "fight_pick": "pick your moves first"
     },
     "fields": {
-      "view": "top-level skills object in every view for the viewing player only; these fields made protocol 17; current protocol is 21 with the shop and wallet fields and player_party",
+      "view": "top-level skills object in every view for the viewing player only; these fields made protocol 17; current protocol is 22 with the shop and wallet fields, player_party and the trade coins and preview fields",
       "skills.nothing_risen": "true when no chapter skill has a use or higher level and every fight skill is still at level 1 with 0 experience",
       "skills.cap_reached": "true when the shared hourly or daily cap is reached at the server clock now",
       "skills.cap_line": "existing cap line or empty",
@@ -660,7 +685,7 @@
       "result": "the killing member gets the existing skill use and the one creature item drop; each present member who took part gets one plain share line in the fight result; no item is duplicated"
     },
     "fields": {
-      "player_party": "top-level object in every view for the viewing player's own party only; empty object when the player has no party; no list of other parties and no global party list; protocol is 21 with this field",
+      "player_party": "top-level object in every view for the viewing player's own party only; empty object when the player has no party; no list of other parties and no global party list; protocol is 22 with this field and the trade coins and preview fields",
       "player_party.id": "server party id for the viewer's own party only",
       "player_party.leader": "character name of the viewer's party leader",
       "player_party.members": "array of own party member objects only, each with name, role, leader and in_fight",
