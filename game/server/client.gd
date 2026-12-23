@@ -507,8 +507,8 @@ func _board_command(rest: String) -> void:
 	_refuse_command("Use board, board add <text> or board remove <number>.")
 
 
-## Plain trade commands: trade <name> <item> [item], trade accept, trade
-## decline, or trade change <item> [item].
+## Plain trade commands: trade <name> <item> [item] [coins <number>], trade
+## accept, trade decline, or trade change <item> [item] [coins <number>].
 func _trade_command(rest: String) -> void:
 	if rest.is_empty():
 		if _command_status != null:
@@ -525,20 +525,35 @@ func _trade_command(rest: String) -> void:
 		send("trade_accept", {"accept": false})
 		return
 	var items: Array = []
-	for i in range(1, parts.size()):
-		items.append(String(parts[i]))
+	var coins: Variant = 0
+	var i := 1
+	while i < parts.size():
+		var part := String(parts[i])
+		if part.to_lower() == "coins":
+			if i + 1 >= parts.size():
+				_refuse_command("Use coins <number> after the items.")
+				return
+			var raw_coins := String(parts[i + 1])
+			if raw_coins.is_valid_int():
+				coins = int(raw_coins)
+			else:
+				coins = raw_coins
+			i += 2
+			continue
+		items.append(part)
+		i += 1
 	if first == "change":
-		send("trade_change", {"items": items})
+		send("trade_change", {"items": items, "coins": coins})
 		return
-	if items.is_empty():
+	if items.is_empty() and int(coins) == 0 and str(coins) == "0":
 		_refuse_command(
 			(
-				"Use trade <name> <item> [item], trade accept, trade decline "
-				+ "or trade change <item> [item]."
+				"Use trade <name> <item> [item] [coins <number>], trade accept, "
+				+ "trade decline or trade change <item> [item] [coins <number>]."
 			)
 		)
 		return
-	send("trade_offer", {"target": String(parts[0]), "items": items})
+	send("trade_offer", {"target": String(parts[0]), "items": items, "coins": coins})
 
 
 ## Plain bank commands: bank, bank deposit <item> [count] or bank withdraw
@@ -835,12 +850,18 @@ func _apply_trade(raw: Dictionary) -> void:
 	var to := String(raw.get("to", ""))
 	if id.is_empty() or from.is_empty() or to.is_empty():
 		return
+	var preview := {}
+	if typeof(raw.get("preview", null)) == TYPE_DICTIONARY:
+		preview = (raw.get("preview", {}) as Dictionary).duplicate(true)
 	trade = {
 		"id": id,
 		"from": from,
 		"to": to,
 		"give": _name_list(raw.get("give", [])),
 		"want": _name_list(raw.get("want", [])),
+		"coins_give": maxi(0, int(raw.get("coins_give", 0))),
+		"coins_want": maxi(0, int(raw.get("coins_want", 0))),
+		"preview": preview,
 		"from_accepted": bool(raw.get("from_accepted", false)),
 		"to_accepted": bool(raw.get("to_accepted", false)),
 		"changed": bool(raw.get("changed", false)),
@@ -885,8 +906,19 @@ func trade_text() -> String:
 		want = "nothing"
 	var from := String(trade.get("from", ""))
 	var to := String(trade.get("to", ""))
+	var coins_give := int(trade.get("coins_give", 0))
+	var coins_want := int(trade.get("coins_want", 0))
 	var line := (
-		"Trade %s: %s gives %s; %s gives %s." % [String(trade.get("id", "")), from, give, to, want]
+		"Trade %s: %s gives %s and %s coins; %s gives %s and %s coins."
+		% [
+			String(trade.get("id", "")),
+			from,
+			give,
+			str(coins_give),
+			to,
+			want,
+			str(coins_want),
+		]
 	)
 	line += (
 		" Accepted: %s %s, %s %s."
@@ -899,7 +931,30 @@ func trade_text() -> String:
 	)
 	if bool(trade.get("changed", false)):
 		line += " Changed."
+	var preview: Variant = trade.get("preview", {})
+	if typeof(preview) == TYPE_DICTIONARY:
+		for side: String in ["from", "to"]:
+			var raw_row: Variant = (preview as Dictionary).get(side, null)
+			if typeof(raw_row) != TYPE_DICTIONARY:
+				continue
+			var row: Dictionary = raw_row
+			line += (
+				" %s: weight %s%% to %s%% (%s), coins %s."
+				% [
+					String(row.get("name", "")),
+					str(int(row.get("weight_percent_before", 0))),
+					str(int(row.get("weight_percent_after", 0))),
+					_signed_percent(int(row.get("weight_change_percent", 0))),
+					_signed_percent(int(row.get("coins_percent", 0))),
+				]
+			)
 	return line
+
+
+func _signed_percent(value: int) -> String:
+	if value > 0:
+		return "+" + str(value) + "%"
+	return str(value) + "%"
 
 
 func _refresh_trade_line() -> void:

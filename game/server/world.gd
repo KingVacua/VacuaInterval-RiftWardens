@@ -413,7 +413,10 @@ func _receive_checked(name: String, message: Dictionary) -> Dictionary:
 		message.get("payload", {}),
 		int(message.get("seq", 0))
 	)
-	if String(answer.get("view", {}).get("trade_line", "")) == WorldTrade.COMPLETE_LINE:
+	var trade_log := String(answer.get("trade_log", ""))
+	if not trade_log.is_empty():
+		_note_event(trade_log)
+	elif String(answer.get("view", {}).get("trade_line", "")) == WorldTrade.COMPLETE_LINE:
 		_note_event("trade completed")
 	var ignored := String(answer.get("ignored", ""))
 	if not ignored.is_empty() and ignored != "repeat" and ignored != "stale":
@@ -444,6 +447,8 @@ func _receive_checked(name: String, message: Dictionary) -> Dictionary:
 
 
 # gdlint: disable=max-returns
+
+
 func _account(peer: int, action: String, payload: Dictionary) -> Dictionary:
 	if accounts == null:
 		return _reply(peer, _stay(action, {"ok": false, "line": "This server keeps no accounts."}))

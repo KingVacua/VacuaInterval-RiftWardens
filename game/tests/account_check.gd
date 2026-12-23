@@ -102,6 +102,7 @@ func _run() -> void:
 	_test_two_clients_get_the_same_town_life()
 	_test_talk_and_board_between_two_clients()
 	_test_trade_between_two_clients()
+	_test_trade_coins_preview_log_and_wrong_side()
 	await _test_bank_survives_reconnect_and_restart()
 	await _test_work_survives_reconnect_and_restart()
 	await _test_rest_health_survives_relog_and_restart()
@@ -1905,8 +1906,8 @@ func _test_the_grant_log_stays_on_the_server() -> void:
 				_fail("the " + label + " received the grant log")
 			if data.has("grants") or data.has("grant_log") or data.has("grant"):
 				_fail("the " + label + " has a grant log field")
-	if NetScript.PROTOCOL_VERSION != 21:
-		_fail("the event view did not make protocol 21: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 22:
+		_fail("the event view did not make protocol 22: " + str(NetScript.PROTOCOL_VERSION))
 	a.queue_free()
 	world.queue_free()
 
@@ -4809,3 +4810,84 @@ func _remove(path: String) -> void:
 	for file: String in dir.get_files():
 		DirAccess.remove_absolute(path.path_join(file))
 	DirAccess.remove_absolute(path)
+
+
+func _test_trade_coins_preview_log_and_wrong_side() -> void:
+	var world = _world(base + "/trade_coins_log")
+	world.now_override = 4200.0
+	var a = _sign_in(world, 1, "a@example.com", "secret one 123", "Rook")
+	var b = _sign_in(world, 2, "b@example.com", "secret two 456", "Wren")
+	world.links["Rook"] = a.receive_view
+	world.links["Wren"] = b.receive_view
+	world.rules.trade.set_inventory("Rook", ["item-might", "item-rest"])
+	world.rules.trade.set_inventory("Wren", ["item-wits"])
+	world.rules.shop.set_wallet("Rook", 100)
+	world.rules.shop.set_wallet("Wren", 50)
+	world.events.clear()
+	a.submit_command("trade Wren item-might coins 25")
+	if String(b.trade.get("id", "")).is_empty():
+		_fail("the coin trade offer did not reach the other client")
+	if int(b.trade.get("coins_give", 0)) != 25 or int(b.trade.get("coins_want", -1)) != 0:
+		_fail("the other client did not see the offered coins: " + str(b.trade))
+	if (
+		b._trade_label.text.find("weight") < 0
+		or b._trade_label.text.find("coins") < 0
+		or b._trade_label.text.find("%") < 0
+	):
+		_fail("the client did not show the weight and coin percents: " + b._trade_label.text)
+	b.submit_command("trade change item-wits coins 5")
+	if b.trade.get("want", []) != ["item-wits"] or int(b.trade.get("coins_want", 0)) != 5:
+		_fail("the client did not see the changed items and coins: " + str(b.trade))
+	if a._trade_label.text.find("weight") < 0 or a._trade_label.text.find("coins") < 0:
+		_fail("the offerer client did not show the preview: " + a._trade_label.text)
+	b.submit_command("trade accept")
+	if world.rules.shop.wallet_of("Rook") != 100 or world.rules.shop.wallet_of("Wren") != 50:
+		_fail("a client accept moved coins before both confirmed")
+	a.submit_command("trade accept")
+	if not a.trade.is_empty() or not b.trade.is_empty():
+		_fail("the coin trade clients kept a finished trade")
+	if world.rules.shop.wallet_of("Rook") != 80 or world.rules.shop.wallet_of("Wren") != 70:
+		_fail("the client coin trade moved the wrong wallets")
+	if (
+		world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]
+		or world.rules.trade.inventory_of("Wren") != ["item-might"]
+	):
+		_fail("the client coin trade moved the wrong items")
+	var log_text := "\n".join(PackedStringArray(world.events))
+	for needle: String in ["trade completed", "Rook", "Wren", "item-might", "item-wits", "25", "5"]:
+		if log_text.find(needle) < 0:
+			_fail("the server log is missing " + needle + ": " + log_text)
+	for secret: String in ["secret one 123", "secret two 456"]:
+		if log_text.find(secret) >= 0:
+			_fail("the server log holds a password")
+	for raw_session: Variant in world.sessions.values():
+		if typeof(raw_session) == TYPE_DICTIONARY:
+			var key := String((raw_session as Dictionary).get("session", ""))
+			if not key.is_empty() and log_text.find(key) >= 0:
+				_fail("the server log holds a session key")
+	a.submit_command("trade Wren item-rest coins 5")
+	var open_id: String = world.rules.trade.offer_id_for("Rook")
+	if open_id.is_empty():
+		_fail("the wrong-side trade did not open")
+	var wrong: Dictionary = world.request(
+		2,
+		{
+			"action": "trade_accept",
+			"payload": {"accept": true, "side": "from"},
+			"seq": int(world.rules.players["Wren"].get("seq", 0)) + 1,
+		}
+	)
+	if String(wrong.get("ignored", "")) != WorldTradeScript.WRONG_SIDE_LINE:
+		_fail("the wrong-side client confirm was not refused: " + str(wrong.get("ignored", "")))
+	if not world.rules.trade.offers.is_empty():
+		_fail("the wrong-side confirm left the trade open")
+	if world.rules.shop.wallet_of("Rook") != 80 or world.rules.shop.wallet_of("Wren") != 70:
+		_fail("the wrong-side confirm moved coins")
+	if (
+		world.rules.trade.inventory_of("Rook") != ["item-rest", "item-wits"]
+		or world.rules.trade.inventory_of("Wren") != ["item-might"]
+	):
+		_fail("the wrong-side confirm moved items")
+	a.queue_free()
+	b.queue_free()
+	world.queue_free()
