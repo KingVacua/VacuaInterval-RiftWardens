@@ -115,6 +115,7 @@ func _run() -> void:
 	await _test_shop_wallet_items_and_stock_relog_restart()
 	await _test_shop_hardening_ledger_relog_restart()
 	await _test_shopkeeper_buy_save_reload_and_restart()
+	_test_shop_restock_announce_server_log_and_nearby()
 	_test_the_client_waits_without_a_clock()
 	_test_service_hints_in_town_line()
 	_test_the_client_never_moves_the_clock()
@@ -4489,6 +4490,75 @@ func _test_shopkeeper_buy_save_reload_and_restart() -> void:
 	if after_refusal != before_refusal:
 		_fail("a zero count refusal changed coins, items or stock")
 	again.queue_free()
+
+
+func _test_shop_restock_announce_server_log_and_nearby() -> void:
+	var path := base + "/shop_announce"
+	var world = _world(path)
+	world.now_override = 9000.0
+	var a = _sign_in(world, 1, "announce1@example.com", "correct horse", "Ann")
+	world.links["Ann"] = a.receive_view
+	var b = _sign_in(world, 2, "announce2@example.com", "correct horse", "Near")
+	world.links["Near"] = b.receive_view
+	var c = _sign_in(world, 3, "announce3@example.com", "correct horse", "Far")
+	world.links["Far"] = c.receive_view
+	if world.rules == null or world.rules.shop == null:
+		_fail("the shop announcement test did not start")
+		a.queue_free()
+		b.queue_free()
+		c.queue_free()
+		world.queue_free()
+		return
+	world.rules.players["Ann"]["x"] = WorldLifeScript.SHOP_TILE.x
+	world.rules.players["Ann"]["y"] = WorldLifeScript.SHOP_TILE.y
+	world.rules.players["Near"]["x"] = WorldLifeScript.SHOP_TILE.x + 1
+	world.rules.players["Near"]["y"] = WorldLifeScript.SHOP_TILE.y
+	world.rules.players["Far"]["x"] = 1
+	world.rules.players["Far"]["y"] = 25
+	var item := "item-might"
+	var row: Dictionary = WorldShopScript.restock_row(world.rules.restock_config, item)
+	var seconds := int(row.get("seconds", 0))
+	var units := int(row.get("units", 0))
+	if seconds <= 0 or units <= 0:
+		_fail("the restock announcement test has a bad item row: " + str(row))
+		a.queue_free()
+		b.queue_free()
+		c.queue_free()
+		world.queue_free()
+		return
+	var line := WorldShopScript.restock_line(item, units)
+	world.rules.life.shop_stock = 1
+	a.speech.clear()
+	b.speech.clear()
+	c.speech.clear()
+	a.submit_command("shop")
+	var before_events: int = world.events.size()
+	world.now_override = 9000.0 + float(seconds)
+	a.submit_command("shop")
+	var logged := 0
+	for index in range(before_events, world.events.size()):
+		if String(world.events[index]) == line:
+			logged += 1
+	if logged != 1:
+		_fail("the restock line was not written once to the server log: " + str(world.events.slice(before_events)))
+	var log_path: String = world.store.root.path_join(StoreScript.EVENTS_NAME)
+	if not FileAccess.get_file_as_string(log_path).contains(line):
+		_fail("the restock line is missing from events.log")
+	if a.speech.size() != 1 or String(a.speech[0].get("from", "")) != "world" or String(a.speech[0].get("text", "")) != line:
+		_fail("the shop player did not get one world restock line: " + str(a.speech))
+	if b.speech.size() != 1 or String(b.speech[0].get("text", "")) != line:
+		_fail("the nearby shop player did not get one restock line: " + str(b.speech))
+	if not c.speech.is_empty():
+		_fail("the far player got the restock line: " + str(c.speech))
+	var speech_count: int = a.speech.size()
+	world.now_override = 9000.0 + float(seconds)
+	a.submit_command("shop")
+	if a.speech.size() != speech_count:
+		_fail("the restock line repeated without a refill: " + str(a.speech))
+	a.queue_free()
+	b.queue_free()
+	c.queue_free()
+	world.queue_free()
 
 
 func _test_the_client_waits_without_a_clock() -> void:

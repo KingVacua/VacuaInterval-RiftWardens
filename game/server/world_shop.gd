@@ -40,7 +40,8 @@ const FIELD := "wallet"
 var wallets: Dictionary = {}
 ## The wallet amount a character with no saved wallet starts with.
 var default_wallet := 0
-## item id -> last restock clock time in seconds, from the injected clock.
+## item id -> last known good restock clock time in seconds, from the
+## injected clock. A backwards clock jump leaves this at the last good time.
 var _restock_at: Dictionary = {}
 
 
@@ -210,15 +211,19 @@ func setup(starting := 0) -> void:
 
 ## Brings shared stock forward for the restock table at clock time `now`.
 ## Each item adds `units` for every full `seconds` interval since its last
-## restock. The first call for an item sets its start time and adds nothing.
-## Stock never passes the table max_stock. Returns the new stock and whether it
-## changed. The clock is passed in; nothing here reads a wall clock.
+## known good restock time. The first call for an item sets its start time and
+## adds nothing. A backwards clock jump adds nothing and keeps the last known
+## good time. Stock never passes the table max_stock and never goes negative.
+## Returns the new stock, whether it changed and one refill row per item that
+## actually gained stock: {item, units}. The clock is passed in; nothing here
+## reads a wall clock.
 func restock(stock: int, now: float, table: Dictionary, item_list: Array) -> Dictionary:
 	var cap := restock_max(table)
 	var current := clampi(stock, 0, maxi(cap, 0))
+	var refills: Array = []
 	if cap <= 0 or table.is_empty():
-		return {"stock": current, "changed": false}
-	var added := 0
+		return {"stock": current, "changed": false, "refills": refills}
+	var due: Array = []
 	for raw_id: Variant in item_list:
 		var item_id := String(raw_id)
 		var row := restock_row(table, item_id)
@@ -233,17 +238,27 @@ func restock(stock: int, now: float, table: Dictionary, item_list: Array) -> Dic
 			continue
 		var last := float(_restock_at[item_id])
 		if now < last:
-			_restock_at[item_id] = now
 			continue
 		var steps := int(floor((now - last) / float(seconds)))
 		if steps <= 0:
 			continue
 		_restock_at[item_id] = last + float(steps * seconds)
-		added += steps * units
-	if added <= 0 or current >= cap:
-		return {"stock": current, "changed": false}
-	var next := mini(cap, current + added)
-	return {"stock": next, "changed": next != current}
+		due.append({"item": item_id, "units": steps * units})
+	for raw_row: Variant in due:
+		if current >= cap:
+			break
+		var entry: Dictionary = raw_row
+		var gain := mini(cap - current, int(entry.get("units", 0)))
+		if gain <= 0:
+			continue
+		current += gain
+		refills.append({"item": String(entry.get("item", "")), "units": gain})
+	return {"stock": current, "changed": current != clampi(stock, 0, maxi(cap, 0)), "refills": refills}
+
+
+## One short plain line for a shop restock announcement.
+static func restock_line(item_id: String, units: int) -> String:
+	return "shop restocked " + item_id + " x" + str(maxi(1, units))
 
 
 ## The wallet amount of one character. Missing entries start at the configured

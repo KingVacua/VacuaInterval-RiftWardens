@@ -449,6 +449,10 @@ var life
 var shop
 ## The last shop stock written to shop_state.json. Saves skip the file when equal.
 var _saved_shop_stock := -1
+## Say events and server log lines from the latest shop restock sync. They are
+## attached to the answer for the nearby shop players only, once per refill.
+var _shop_events: Array = []
+var _shop_event_logs: Array = []
 ## Nearby talk and the town board, owned by the server.
 var talk
 ## Per-character inventories and the open trades, owned by the server.
@@ -1323,7 +1327,7 @@ func handle(name: String, action: String, payload: Dictionary, seq: int) -> Dict
 		and String(answer.get("ignored", "")) != ""
 	):
 		answer["trade_log"] = _trade_refusal_log(name, action, payload, answer, trade_before)
-	return answer
+	return _attach_shop_announcements(answer)
 
 
 ## A character joins the world. A saved character comes back to its own party,
@@ -4356,6 +4360,8 @@ func _shop_now() -> float:
 ## a shop read and before a shop trade. Writes shop_state.json only when the
 ## stock count actually changed. Returns true when the stock changed.
 func _shop_sync_restock() -> bool:
+	_shop_events = []
+	_shop_event_logs = []
 	if life == null or shop == null or restock_config.is_empty():
 		return false
 	var result: Dictionary = shop.restock(
@@ -4368,9 +4374,62 @@ func _shop_sync_restock() -> bool:
 	var next := clampi(int(result.get("stock", before)), 0, _shop_max_stock())
 	if next == before:
 		return false
+	var refills: Variant = result.get("refills", [])
+	if typeof(refills) == TYPE_ARRAY:
+		for raw_refill: Variant in refills:
+			if typeof(raw_refill) != TYPE_DICTIONARY:
+				continue
+			var refill: Dictionary = raw_refill
+			var item_id := String(refill.get("item", ""))
+			var units := int(refill.get("units", 0))
+			if item_id.is_empty() or units <= 0:
+				continue
+			var line := WorldShop.restock_line(item_id, units)
+			_shop_event_logs.append(line)
+			_shop_events.append(
+				{"type": "say", "from": WorldEvents.ANNOUNCE_FROM, "text": line}
+			)
 	life.shop_stock = next
 	_save_shop_state()
 	return true
+
+
+## Attaches the pending restock say events to the online players within shop
+## reach only, and the plain server log lines to the answer. No other player
+## gets a restock announcement.
+func _attach_shop_announcements(answer: Dictionary) -> Dictionary:
+	if _shop_events.is_empty() and _shop_event_logs.is_empty():
+		return answer
+	if not _shop_event_logs.is_empty():
+		var logs: Array = []
+		if typeof(answer.get("event_log", null)) == TYPE_ARRAY:
+			logs = (answer["event_log"] as Array).duplicate(true)
+		logs.append_array(_shop_event_logs.duplicate(true))
+		answer["event_log"] = logs
+	if not _shop_events.is_empty():
+		var deliver: Dictionary = {}
+		if typeof(answer.get("deliver", null)) == TYPE_DICTIONARY:
+			deliver = (answer["deliver"] as Dictionary).duplicate(true)
+		for who: String in order:
+			if not players.has(who):
+				continue
+			if not bool(players[who].get("online", false)):
+				continue
+			if not _at_shop(who):
+				continue
+			var body: Dictionary = {}
+			if deliver.has(who) and typeof(deliver[who]) == TYPE_DICTIONARY:
+				body = (deliver[who] as Dictionary).duplicate(true)
+			var events: Array = []
+			if typeof(body.get("events", null)) == TYPE_ARRAY:
+				events = (body["events"] as Array).duplicate(true)
+			events.append_array(_shop_events.duplicate(true))
+			body["events"] = events
+			deliver[who] = body
+		answer["deliver"] = deliver
+	_shop_events = []
+	_shop_event_logs = []
+	return answer
 
 
 func _shop_guard(name: String) -> String:

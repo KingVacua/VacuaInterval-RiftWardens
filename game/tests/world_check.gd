@@ -156,6 +156,14 @@ func _run() -> void:
 	_test_shop_restock_saves_only_on_change()
 	_test_shop_restock_buy_save_reload()
 	_test_shop_restock_refusal_lines()
+	_test_shop_restock_edge_cap()
+	_test_shop_restock_edge_periods()
+	_test_shop_restock_edge_backwards_clock()
+	_test_shop_restock_edge_half_state_restart()
+	_test_shop_restock_edge_buy_restock_tick()
+	_test_shop_restock_edge_zero_coin_no_stock()
+	_test_shop_restock_announces_near_only()
+	_test_shop_restock_view_clock_drift()
 	_test_grant_log_records_grants_only()
 	_test_grant_log_rotation_and_privacy()
 	_test_events_config_and_contract_drift()
@@ -7957,6 +7965,318 @@ func _test_shop_restock_refusal_lines() -> void:
 		"sell an item the player does not carry"
 	)
 	store.clear()
+
+func _test_shop_restock_edge_cap() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var cap := WorldShop.restock_max(table)
+	rules.life.shop_stock = cap
+	var clock := [6000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 6000.0 + float(_shop_restock_longest_seconds(table, rules.shop_config)) * 3.0
+	var capped: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != cap:
+		_fail("restock at the table cap changed stock: " + str(rules.life.shop_stock))
+	if bool(capped.get("changed", false)):
+		_fail("restock at the table cap reported a change")
+	var deliver: Dictionary = capped.get("deliver", {})
+	if not deliver.is_empty():
+		_fail("restock at the table cap announced a refill: " + str(deliver))
+	if not (capped.get("event_log", []) as Array).is_empty():
+		_fail("restock at the table cap wrote a server log line: " + str(capped.get("event_log", [])))
+
+
+func _test_shop_restock_edge_periods() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var cfg: Dictionary = rules.shop_config
+	var cap := WorldShop.restock_max(table)
+	var shortest_id := ""
+	var shortest_units := 0
+	var shortest_seconds := 0
+	var second_seconds := 0
+	for raw_id: Variant in WorldShop.item_ids(cfg):
+		var item_id := String(raw_id)
+		var row: Dictionary = WorldShop.restock_row(table, item_id)
+		var seconds := int(row.get("seconds", 0))
+		if seconds <= 0:
+			continue
+		if shortest_seconds == 0 or seconds < shortest_seconds:
+			second_seconds = shortest_seconds
+			shortest_seconds = seconds
+			shortest_id = item_id
+			shortest_units = int(row.get("units", 0))
+		elif second_seconds == 0 or seconds < second_seconds:
+			second_seconds = seconds
+	if shortest_id.is_empty() or second_seconds <= shortest_seconds:
+		_fail("the restock table does not have two different item periods")
+		return
+	var expected_at := func(elapsed: int) -> int:
+		var total := 0
+		for raw_id: Variant in WorldShop.item_ids(cfg):
+			var row: Dictionary = WorldShop.restock_row(table, String(raw_id))
+			var seconds := int(row.get("seconds", 1))
+			var units := int(row.get("units", 0))
+			total += int(floor(float(elapsed) / float(seconds))) * units
+		return mini(cap, total)
+	rules.life.shop_stock = 0
+	var clock := [7000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 7000.0 + float(shortest_seconds)
+	var first: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != expected_at.call(shortest_seconds):
+		_fail("the first item did not refill at its own period: " + str(rules.life.shop_stock))
+	var first_logs: Array = first.get("event_log", [])
+	var first_line := WorldShop.restock_line(shortest_id, shortest_units)
+	if first_logs != [first_line]:
+		_fail("the early item refill did not announce alone: " + str(first_logs))
+	clock[0] = 7000.0 + float(second_seconds) - 1.0
+	var before_second: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != expected_at.call(shortest_seconds):
+		_fail("the early item pulled the other item forward: " + str(rules.life.shop_stock))
+	if bool(before_second.get("changed", false)):
+		_fail("the shop refilled before the second item period")
+	clock[0] = 7000.0 + float(second_seconds)
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != expected_at.call(second_seconds):
+		_fail(
+			"the second item did not refill at its own period: "
+			+ str(rules.life.shop_stock)
+			+ " expected "
+			+ str(expected_at.call(second_seconds))
+		)
+
+
+func _test_shop_restock_edge_backwards_clock() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var shortest := 0
+	for raw_id: Variant in WorldShop.item_ids(rules.shop_config):
+		var row: Dictionary = WorldShop.restock_row(table, String(raw_id))
+		var seconds := int(row.get("seconds", 0))
+		if seconds > 0 and (shortest == 0 or seconds < shortest):
+			shortest = seconds
+	rules.life.shop_stock = 0
+	var clock := [8000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 500.0
+	var back: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != 0:
+		_fail("a backwards clock jump handed out stock: " + str(rules.life.shop_stock))
+	if bool(back.get("changed", false)):
+		_fail("a backwards clock jump reported a restock")
+	if not (back.get("event_log", []) as Array).is_empty():
+		_fail("a backwards clock jump announced a refill: " + str(back.get("event_log", [])))
+	clock[0] = 7999.0
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != 0:
+		_fail("retracing the clock after a backwards jump handed out stock early: " + str(rules.life.shop_stock))
+	clock[0] = 8000.0
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock != 0:
+		_fail("the last known good restock time was lost: " + str(rules.life.shop_stock))
+	clock[0] = 8000.0 + float(shortest)
+	rules.handle("ann", "shop", {}, 0)
+	if rules.life.shop_stock <= 0:
+		_fail("the shop did not refill at the last known good time: " + str(rules.life.shop_stock))
+
+
+func _test_shop_restock_edge_half_state_restart() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	rules.life.shop_stock = 4
+	rules.save_all()
+	rules.life.shop_stock = 5
+	rules.save_all()
+	var state_path: String = store.root.path_join(WorldShop.STATE_NAME)
+	var global_state := ProjectSettings.globalize_path(state_path)
+	var broken := FileAccess.open(global_state, FileAccess.WRITE)
+	if broken == null:
+		_fail("the test could not write a half shop state file")
+		store.clear()
+		return
+	broken.store_string("{\"shop_stock\": ")
+	broken.close()
+	var again = WorldRules.new()
+	again.store = store
+	if not again.start(CHAPTER):
+		_fail("a half-written shop state file stopped the restart: " + str(again.errors))
+	else:
+		if again.life.shop_stock != 4:
+			_fail("a half-written shop state did not load the last good backup: " + str(again.life.shop_stock))
+		if again.life.shop_stock < 0 or again.life.shop_stock > WorldShop.restock_max(again.restock_config):
+			_fail("a half-written shop state loaded outside the table bounds: " + str(again.life.shop_stock))
+		again.join("ann", 1)
+		again.players["ann"]["x"] = WorldLife.SHOP_TILE.x
+		again.players["ann"]["y"] = WorldLife.SHOP_TILE.y
+		var clock := [9000.0]
+		again.shop_clock = func() -> float: return float(clock[0])
+		again.handle("ann", "shop", {}, 0)
+		if again.life.shop_stock != 4:
+			_fail("the first shop read after restart doubled or changed stock: " + str(again.life.shop_stock))
+	# A half-written file with no usable backup recovers to the start stock.
+	var backup_path := ProjectSettings.globalize_path(state_path + ".bak")
+	if FileAccess.file_exists(backup_path):
+		DirAccess.remove_absolute(backup_path)
+	broken = FileAccess.open(global_state, FileAccess.WRITE)
+	if broken != null:
+		broken.store_string("{\"shop_stock\": ")
+		broken.close()
+	var fresh = WorldRules.new()
+	fresh.store = store
+	if not fresh.start(CHAPTER):
+		_fail("a half-written shop state with no backup stopped the restart: " + str(fresh.errors))
+	elif fresh.life.shop_stock != WorldLife.START_STOCK:
+		_fail("a half-written shop state with no backup loaded the wrong stock: " + str(fresh.life.shop_stock))
+	store.clear()
+
+
+func _test_shop_restock_edge_buy_restock_tick() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var cap := WorldShop.restock_max(table)
+	var longest := _shop_restock_longest_seconds(table, rules.shop_config)
+	var item := String(WorldShop.item_ids(rules.shop_config)[0])
+	rules.life.shop_stock = cap - 1
+	var clock := [10000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	rules.shop.set_wallet("ann", 9999)
+	rules.shop.set_wallet("bob", 9999)
+	rules.trade.set_inventory("ann", [])
+	rules.trade.set_inventory("bob", [])
+	(rules.party["items"] as Array).clear()
+	clock[0] = 10000.0 + float(longest) * 5.0
+	var first: Dictionary = rules.handle("ann", "buy", {"item": item, "count": 2}, 0)
+	if String(first.get("ignored", "")) != "":
+		_fail("the restock-tick buy was refused: " + str(first.get("ignored", "")))
+	if rules.life.shop_stock != cap - 2:
+		_fail("a buy in the restock tick left a wrong stock: " + str(rules.life.shop_stock))
+	if rules.life.shop_stock < 0 or rules.life.shop_stock > cap:
+		_fail("the restock-tick stock left its bounds: " + str(rules.life.shop_stock))
+	var second: Dictionary = rules.handle("bob", "buy", {"item": item, "count": cap - 2}, 0)
+	if String(second.get("ignored", "")) != "" or rules.life.shop_stock != 0:
+		_fail("the second restock-tick buy oversold stock: " + str(rules.life.shop_stock))
+	var last_refusal: Dictionary = rules.handle("ann", "buy", {"item": item, "count": 1}, 0)
+	if String(last_refusal.get("ignored", "")) != WorldShop.NO_STOCK_LINE:
+		_fail("a buy at zero stock got a wrong refusal: " + str(last_refusal.get("ignored", "")))
+	if rules.life.shop_stock != 0 or rules.life.shop_stock < 0 or rules.life.shop_stock > cap:
+		_fail("a buy at zero stock went out of bounds: " + str(rules.life.shop_stock))
+	var sold: Dictionary = rules.handle("bob", "sell", {"item": item, "count": cap - 2}, 0)
+	if String(sold.get("ignored", "")) != "":
+		_fail("the restock-tick sell was refused: " + str(sold.get("ignored", "")))
+	if rules.life.shop_stock < 0 or rules.life.shop_stock > cap:
+		_fail("the restock-tick sell went out of bounds: " + str(rules.life.shop_stock))
+
+
+func _test_shop_restock_edge_zero_coin_no_stock() -> void:
+	var made := _grant_temp_store()
+	var store = made["store"]
+	var rules = _shop_test_rules(store)
+	var item := String(WorldShop.item_ids(rules.shop_config)[0])
+	rules.life.shop_stock = 0
+	rules.shop.set_wallet("ann", 0)
+	rules.trade.set_inventory("ann", [])
+	(rules.party["items"] as Array).clear()
+	var before := _shop_snapshot(rules, "ann")
+	var grants_before := _grant_lines(store).size()
+	var clock := [12000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	var refused: Dictionary = rules.handle("ann", "buy", {"item": item}, 0)
+	if String(refused.get("ignored", "")) != WorldShop.NO_STOCK_LINE:
+		_fail("a zero-coin buy of an out-of-stock item got a wrong refusal: " + str(refused.get("ignored", "")))
+	if _shop_snapshot(rules, "ann") != before:
+		_fail("a zero-coin out-of-stock buy changed wallet, items or stock")
+	if _grant_lines(store).size() != grants_before:
+		_fail("a zero-coin out-of-stock buy wrote a grant line")
+	store.clear()
+
+
+func _test_shop_restock_announces_near_only() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var shortest_id := ""
+	var shortest_units := 0
+	var shortest_seconds := 0
+	for raw_id: Variant in WorldShop.item_ids(rules.shop_config):
+		var item_id := String(raw_id)
+		var row: Dictionary = WorldShop.restock_row(table, item_id)
+		var seconds := int(row.get("seconds", 0))
+		if seconds > 0 and (shortest_seconds == 0 or seconds < shortest_seconds):
+			shortest_seconds = seconds
+			shortest_id = item_id
+			shortest_units = int(row.get("units", 0))
+	rules.join("far", 3)
+	rules.players["far"]["x"] = 1
+	rules.players["far"]["y"] = 25
+	rules.life.shop_stock = 0
+	var clock := [13000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 13000.0 + float(shortest_seconds)
+	var answer: Dictionary = rules.handle("ann", "shop", {}, 0)
+	var line := WorldShop.restock_line(shortest_id, shortest_units)
+	var deliver: Dictionary = answer.get("deliver", {})
+	if not deliver.has("ann") or not deliver.has("bob"):
+		_fail("a nearby shop player did not get the restock announcement: " + str(deliver))
+	if deliver.has("far"):
+		_fail("a far player got the restock announcement: " + str(deliver))
+	for who: String in ["ann", "bob"]:
+		if not deliver.has(who):
+			continue
+		var body: Dictionary = deliver[who]
+		var events: Array = body.get("events", [])
+		if events.size() != 1:
+			_fail("a nearby player did not get one restock say event: " + str(events))
+			continue
+		var event: Dictionary = events[0]
+		if String(event.get("type", "")) != "say" or String(event.get("from", "")) != WorldEvents.ANNOUNCE_FROM:
+			_fail("the restock line is not a world say event: " + str(event))
+		if String(event.get("text", "")) != line:
+			_fail("the restock line text is wrong: " + str(event))
+	var logs: Array = answer.get("event_log", [])
+	if logs != [line]:
+		_fail("the restock server log line is wrong: " + str(logs))
+	if line.length() > 80 or line.find("\n") >= 0:
+		_fail("the restock announcement line is not short and plain: " + line)
+	var repeat: Dictionary = rules.handle("ann", "shop", {}, 0)
+	if not (repeat.get("deliver", {}) as Dictionary).is_empty():
+		_fail("the restock announcement repeated without a refill: " + str(repeat.get("deliver", {})))
+	if not (repeat.get("event_log", []) as Array).is_empty():
+		_fail("the restock server log line repeated without a refill: " + str(repeat.get("event_log", [])))
+
+
+func _test_shop_restock_view_clock_drift() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config.duplicate(true)
+	var low_cap := 3
+	table["max_stock"] = low_cap
+	rules.restock_config = table
+	rules.life.shop_stock = low_cap - 1
+	var first_view: Dictionary = rules.view("ann")
+	if int(first_view.get("shop", {}).get("max_stock", -1)) != low_cap:
+		_fail("the shop view max_stock did not come from the restock table: " + str(first_view.get("shop", {})))
+	if int(first_view.get("shop", {}).get("stock", -1)) != low_cap - 1:
+		_fail("the shop view stock did not come from the live stock: " + str(first_view.get("shop", {})))
+	var clock := [14000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	clock[0] = 14000.0 + float(_shop_restock_longest_seconds(table, rules.shop_config)) * 5.0
+	rules.handle("ann", "shop", {}, 0)
+	var after_view: Dictionary = rules.view("ann")
+	var after_shop: Dictionary = after_view.get("shop", {})
+	var cap := WorldShop.restock_max(table)
+	if int(after_shop.get("max_stock", -1)) != cap:
+		_fail("the refill and shop view cap disagree: " + str(after_shop))
+	if int(after_shop.get("stock", -1)) != rules.life.shop_stock or rules.life.shop_stock != cap:
+		_fail("the refill and shop view stock disagree: " + str(after_shop) + " live " + str(rules.life.shop_stock))
+	if rules.life.shop_stock < 0 or rules.life.shop_stock > cap:
+		_fail("the refill and shop view cap left stock outside bounds: " + str(rules.life.shop_stock))
+
 
 func _grant_temp_store() -> Dictionary:
 	var dir := "user://grant_check_" + str(Time.get_ticks_usec())

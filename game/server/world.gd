@@ -418,6 +418,10 @@ func _receive_checked(name: String, message: Dictionary) -> Dictionary:
 		_note_event(trade_log)
 	elif String(answer.get("view", {}).get("trade_line", "")) == WorldTrade.COMPLETE_LINE:
 		_note_event("trade completed")
+	var event_log: Variant = answer.get("event_log", [])
+	if typeof(event_log) == TYPE_ARRAY:
+		for raw_line: Variant in event_log:
+			_note_event(String(raw_line))
 	var ignored := String(answer.get("ignored", ""))
 	if not ignored.is_empty() and ignored != "repeat" and ignored != "stale":
 		_note_event("line refused")

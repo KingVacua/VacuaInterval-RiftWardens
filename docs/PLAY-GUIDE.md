@@ -142,9 +142,15 @@ Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
 - Type `buy <item> [count]` to buy one or more items if the shop has stock and you can pay.
 - Type `sell <item> [count]` to sell one or more held items for the sell price.
 - The shop stock starts low, comes back over time from the restock table, and
-  is shared by every player. Your wallet and inventory belong to your character
-  alone. If the shop has only some of the count you ask for, it says
-  `the shop has only N of that`.
+  is shared by every player. The table ships with item-might 1 unit / 60 s,
+  item-wits 1 unit / 90 s, item-rest 1 unit / 120 s, and cap 6. When stock
+  comes back, players within 4 tiles of the shop get one plain world line of
+  the form "shop restocked <item> x<units>" (for example
+  "shop restocked item-might x1"), and the server log gets the same line. A
+  backwards clock jump gives no stock. At the cap no stock is added and no line
+  is sent. Your wallet and inventory
+  belong to your character alone. If the shop has only some of the count you
+  ask for, it says "the shop has only N of that".
 
 ## Fight
 
