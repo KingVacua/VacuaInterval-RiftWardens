@@ -576,10 +576,19 @@ The server loads the config and builds the plain view in
 `game/server/world_shop.gd`, and `game/server/world_rules.gd` owns the commands.
 The restock table in `game/tables/shop_restock.json` holds, for each item the
 shop sells, how many units come back and how many seconds between restocks,
-plus the stock cap. Restock runs on a shop read or trade, driven by an injected
-clock function on `WorldRules.shop_clock`; there is no timer and no wall clock
-read in the shop logic. `shop_state.json` is written only when the stock count
-actually changes.
+plus the stock cap. It ships with these default values: `item-might` 1 unit /
+60 s, `item-wits` 1 unit / 90 s, `item-rest` 1 unit / 120 s, and cap 6. Each
+item refills at its own period. A backwards clock jump gives no stock and
+keeps the last known good time. At the cap no stock is added and no line is
+sent. Restock runs on a shop read or trade, driven by an injected clock
+function on `WorldRules.shop_clock`; there is no timer and no wall clock read
+in the shop logic. Each item refill writes one short plain line `shop restocked
+<item> x<units>` to the server log and sends the same world say line once to
+each online player within 4 tiles of the shop tile in town; other players get
+no restock announcement. `shop_state.json` is written only when the stock
+count actually changes, is included in store backup and half-file recovery,
+and a half-written file loads the last good copy without a crash or doubled
+stock.
 Every view carries a top-level `wallet` amount and a top-level `shop` object
 (`currency`, `wallet`, `stock`, `max_stock`, `rows`, `lines` and `text`) for the
 viewing player only; another player's wallet and shop command text never appear
