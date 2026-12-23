@@ -164,6 +164,9 @@ func _run() -> void:
 	_test_shop_restock_edge_zero_coin_no_stock()
 	_test_shop_restock_announces_near_only()
 	_test_shop_restock_view_clock_drift()
+	_test_shop_restock_wait_at_cap()
+	_test_shop_restock_wait_below_cap()
+	_test_shop_restock_wait_without_row()
 	_test_grant_log_records_grants_only()
 	_test_grant_log_rotation_and_privacy()
 	_test_events_config_and_contract_drift()
@@ -3826,8 +3829,8 @@ func _p5_active_event_ids(rules) -> Array:
 
 
 func _test_p5_contract_and_network_shape() -> void:
-	if NetScript.PROTOCOL_VERSION != 23:
-		_fail("the P24 shopkeeper view should make protocol 23: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 24:
+		_fail("the P27 restock wait view should make protocol 24: " + str(NetScript.PROTOCOL_VERSION))
 	var rules = _rules()
 	rules.join("ann", 1)
 	var people: Array = rules.view("ann").get("townspeople", [])
@@ -3867,7 +3870,7 @@ func _test_p5_contract_and_network_shape() -> void:
 		_fail("docs/network-contract.json did not parse for P5")
 	else:
 		var contract: Dictionary = contract_raw
-		if int(contract.get("protocol_version", -1)) != 23:
+		if int(contract.get("protocol_version", -1)) != 24:
 			_fail("the contract protocol version changed: " + str(contract.get("protocol_version", null)))
 		var town_fields: Dictionary = (contract.get("townspeople", {}) as Dictionary).get("fields", {})
 		var activity_text := String(town_fields.get("townspeople[].activity", ""))
@@ -4129,8 +4132,8 @@ func _test_p8_unknown_event_kind_rejected() -> void:
 
 
 func _test_p8_client_key_button_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 23:
-		_fail("P24 protocol version is not 23: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 24:
+		_fail("P27 protocol version is not 24: " + str(NetScript.PROTOCOL_VERSION))
 	if not ControlsScript.action_ids().has("join_event"):
 		_fail("P8 controls have no join_event action")
 	else:
@@ -4164,8 +4167,8 @@ func _test_p8_client_key_button_and_contract() -> void:
 		_fail("P8 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 23:
-		_fail("P24 network contract protocol is not 23: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 24:
+		_fail("P27 network contract protocol is not 24: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("events", {}).get("fields", {})
 	for field_name: String in ["event_here", "event_here.joined", "events.active[].place", "events.active[].line", "join_event"]:
 		if not fields.has(field_name):
@@ -4681,8 +4684,8 @@ func _skill_score_for(rules, name: String) -> int:
 
 
 func _test_p9_party_client_docs_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 23:
-		_fail("P24 protocol version is not 23: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 24:
+		_fail("P27 protocol version is not 24: " + str(NetScript.PROTOCOL_VERSION))
 	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
 	for needle: String in ["party", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick", "party accept", "party leave", "party kick"]:
 		if client_source.find(needle) < 0:
@@ -4703,8 +4706,8 @@ func _test_p9_party_client_docs_and_contract() -> void:
 		_fail("P9 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 23:
-		_fail("P24 network contract protocol is not 23: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 24:
+		_fail("P27 network contract protocol is not 24: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("parties", {}).get("fields", {})
 	for field_name: String in ["player_party", "player_party.leader", "player_party.members", "player_party.in_fight", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick"]:
 		if not fields.has(field_name):
@@ -7753,6 +7756,16 @@ func _shop_restock_longest_seconds(table: Dictionary, config: Dictionary) -> int
 	return longest
 
 
+func _shop_row(facts: Dictionary, item_id: String) -> Dictionary:
+	for raw_row: Variant in facts.get("rows", []):
+		if (
+			typeof(raw_row) == TYPE_DICTIONARY
+			and String((raw_row as Dictionary).get("item", "")) == item_id
+		):
+			return raw_row
+	return {}
+
+
 func _test_shop_restock_on_read_and_clock() -> void:
 	var rules = _shop_test_rules()
 	var table: Dictionary = rules.restock_config
@@ -8276,6 +8289,150 @@ func _test_shop_restock_view_clock_drift() -> void:
 		_fail("the refill and shop view stock disagree: " + str(after_shop) + " live " + str(rules.life.shop_stock))
 	if rules.life.shop_stock < 0 or rules.life.shop_stock > cap:
 		_fail("the refill and shop view cap left stock outside bounds: " + str(rules.life.shop_stock))
+	for raw_row: Variant in first_view.get("shop", {}).get("rows", []):
+		var row: Dictionary = raw_row
+		var expected_wait := int(
+			WorldShop.restock_row(table, String(row.get("item", ""))).get("seconds", -1)
+		)
+		if int(row.get("restock_in", -1)) != expected_wait:
+			_fail("the shop view restock wait did not come from the restock table: " + str(row))
+	for raw_row: Variant in after_shop.get("rows", []):
+		var row: Dictionary = raw_row
+		if int(row.get("restock_in", -1)) != 0:
+			_fail("the shop view restock wait at the cap was not zero: " + str(row))
+
+
+func _test_shop_restock_wait_at_cap() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var cap := WorldShop.restock_max(table)
+	if cap <= 0:
+		_fail("the restock wait cap test has no usable cap")
+		return
+	rules.life.shop_stock = cap
+	var clock := [15000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	var facts: Dictionary = rules.view("ann").get("shop", {})
+	var rows: Array = facts.get("rows", [])
+	if rows.is_empty():
+		_fail("the restock wait cap test saw no shop rows")
+		return
+	for raw_row: Variant in rows:
+		var row: Dictionary = raw_row
+		var item_id := String(row.get("item", ""))
+		if int(row.get("restock_in", -1)) != 0:
+			_fail("an item at the cap showed a restock wait for " + item_id + ": " + str(row))
+		var wait_line := item_id + ": at cap."
+		if String(row.get("restock_line", "")) != wait_line:
+			_fail("an item at the cap showed a wrong wait line for " + item_id + ": " + str(row))
+		if not (facts.get("lines", []) as Array).has(wait_line):
+			_fail("the at-cap wait line is missing from shop lines: " + wait_line)
+		if String(facts.get("text", "")).find(wait_line) < 0:
+			_fail("the at-cap wait line is missing from shop text: " + wait_line)
+	clock[0] += 60.0
+	rules.handle("ann", "shop", {}, 0)
+	for raw_row: Variant in rules.view("ann").get("shop", {}).get("rows", []):
+		var row: Dictionary = raw_row
+		if int(row.get("restock_in", -1)) != 0:
+			_fail("an item at the cap gained a wait after the clock moved: " + str(row))
+
+
+func _test_shop_restock_wait_below_cap() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config
+	var cap := WorldShop.restock_max(table)
+	var item_id := ""
+	var seconds := 0
+	for raw_id: Variant in WorldShop.item_ids(rules.shop_config):
+		var candidate := String(raw_id)
+		var row: Dictionary = WorldShop.restock_row(table, candidate)
+		var value := int(row.get("seconds", 0))
+		if value > 0 and int(row.get("units", 0)) > 0:
+			item_id = candidate
+			seconds = value
+			break
+	if item_id.is_empty() or seconds < 2 or cap < 2:
+		_fail("the restock wait test has no usable item row")
+		return
+	rules.life.shop_stock = maxi(1, cap - 3)
+	var clock := [16000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	var facts: Dictionary = rules.view("ann").get("shop", {})
+	var row := _shop_row(facts, item_id)
+	if int(row.get("restock_in", -1)) != seconds:
+		_fail(
+			"an item below the cap did not show the table seconds: "
+			+ str(row)
+			+ " expected "
+			+ str(seconds)
+		)
+	var start_line := item_id + ": back in " + str(seconds) + " s."
+	if String(row.get("restock_line", "")) != start_line:
+		_fail("the restock wait line is wrong: " + str(row))
+	if not (facts.get("lines", []) as Array).has(start_line):
+		_fail("the restock wait line is missing from shop lines: " + start_line)
+	if String(facts.get("text", "")).find(start_line) < 0:
+		_fail("the restock wait line is missing from shop text: " + start_line)
+	var elapsed := mini(5, seconds - 1)
+	clock[0] += float(elapsed)
+	var later_row := _shop_row(rules.view("ann").get("shop", {}), item_id)
+	var expected := int(ceil(float(seconds - elapsed)))
+	if int(later_row.get("restock_in", -1)) != expected:
+		_fail(
+			"the restock wait did not count down from the same clock: "
+			+ str(later_row)
+			+ " expected "
+			+ str(expected)
+		)
+	clock[0] = 16000.0 + float(seconds)
+	var refilled: Dictionary = rules.handle("ann", "shop", {}, 0)
+	var after_row := _shop_row(refilled.get("view", {}).get("shop", {}), item_id)
+	if int(after_row.get("restock_in", -1)) != seconds:
+		_fail("the restock wait did not reset to the table seconds after a refill: " + str(after_row))
+
+
+func _test_shop_restock_wait_without_row() -> void:
+	var rules = _shop_test_rules()
+	var table: Dictionary = rules.restock_config.duplicate(true)
+	var cap := WorldShop.restock_max(table)
+	var missing := ""
+	var rows_raw: Variant = table.get("items", {})
+	if typeof(rows_raw) == TYPE_DICTIONARY:
+		for raw_id: Variant in WorldShop.item_ids(rules.shop_config):
+			if (rows_raw as Dictionary).has(raw_id):
+				missing = String(raw_id)
+				(rows_raw as Dictionary).erase(missing)
+				break
+	if missing.is_empty() or cap < 2:
+		_fail("the restock wait no-row test has no row to remove")
+		return
+	rules.restock_config = table
+	rules.life.shop_stock = maxi(1, cap - 2)
+	var clock := [17000.0]
+	rules.shop_clock = func() -> float: return float(clock[0])
+	rules.handle("ann", "shop", {}, 0)
+	var facts: Dictionary = rules.view("ann").get("shop", {})
+	var row := _shop_row(facts, missing)
+	if row.is_empty():
+		_fail("the shop view lost the row for an item with no restock row: " + missing)
+		return
+	if int(row.get("restock_in", -1)) != 0:
+		_fail("an item with no restock row showed a wait: " + str(row))
+	var wait_line := missing + ": full."
+	if String(row.get("restock_line", "")) != wait_line:
+		_fail("an item with no restock row showed a wrong wait line: " + str(row))
+	if not (facts.get("lines", []) as Array).has(wait_line):
+		_fail("the no-row wait line is missing from shop lines: " + wait_line)
+	if String(facts.get("text", "")).find(wait_line) < 0:
+		_fail("the no-row wait line is missing from shop text: " + wait_line)
+	for raw_row: Variant in facts.get("rows", []):
+		var other: Dictionary = raw_row
+		if String(other.get("item", "")) == missing:
+			continue
+		if int(other.get("restock_in", 0)) <= 0:
+			_fail("removing one restock row removed another item's wait: " + str(other))
 
 
 func _grant_temp_store() -> Dictionary:
@@ -8980,8 +9137,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 23:
-		_fail("the event view did not keep protocol 23: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 24:
+		_fail("the event view did not keep protocol 24: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
@@ -9341,8 +9498,8 @@ func _test_interactives_config_and_contract_drift() -> void:
 	for needle: String in ["interactives.json", "use", "reach", "server", "interactive_state.json"]:
 		if auth_text.find(needle) < 0:
 			_fail("the contract authority interactives text has no " + needle)
-	if int(contract.get("protocol_version", 0)) != 23:
-		_fail("the contract protocol version changed from 23")
+	if int(contract.get("protocol_version", 0)) != 24:
+		_fail("the contract protocol version changed from 24")
 	var entry_ids: Array = []
 	for raw_entry: Variant in config.get("interactives", []):
 		entry_ids.append(String((raw_entry as Dictionary).get("id", "")))

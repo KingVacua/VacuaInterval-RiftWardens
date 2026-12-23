@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 23). A client with another version gets
+`PROTOCOL_VERSION`, now 24). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -128,7 +128,7 @@ under `world`:
 | `world.clock` | plain text, for example `day 1, 6:40` |
 | `world.weather` | `clear`, `cloud` or `rain` |
 
-Protocol 12 adds the online two-player fight rules: the same tell, percents and result at the same tick to both players, plain refusals for a move outside its window, out of reach, out of stamina or not in the fight, clear leave and disconnect lines, and saved health after the fight. Protocol 13 adds the `ground_piles` view field. Protocol 14 adds the wild creatures: the `creatures` view field, the plain creature fight fields, the `fight_creature` command and the wild creature rules. Protocol 15 adds the creature fight reading fields: the clear or vague tell state, the reading skill level, chance and bonus, and the shown hit and block percents in `fight.creature` and `fight.reading`. Protocol 16 adds the server-owned town rest spot: the top-level `resting`, `health` and `health_max` view fields and the `rest` command. Protocol 17 adds the player's own plain `skills` view fields and the `skills` command. Protocol 18 adds the player's own plain `discoveries` view fields and the `discoveries` command. Protocol 19 adds the player's own plain `wallet` and `shop` view fields and the `shop`, `buy` and `sell` commands.
+Protocol 12 adds the online two-player fight rules: the same tell, percents and result at the same tick to both players, plain refusals for a move outside its window, out of reach, out of stamina or not in the fight, clear leave and disconnect lines, and saved health after the fight. Protocol 13 adds the `ground_piles` view field. Protocol 14 adds the wild creatures: the `creatures` view field, the plain creature fight fields, the `fight_creature` command and the wild creature rules. Protocol 15 adds the creature fight reading fields: the clear or vague tell state, the reading skill level, chance and bonus, and the shown hit and block percents in `fight.creature` and `fight.reading`. Protocol 16 adds the server-owned town rest spot: the top-level `resting`, `health` and `health_max` view fields and the `rest` command. Protocol 17 adds the player's own plain `skills` view fields and the `skills` command. Protocol 18 adds the player's own plain `discoveries` view fields and the `discoveries` command. Protocol 19 adds the player's own plain `wallet` and `shop` view fields and the `shop`, `buy` and `sell` commands. Protocol 23 adds the fixed `shopkeeper` view field and counted buy and sell. Protocol 24 adds the shop row `restock_in` wait field and one plain restock wait line per row.
 
 The client draws the map from that state in palette colours only. The map hour
 is day from 06:00 to 17:59, dusk from 18:00 to 20:59 and night from 21:00 to
@@ -592,12 +592,19 @@ stock.
 Every view carries a top-level `wallet` amount and a top-level `shop` object
 (`currency`, `wallet`, `stock`, `max_stock`, `rows`, `lines` and `text`) for the
 viewing player only; another player's wallet and shop command text never appear
-in a view. On town the view also carries the fixed `shopkeeper` object (id,
-name, x, y, activity, greeting and text) at tile 27, 12; `talk shopkeeper`
+in a view. Each shop row also carries `restock_in` (whole seconds until the next
+restock of that item, 0 when the item is at the cap or has no restock row) and
+`restock_line` (for example `item-might: back in 35 s.`, `item-might: at cap.`
+when the stock is full, or `item-might: full.` when nothing can come back), and
+both wait lines are also in `lines` and `text`. The wait comes from the same
+server clock, table and restock state as the refill, so the view never drifts
+from the refill. On town the view also carries the fixed `shopkeeper` object
+(id, name, x, y, activity, greeting and text) at tile 27, 12; `talk shopkeeper`
 shows the greeting and the list of what the shop sells from `shop.json` and
 changes nothing. The shop stock is saved in `shop_state.json` and survives a
-restart. These fields make protocol 19 and the shopkeeper and counted buy/sell
-change made protocol 23. Each wallet change writes one plain
+restart. These fields make protocol 19, the shopkeeper and counted buy/sell
+change made protocol 23, and the restock wait row fields made protocol 24. Each
+wallet change writes one plain
 grant line with the old and new wallet amount and reason `shop`; buy and sell
 item changes use the ordinary inventory grant lines. The client command line
 takes `shop`, `talk shopkeeper`, `buy <item> [count]` and `sell <item> [count]`,

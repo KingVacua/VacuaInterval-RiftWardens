@@ -274,5 +274,45 @@ def test_docs_restock_numbers_match_shop_restock_table() -> None:
         assert "backwards clock" in text, path.name
         assert "4 tiles" in text, path.name
     contract = _text(NETWORK_CONTRACT)
-    assert re.search(r'"protocol_version"\s*:\s*23', contract)
-    assert "protocol stays 23 and the view shape is unchanged" in _norm(contract)
+    assert re.search(r'"protocol_version"\s*:\s*24', contract)
+    assert "these restock wait fields made protocol 24" in _norm(contract)
+
+
+def test_shop_view_restock_wait_uses_shared_refill_clock() -> None:
+    view = _view_slice()
+    assert "var shop_now := _shop_now()" in view
+    assert "restock_config," in view
+    assert "shop.restock_state()" in view
+    sync = _rules_sync_body()
+    assert "_shop_now()" in sync
+    shop = _norm_code(SHOP_CODE)
+    assert "func restock_state() -> Dictionary:" in shop
+    assert "return _restock_at.duplicate(true)" in shop
+    wait = _between(shop, "static func restock_wait(", "## The small shop view")
+    assert "var cap := restock_max(table)" in wait
+    assert "if cap <= 0 or table.is_empty() or stock >= cap:" in wait
+    assert "var row := restock_row(table, item_id)" in wait
+    assert "restock_at.has(item_id)" in wait
+    assert "Time.get_" not in wait
+    assert "OS.get_" not in wait
+    assert "Timer" not in wait
+    view_builder = _between(shop, "static func build_view(", "static func shopkeeper_view(")
+    assert "restock_wait(item_id, table, now, stock, restock_at)" in view_builder
+    assert '"restock_in": wait,' in view_builder
+    assert '"restock_line": wait_line,' in view_builder
+    assert '"back in " + str(wait) + " s."' in view_builder
+    assert '"at cap."' in view_builder
+    assert '"full."' in view_builder
+    assert "lines.append(wait_line)" in view_builder
+    check = _norm_code(WORLD_CHECK)
+    for name in (
+        "func _test_shop_restock_wait_at_cap() -> void:",
+        "func _test_shop_restock_wait_below_cap() -> void:",
+        "func _test_shop_restock_wait_without_row() -> void:",
+    ):
+        assert name in check
+    assert "an item at the cap showed a restock wait" in check
+    assert "an item below the cap did not show the table seconds" in check
+    assert "an item with no restock row showed a wait" in check
+    guide = _norm(_text(PLAY_GUIDE))
+    assert "restock_in" in guide

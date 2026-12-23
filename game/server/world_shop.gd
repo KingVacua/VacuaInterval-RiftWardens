@@ -293,10 +293,49 @@ func load_wallet(name: String, raw: Variant) -> void:
 	wallets[name] = amount
 
 
+## A copy of the restock clock state for the shop view. Each entry is item id
+## to the last known good restock time in seconds from the injected clock.
+func restock_state() -> Dictionary:
+	return _restock_at.duplicate(true)
+
+
+## Whole seconds until the next restock of one item. It reads the same table,
+## clock time, stock cap and restock clock state that restock() uses, so the
+## shop view never drifts from the refill. Returns 0 when the item is at the
+## stock cap or has no usable restock row. A backwards clock jump reports the
+## wait from the last known good time, as restock() does. Nothing here reads a
+## wall clock.
+static func restock_wait(
+	item_id: String, table: Dictionary, now: float, stock: int, restock_at: Dictionary
+) -> int:
+	var cap := restock_max(table)
+	if cap <= 0 or table.is_empty() or stock >= cap:
+		return 0
+	var row := restock_row(table, item_id)
+	if row.is_empty():
+		return 0
+	var units := _whole(row.get("units", 0))
+	var seconds := _whole(row.get("seconds", 0))
+	if units <= 0 or seconds <= 0:
+		return 0
+	var last := now
+	if restock_at.has(item_id):
+		last = float(restock_at[item_id])
+	if now <= last:
+		return maxi(1, int(ceil(float(seconds) - (now - last))))
+	var steps := int(ceil((now - last) / float(seconds)))
+	var next_at := last + float(steps * seconds)
+	return maxi(0, int(ceil(next_at - now)))
+
+
 ## The small shop view for one viewing player: shop state and that player's own
-## wallet only. No other player's wallet can ever be placed here.
+## wallet only. No other player's wallet can ever be placed here. Each row
+## carries restock_in (whole seconds until the next unit, 0 at the cap or with
+## no restock row) and one short plain wait line, also in lines and text. The
+## wait comes from the same table, now and restock state the refill uses.
 static func build_view(
-	wallet: int, currency: String, stock: int, max_stock: int, config: Dictionary
+	wallet: int, currency: String, stock: int, max_stock: int, config: Dictionary,
+	table: Dictionary = {}, now: float = 0.0, restock_at: Dictionary = {}
 ) -> Dictionary:
 	var rows: Array = []
 	var lines: Array = []
@@ -307,8 +346,24 @@ static func build_view(
 		var buy := buy_price(config, item_id)
 		var sell := sell_price(config, item_id)
 		var line := item_id + ": buy " + str(buy) + ", sell " + str(sell) + "."
-		rows.append({"item": item_id, "buy": buy, "sell": sell, "line": line})
+		var wait := restock_wait(item_id, table, now, stock, restock_at)
+		var wait_line := item_id + ": "
+		if wait > 0:
+			wait_line += "back in " + str(wait) + " s."
+		elif stock >= max_stock and max_stock > 0:
+			wait_line += "at cap."
+		else:
+			wait_line += "full."
+		rows.append({
+			"item": item_id,
+			"buy": buy,
+			"sell": sell,
+			"restock_in": wait,
+			"line": line,
+			"restock_line": wait_line,
+		})
 		lines.append(line)
+		lines.append(wait_line)
 	return {
 		"currency": currency,
 		"wallet": wallet,

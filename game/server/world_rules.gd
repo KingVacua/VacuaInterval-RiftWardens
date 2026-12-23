@@ -770,13 +770,18 @@ func view(name: String) -> Dictionary:
 	var here_map = _map_of(player_map)
 	var wallet: int = shop.wallet_of(name) if shop != null else 0
 	var stock: int = clampi(life.shop_stock, 0, _shop_max_stock()) if life != null else 0
+	var shop_now := _shop_now()
+	var shop_restock_state: Dictionary = shop.restock_state() if shop != null else {}
 	var shop_facts: Dictionary = (
 		WorldShop.build_view(
 			wallet,
 			WorldShop.currency_name(shop_config),
 			stock,
 			_shop_max_stock(),
-			shop_config
+			shop_config,
+			restock_config,
+			shop_now,
+			shop_restock_state
 		)
 	)
 	if people != null and env != null and not people.shop_open(env.total_minutes()):

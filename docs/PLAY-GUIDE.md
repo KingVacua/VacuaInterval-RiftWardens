@@ -151,6 +151,13 @@ Walk near the shop tile at `27, 13`, within four tiles. Type `shop` or press
   is sent. Your wallet and inventory
   belong to your character alone. If the shop has only some of the count you
   ask for, it says "the shop has only N of that".
+- The shop view also shows when each item comes back. Each shop row has a
+  restock_in field with the whole seconds until the next unit, 0 when the item
+  is at the cap or has no restock row. Each row also shows a short plain line
+  like "item-might: back in 35 s.", "item-might: at cap." when the stock is
+  full, or "item-might: full." when nothing can come back. The line is in the
+  shop view lines and text too. The wait uses the same server clock as the
+  restock, so it matches the refill.
 
 ## Fight
 
