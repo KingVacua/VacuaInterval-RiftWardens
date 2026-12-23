@@ -403,6 +403,13 @@ var discoveries_config: Dictionary = {}
 var shop_config: Dictionary = {}
 ## The shop data file path; tests can point it at a temporary file.
 var shop_config_path := WorldShop.CONFIG_PATH
+## The shop restock table from game/tables/shop_restock.json, loaded at start.
+var restock_config: Dictionary = {}
+## The restock table path; tests can point it at a temporary file.
+var restock_config_path := WorldShop.RESTOCK_PATH
+## Injectable clock in seconds for shop restock. Empty uses now_time. Tests set
+## a Callable that returns a chosen time so restock needs no wall clock.
+var shop_clock: Callable = Callable()
 ## The town map. It decides which tiles are walkable, and where the beat is.
 var map
 var map_name := "town"
@@ -559,6 +566,14 @@ func start(path: String, save_path := "") -> bool:
 		errors.append_array(shop_errors)
 		_abort_start()
 		return false
+	restock_config = WorldShop.load_restock(restock_config_path)
+	var restock_errors: Array = WorldShop.validate_restock(
+		restock_config, shop_config, items
+	)
+	if not restock_errors.is_empty():
+		errors.append_array(restock_errors)
+		_abort_start()
+		return false
 	shop = WorldShop.new()
 	shop.setup(WorldShop.starting_wallet(shop_config))
 	trade.shop = shop
@@ -645,6 +660,7 @@ func _abort_start() -> void:
 	ground = null
 	creatures = null
 	shop = null
+	restock_config = {}
 	rare_limits = {}
 	interactives = null
 	env = null
@@ -749,13 +765,13 @@ func view(name: String) -> Dictionary:
 	var player_map := _map_of_player(name)
 	var here_map = _map_of(player_map)
 	var wallet: int = shop.wallet_of(name) if shop != null else 0
-	var stock: int = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX) if life != null else 0
+	var stock: int = clampi(life.shop_stock, 0, _shop_max_stock()) if life != null else 0
 	var shop_facts: Dictionary = (
 		WorldShop.build_view(
 			wallet,
 			WorldShop.currency_name(shop_config),
 			stock,
-			WorldLife.SHOP_MAX,
+			_shop_max_stock(),
 			shop_config
 		)
 	)
@@ -833,7 +849,7 @@ func town_life() -> Dictionary:
 	if out.has("crowd_size"):
 		out["crowd_size"] = clampi(int(out.get("crowd_size", 0)), 0, WorldLife.MAX_CROWD)
 	if out.has("shop_stock"):
-		out["shop_stock"] = clampi(int(out.get("shop_stock", 0)), 0, WorldLife.SHOP_MAX)
+		out["shop_stock"] = clampi(int(out.get("shop_stock", 0)), 0, _shop_max_stock())
 	out["people_out"] = people.out_count() if people != null else 0
 	return out
 
@@ -4322,6 +4338,41 @@ func _shop_count(payload: Dictionary) -> int:
 
 ## The shop refusal for being away, in another map or busy. Empty when the
 ## shop command can run.
+## The table stock cap, or the world life cap when no table is loaded.
+func _shop_max_stock() -> int:
+	var cap := WorldShop.restock_max(restock_config)
+	return cap if cap > 0 else WorldLife.SHOP_MAX
+
+
+## The shop restock clock in seconds. Tests inject one with shop_clock; the
+## default is the server request time, so no wall clock is read here.
+func _shop_now() -> float:
+	if shop_clock.is_valid():
+		return float(shop_clock.call())
+	return now_time
+
+
+## Restocks the shop stock from the table at the injected clock time. Called on
+## a shop read and before a shop trade. Writes shop_state.json only when the
+## stock count actually changed. Returns true when the stock changed.
+func _shop_sync_restock() -> bool:
+	if life == null or shop == null or restock_config.is_empty():
+		return false
+	var result: Dictionary = shop.restock(
+		life.shop_stock,
+		_shop_now(),
+		restock_config,
+		WorldShop.item_ids(shop_config)
+	)
+	var before := clampi(life.shop_stock, 0, _shop_max_stock())
+	var next := clampi(int(result.get("stock", before)), 0, _shop_max_stock())
+	if next == before:
+		return false
+	life.shop_stock = next
+	_save_shop_state()
+	return true
+
+
 func _shop_guard(name: String) -> String:
 	if not _at_shop(name):
 		return WorldShop.NO_SHOP_LINE
@@ -4339,12 +4390,13 @@ func _shop_read(name: String, payload: Dictionary) -> Dictionary:
 	var blocked := _shop_guard(name)
 	if not blocked.is_empty():
 		return _no_change(name, blocked)
+	var restocked := _shop_sync_restock()
 	var out := view(name)
 	var facts: Dictionary = out.get("shop", {})
 	var line := String(facts.get("text", ""))
 	players[name]["line"] = line
 	out["line"] = line
-	return {"view": out, "changed": false, "ignored": ""}
+	return {"view": out, "changed": restocked, "ignored": ""}
 
 
 ## True when any player in the world still carries this item. Used so a sell
@@ -4414,11 +4466,11 @@ func _load_shop_state() -> void:
 		return
 	var raw: Variant = data.get("shop_stock", null)
 	if typeof(raw) == TYPE_INT:
-		life.shop_stock = clampi(int(raw), 0, WorldLife.SHOP_MAX)
+		life.shop_stock = clampi(int(raw), 0, _shop_max_stock())
 	elif typeof(raw) == TYPE_FLOAT:
 		var number := float(raw)
 		if is_finite(number) and number == floor(number):
-			life.shop_stock = clampi(int(number), 0, WorldLife.SHOP_MAX)
+			life.shop_stock = clampi(int(number), 0, _shop_max_stock())
 
 
 ## Writes the shared shop stock beside the other shared world state files. It
@@ -4427,7 +4479,7 @@ func _save_shop_state() -> void:
 	var path := _shop_state_path()
 	if path.is_empty() or life == null:
 		return
-	var current := clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
+	var current := clampi(life.shop_stock, 0, _shop_max_stock())
 	if current == _saved_shop_stock:
 		return
 	if store.write_json(path, {"shop_stock": current}):
@@ -4452,9 +4504,12 @@ func _shop_buy(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, WorldShop.BAD_COUNT_LINE)
 	if life == null:
 		return _no_change(name, WorldShop.NO_STOCK_LINE)
-	life.shop_stock = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
-	if life.shop_stock < count:
+	_shop_sync_restock()
+	life.shop_stock = clampi(life.shop_stock, 0, _shop_max_stock())
+	if life.shop_stock <= 0:
 		return _no_change(name, WorldShop.NO_STOCK_LINE)
+	if life.shop_stock < count:
+		return _no_change(name, WorldShop.only_stock_line(life.shop_stock))
 	var price := WorldShop.buy_price(shop_config, item_id) * count
 	if shop.wallet_of(name) < price:
 		return _no_change(name, WorldShop.NOT_ENOUGH_MONEY_LINE)
@@ -4498,6 +4553,7 @@ func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, WorldShop.BAD_COUNT_LINE)
 	if trade.count_item(name, item_id) < count:
 		return _no_change(name, WorldShop.NO_ITEM_LINE)
+	_shop_sync_restock()
 	var outgoing: Array = []
 	for i in count:
 		outgoing.append(item_id)
@@ -4511,8 +4567,8 @@ func _shop_sell(name: String, payload: Dictionary) -> Dictionary:
 	var price := WorldShop.sell_price(shop_config, item_id) * count
 	shop.add_wallet(name, price)
 	if life != null:
-		life.shop_stock = clampi(life.shop_stock, 0, WorldLife.SHOP_MAX)
-		life.shop_stock = mini(WorldLife.SHOP_MAX, life.shop_stock + count)
+		life.shop_stock = clampi(life.shop_stock, 0, _shop_max_stock())
+		life.shop_stock = mini(_shop_max_stock(), life.shop_stock + count)
 	var line := WorldShop.sell_line(
 		item_id, price, WorldShop.currency_name(shop_config), count
 	)

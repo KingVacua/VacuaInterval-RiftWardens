@@ -1,0 +1,9 @@
+{
+  "note": "PLACEHOLDER: Town shop restock table. For each item the shop sells, units is how many units come back at one restock and seconds is how many seconds between restocks. max_stock is the shop stock cap. Restock runs on a shop read or trade, driven by the server shop clock; there is no background timer. Change these values freely; no code edits are needed.",
+  "max_stock": 6,
+  "items": {
+    "item-might": {"units": 1, "seconds": 60},
+    "item-wits": {"units": 1, "seconds": 90},
+    "item-rest": {"units": 1, "seconds": 120}
+  }
+}
