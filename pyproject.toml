@@ -1,2 +1,7 @@
 [tool.ruff]
 line-length = 110
+
+[tool.ruff.lint.per-file-ignores]
+# Canonical shared guard script, byte-identical in every repository; keep its
+# mode and percent formatting and lint every other file as before.
+"scripts/alert_guard.py" = ["EXE001", "UP031"]
