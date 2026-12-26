@@ -35,6 +35,9 @@ SHOT_NAMES = [
     "3d-town-training-yard.png",
     "3d-town-training-combat-log.png",
     "3d-town-skills-panel.png",
+    "3d-settings-controls.png",
+    "3d-settings-display.png",
+    "3d-manual.png",
 ]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_BYTES = 4096

@@ -57,17 +57,21 @@ current look, sizes and colors.
   `ROUND` for HEAD, `BOX` for BODY, `POINT` for LEGS and `MARK` for any other
   tell. It appears in the fight picture and in the fight status line, so color
   is not the only clue.
+- **Render distance** is Near, Normal or Far. It sets how far the 3D world
+  draws. It is also set by the quality preset.
 
 ## Graphics
 
 The Graphics tab has safe defaults that keep today's look. High is the default
 quality preset and matches the current picture.
 
-- **Quality preset** sets shadows, particle and effect level, texture filtering
-  and pixel snap together. Low sets shadows off, effects low, nearest filtering
-  and pixel snap on. Medium sets shadows low, effects medium, linear filtering
-  and pixel snap off. High sets shadows high, effects high, linear filtering
-  and pixel snap off. Editing any single graphics value switches the preset to
+- **Quality preset** sets shadows, particle and effect level, texture filtering,
+  pixel snap, anti-aliasing and render distance together. Low sets shadows off,
+  effects low, nearest filtering, pixel snap on, anti-aliasing off and render
+  distance near. Normal sets shadows low, effects medium, linear filtering,
+  pixel snap off, anti-aliasing 2x and render distance normal. High sets shadows
+  high, effects high, linear filtering, pixel snap off, anti-aliasing 4x and
+  render distance far. Editing any single graphics value switches the preset to
   **Custom**.
 - **Window mode** is Windowed or Borderless fullscreen. **Window size** is
   960 x 540, 1280 x 720, 1600 x 900 or 1920 x 1080 when windowed. Changing
@@ -80,6 +84,7 @@ quality preset and matches the current picture.
   of rain and weather streaks drawn in town and fights.
 - **Texture filtering** is Nearest (sharp pixels) or Linear (smooth).
 - **Pixel snap** snaps drawn 2D transforms and vertices to the screen grid.
+- **Anti-aliasing** is Off, 2x or 4x. It smooths jagged 3D edges.
 - **Map zoom and view range** is 0.75x to 1.50x for the 2D town map. Map zoom changes the 2D town map view: how much of the map fits on screen and the drawn area, and it clips the view when zoomed in. In the 3D world, the camera distance sets how far the third-person camera sits behind the player.
 - **Camera distance** sets how far the third-person camera sits behind the
   player in the 3D world, from 6 to 20 metres. The default is 12 metres. In
@@ -129,7 +134,8 @@ choose lower updates in the background if that happens.
 | High contrast text | `high_contrast` | Display | Off | On, Off |
 | Reduce motion and flashing | `reduce_motion` | Display | Off | On, Off |
 | Colorblind-safe fight tells | `colorblind_safe` | Display | Off | On, Off |
-| Quality preset | `quality` | Graphics | High | Low, Medium, High, Custom |
+| Render distance | `render_distance` | Display | Far | Near, Normal, Far |
+| Quality preset | `quality` | Graphics | High | Low, Normal, High, Custom |
 | Window mode | `window_mode` | Graphics | Windowed | Windowed, Borderless fullscreen |
 | Window size | `window_size` | Graphics | 1280 x 720 | 960 x 540, 1280 x 720, 1600 x 900, 1920 x 1080 |
 | Vertical sync | `vsync` | Graphics | On | On, Off |
@@ -138,6 +144,7 @@ choose lower updates in the background if that happens.
 | Particle and effect level | `effects` | Graphics | High | Low, Medium, High |
 | Texture filtering | `texture_filter` | Graphics | Linear (smooth) | Nearest (sharp pixels), Linear (smooth) |
 | Pixel snap | `pixel_snap` | Graphics | Off | On, Off |
+| Anti-aliasing | `anti_aliasing` | Graphics | 4x | Off, 2x, 4x |
 | Map zoom and view range | `view_zoom` | Graphics | 1.00x | 0.75x to 1.50x (step 0.05x) |
 | Camera distance | `camera_distance` | Graphics | 12 m | 6 to 20 metres (step 1) |
 | Camera pitch | `camera_pitch` | Graphics | Low (35 degrees) | Low (35 degrees), High (55 degrees) |

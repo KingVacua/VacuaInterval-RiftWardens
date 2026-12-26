@@ -242,6 +242,45 @@ levels, uses and effects.
 - Look height: 1.3 m above the ground
 - Camera height: about 4.1 m above the ground
 
+### Settings screen, Controls tab
+
+![Settings screen with the Controls tab](3d-settings-controls.png)
+
+The Settings screen over the 3D town with its Controls tab: one row per action
+with the current key and gamepad button, and the Reset to defaults button.
+
+- Town lighting: Day
+- Camera distance: 10 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.3 m above the ground
+
+### Settings screen, Display tab
+
+![Settings screen with the Display tab](3d-settings-display.png)
+
+The Settings screen with its Display tab: UI scale from 75 to 150 percent,
+window mode, vertical sync and render distance near, normal or far.
+
+- Town lighting: Day
+- Camera distance: 10 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.3 m above the ground
+
+### In-game manual
+
+![The scrollable in-game player manual](3d-manual.png)
+
+The in-game player manual in plain words over the 3D town. It scrolls with the
+mouse wheel, keyboard and gamepad.
+
+- Town lighting: Day
+- Camera distance: 10 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.3 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.

@@ -308,12 +308,21 @@ const BASE_ACTIONS := [
 	},
 	{
 		"id": "options",
-		"name": "Options",
-		"description": "Open or close the controls options panel.",
+		"name": "Open settings",
+		"description": "Open or close the settings screen.",
 		"section": "Menus",
 		"contexts": ["town", "fight", "menu"],
 		"keyboard": [{"kind": "key", "code": KEY_O}],
 		"controller": [{"kind": "joy_button", "button": JOY_BUTTON_START}],
+	},
+	{
+		"id": "manual",
+		"name": "Open manual",
+		"description": "Open or close the in-game manual.",
+		"section": "Menus",
+		"contexts": ["town", "menu"],
+		"keyboard": [{"kind": "key", "code": KEY_F1}],
+		"controller": [{"kind": "joy_button", "button": JOY_BUTTON_MISC1}],
 	},
 ]
 
@@ -1020,7 +1029,21 @@ static func bindings_equal(a: Dictionary, b: Dictionary) -> bool:
 static func binding_label(binding: Dictionary) -> String:
 	var kind := String(binding.get("kind", ""))
 	if kind == "key":
-		return OS.get_keycode_string(int(binding.get("code", 0)))
+		var code := int(binding.get("code", 0))
+		match code:
+			KEY_BRACKETRIGHT:
+				return "]"
+			KEY_BRACKETLEFT:
+				return "["
+			KEY_UP:
+				return "Up arrow"
+			KEY_DOWN:
+				return "Down arrow"
+			KEY_LEFT:
+				return "Left arrow"
+			KEY_RIGHT:
+				return "Right arrow"
+		return OS.get_keycode_string(code)
 	if kind == "mouse":
 		match int(binding.get("button", 0)):
 			MOUSE_BUTTON_LEFT:
@@ -1049,6 +1072,8 @@ static func binding_label(binding: Dictionary) -> String:
 				return "Back"
 			JOY_BUTTON_GUIDE:
 				return "Guide"
+			JOY_BUTTON_MISC1:
+				return "Share"
 			JOY_BUTTON_START:
 				return "Start"
 			JOY_BUTTON_LEFT_STICK:

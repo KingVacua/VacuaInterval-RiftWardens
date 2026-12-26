@@ -26,6 +26,7 @@ command -v "$godot_bin" >/dev/null || {
 
 mkdir -p "$out"
 rm -f "$out/3d-world-default.png" "$out/3d-world-close.png" "$out/3d-world-far.png" "$out/3d-world-two-players.png"
+rm -f "$out/3d-settings-controls.png" "$out/3d-settings-display.png" "$out/3d-manual.png"
 
 # No GPU here: draw with Mesa's software renderer through the normal OpenGL
 # renderer inside a virtual display.
