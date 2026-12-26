@@ -324,6 +324,9 @@ static func _test_connected_client_spawns_in_3d(
 		var mesh_node = fen_body.get_node_or_null("Body")
 		if mesh_node == null or not (mesh_node as MeshInstance3D).mesh is CapsuleMesh:
 			fail.call("the other player body is not a 3D capsule mesh")
+	var local_label := world.player.get_node_or_null("NameLabel") as Label3D
+	if local_label == null or not local_label.visible or local_label.text != "Ash":
+		fail.call("the connected local player has no visible name label for Ash")
 	if world.remote_players.has("Ash"):
 		fail.call("the connected 3D world spawned the local player twice")
 	if not is_equal_approx(world.camera_offset_distance(), world.camera_distance):
@@ -384,6 +387,12 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"60 by 60 metres",
 		"7.3 metres",
 		"75 degrees",
+		"See the 3D world",
+		"docs/screenshots/3d",
+		"3d-world-default.png",
+		"3d-world-two-players.png",
+		"render3d.yml",
+		"next render shows them",
 	]:
 		if guide.find(phrase) < 0:
 			fail.call("the player guide is missing the 3D setup phrase: " + phrase)
@@ -408,6 +417,12 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"7.3 metres",
 		"75 degrees",
 		"PLACEHOLDER 3D",
+		"See the 3D world",
+		"docs/screenshots/3d",
+		"3d-world-default.png",
+		"3d-world-two-players.png",
+		"render3d.yml",
+		"next render shows them",
 	]:
 		if art_doc.find(phrase) < 0:
 			fail.call("the 3D art README is missing the 3D view phrase: " + phrase)

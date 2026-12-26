@@ -1,0 +1,78 @@
+# Purpose: Render the real 3D world to screenshots and save them as artifacts.
+# State: live
+# Runs on every push to main, on pull requests, and by hand. It needs no editor
+# and no screen: Godot draws through the normal OpenGL renderer inside a
+# virtual display (xvfb-run), saves four fixed views under docs/screenshots/3d,
+# checks that every picture exists and is under 500 KB, and uploads the folder
+# as the workflow artifact 3d-world-screenshots. A missing screenshot fails the
+# run; it can never pass on stale files because the script removes the old
+# target PNGs before it renders.
+name: render3d
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render3d-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  render:
+    permissions:
+      contents: read
+    name: render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Godot 4.4 and the virtual display (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libxcursor1 libfontconfig1 libxi6 libxinerama1
+          curl -fsSL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.4-stable_linux.x86_64
+          /tmp/godot/Godot_v4.4-stable_linux.x86_64 --version
+      - name: Import the project (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          /tmp/godot/Godot_v4.4-stable_linux.x86_64 --headless --path game --import > import.log 2>&1
+          tail -20 import.log
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then
+            echo "::error title=Import found a script error::see the step log"
+            exit 1
+          fi
+          echo "The import passed."
+      - name: Render the 3D world (blocking)
+        env:
+          GODOT: /tmp/godot/Godot_v4.4-stable_linux.x86_64
+        run: sh game/tools/render_3d_shots.sh
+      - name: Check the screenshots exist (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 game/tools/check_3d_screenshots.py docs/screenshots/3d
+          count=$(ls docs/screenshots/3d/*.png 2>/dev/null | wc -l)
+          if [ "$count" -lt 4 ]; then
+            echo "::error title=No 3D screenshots::expected at least 4 PNG files, found $count"
+            exit 1
+          fi
+          echo "Found $count 3D screenshots."
+      - name: Upload the 3D screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: 3d-world-screenshots
+          path: docs/screenshots/3d
+          if-no-files-found: error
+          retention-days: 14

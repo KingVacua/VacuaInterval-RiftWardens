@@ -35,6 +35,9 @@ const GRAVITY := 9.8
 const CAMERA_PITCH_DEGREES := 25.0
 const CAMERA_LOOK_HEIGHT := 1.2
 const CAMERA_FOV_DEGREES := 75.0
+## The sun comes from the side and low, so shadows are long and the ground has
+## a light side and a dark side.
+const SUN_ROTATION_DEGREES := Vector3(-38.0, -52.0, 0.0)
 const ZOOM_STEP := 1.0
 ## The ground is a 60 by 60 metre plane centred at the origin.
 const GROUND_SIZE_METRES := 60.0
@@ -81,6 +84,7 @@ var _velocity := Vector3.ZERO
 
 @onready var ground: StaticBody3D = $Ground
 @onready var ground_mesh: MeshInstance3D = $Ground/Mesh
+@onready var horizon_mesh: MeshInstance3D = $Horizon
 @onready var sun: DirectionalLight3D = $Sun
 @onready var camera: Camera3D = $Camera
 @onready var player: CharacterBody3D = $Player
@@ -98,9 +102,10 @@ func _ready() -> void:
 		)
 	settings.changed.connect(_on_settings_changed)
 	if sun != null:
-		sun.rotation_degrees = Vector3(-50.0, -30.0, 0.0)
+		sun.rotation_degrees = SUN_ROTATION_DEGREES
 	if camera != null:
 		camera.fov = CAMERA_FOV_DEGREES
+	_update_player_label()
 	_apply_settings()
 	reload_drop_ins()
 	_place_camera()
@@ -200,6 +205,7 @@ func apply_server_view(view: Dictionary) -> void:
 	var name_value := String(view.get("name", ""))
 	if not name_value.is_empty():
 		server_name = name_value
+	_update_player_label()
 	var you_raw: Variant = view.get("you", null)
 	if typeof(you_raw) == TYPE_DICTIONARY:
 		var you: Dictionary = you_raw
@@ -215,6 +221,18 @@ func _place_player_at_tile(tile: Vector2i) -> void:
 	_velocity = Vector3.ZERO
 	player.velocity = Vector3.ZERO
 	player.global_position = tile_to_world(tile)
+
+
+## Shows the local player's plain name label in connected play, the same way
+## the other players carry a name label. Solo play keeps the label hidden.
+func _update_player_label() -> void:
+	if player == null:
+		return
+	var label := player.get_node_or_null("NameLabel") as Label3D
+	if label == null:
+		return
+	label.text = server_name
+	label.visible = server_controlled and not server_name.is_empty()
 
 
 func _apply_other_players(raw: Variant) -> void:
@@ -280,6 +298,8 @@ func _make_other_body(name: String) -> Node3D:
 	label.font_size = 48
 	label.pixel_size = 0.01
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
 	root.add_child(label)
 	return root
 
@@ -347,6 +367,8 @@ func reload_drop_ins() -> void:
 	var ground_texture := DropIn.find_texture(texture_dir, "ground")
 	if ground_texture != null and ground_mesh != null:
 		_apply_texture(ground_mesh, ground_texture)
+		if horizon_mesh != null:
+			_apply_texture(horizon_mesh, ground_texture)
 	var player_texture := DropIn.find_texture(texture_dir, "player")
 	if player_texture != null and player_body != null:
 		_apply_texture(player_body, player_texture)
