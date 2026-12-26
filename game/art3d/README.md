@@ -1,12 +1,30 @@
 # 3D art drop-in folder
 
-The world of Unacceptable Online is 3D. The main scene opens the 3D world from
-`game/world3d/world_3d.tscn`: a ground plane, a sun light, a sky background, a
-third-person camera and a 3D player body. No art binary is needed for the world
-to run; the scene ships with simple shapes made in code.
+The world of Unacceptable Online is 3D. Solo play and connected play open the
+same 3D world from `game/world3d/world_3d.tscn`: a ground plane, a sun light, a
+sky background, a third-person camera and a 3D player body. In connected play
+the local player spawns at the server tile, other online players appear as 3D
+bodies at their server tiles, and the camera follows the local player.
 
 This folder is the clear place where 3D models and textures drop in. No code
 change is needed.
+
+## What you should see
+
+- A flat ground plane, 60 by 60 metres, centred at the origin.
+- A 2 metre tall capsule player body, 0.8 metres wide, standing on the ground.
+- A third-person camera behind the player. At the default Camera distance of
+  12 metres the camera sits about 7.3 metres above the ground and looks down
+  25 degrees at the player. The field of view is 75 degrees.
+- Camera distance can be set from 6 to 20 metres. The default is 12 metres.
+- The ground maps one server tile to 1.5 metres. The tile grid is 40 by 30
+  tiles and is centred on the origin; town tile 0, 0 starts at the top left of
+  that grid.
+- With empty or missing art folders, the simple placeholder body and ground
+  stay in use and the game logs one line that starts with PLACEHOLDER 3D.
+
+No art binary is needed for the world to run; the scene ships with the simple
+placeholder body and ground meshes.
 
 ## Models
 

@@ -6,10 +6,26 @@ will replace them with the final names later.
 
 ## The 3D world
 
-Unacceptable Online is a 3D game in Godot 4. The game opens the 3D world from
-`game/world3d/world_3d.tscn`: a ground plane, a sun light, a sky background, a
-third-person camera and a 3D player body. The camera follows behind your
-character.
+Unacceptable Online is a 3D game in Godot 4. Both solo play and connected play
+open the same 3D world from `game/world3d/world_3d.tscn`: a ground plane, a sun
+light, a sky background, a third-person camera and a 3D player body. The camera
+follows behind your character. When you join the shared server, you spawn on
+the 3D ground at the tile the server gives, and other online players appear as
+3D bodies at their server tiles.
+
+## What you should see
+
+- A flat ground plane, 60 by 60 metres, centred at the origin.
+- A 2 metre tall capsule player body, 0.8 metres wide, standing on the ground.
+- A third-person camera behind the player. At the default Camera distance of
+  12 metres the camera sits about 7.3 metres above the ground and looks down
+  25 degrees at the player. The field of view is 75 degrees.
+- A sun light with shadows and a blue sky background.
+- In connected play, other online players appear as 3D bodies on the same
+  ground, with a plain name label above each body.
+- If the 3D art folders are empty or missing, the simple
+  placeholder body and ground stay in use and the game logs one line that
+  starts with PLACEHOLDER 3D.
 
 - Move your character with `W`, `A`, `S` and `D` on the keyboard, or with the
   left stick on a controller. The character turns to face the way it moves.

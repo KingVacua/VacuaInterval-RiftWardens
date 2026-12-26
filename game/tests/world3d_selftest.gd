@@ -12,8 +12,13 @@ const World3DScene := preload("res://world3d/world_3d.tscn")
 const DropIn := preload("res://art3d/drop_in.gd")
 const CameraRig := preload("res://world/camera_rig.gd")
 const Controls := preload("res://controls/controls.gd")
+const WorldRules := preload("res://server/world_rules.gd")
+const ClientScene := preload("res://server/client.tscn")
+const CHAPTER := "res://chapters/chapter_01.json"
 const FIXTURE_MODELS := "res://tests/fixtures/art3d/models"
 const FIXTURE_TEXTURES := "res://tests/fixtures/art3d/textures"
+const MISSING_MODELS := "res://tests/fixtures/art3d/absent_models"
+const MISSING_TEXTURES := "res://tests/fixtures/art3d/absent_textures"
 
 
 static func run(root: Node, fail: Callable) -> void:
@@ -36,6 +41,8 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_player_moves_and_camera_follows(world, tree, fail)
 	await _test_camera_distance_changes_in_play(world, tree, fail)
 	await _test_drop_in_model_and_texture(world, tree, fail)
+	await _test_world_runs_with_no_art(root, tree, controls_path, settings_path, fail)
+	await _test_connected_client_spawns_in_3d(root, tree, controls_path, settings_path, fail)
 	_test_main_scene_opens_the_3d_world(fail)
 	_test_manual_lists_the_3d_setup(fail)
 	world.queue_free()
@@ -220,6 +227,135 @@ static func _test_drop_in_model_and_texture(world: Node, tree: SceneTree, fail: 
 	await tree.process_frame
 
 
+static func _test_world_runs_with_no_art(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	world.model_dir = MISSING_MODELS
+	world.texture_dir = MISSING_TEXTURES
+	root.add_child(world)
+	await tree.process_frame
+	await tree.physics_frame
+	if not world.placeholder_used:
+		fail.call("the 3D world did not report a placeholder when no art files exist")
+	if world.placeholder_logs != 1:
+		fail.call("the 3D world did not log one placeholder line: " + str(world.placeholder_logs))
+	if world.placeholder_line.find("PLACEHOLDER 3D") < 0:
+		fail.call("the 3D placeholder line is not clear: " + world.placeholder_line)
+	if world.placeholder_line.find("body") < 0 or world.placeholder_line.find("ground") < 0:
+		fail.call("the 3D placeholder line does not name the body and ground: " + world.placeholder_line)
+	if world.ground_mesh == null or not world.ground_mesh.mesh is PlaneMesh:
+		fail.call("the 3D world has no placeholder ground plane without art")
+	if world.player_body == null or not world.player_body.mesh is CapsuleMesh:
+		fail.call("the 3D world has no placeholder body mesh without art")
+	world.reload_drop_ins()
+	if world.placeholder_logs != 1:
+		fail.call("the 3D world logged the placeholder more than once: " + str(world.placeholder_logs))
+	var start: Vector3 = world.player.global_position
+	Input.action_press("move_right")
+	for i in 8:
+		await tree.physics_frame
+	Input.action_release("move_right")
+	if world.player.global_position.x <= start.x + 0.1:
+		fail.call("the 3D player did not move with no art files: " + str(world.player.global_position))
+	world.queue_free()
+	await tree.process_frame
+
+
+static func _test_connected_client_spawns_in_3d(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		fail.call("the world rules did not start for the connected 3D check: " + str(rules.errors))
+		return
+	rules.join("Ash", 1)
+	rules.join("Fen", 2)
+	var view: Dictionary = rules.view("Ash")
+	var ash_tile := Vector2i(-1, -1)
+	var you_raw: Variant = view.get("you", null)
+	if typeof(you_raw) == TYPE_DICTIONARY:
+		var you: Dictionary = you_raw
+		ash_tile = Vector2i(int(you.get("x", -1)), int(you.get("y", -1)))
+	var fen_entry: Dictionary = {}
+	for entry: Variant in view.get("players_at", []):
+		if typeof(entry) == TYPE_DICTIONARY and String((entry as Dictionary).get("name", "")) == "Fen":
+			fen_entry = entry
+	if fen_entry.is_empty():
+		fail.call("the server view has no second player for the connected 3D check")
+		return
+	var fen_tile := Vector2i(int(fen_entry.get("x", 0)), int(fen_entry.get("y", 0)))
+	var client = ClientScene.instantiate()
+	client.address = ""
+	client.controls_path = controls_path
+	client.settings_path = settings_path
+	root.add_child(client)
+	await tree.process_frame
+	client.link = func(_message: Dictionary) -> void: pass
+	client.receive_view(view)
+	await tree.process_frame
+	await tree.physics_frame
+	if client._world3d == null:
+		fail.call("the connected client did not load the shared 3D world")
+		client.queue_free()
+		return
+	if not client.town_visible():
+		fail.call("the connected client does not show the 3D world on join")
+	if client._town.visible:
+		fail.call("the connected client still draws the old 2D town map in play")
+	var world = client._world3d
+	if not world.server_controlled:
+		fail.call("the connected 3D world is not in server position mode")
+	if world.player.global_position.distance_to(world.tile_to_world(ash_tile)) > 0.05:
+		fail.call(
+			"the joined player did not spawn at the server tile: "
+			+ str(world.player.global_position)
+			+ " not "
+			+ str(world.tile_to_world(ash_tile))
+		)
+	if not world.remote_players.has("Fen"):
+		fail.call("the connected 3D world did not show Fen as a 3D body")
+	else:
+		var fen_body: Node3D = world.remote_players["Fen"]
+		if fen_body.global_position.distance_to(world.tile_to_world(fen_tile)) > 0.05:
+			fail.call("Fen is not at the server tile in 3D: " + str(fen_body.global_position))
+		var mesh_node = fen_body.get_node_or_null("Body")
+		if mesh_node == null or not (mesh_node as MeshInstance3D).mesh is CapsuleMesh:
+			fail.call("the other player body is not a 3D capsule mesh")
+	if world.remote_players.has("Ash"):
+		fail.call("the connected 3D world spawned the local player twice")
+	if not is_equal_approx(world.camera_offset_distance(), world.camera_distance):
+		fail.call("the connected third-person camera does not sit at the set distance")
+	var camera_before: Vector3 = world.camera.global_position
+	rules.handle("Ash", "walk", {"to": {"x": ash_tile.x, "y": ash_tile.y - 1}}, 1)
+	rules.step()
+	var moved_view: Dictionary = rules.view("Ash")
+	client.receive_view(moved_view)
+	await tree.process_frame
+	var moved_tile := ash_tile
+	var moved_you: Variant = moved_view.get("you", null)
+	if typeof(moved_you) == TYPE_DICTIONARY:
+		var you_after: Dictionary = moved_you
+		moved_tile = Vector2i(int(you_after.get("x", 0)), int(you_after.get("y", 0)))
+	if moved_tile == ash_tile:
+		fail.call("the server did not move Ash for the connected 3D camera check")
+	elif world.player.global_position.distance_to(world.tile_to_world(moved_tile)) > 0.05:
+		fail.call("the 3D player did not follow the new server tile: " + str(world.player.global_position))
+	if world.camera.global_position.distance_to(camera_before) < 0.05 and moved_tile != ash_tile:
+		fail.call("the third-person camera did not follow the server move")
+	client.settings.set_value("camera_distance", 8.0)
+	await tree.process_frame
+	if not is_equal_approx(world.camera_offset_distance(), 8.0):
+		fail.call(
+			"the connected camera distance option did not change the camera: "
+			+ str(world.camera_offset_distance())
+		)
+	client.queue_free()
+	await tree.process_frame
+
+
 static func _test_main_scene_opens_the_3d_world(fail: Callable) -> void:
 	var main_source := FileAccess.get_file_as_string("res://main.gd")
 	if main_source.find("res://world3d/world_3d.tscn") < 0:
@@ -242,15 +378,39 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"Camera distance",
 		"rebind",
 		"game/art3d/README.md",
+		"What you should see",
+		"connected play",
+		"placeholder body and ground",
+		"60 by 60 metres",
+		"7.3 metres",
+		"75 degrees",
 	]:
 		if guide.find(phrase) < 0:
 			fail.call("the player guide is missing the 3D setup phrase: " + phrase)
 	var controls_doc := FileAccess.get_file_as_string(
 		ProjectSettings.globalize_path("res://").path_join("../docs/CONTROLS.md").simplify_path()
 	)
-	for phrase: String in ["Camera zoom in", "Camera zoom out", "3D world"]:
+	for phrase: String in [
+		"Camera zoom in",
+		"Camera zoom out",
+		"3D world",
+		"What you should see",
+		"60 by 60 metres",
+		"7.3 metres",
+		"75 degrees",
+	]:
 		if controls_doc.find(phrase) < 0:
 			fail.call("the controls manual is missing the 3D setup phrase: " + phrase)
+	var art_doc := FileAccess.get_file_as_string("res://art3d/README.md")
+	for phrase: String in [
+		"What you should see",
+		"60 by 60 metres",
+		"7.3 metres",
+		"75 degrees",
+		"PLACEHOLDER 3D",
+	]:
+		if art_doc.find(phrase) < 0:
+			fail.call("the 3D art README is missing the 3D view phrase: " + phrase)
 	var options_doc := FileAccess.get_file_as_string(
 		ProjectSettings.globalize_path("res://").path_join("../docs/OPTIONS.md").simplify_path()
 	)

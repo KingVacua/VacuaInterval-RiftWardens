@@ -267,6 +267,12 @@ func _check_guide_text(text: String, data: Dictionary, repo_root: String, out: A
 		"Camera distance",
 		"rebind",
 		"game/art3d/README.md",
+		"What you should see",
+		"connected play",
+		"placeholder body and ground",
+		"60 by 60 metres",
+		"7.3 metres",
+		"75 degrees",
 	]:
 		if text.find(phrase) < 0:
 			out.append("guide is missing the 3D setup phrase: " + phrase)
