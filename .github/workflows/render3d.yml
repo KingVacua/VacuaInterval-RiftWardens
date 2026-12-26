@@ -2,7 +2,7 @@
 # State: live
 # Runs on every push to main, on pull requests, and by hand. It needs no editor
 # and no screen: Godot draws through the normal OpenGL renderer inside a
-# virtual display (xvfb-run), saves four fixed views under docs/screenshots/3d,
+# virtual display (xvfb-run), saves ten fixed town views under docs/screenshots/3d,
 # checks that every picture exists and is under 500 KB, and uploads the folder
 # as the workflow artifact 3d-world-screenshots. A missing screenshot fails the
 # run; it can never pass on stale files because the script removes the old
@@ -64,8 +64,8 @@ jobs:
           set -Eeuo pipefail
           python3 game/tools/check_3d_screenshots.py docs/screenshots/3d
           count=$(ls docs/screenshots/3d/*.png 2>/dev/null | wc -l)
-          if [ "$count" -lt 4 ]; then
-            echo "::error title=No 3D screenshots::expected at least 4 PNG files, found $count"
+          if [ "$count" -lt 10 ]; then
+            echo "::error title=No 3D screenshots::expected at least 10 PNG files, found $count"
             exit 1
           fi
           echo "Found $count 3D screenshots."

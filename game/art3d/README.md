@@ -28,8 +28,16 @@ placeholder body and ground meshes.
 
 ## See the 3D world
 
+The 3D world builds the town from the same map data as the 2D town view: ground
+tiles, box buildings with roofs, walls, lamps, trees, fences, props and a square
+marker. A model file named after a kind replaces the plain shape for that kind.
+The night option is the Town lighting setting in Options under Graphics: it picks
+Day (the warm default), Dusk or Night (dark blue ambient, warm lamp pools and
+long shadows).
+
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
-docs/screenshots/3d/README.md lists each shot and its camera numbers:
+docs/screenshots/3d/README.md lists each shot, its camera numbers and what the
+numbers mean. The ten shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres.
@@ -37,6 +45,12 @@ docs/screenshots/3d/README.md lists each shot and its camera numbers:
 - 3d-world-far.png: a high-angle far view at 20 metres.
 - 3d-world-two-players.png: two player bodies, Ash and Fen, with the plain
   name labels shown above both bodies.
+- 3d-town-square-low.png: the square from a low angle at 8 metres.
+- 3d-town-street-side.png: a street from the side at 12 metres.
+- 3d-town-rooftops-high.png: the rooftops from high at 20 metres.
+- 3d-town-two-players-street.png: two players on the town street.
+- 3d-town-night.png: the night look at the square.
+- 3d-town-wall-corner.png: a close view of a wall corner at 5.5 metres.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,
@@ -57,6 +71,12 @@ A file that cannot be read is skipped; it never stops the world from loading.
 The Models node sits at the world origin, so a model's own position in the
 file places it on the ground. The ground plane is 60 by 60 metres, centred at
 the origin, with the top at height 0.
+
+Some file names fill a town art slot instead of loading under the Models node.
+Name a model after the kind: `building`, `lamp`, `car`, `bench`, `bin`, `fence`,
+`sign`, `tree` or `square`, with any of the endings above. The town uses that
+model for every object of that kind. Any kind with no model keeps its plain
+shape and the game logs one PLACEHOLDER 3D line for that kind.
 
 ## Textures
 

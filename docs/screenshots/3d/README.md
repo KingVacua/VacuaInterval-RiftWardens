@@ -8,20 +8,34 @@ OpenGL renderer, and saves them as the artifact `3d-world-screenshots`.
 4.4 and xvfb.
 
 The shots use a fixed random seed (44), fixed player tiles and fixed camera
-settings, so repeated renders give the same pictures. The sun is fixed at rotation (-38, -52, 0) degrees with warm
-light, shadows on and a low side angle for long shadows. The camera field of
-view is 75 degrees in every shot. Each frame is held for 10 frames and then
-saved at 1280 by 720.
+settings, so repeated renders give the same pictures. The town is built from
+the same map data as the 2D town view: roads, pavements, grass, water, box
+buildings with roofs and lit windows, fences, lamp posts, trees, props and a
+square marker at the map mark tile, all on the 60 by 60 metre playable ground. The day look uses a warm sun at rotation
+(-38, -52, 0) degrees with shadows on and a low side angle for long shadows.
+The night look uses dark blue ambient light, warm lamp pools, lit windows and a
+low sun for long shadows. The camera field of view is 75 degrees in every shot.
+Each frame is held for 10 frames and then saved at 1280 by 720.
+
+## What the numbers mean
+
+- Camera distance: how far the camera sits from the point it looks at, in metres.
+- Camera pitch: how many degrees the camera looks down.
+- Camera yaw: how many degrees the camera swings around the player.
+- Look height: how far above the player's feet the camera aims, in metres.
+- Camera height: how far above the ground the camera sits, in metres.
+- Town lighting: the Town lighting setting in Options under Graphics (Day, Dusk
+  or Night). Day is the default; Night is used only for the night shot.
 
 ## Shots
 
 ### Default third-person view
 
-![Default third-person view of the player](3d-world-default.png)
+![Default third-person view of the player on the town street](3d-world-default.png)
 
-One player body, Ash, on the 60 by 60 metre playable ground. This is the normal
-third-person view at the default camera distance.
+One player body, Ash, on the town street at the default camera distance.
 
+- Town lighting: Day
 - Camera distance: 12 m
 - Camera pitch: 25 degrees down
 - Camera yaw: 0 degrees
@@ -35,6 +49,7 @@ third-person view at the default camera distance.
 One player body at the closest camera distance. The low angle puts the figure
 against the sky line and shows the body, facing mark and name label.
 
+- Town lighting: Day
 - Camera distance: 6 m
 - Camera pitch: 14 degrees down
 - Camera yaw: 28 degrees
@@ -43,11 +58,12 @@ against the sky line and shows the body, facing mark and name label.
 
 ### Far high-angle view
 
-![Far high-angle view of the player](3d-world-far.png)
+![Far high-angle view of the player and town](3d-world-far.png)
 
-One player body at the farthest camera distance. The high angle makes the
-figure small in the big world and shows the long diagonal shadow.
+One player body at the farthest camera distance, with the town blocks and the
+long diagonal shadow in view.
 
+- Town lighting: Day
 - Camera distance: 20 m
 - Camera pitch: 36 degrees down
 - Camera yaw: -24 degrees
@@ -56,20 +72,107 @@ figure small in the big world and shows the long diagonal shadow.
 
 ### Two players in connected play
 
-![Two player bodies with name labels](3d-world-two-players.png)
+![Two player bodies with name labels on the town street](3d-world-two-players.png)
 
-Two player bodies, Ash and Fen, on the ground in connected play, with a plain
-name label above each body.
+Two player bodies, Ash and Fen, on the town street in connected play, with a
+plain name label above each body.
 
+- Town lighting: Day
 - Camera distance: 11 m
 - Camera pitch: 22 degrees down
 - Camera yaw: 8 degrees
 - Look height: 1.15 m above the ground
 - Camera height: about 6.3 m above the ground
 
+### Square from a low angle
+
+![Low-angle view of the town square](3d-town-square-low.png)
+
+The town square from a low angle at the map mark tile, with the building
+fronts, the square marker and the lamp posts.
+
+- Town lighting: Day
+- Camera distance: 8 m
+- Camera pitch: 8 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.5 m above the ground
+- Camera height: about 3.6 m above the ground
+
+### Street from the side
+
+![Side view along the east-west town street](3d-town-street-side.png)
+
+A side view along the east-west street with the road, pavement, building
+fronts, car and props built from the map data.
+
+- Town lighting: Day
+- Camera distance: 12 m
+- Camera pitch: 18 degrees down
+- Camera yaw: 75 degrees
+- Look height: 1.4 m above the ground
+- Camera height: about 6.1 m above the ground
+
+### Rooftops from high
+
+![High view over the town rooftops](3d-town-rooftops-high.png)
+
+A high view over the town showing both roof blocks, the cross road, the fenced
+trees and the pond laid out from the 2D map.
+
+- Town lighting: Day
+- Camera distance: 20 m
+- Camera pitch: 55 degrees down
+- Camera yaw: 0 degrees
+- Look height: 2 m above the ground
+- Camera height: about 19.4 m above the ground
+
+### Two players on a street
+
+![Two player bodies on the town street with buildings behind them](3d-town-two-players-street.png)
+
+Two player bodies, Ash and Fen, on the town street in connected play with
+buildings behind them.
+
+- Town lighting: Day
+- Camera distance: 11 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 6.1 m above the ground
+
+### Night look
+
+![Night view of the town square with warm lamp pools](3d-town-night.png)
+
+The night look at the town square: dark blue ambient light, warm lamp pools,
+lit windows and long shadows.
+
+- Town lighting: Night
+- Camera distance: 12 m
+- Camera pitch: 22 degrees down
+- Camera yaw: 12 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 6.8 m above the ground
+
+### Close view of a wall corner
+
+![Close view of a building wall corner](3d-town-wall-corner.png)
+
+A close view of a building wall corner so the box wall shape, roof edge and the
+blocked tile next to the player read clearly.
+
+- Town lighting: Day
+- Camera distance: 5.5 m
+- Camera pitch: 12 degrees down
+- Camera yaw: 35 degrees
+- Look height: 1.6 m above the ground
+- Camera height: about 3.7 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.
-The 3D world loads them at start, so the next render shows them in these
-shots. With empty folders, the simple placeholder body and ground stay in use.
-See `game/art3d/README.md`.
+A model named after a town kind (`building`, `lamp`, `car`, `bench`, `bin`,
+`fence`, `sign`, `tree` or `square`) replaces the plain shape for that kind.
+The 3D world loads them at start, so the next render shows them in these shots.
+With empty folders, the simple placeholder body, ground and town shapes stay in
+use. See `game/art3d/README.md`.

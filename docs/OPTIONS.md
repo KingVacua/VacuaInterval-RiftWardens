@@ -141,9 +141,14 @@ choose lower updates in the background if that happens.
 | Map zoom and view range | `view_zoom` | Graphics | 1.00x | 0.75x to 1.50x (step 0.05x) |
 | Camera distance | `camera_distance` | Graphics | 12 m | 6 to 20 metres (step 1) |
 | Camera pitch | `camera_pitch` | Graphics | Low (35 degrees) | Low (35 degrees), High (55 degrees) |
+| Town lighting | `world_light` | Graphics | Day | Day, Dusk, Night |
 | Background updates | `background_behavior` | Performance | Run full speed | Run full speed, Lower updates in background |
 | Performance readout | `performance_readout` | Performance | Off | On, Off |
 <!-- SETTINGS TABLE END -->
+
+The Town lighting option sets the look of the 3D town: Day is the warm,
+bright default; Dusk adds orange low light; Night adds dark blue ambient light,
+warm lamp pools, lit windows and long shadows.
 
 ## Defaults and reset behavior
 

@@ -24,12 +24,18 @@ SHOT_NAMES = [
     "3d-world-close.png",
     "3d-world-far.png",
     "3d-world-two-players.png",
+    "3d-town-square-low.png",
+    "3d-town-street-side.png",
+    "3d-town-rooftops-high.png",
+    "3d-town-two-players-street.png",
+    "3d-town-night.png",
+    "3d-town-wall-corner.png",
 ]
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
 class TestShots:
-    def test_all_four_pictures_are_real_and_small(self):
+    def test_all_ten_pictures_are_real_and_small(self):
         for name in SHOT_NAMES:
             path = SHOTS / name
             assert path.is_file(), name
@@ -96,10 +102,20 @@ class TestCaptionsAndDocs:
             "Camera distance: 6 m",
             "Camera distance: 20 m",
             "Camera distance: 11 m",
+            "Camera distance: 8 m",
+            "Camera distance: 5.5 m",
             "Camera pitch: 25 degrees",
             "Camera pitch: 14 degrees",
             "Camera pitch: 36 degrees",
             "Camera pitch: 22 degrees",
+            "Camera pitch: 8 degrees",
+            "Camera pitch: 18 degrees",
+            "Camera pitch: 55 degrees",
+            "Camera pitch: 20 degrees",
+            "Camera pitch: 12 degrees",
+            "Camera yaw: 75 degrees",
+            "Town lighting: Night",
+            "Town lighting: Day",
             "75 degrees",
             "60 by 60 metre",
         ]:
@@ -112,6 +128,7 @@ class TestCaptionsAndDocs:
             assert "docs/screenshots/3d/" in text, path
             assert "game/art3d/models/" in text, path
             assert "next render shows them" in text, path
+            assert "night option" in text.lower(), path
             for name in SHOT_NAMES:
                 assert name in text, (path, name)
 
