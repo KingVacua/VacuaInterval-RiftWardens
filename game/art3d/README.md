@@ -26,6 +26,23 @@ change is needed.
 No art binary is needed for the world to run; the scene ships with the simple
 placeholder body and ground meshes.
 
+## See the 3D world
+
+Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
+docs/screenshots/3d/README.md lists each shot and its camera numbers:
+
+- 3d-world-default.png: the default third-person view of one player at 12
+  metres.
+- 3d-world-close.png: a low-angle close view at 6 metres.
+- 3d-world-far.png: a high-angle far view at 20 metres.
+- 3d-world-two-players.png: two player bodies, Ash and Fen, with the plain
+  name labels shown above both bodies.
+
+The workflow `.github/workflows/render3d.yml` renders these shots on every
+push to main inside a virtual display, with no editor and no screen needed,
+and saves them as the workflow artifact 3d-world-screenshots. Put your own
+models in game/art3d/models/ and textures in game/art3d/textures/; the next render shows them in the pictures.
+
 ## Models
 
 Put 3D model files in `game/art3d/models/`. The world loads every file with one

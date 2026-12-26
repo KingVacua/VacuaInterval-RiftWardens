@@ -1,0 +1,168 @@
+extends SceneTree
+## Renders the real 3D world of Unacceptable Online to PNG files.
+##
+## Run it through game/tools/render_3d_shots.sh, which starts a virtual display
+## with xvfb-run. It needs a real renderer, so --headless cannot take these
+## pictures: the window is drawn to a 1280x720 viewport and each viewport frame
+## is saved under docs/screenshots/3d/.
+##
+## Every shot uses fixed camera numbers, fixed player tiles, a fixed sun and no
+## random input, so repeated renders write the same pictures. The world loads
+## the normal drop-in folders, so models in game/art3d/models/ and textures in
+## game/art3d/textures/ show up in the next render.
+##
+##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
+##
+## Prints "3D SHOTS OK 4" and exits 0, or one error line and exits 1.
+
+const World3DScene := preload("res://world3d/world_3d.tscn")
+const SIZE := Vector2i(1280, 720)
+const SETTLE_FRAMES := 10
+## Fixed random seed. The shots use no random input, and the seed keeps that
+## true if a later change adds one.
+const RANDOM_SEED := 44
+
+## Fixed shot list. Each shot names its file, player view, camera distance in
+## metres, camera pitch in degrees, camera yaw in degrees around the player and
+## the look target height in metres.
+const SHOTS := [
+	{
+		"name": "3d-world-default",
+		"caption": "Default third-person view of one player: small figure, big ground, low sun and long shadow.",
+		"players": [{"name": "Ash", "x": 19, "y": 15}],
+		"you": Vector2i(19, 15),
+		"distance": 12.0,
+		"pitch": 25.0,
+		"yaw": 0.0,
+		"look_height": 1.2,
+	},
+	{
+		"name": "3d-world-close",
+		"caption": "Close low-angle view of one player at 6 metres: body shape, facing mark, name label and the sky line.",
+		"players": [{"name": "Ash", "x": 19, "y": 15}],
+		"you": Vector2i(19, 15),
+		"distance": 6.0,
+		"pitch": 14.0,
+		"yaw": 28.0,
+		"look_height": 1.35,
+	},
+	{
+		"name": "3d-world-far",
+		"caption": "High-angle far view of one player at 20 metres: small figure in the 60 metre world, long diagonal shadow.",
+		"players": [{"name": "Ash", "x": 19, "y": 15}],
+		"you": Vector2i(19, 15),
+		"distance": 20.0,
+		"pitch": 36.0,
+		"yaw": -24.0,
+		"look_height": 1.2,
+	},
+	{
+		"name": "3d-world-two-players",
+		"caption": "Connected-play view of two player bodies, Ash and Fen, with plain name labels above both bodies.",
+		"players": [
+			{"name": "Ash", "x": 19, "y": 15},
+			{"name": "Fen", "x": 23, "y": 15},
+		],
+		"you": Vector2i(19, 15),
+		"distance": 11.0,
+		"pitch": 22.0,
+		"yaw": 8.0,
+		"look_height": 1.15,
+	},
+]
+
+var shots := 0
+var out_dir := ""
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	seed(RANDOM_SEED)
+	var game_dir := ProjectSettings.globalize_path("res://").rstrip("/")
+	out_dir = game_dir.get_base_dir().path_join("docs/screenshots/3d")
+	var err := DirAccess.make_dir_recursive_absolute(out_dir)
+	if err != OK and not DirAccess.dir_exists_absolute(out_dir):
+		_fail("cannot create the screenshot folder: " + out_dir)
+		quit(1)
+		return
+	var controls_path := "user://render3d_shots_%d_controls.json" % OS.get_process_id()
+	var settings_path := "user://render3d_shots_%d_settings.json" % OS.get_process_id()
+	_remove_file(controls_path)
+	_remove_file(settings_path)
+	_set_window()
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await process_frame
+	await physics_frame
+	world.set_process(false)
+	world.set_physics_process(false)
+	for shot: Dictionary in SHOTS:
+		await _take_shot(world, shot)
+	world.queue_free()
+	await process_frame
+	_remove_file(controls_path)
+	_remove_file(settings_path)
+	if shots == SHOTS.size():
+		print("3D SHOTS OK ", shots)
+		quit(0)
+	else:
+		_fail("only %d of %d screenshots were written" % [shots, SHOTS.size()])
+		quit(1)
+
+
+func _set_window() -> void:
+	DisplayServer.window_set_size(SIZE)
+	root.size = SIZE
+
+
+func _take_shot(world, shot: Dictionary) -> void:
+	var view := {
+		"name": "Ash",
+		"you": shot["you"],
+		"players_at": shot["players"],
+	}
+	world.apply_server_view(view)
+	world.set_camera_distance(float(shot["distance"]))
+	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))
+	for i in SETTLE_FRAMES:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var image: Image = root.get_texture().get_image()
+	if image == null or image.is_empty():
+		_fail("no image for " + String(shot["name"]))
+		return
+	var path := out_dir.path_join(String(shot["name"]) + ".png")
+	var err := image.save_png(path)
+	if err != OK:
+		_fail("cannot save " + path + " (error " + str(err) + ")")
+		return
+	shots += 1
+	print("SHOT ", path, " ", image.get_size(), " ", FileAccess.get_file_as_bytes(path).size(), " bytes")
+
+
+## Places the camera at one fixed distance, pitch, yaw and look height around
+## the local player. The normal game camera keeps its own 25 degree pitch;
+## these numbers belong to the fixed shot list above.
+func _place_camera(world, distance: float, pitch_deg: float, yaw_deg: float, look_height: float) -> void:
+	var target: Vector3 = world.player.global_position + Vector3(0.0, look_height, 0.0)
+	var pitch := deg_to_rad(pitch_deg)
+	var yaw := deg_to_rad(yaw_deg)
+	var horizontal := distance * cos(pitch)
+	var offset := Vector3(sin(yaw) * horizontal, distance * sin(pitch), cos(yaw) * horizontal)
+	world.camera.global_position = target + offset
+	world.camera.look_at(target, Vector3.UP)
+
+
+func _remove_file(path: String) -> void:
+	for one: String in [path, path + ".bak", path + ".bak.tmp", path + ".tmp"]:
+		if FileAccess.file_exists(one):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(one))
+
+
+func _fail(line: String) -> void:
+	printerr("3D SHOTS FAIL: " + line)

@@ -39,6 +39,26 @@ the 3D ground at the tile the server gives, and other online players appear as
 - Put 3D models in game/art3d/models/ and textures in game/art3d/textures/.
   The drop-in rules are in `game/art3d/README.md`.
 
+## See the 3D world
+
+Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
+docs/screenshots/3d/README.md gives the camera numbers for each shot. The four
+shots are:
+
+- 3d-world-default.png: the default third-person view of one player at 12
+  metres, with a low sun and a long shadow.
+- 3d-world-close.png: a low-angle close view at 6 metres, with the player
+  body, facing mark and name label.
+- 3d-world-far.png: a high-angle far view at 20 metres that shows the small
+  figure in the big world.
+- 3d-world-two-players.png: two player bodies, Ash and Fen, in connected play,
+  with the plain name labels shown above both bodies.
+
+The render3d.yml workflow renders these shots on every push to main inside a
+virtual display, with no editor and no screen needed, and saves them as the
+workflow artifact 3d-world-screenshots. Put your own models in
+game/art3d/models/ and textures in game/art3d/textures/; the next render shows them in the pictures.
+
 ## Move
 
 - Click a free tile to walk there. The server finds the path and moves you one

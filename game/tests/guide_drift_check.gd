@@ -273,6 +273,12 @@ func _check_guide_text(text: String, data: Dictionary, repo_root: String, out: A
 		"60 by 60 metres",
 		"7.3 metres",
 		"75 degrees",
+		"See the 3D world",
+		"docs/screenshots/3d",
+		"3d-world-default.png",
+		"3d-world-two-players.png",
+		"render3d.yml",
+		"next render shows them",
 	]:
 		if text.find(phrase) < 0:
 			out.append("guide is missing the 3D setup phrase: " + phrase)
