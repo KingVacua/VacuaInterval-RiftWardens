@@ -274,7 +274,7 @@ def test_docs_restock_numbers_match_shop_restock_table() -> None:
         assert "backwards clock" in text, path.name
         assert "4 tiles" in text, path.name
     contract = _text(NETWORK_CONTRACT)
-    assert re.search(r'"protocol_version"\s*:\s*24', contract)
+    assert re.search(r'"protocol_version"\s*:\s*25', contract)
     assert "these restock wait fields made protocol 24" in _norm(contract)
 
 

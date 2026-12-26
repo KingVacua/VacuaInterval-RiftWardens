@@ -2,7 +2,7 @@
 
 The restock table lives in game/tables/shop_restock.json. Shop logic reads it
 with an injected clock, restocks on read, writes shop_state.json only when the
-stock count changes, and keeps protocol 24 with the restock wait row fields.
+stock count changes, and keeps the restock wait row fields added at protocol 24.
 """
 
 import json
@@ -108,9 +108,9 @@ def test_state_file_written_only_when_stock_changes():
         assert name in check
 
 
-def test_protocol_is_24_and_shop_view_has_restock_wait():
+def test_protocol_is_25_and_shop_view_has_restock_wait():
     net = NET_CODE.read_text(encoding="utf-8")
-    assert re.search(r"const PROTOCOL_VERSION := 24$", net, re.MULTILINE)
+    assert re.search(r"const PROTOCOL_VERSION := 25$", net, re.MULTILINE)
     contract = load_json(CONTRACT)
     text = json.dumps(contract)
     assert "protocol 24" in text

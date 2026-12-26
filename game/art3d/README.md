@@ -37,7 +37,7 @@ long shadows).
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md lists each shot, its camera numbers and what the
-numbers mean. The ten shots are:
+numbers mean. The twelve shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres.
@@ -51,6 +51,8 @@ numbers mean. The ten shots are:
 - 3d-town-two-players-street.png: two players on the town street.
 - 3d-town-night.png: the night look at the square.
 - 3d-town-wall-corner.png: a close view of a wall corner at 5.5 metres.
+- 3d-town-prompt-square.png: the action prompt on screen at the square.
+- 3d-town-interior.png: the simple interior room with the door back out.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,

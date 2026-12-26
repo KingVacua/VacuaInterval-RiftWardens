@@ -365,6 +365,9 @@ func _prop_shape(kind: String) -> Node3D:
 
 
 func _build_square() -> void:
+	if map.mark.x < 0 or map.mark.y < 0:
+		square_marker = null
+		return
 	var slot_path := String(slot_models.get(SQUARE_KIND, ""))
 	if not slot_path.is_empty():
 		var loaded: Node = DropIn.load_model(slot_path)

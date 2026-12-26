@@ -168,6 +168,35 @@ blocked tile next to the player read clearly.
 - Look height: 1.6 m above the ground
 - Camera height: about 3.7 m above the ground
 
+### Prompt on screen at the square
+
+![Prompt on screen at the square](3d-town-prompt-square.png)
+
+Connected play at the square: the action prompt line names the action and the
+interact key, the square marker sits under the player and the townsperson
+stands nearby.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 18 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.4 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### Interior room
+
+![Interior room inside a town building](3d-town-interior.png)
+
+The simple interior room inside a town building: pavement floor, walls, the
+door back to the street and the prompt for the way out.
+
+- Town lighting: Day
+- Camera distance: 7 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 3.7 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.

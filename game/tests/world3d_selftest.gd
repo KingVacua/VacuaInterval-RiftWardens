@@ -51,6 +51,7 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_drop_in_model_and_texture(world, tree, fail)
 	await _test_world_runs_with_no_art(root, tree, controls_path, settings_path, fail)
 	await _test_connected_client_spawns_in_3d(root, tree, controls_path, settings_path, fail)
+	await _test_town_actions_and_interior(root, tree, controls_path, settings_path, fail)
 	_test_main_scene_opens_the_3d_world(fail)
 	_test_manual_lists_the_3d_setup(fail)
 	world.queue_free()
@@ -561,6 +562,272 @@ static func _test_connected_client_spawns_in_3d(
 	await tree.process_frame
 
 
+
+static func _town_view_tile(view: Dictionary) -> Vector2i:
+	var you_raw: Variant = view.get("you", null)
+	if typeof(you_raw) == TYPE_DICTIONARY:
+		var you: Dictionary = you_raw
+		return Vector2i(int(you.get("x", -1)), int(you.get("y", -1)))
+	return Vector2i(-1, -1)
+
+
+static func _test_town_actions_and_interior(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		fail.call("the world rules did not start for the town action check: " + str(rules.errors))
+		return
+	rules.join("Ash", 1)
+	var join_view: Dictionary = rules.view("Ash")
+	var actions_raw: Variant = join_view.get("town_actions", null)
+	if typeof(actions_raw) != TYPE_ARRAY:
+		fail.call("the town view has no town_actions array")
+		return
+	var kinds := {}
+	var well_entry := {}
+	var sign_entry := {}
+	var talk_entry := {}
+	var doors: Array = []
+	for raw: Variant in actions_raw:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		var kind := String(entry.get("kind", ""))
+		kinds[kind] = int(kinds.get(kind, 0)) + 1
+		if kind == "well":
+			well_entry = entry
+		elif kind == "sign":
+			sign_entry = entry
+		elif kind == "talk":
+			talk_entry = entry
+		elif kind == "door":
+			doors.append(entry)
+	if doors.size() != 2 or int(kinds.get("well", 0)) != 1 or int(kinds.get("sign", 0)) != 1 or int(kinds.get("talk", 0)) != 1:
+		fail.call("the town view actions do not cover two doors, one well, one sign and one talk: " + str(kinds))
+		return
+	var town_map = rules._map_of("town")
+	if Vector2i(int(well_entry.get("x", -1)), int(well_entry.get("y", -1))) != town_map.mark:
+		fail.call("the well action is not on the square marker tile")
+	if Vector2i(int(sign_entry.get("x", -1)), int(sign_entry.get("y", -1))) != Vector2i(15, 11):
+		fail.call("the sign action is not on the town map sign tile")
+	for raw: Variant in doors:
+		var door: Dictionary = raw
+		var door_tile := Vector2i(int(door.get("x", -1)), int(door.get("y", -1)))
+		if town_map.tile_at(door_tile.x, door_tile.y) != "door":
+			fail.call("a door action is not on a town map door tile: " + str(door_tile))
+	var talk_tile := Vector2i(int(talk_entry.get("x", -1)), int(talk_entry.get("y", -1)))
+	if not town_map.walkable(talk_tile.x, talk_tile.y):
+		fail.call("the townsperson tile is not walkable: " + str(talk_tile))
+	if int(join_view.get("town_action_radius", 0)) <= 0:
+		fail.call("the town view has no positive town_action_radius")
+
+	# Out of reach: every town action is refused by the server and changes nothing.
+	rules.players["Ash"]["x"] = 1
+	rules.players["Ash"]["y"] = 1
+	var role := String(rules.players["Ash"]["role"])
+	var full: int = rules._full_health("Ash")
+	var low := maxi(0, full - 3)
+	rules.party["health"][role] = low
+	var seq := 0
+	for case: Dictionary in [
+		{"action": "town_talk", "payload": {}, "line": "too far to talk"},
+		{"action": "town_drink", "payload": {}, "line": "too far to drink"},
+		{"action": "town_read_sign", "payload": {}, "line": "too far to read the sign"},
+		{"action": "town_enter", "payload": {"door": "town_door_1"}, "line": "too far to enter"},
+		{"action": "town_leave", "payload": {}, "line": "that is not on this map"},
+	]:
+		seq += 1
+		var refused: Dictionary = rules.handle("Ash", String(case["action"]), case["payload"], seq)
+		if String(refused.get("ignored", "")) != String(case["line"]):
+			fail.call(
+				"the server did not refuse "
+				+ String(case["action"])
+				+ " out of reach: "
+				+ str(refused.get("ignored", ""))
+			)
+	if int(rules._health_of("Ash")) != low:
+		fail.call("an out-of-reach drink changed health")
+	if rules._map_of_player("Ash") != "town":
+		fail.call("an out-of-reach enter changed the map")
+
+	# Prompt shows in range with the keyboard key and hides out of range.
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	rules.players["Ash"]["x"] = talk_tile.x
+	rules.players["Ash"]["y"] = talk_tile.y
+	var near_view: Dictionary = rules.view("Ash")
+	world.apply_server_view(near_view)
+	await tree.process_frame
+	if not world.prompt_visible():
+		fail.call("the town prompt is not shown in range of the townsperson")
+	elif world.prompt_line().find("E: Talk to Townsperson 1") < 0:
+		fail.call("the keyboard prompt is wrong: " + world.prompt_line())
+	var near_choice: Dictionary = world.current_interaction()
+	if String(near_choice.get("action", "")) != "town_talk":
+		fail.call("the prompt in range does not name town_talk: " + str(near_choice))
+	rules.players["Ash"]["x"] = 1
+	rules.players["Ash"]["y"] = 1
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	if world.prompt_visible() or not world.prompt_line().is_empty():
+		fail.call("the town prompt is still shown out of range: " + world.prompt_line())
+	if not world.current_interaction().is_empty():
+		fail.call("the town interaction is still set out of range")
+	# Rebinding and the controller button show in the prompt.
+	world.controls.set_binding("interact", "keyboard", {"kind": "key", "code": KEY_Q}, true)
+	world.controls.active_device = "keyboard"
+	rules.players["Ash"]["x"] = talk_tile.x
+	rules.players["Ash"]["y"] = talk_tile.y
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	if world.prompt_line().find("Q: Talk to Townsperson 1") < 0:
+		fail.call("the prompt did not follow the rebound key: " + world.prompt_line())
+	world.controls.active_device = "controller"
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	if world.prompt_line().find("A: Talk to Townsperson 1") < 0:
+		fail.call("the prompt did not show the controller button: " + world.prompt_line())
+	world.controls.reset_action("interact")
+	world.controls.active_device = "keyboard"
+	if world.town_actors == null or world.town_actors.get_child_count() != 1:
+		fail.call("the 3D town did not place one townsperson figure near the square")
+	world.queue_free()
+	await tree.process_frame
+
+	# Connected client: the interact key sends the prompt action to the server
+	# and the client shows the server answer line.
+	var client = ClientScene.instantiate()
+	client.address = ""
+	client.controls_path = controls_path
+	client.settings_path = settings_path
+	root.add_child(client)
+	await tree.process_frame
+	var sent: Array = []
+	client.link = func(message: Dictionary) -> void: sent.append(message)
+	client.receive_view(rules.view("Ash"))
+	await tree.process_frame
+	client._handle_town_action("interact", InputEventAction.new())
+	if sent.is_empty():
+		fail.call("the client interact key sent nothing in the 3D town")
+	elif String((sent[-1] as Dictionary).get("action", "")) != "town_talk":
+		fail.call("the client interact key did not send town_talk: " + str(sent[-1]))
+	client.queue_free()
+	await tree.process_frame
+
+	# Talk: the server answers from the data by name and time of day.
+	var expected_lines: Dictionary = rules.town_actions.lines_by_period
+	for hour: int in [7, 13, 19, 23]:
+		var period: String = rules.town_actions.period_at(hour * 60)
+		rules.env.set_total_minutes(1 * 1440 + hour * 60 + 10)
+		seq += 1
+		var talked: Dictionary = rules.handle("Ash", "town_talk", {}, seq)
+		if String(talked.get("ignored", "")) != "":
+			fail.call("the server refused town_talk in range: " + str(talked.get("ignored", "")))
+			continue
+		var talk_line := String((talked["view"] as Dictionary).get("line", ""))
+		if not (expected_lines.get(period, []) as Array).has(talk_line):
+			fail.call(
+				"the talk line is not from the " + period + " data: " + talk_line
+			)
+
+	# Sign: the line names the town and the square marker tile.
+	rules.players["Ash"]["x"] = 15
+	rules.players["Ash"]["y"] = 12
+	seq += 1
+	var read: Dictionary = rules.handle("Ash", "town_read_sign", {}, seq)
+	var sign_line := String((read["view"] as Dictionary).get("line", ""))
+	if String(read.get("ignored", "")) != "":
+		fail.call("the server refused town_read_sign in range: " + str(read.get("ignored", "")))
+	elif sign_line.find("PLACEHOLDER: Town") < 0 or sign_line.find("square marker") < 0 or sign_line.find("16, 13") < 0:
+		fail.call("the sign line does not name the town and square marker: " + sign_line)
+
+	# Drink: restores a little health, then holds the server cooldown.
+	rules.players["Ash"]["x"] = 16
+	rules.players["Ash"]["y"] = 13
+	rules.party["health"][role] = low
+	seq += 1
+	var drank: Dictionary = rules.handle("Ash", "town_drink", {}, seq)
+	if String(drank.get("ignored", "")) != "":
+		fail.call("the server refused town_drink in range: " + str(drank.get("ignored", "")))
+	var after_drink: int = rules._health_of("Ash")
+	if after_drink <= low:
+		fail.call("drinking at the well did not restore health: " + str(after_drink))
+	rules.party["health"][role] = low
+	seq += 1
+	var too_soon: Dictionary = rules.handle("Ash", "town_drink", {}, seq)
+	if String(too_soon.get("ignored", "")) != "the well needs a moment":
+		fail.call("the well cooldown did not refuse a second drink: " + str(too_soon.get("ignored", "")))
+	if int(rules._health_of("Ash")) != low:
+		fail.call("a refused second drink changed health")
+	var now_minutes: int = int(rules.env.total_minutes())
+	rules.env.set_total_minutes(now_minutes + rules.town_actions.well_cooldown)
+	seq += 1
+	var drank_again: Dictionary = rules.handle("Ash", "town_drink", {}, seq)
+	if String(drank_again.get("ignored", "")) != "":
+		fail.call("the well did not allow a drink after the cooldown: " + str(drank_again.get("ignored", "")))
+	if int(rules._health_of("Ash")) <= low:
+		fail.call("the drink after the cooldown did not restore health")
+
+	# Enter a building: the interior room loads, walking works inside, and the
+	# door back returns the player to the street beside the used door.
+	rules.players["Ash"]["x"] = 9
+	rules.players["Ash"]["y"] = 11
+	seq += 1
+	var entered: Dictionary = rules.handle("Ash", "town_enter", {"door": "town_door_1"}, seq)
+	var inside_view: Dictionary = entered.get("view", {})
+	if String(entered.get("ignored", "")) != "":
+		fail.call("the server refused town_enter in range: " + str(entered.get("ignored", "")))
+	elif String(inside_view.get("map", "")) != "interior":
+		fail.call("town_enter did not move the player into the interior room: " + str(inside_view.get("map", "")))
+	elif _town_view_tile(inside_view) != Vector2i(4, 2):
+		fail.call("town_enter did not use the interior enter tile: " + str(_town_view_tile(inside_view)))
+	var inside_actions: Variant = inside_view.get("town_actions", null)
+	var has_exit := false
+	if typeof(inside_actions) == TYPE_ARRAY:
+		for raw: Variant in inside_actions:
+			if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("kind", "")) == "exit":
+				has_exit = true
+	if not has_exit:
+		fail.call("the interior view has no door back action")
+	if rules._map_of_player("Ash") != "interior" or rules._map_of("interior") == null:
+		fail.call("the interior map did not load on the server")
+	seq += 1
+	var inside_walk: Dictionary = rules.handle("Ash", "walk", {"to": {"x": 4, "y": 4}}, seq)
+	if String(inside_walk.get("ignored", "")) != "":
+		fail.call("walking inside the interior room was refused: " + str(inside_walk.get("ignored", "")))
+	for _step in 4:
+		rules.step()
+	if _town_view_tile(rules.view("Ash")) != Vector2i(4, 4):
+		fail.call("the player did not walk inside the interior room: " + str(_town_view_tile(rules.view("Ash"))))
+	rules.players["Ash"]["x"] = 4
+	rules.players["Ash"]["y"] = 7
+	seq += 1
+	var far_exit: Dictionary = rules.handle("Ash", "town_leave", {}, seq)
+	if String(far_exit.get("ignored", "")) != "too far to leave":
+		fail.call("town_leave out of reach was not refused: " + str(far_exit.get("ignored", "")))
+	if rules._map_of_player("Ash") != "interior":
+		fail.call("a refused town_leave changed the map")
+	rules.players["Ash"]["x"] = 4
+	rules.players["Ash"]["y"] = 2
+	seq += 1
+	var left: Dictionary = rules.handle("Ash", "town_leave", {}, seq)
+	var street_view: Dictionary = left.get("view", {})
+	if String(left.get("ignored", "")) != "":
+		fail.call("the server refused town_leave in range: " + str(left.get("ignored", "")))
+	elif String(street_view.get("map", "")) != "town":
+		fail.call("town_leave did not return the player to town: " + str(street_view.get("map", "")))
+	elif _town_view_tile(street_view) != Vector2i(9, 11):
+		fail.call("town_leave did not return beside the used door: " + str(_town_view_tile(street_view)))
+	if town_map != null and not town_map.walkable(_town_view_tile(street_view).x, _town_view_tile(street_view).y):
+		fail.call("town_leave returned the player to a blocked street tile")
+	if String(street_view.get("line", "")).find("street") < 0:
+		fail.call("town_leave has no plain street answer line: " + String(street_view.get("line", "")))
+
+
 static func _test_main_scene_opens_the_3d_world(fail: Callable) -> void:
 	var main_source := FileAccess.get_file_as_string("res://main.gd")
 	if main_source.find("res://world3d/world_3d.tscn") < 0:
@@ -599,11 +866,15 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-town-two-players-street.png",
 		"3d-town-night.png",
 		"3d-town-wall-corner.png",
+		"3d-town-prompt-square.png",
+		"3d-town-interior.png",
 		"Town lighting",
 		"night option",
-		"ten shots",
+		"twelve shots",
 		"render3d.yml",
 		"next render shows them",
+		"Acting in the town",
+		"protocol is now 25",
 	]:
 		if guide.find(phrase) < 0:
 			fail.call("the player guide is missing the 3D setup phrase: " + phrase)
@@ -618,6 +889,8 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"60 by 60 metres",
 		"7.3 metres",
 		"75 degrees",
+		"Acting in the town",
+		"protocol is now 25",
 	]:
 		if controls_doc.find(phrase) < 0:
 			fail.call("the controls manual is missing the 3D setup phrase: " + phrase)
@@ -638,6 +911,8 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-town-two-players-street.png",
 		"3d-town-night.png",
 		"3d-town-wall-corner.png",
+		"3d-town-prompt-square.png",
+		"3d-town-interior.png",
 		"Town lighting",
 		"night option",
 		"render3d.yml",

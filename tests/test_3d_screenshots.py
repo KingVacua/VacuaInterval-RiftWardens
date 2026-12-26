@@ -30,12 +30,14 @@ SHOT_NAMES = [
     "3d-town-two-players-street.png",
     "3d-town-night.png",
     "3d-town-wall-corner.png",
+    "3d-town-prompt-square.png",
+    "3d-town-interior.png",
 ]
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
 class TestShots:
-    def test_all_ten_pictures_are_real_and_small(self):
+    def test_all_twelve_pictures_are_real_and_small(self):
         for name in SHOT_NAMES:
             path = SHOTS / name
             assert path.is_file(), name

@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 24). A client with another version gets
+`PROTOCOL_VERSION`, now 25). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -1066,3 +1066,32 @@ function, so a solo run and a server run cannot drift apart.
 With no server, the game runs as it always has: `game/chapters/chapter_runner.gd`
 holds the state and calls the same rule functions. Nothing about solo play needs
 a server, an account or a login.
+
+## Town actions in the 3D town
+
+`game/server/world_town_actions.gd` owns the playable town actions from
+`game/world/town_actions.json`. The two building doors come from the town map
+door tiles, the well sits on the town map mark tile (the square marker), the
+sign sits on the town map sign tile and the townsperson stands on one walkable
+tile near the square. The view carries a top-level `town_actions` array (id,
+kind, name, x, y only) and `town_action_radius`; both are empty or zero off
+town and the interior room. These fields make protocol 25.
+
+The server checks the map, the reach and the busy state on every action and
+answers with one plain line: `town_talk` (alias `talk_townsperson`) picks a
+line by person name and time of day period from the data and refuses with
+`too far to talk`; `town_drink` (alias `drink`) restores `well_health` through
+the existing party health rules, keeps `well_cooldown` real seconds on the
+server per character and refuses with `too far to drink`, `the well needs a
+moment` or the existing full health line; `town_read_sign` (alias
+`read_sign`) answers with the town name and square marker tile and refuses
+with `too far to read the sign`; `town_enter` (alias `enter_building`) moves
+the player into the interior room map `game/world/interior.txt` with the
+street tile beside the used door stored for the door back and refuses with
+`too far to enter` or `that is not on this map`; `town_leave` (alias
+`leave_building`) returns the player from the interior room to the street
+beside the door and refuses with `too far to leave`. The interior map is
+registered in the server maps at start, so serving, saving beside `x` and `y`,
+walking inside and restoring work the same way as the other maps. The client
+prompt shows the interactive key from the existing Use / interact binding.
+Headless tests live in `game/tests/world3d_selftest.gd`.

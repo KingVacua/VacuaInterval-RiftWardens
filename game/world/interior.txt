@@ -1,0 +1,16 @@
+# name: interior
+# time: day
+# legend: = pavement
+# legend: W wall
+# legend: + door
+# height: wall 2
+# map
+WWWW+WWWW
+W=======W
+W=======W
+W=======W
+W=======W
+W=======W
+W=======W
+W=======W
+WWWWWWWWW
