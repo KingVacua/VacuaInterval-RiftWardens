@@ -1,0 +1,259 @@
+extends RefCounted
+## Headless checks for the 3D world. world3d_check.gd and world_check.gd both
+## run this one suite.
+##
+## The checks prove the 3D scene loads, has a ground plane with collision, a
+## light, a third-person camera and a 3D player body, and that the player
+## moves. They also prove the camera distance can be changed in play and in
+## Options, 3D models and textures drop in from a folder, the main scene opens
+## the 3D world, and the manuals list the 3D setup.
+
+const World3DScene := preload("res://world3d/world_3d.tscn")
+const DropIn := preload("res://art3d/drop_in.gd")
+const CameraRig := preload("res://world/camera_rig.gd")
+const Controls := preload("res://controls/controls.gd")
+const FIXTURE_MODELS := "res://tests/fixtures/art3d/models"
+const FIXTURE_TEXTURES := "res://tests/fixtures/art3d/textures"
+
+
+static func run(root: Node, fail: Callable) -> void:
+	var controls_path := _temp_path("controls")
+	var settings_path := _temp_path("settings")
+	_remove_file(controls_path)
+	_remove_file(settings_path)
+	var tree := root.get_tree()
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	await tree.physics_frame
+	_test_scene_has_3d_space(world, fail)
+	_test_ground_is_a_plane_with_collision(world, fail)
+	_test_light_and_camera(world, fail)
+	_test_player_body_is_3d(world, fail)
+	_test_drop_in_folders_exist_and_load(world, fail)
+	await _test_player_moves_and_camera_follows(world, tree, fail)
+	await _test_camera_distance_changes_in_play(world, tree, fail)
+	await _test_drop_in_model_and_texture(world, tree, fail)
+	_test_main_scene_opens_the_3d_world(fail)
+	_test_manual_lists_the_3d_setup(fail)
+	world.queue_free()
+	await tree.process_frame
+	_remove_file(controls_path)
+	_remove_file(settings_path)
+
+
+static func _temp_path(tag: String) -> String:
+	return "user://world3d_selftest_" + str(OS.get_process_id()) + "_" + tag + ".json"
+
+
+static func _remove_file(path: String) -> void:
+	for one: String in [path, path + ".bak", path + ".bak.tmp", path + ".tmp"]:
+		if FileAccess.file_exists(one):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(one))
+
+
+static func _test_scene_has_3d_space(world: Node, fail: Callable) -> void:
+	if not world is Node3D:
+		fail.call("the 3D world scene root is not a Node3D")
+
+
+static func _test_ground_is_a_plane_with_collision(world: Node, fail: Callable) -> void:
+	if world.ground == null or not world.ground is StaticBody3D:
+		fail.call("the 3D world has no StaticBody3D ground")
+		return
+	var shape_node: CollisionShape3D = world.ground.get_node_or_null("Collision")
+	if shape_node == null or shape_node.shape == null:
+		fail.call("the 3D ground has no collision shape")
+	if world.ground_mesh == null or world.ground_mesh.mesh == null:
+		fail.call("the 3D ground has no mesh")
+		return
+	if not world.ground_mesh.mesh is PlaneMesh:
+		fail.call("the 3D ground is not a plane")
+		return
+	var size: Vector2 = (world.ground_mesh.mesh as PlaneMesh).size
+	if size.x <= 0.0 or size.y <= 0.0:
+		fail.call("the 3D ground plane has no size: " + str(size))
+
+
+static func _test_light_and_camera(world: Node, fail: Callable) -> void:
+	if world.sun == null or not world.sun is DirectionalLight3D:
+		fail.call("the 3D world has no DirectionalLight3D")
+	elif not world.sun.shadow_enabled:
+		fail.call("the 3D world sun has shadows off in the default look")
+	var environment: WorldEnvironment = world.get_node_or_null("Environment")
+	if environment == null or environment.environment == null:
+		fail.call("the 3D world has no WorldEnvironment")
+	if world.camera == null or not world.camera is Camera3D:
+		fail.call("the 3D world has no Camera3D")
+	elif not world.camera.current:
+		fail.call("the 3D camera is not the current camera")
+	if world.camera_offset_distance() <= 1.0:
+		fail.call("the third-person camera is not behind the player")
+	if not is_equal_approx(world.camera_offset_distance(), world.camera_distance):
+		fail.call(
+			"the camera distance does not match the setting: "
+			+ str(world.camera_offset_distance())
+			+ " not "
+			+ str(world.camera_distance)
+		)
+
+
+static func _test_player_body_is_3d(world: Node, fail: Callable) -> void:
+	if world.player == null or not world.player is CharacterBody3D:
+		fail.call("the 3D world has no CharacterBody3D player")
+		return
+	var shape_node: CollisionShape3D = world.player.get_node_or_null("Collision")
+	if shape_node == null or shape_node.shape == null:
+		fail.call("the 3D player has no collision shape")
+	if world.player_body == null or world.player_body.mesh == null:
+		fail.call("the 3D player has no body mesh")
+		return
+	if not world.player_body.mesh is CapsuleMesh:
+		fail.call("the 3D player body is not a 3D capsule mesh")
+	if world.player.global_position.y <= 0.0 or world.player.global_position.y > 2.0:
+		fail.call("the 3D player does not stand on the ground: " + str(world.player.global_position))
+
+
+static func _test_drop_in_folders_exist_and_load(world: Node, fail: Callable) -> void:
+	for dir_path: String in [DropIn.MODEL_DIR, DropIn.TEXTURE_DIR, world.model_dir, world.texture_dir]:
+		var abs_path := ProjectSettings.globalize_path(dir_path)
+		if not DirAccess.dir_exists_absolute(abs_path):
+			fail.call("the 3D drop-in folder is missing: " + dir_path)
+	if world.get_node_or_null("Models") == null:
+		fail.call("the 3D world has no Models drop-in node")
+	if not world.loaded_models.is_empty():
+		fail.call("the shipped 3D drop-in folder is not empty: " + str(world.loaded_models))
+
+
+static func _test_player_moves_and_camera_follows(world: Node, tree: SceneTree, fail: Callable) -> void:
+	var start: Vector3 = world.player.global_position
+	var camera_start: Vector3 = world.camera.global_position
+	Input.action_press("move_right")
+	for i in 14:
+		await tree.physics_frame
+	Input.action_release("move_right")
+	var moved: Vector3 = world.player.global_position
+	if moved.x <= start.x + 0.2:
+		fail.call("the 3D player did not move right: " + str(start) + " to " + str(moved))
+	if absf(moved.z - start.z) > 0.5:
+		fail.call("the 3D player drifted on the wrong axis: " + str(moved))
+	if moved.y <= 0.0 or moved.y > 2.0:
+		fail.call("the 3D player fell through or left the ground: " + str(moved))
+	if world.camera.global_position.x <= camera_start.x + 0.1:
+		fail.call("the third-person camera did not follow the player: " + str(world.camera.global_position))
+	var camera_after: Vector3 = world.camera.global_position
+	Input.action_press("move_up")
+	for i in 14:
+		await tree.physics_frame
+	Input.action_release("move_up")
+	var moved_up: Vector3 = world.player.global_position
+	if moved_up.z >= moved.z - 0.2:
+		fail.call("the 3D player did not move up in the world: " + str(moved_up))
+	if world.camera.global_position.z >= camera_after.z - 0.1:
+		fail.call("the camera did not follow the player on the second axis: " + str(world.camera.global_position))
+
+
+static func _test_camera_distance_changes_in_play(world: Node, tree: SceneTree, fail: Callable) -> void:
+	var before: float = world.camera_offset_distance()
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	world._unhandled_input(wheel)
+	await tree.process_frame
+	var closer: float = world.camera_offset_distance()
+	if closer >= before - 0.1:
+		fail.call("mouse wheel up did not move the third-person camera closer: " + str(before) + " to " + str(closer))
+	if not is_equal_approx(world.camera_distance, CameraRig.DISTANCE_DEFAULT - 1.0):
+		fail.call("the camera zoom in action did not change the camera distance: " + str(world.camera_distance))
+	if not is_equal_approx(float(world.settings.get_value("camera_distance")), world.camera_distance):
+		fail.call("the 3D camera distance was not saved in the options value")
+	var key := InputEventKey.new()
+	key.keycode = KEY_BRACKETLEFT
+	key.pressed = true
+	world._unhandled_input(key)
+	await tree.process_frame
+	var farther: float = world.camera_offset_distance()
+	if farther <= closer + 0.1:
+		fail.call("the camera zoom out key did not move the camera farther: " + str(farther))
+	if not is_equal_approx(world.camera_distance, CameraRig.DISTANCE_DEFAULT):
+		fail.call("the camera zoom out key did not restore the default distance: " + str(world.camera_distance))
+	world.set_camera_distance(99.0)
+	if not is_equal_approx(world.camera_distance, CameraRig.DISTANCE_MAX):
+		fail.call("camera distance did not clamp at the high end: " + str(world.camera_distance))
+	world.set_camera_distance(CameraRig.DISTANCE_DEFAULT)
+	# The action map has both camera actions with keyboard, mouse and controller defaults.
+	for action_id: String in ["camera_zoom_in", "camera_zoom_out"]:
+		if Controls.action_def(action_id).is_empty():
+			fail.call("the controls map has no action: " + action_id)
+
+
+static func _test_drop_in_model_and_texture(world: Node, tree: SceneTree, fail: Callable) -> void:
+	world.model_dir = FIXTURE_MODELS
+	world.texture_dir = FIXTURE_TEXTURES
+	world.reload_drop_ins()
+	await tree.process_frame
+	if world.loaded_models.size() != 1:
+		fail.call("the 3D drop-in folder did not load its model: " + str(world.loaded_models))
+	elif not String(world.loaded_models[0]).ends_with("drop_in_tree.tscn"):
+		fail.call("the 3D drop-in loaded the wrong model: " + str(world.loaded_models))
+	if world.models.get_child_count() != 1:
+		fail.call("the loaded 3D model is not under the Models node")
+	else:
+		var model: Node = world.models.get_child(0)
+		if model.get_node_or_null("Trunk") == null:
+			fail.call("the loaded 3D model lost its mesh node")
+	var ground_material: Material = world.ground_mesh.get_active_material(0)
+	if not ground_material is StandardMaterial3D:
+		fail.call("the ground has no material for the drop-in texture")
+	elif (ground_material as StandardMaterial3D).albedo_texture == null:
+		fail.call("the ground texture did not drop in from the textures folder")
+	var player_material: Material = world.player_body.get_active_material(0)
+	if not player_material is StandardMaterial3D:
+		fail.call("the player body has no material for the drop-in texture")
+	elif (player_material as StandardMaterial3D).albedo_texture == null:
+		fail.call("the player texture did not drop in from the textures folder")
+	world.model_dir = DropIn.MODEL_DIR
+	world.texture_dir = DropIn.TEXTURE_DIR
+	world.reload_drop_ins()
+	await tree.process_frame
+
+
+static func _test_main_scene_opens_the_3d_world(fail: Callable) -> void:
+	var main_source := FileAccess.get_file_as_string("res://main.gd")
+	if main_source.find("res://world3d/world_3d.tscn") < 0:
+		fail.call("main.gd does not load the 3D world scene")
+	if main_source.find("add_child") < 0:
+		fail.call("main.gd does not add the 3D world scene to the game")
+	var project := FileAccess.get_file_as_string("res://project.godot")
+	if project.find("Unacceptable Online") < 0:
+		fail.call("the project title is not Unacceptable Online")
+
+
+static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
+	var guide := FileAccess.get_file_as_string(
+		ProjectSettings.globalize_path("res://").path_join("../docs/PLAY-GUIDE.md").simplify_path()
+	)
+	for phrase: String in [
+		"3D world",
+		"third-person camera",
+		"3D player body",
+		"Camera distance",
+		"rebind",
+		"game/art3d/README.md",
+	]:
+		if guide.find(phrase) < 0:
+			fail.call("the player guide is missing the 3D setup phrase: " + phrase)
+	var controls_doc := FileAccess.get_file_as_string(
+		ProjectSettings.globalize_path("res://").path_join("../docs/CONTROLS.md").simplify_path()
+	)
+	for phrase: String in ["Camera zoom in", "Camera zoom out", "3D world"]:
+		if controls_doc.find(phrase) < 0:
+			fail.call("the controls manual is missing the 3D setup phrase: " + phrase)
+	var options_doc := FileAccess.get_file_as_string(
+		ProjectSettings.globalize_path("res://").path_join("../docs/OPTIONS.md").simplify_path()
+	)
+	for phrase: String in ["third-person camera", "3D world"]:
+		if options_doc.find(phrase) < 0:
+			fail.call("the options manual is missing the 3D setup phrase: " + phrase)

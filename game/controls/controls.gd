@@ -48,7 +48,7 @@ const BASE_ACTIONS := [
 	{
 		"id": "move_up",
 		"name": "Move up",
-		"description": "Walk one tile up.",
+		"description": "Move the character up.",
 		"section": "Movement",
 		"contexts": ["town"],
 		"keyboard": [{"kind": "key", "code": KEY_W}],
@@ -57,7 +57,7 @@ const BASE_ACTIONS := [
 	{
 		"id": "move_down",
 		"name": "Move down",
-		"description": "Walk one tile down.",
+		"description": "Move the character down.",
 		"section": "Movement",
 		"contexts": ["town"],
 		"keyboard": [{"kind": "key", "code": KEY_S}],
@@ -66,7 +66,7 @@ const BASE_ACTIONS := [
 	{
 		"id": "move_left",
 		"name": "Move left",
-		"description": "Walk one tile left.",
+		"description": "Move the character left.",
 		"section": "Movement",
 		"contexts": ["town"],
 		"keyboard": [{"kind": "key", "code": KEY_A}],
@@ -75,11 +75,29 @@ const BASE_ACTIONS := [
 	{
 		"id": "move_right",
 		"name": "Move right",
-		"description": "Walk one tile right.",
+		"description": "Move the character right.",
 		"section": "Movement",
 		"contexts": ["town"],
 		"keyboard": [{"kind": "key", "code": KEY_D}],
 		"controller": [{"kind": "joy_axis", "axis": JOY_AXIS_LEFT_X, "value": 1.0}],
+	},
+	{
+		"id": "camera_zoom_in",
+		"name": "Camera zoom in",
+		"description": "Move the third-person camera closer to the player.",
+		"section": "Movement",
+		"contexts": ["town"],
+		"keyboard": [{"kind": "key", "code": KEY_BRACKETRIGHT}],
+		"controller": [{"kind": "joy_axis", "axis": JOY_AXIS_RIGHT_X, "value": 1.0}],
+	},
+	{
+		"id": "camera_zoom_out",
+		"name": "Camera zoom out",
+		"description": "Move the third-person camera farther from the player.",
+		"section": "Movement",
+		"contexts": ["town"],
+		"keyboard": [{"kind": "key", "code": KEY_BRACKETLEFT}],
+		"controller": [{"kind": "joy_axis", "axis": JOY_AXIS_RIGHT_X, "value": -1.0}],
 	},
 	{
 		"id": "interact",

@@ -58,7 +58,7 @@ const COMMANDS := [
 	"use_exit",
 ]
 const KEY_WORDS := [
-	"J", "W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0", "K", "V"]
+	"J", "W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0", "K", "V", "O", "Start", "[", "]"]
 const STATE_WORDS := ["taken", "ready", "open", "closed", "lit"]
 
 var failures: Array = []
@@ -259,6 +259,17 @@ func _check_guide_text(text: String, data: Dictionary, repo_root: String, out: A
 		out.append("guide no longer says the nearby reach is four tiles")
 	elif WorldInteractives.INTERACTIVE_DISTANCE != 4:
 		out.append("guide says four tiles but INTERACTIVE_DISTANCE is " + str(WorldInteractives.INTERACTIVE_DISTANCE))
+	# Keep the 3D setup in the player guide.
+	for phrase: String in [
+		"3D world",
+		"third-person camera",
+		"3D player body",
+		"Camera distance",
+		"rebind",
+		"game/art3d/README.md",
+	]:
+		if text.find(phrase) < 0:
+			out.append("guide is missing the 3D setup phrase: " + phrase)
 
 
 func _check_token(token: String, data: Dictionary, out: Array) -> void:

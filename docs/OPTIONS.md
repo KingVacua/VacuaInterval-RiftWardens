@@ -80,15 +80,14 @@ quality preset and matches the current picture.
   of rain and weather streaks drawn in town and fights.
 - **Texture filtering** is Nearest (sharp pixels) or Linear (smooth).
 - **Pixel snap** snaps drawn 2D transforms and vertices to the screen grid.
-- **Map zoom and view range** is 0.75x to 1.50x. In this 2D game, map zoom
-  changes how much of the map fits on screen and the drawn area, and clips the
-  view when zoomed in. True 3D view distance comes later.
-- **Camera distance** sets how far the follow camera sits from the player, from
-  6 to 20 tiles. A closer camera shows larger tiles; the default is 12 tiles.
-  The follow camera keeps the player in the safe part of the screen and fades
-  walls, roofs or trees between the camera and the player. Tile size stays a
-  whole number of pixels and the camera origin snaps to whole pixels, so tile
-  edges stay sharp at every distance.
+- **Map zoom and view range** is 0.75x to 1.50x for the 2D town map. Map zoom changes the 2D town map view: how much of the map fits on screen and the drawn area, and it clips the view when zoomed in. In the 3D world, the camera distance sets how far the third-person camera sits behind the player.
+- **Camera distance** sets how far the third-person camera sits behind the
+  player in the 3D world, from 6 to 20 metres. The default is 12 metres. In
+  the 3D world you can also change it in play with the Camera zoom in and
+  Camera zoom out actions or the mouse wheel. The older 2D town map uses the
+  same value as its follow-camera distance; it keeps the player in the safe
+  part of the screen and fades walls, roofs or trees between the camera and
+  the player, with whole-pixel tile edges at every distance.
 - **Camera pitch** tilts the follow camera to one of two fixed angles: Low
   (35 degrees) or High (55 degrees). The default is Low. A bad saved value
   falls back to the default with one plain load note. The town map carries the
@@ -140,7 +139,7 @@ choose lower updates in the background if that happens.
 | Texture filtering | `texture_filter` | Graphics | Linear (smooth) | Nearest (sharp pixels), Linear (smooth) |
 | Pixel snap | `pixel_snap` | Graphics | Off | On, Off |
 | Map zoom and view range | `view_zoom` | Graphics | 1.00x | 0.75x to 1.50x (step 0.05x) |
-| Camera distance | `camera_distance` | Graphics | 12 tiles | 6 to 20 tiles (step 1) |
+| Camera distance | `camera_distance` | Graphics | 12 m | 6 to 20 metres (step 1) |
 | Camera pitch | `camera_pitch` | Graphics | Low (35 degrees) | Low (35 degrees), High (55 degrees) |
 | Background updates | `background_behavior` | Performance | Run full speed | Run full speed, Lower updates in background |
 | Performance readout | `performance_readout` | Performance | Off | On, Off |

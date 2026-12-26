@@ -8,6 +8,9 @@ Press `K` or D-pad right to open or close the **Skills panel**. Press `V` or
 right stick up to open or close the **Character sheet panel**. You can rebind
 these actions like every other control in **Controls and options**.
 
+The 3D world uses a third-person camera. The controls below drive the 3D player
+and camera, and the same actions work on the older 2D town map.
+
 Press `O` or the `Start` button to open **Controls and options**. Every action
 is listed there with its keyboard and mouse binding, its controller binding,
 and a short description. You can change any binding, reset one action, or reset
@@ -16,6 +19,8 @@ all actions. Changes are saved on disk as soon as you make them.
 ## Keyboard and mouse defaults
 
 - Move with `W`, `A`, `S`, `D`.
+- Change the 3D camera distance with `]` (closer) and `[` (farther), or the
+  mouse wheel. The wheel is a fixed extra in the 3D world.
 - Use or interact with `E` or the middle mouse button.
 - Pick a tile or card with a left click or `Space`.
 - Talk with `T`, or press `Enter` to type in the chat line.
@@ -32,6 +37,8 @@ all actions. Changes are saved on disk as soon as you make them.
 ## Controller defaults
 
 - Move with the left stick.
+- Change the 3D camera distance with the right stick left (farther) and right
+  (closer).
 - Confirm and interact with `A` (Cross), and cancel or close with `B`
   (Circle).
 - Pick with `Y`; talk with `L3` and chat with `R3`.
@@ -57,10 +64,12 @@ two actions can be used on the same screen.
 
 | Action | Keyboard and mouse | Controller | What it does |
 | --- | --- | --- | --- |
-| Move up | `W` | Left stick up | Walk one tile up. |
-| Move down | `S` | Left stick down | Walk one tile down. |
-| Move left | `A` | Left stick left | Walk one tile left. |
-| Move right | `D` | Left stick right | Walk one tile right. |
+| Move up | `W` | Left stick up | Move the character up. |
+| Move down | `S` | Left stick down | Move the character down. |
+| Move left | `A` | Left stick left | Move the character left. |
+| Move right | `D` | Left stick right | Move the character right. |
+| Camera zoom in | `]` | Right stick right | Move the third-person camera closer to the player. |
+| Camera zoom out | `[` | Right stick left | Move the third-person camera farther from the player. |
 
 ### Town
 
