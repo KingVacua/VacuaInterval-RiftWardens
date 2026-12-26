@@ -48,6 +48,12 @@ them from returning.
 | --- | --- | --- | --- |
 | P28F-1 | The training client used `Time.get_ticks_msec()` to time the attack hold, and `account_check.gd` forbids every client file from reading local wall time or a random number (`Time.`, `randi`, `randf`). | A client never reads wall time or a random number, even for input timing. Advance an input hold clock from the engine process delta and send only the chosen beat name; the server owns all rolls and target state. | `game/tests/account_check.gd` client-time scan, `game/tests/training_selftest.gd` |
 
+## Settings screen and manual
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| P28G-1 | Adding a new default gamepad button for the manual picked `JOY_BUTTON_GUIDE`, which an older controls check already used as its arbitrary unused button for a controller rebind. The rebind then clashed with the new action and the controls check failed. | Before adding a default binding for a new action, check both the default collision test and every existing check that rebinds to a button it assumes is free. Choose an unused button (`JOY_BUTTON_MISC1` for the manual, labelled Share) and keep the old rebind test untouched. Adding a new setting also needs its key added to the `docs/OPTIONS.md` settings table, because the options check compares every catalog entry by key, name, tab, default and allowed values. | `game/controls/controls.gd`, `game/controls/controls_selftest.gd`, `game/tests/settings_selftest.gd`, `game/controls/options_selftest.gd` |
+
 ## Fight rules guard
 
 | ID | Cause | Prevention rule | Check |

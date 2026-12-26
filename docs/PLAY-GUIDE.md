@@ -51,7 +51,7 @@ has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The fifteen shots are:
+what the numbers mean. The eighteen shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -84,6 +84,11 @@ what the numbers mean. The fifteen shots are:
   straw dummy and a light miss, with the target health on screen.
 - 3d-town-skills-panel.png: the real skills panel showing the Melee and
   Toughness levels after practice in the yard.
+- 3d-settings-controls.png: the 3D world behind the Settings screen with its
+  Controls tab and one row per action showing the key and gamepad button.
+- 3d-settings-display.png: the Settings screen with its Display tab: UI scale,
+  window mode, vertical sync and render distance.
+- 3d-manual.png: the scrollable in-game player manual in plain words.
 
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark

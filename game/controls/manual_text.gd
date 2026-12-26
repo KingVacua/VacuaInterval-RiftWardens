@@ -1,0 +1,122 @@
+extends RefCounted
+## The player manual in plain words. The manual panel and docs/manual.md use
+## these lines, and the headless manual check proves every input action appears
+## here and every action named in the manual exists in the input map.
+
+const TITLE := "Player manual"
+
+const SECTIONS := [
+	{
+		"heading": "Getting around",
+		"lines": [
+			"Move with W, A, S and D on the keyboard, or with the left stick on a gamepad.",
+			"You can also tap the arrow keys or the D-pad to move in menus.",
+			"Look around the town by moving: the camera follows behind you. Use the mouse wheel or ] and [ to move the camera closer or farther.",
+			"On a gamepad, move the right stick left and right to change the camera distance.",
+			"The camera starts behind your character. If you cannot see a doorway, walk a step and the camera follows.",
+		],
+	},
+	{
+		"heading": "Picking things and using them",
+		"lines": [
+			"Pick / click (Space or left click, or Y on a gamepad) picks the tile or card you point at. Near a training target it makes a sweep.",
+			"Walk close to a person, sign, door or the well and a prompt at the bottom of the screen names the action and the key. Press Use / interact (E or the middle mouse button, or A on a gamepad) to do it.",
+			"Pick up items that lie on the ground with Pick / click. The server checks the pile and your bag.",
+			"Open your bag with Inventory / bag (I, or LB on a gamepad). Your bag shows what you carry, and the drop command drops one item you name.",
+			"Talk and chat with other players in the chat line. Press Chat (Enter, or R3 on a gamepad) to put the cursor in the line, type your words and press Enter to send.",
+			"Open the chat line with Talk (T, or L3 on a gamepad) to start a message to nearby players.",
+		],
+	},
+	{
+		"heading": "Fighting in the training yard",
+		"lines": [
+			"The training yard sits beside the town square. It has a straw dummy and a sparring post. Neither one can hurt you.",
+			"Walk within two tiles of a target. A prompt shows the attack key and the target's health.",
+			"Light strike: press Attack quickly (F, or X on a gamepad). It is fast and safe. You can act again almost at once.",
+			"Heavy strike: hold Attack down for about a third of a second, then let go. It does more harm, but you stay open longer before you can act again. Hold it when the target is not about to swing back.",
+			"Sweep: press Pick aimed at the ground near the targets (Space or left click, or Y on a gamepad). It hits every target in reach for less harm each, and you stay open a little longer than after a light strike.",
+			"Reach is how close you must stand. If a target is out of reach, step closer until the prompt appears again.",
+			"Open windows are the short moments after your strike when you cannot act. Light has the shortest open window, sweep is longer, and heavy is the longest. Plan your next press after you can act again.",
+			"Every hit, miss and point of harm comes from the server. A miss reads as a plain line such as \"You miss the straw dummy\".",
+		],
+	},
+	{
+		"heading": "Growing stronger",
+		"lines": [
+			"Melee rises each time you land a hit on a training target. A higher Melee level makes your strikes more likely to land.",
+			"Toughness rises when the sparring post swings back at you in a spar. A higher Toughness level raises your full health. The post never lowers your health.",
+			"Both skills start at level one, rise by use with no classes, and save with your character.",
+			"Beating a target gives training experience. When enough builds up, a plain line says your training level rose.",
+			"Once a day for each target, the first landed hit finds a small item: a straw wisp from the dummy or a splinter from the post. It goes into your bag. Use drop to let it go.",
+		],
+	},
+	{
+		"heading": "Health, the well and the waterskin",
+		"lines": [
+			"Your health drops in real fights and comes back when you rest at the rest spot or drink at the well on the square.",
+			"Drink at the well with Use / interact when the prompt appears. It restores a little health and fills your waterskin by one charge, up to three charges. The well needs a short moment before it can be used again.",
+			"Use your waterskin with the chat command use waterskin, or the use waterskin action. It restores the same small amount of health as the well and uses one charge.",
+			"A full health bar or an empty waterskin refuses the use with a plain line. Fill the waterskin again at the well.",
+		],
+	},
+	{
+		"heading": "Settings and this manual",
+		"lines": [
+			"Open Settings (O, or the Start button on a gamepad) from the title screen or while you play.",
+			"The Settings screen has four tabs: Controls, Display, Quality and Server. It also has a button to open this manual.",
+			"Controls lists every action with its key and gamepad button. Press a row, then press the new key or gamepad button. If another action already uses it, the line names that action and refuses the change. Reset to defaults restores every shipped default.",
+			"Display sets the UI scale from 75 to 150 percent, windowed or fullscreen, vertical sync, and render distance near, normal or far.",
+			"Quality has three presets, Low, Normal and High. Each one sets shadows, anti-aliasing and render distance together. Turn shadows off alone with the advanced toggle.",
+			"The Server tab is read only. It shows the server name and the protocol number, which the server owns.",
+			"Open this manual with Open manual (F1, or the Share button on a gamepad), or from the Settings screen. Scroll with the mouse wheel, the arrow keys, Page Up and Page Down, or the D-pad and left stick on a gamepad.",
+			"Close the manual with Escape, B on a gamepad, or the Close button.",
+		],
+	},
+]
+
+
+static func plain_text(controls = null) -> String:
+	var lines := PackedStringArray([TITLE])
+	for section: Dictionary in SECTIONS:
+		lines.append("")
+		lines.append(String(section.get("heading", "")))
+		for line: Variant in section.get("lines", []):
+			lines.append("- " + String(line))
+	lines.append("")
+	lines.append("All controls")
+	for raw: Variant in action_lines(controls):
+		var entry: Dictionary = raw
+		lines.append(
+			String(entry.get("name", ""))
+			+ " - Key: "
+			+ String(entry.get("key", ""))
+			+ " | Gamepad: "
+			+ String(entry.get("pad", ""))
+		)
+	return "\n".join(lines)
+
+
+## One line per action with the current key and gamepad button. The manual
+## panel and the manual check use this list so every input action shows up.
+static func action_lines(controls = null) -> Array:
+	var Controls := preload("res://controls/controls.gd")
+	var out: Array = []
+	for action: Dictionary in Controls.actions():
+		var action_id := String(action.get("id", ""))
+		var name := String(action.get("name", action_id))
+		var key := ""
+		var pad := ""
+		if controls != null:
+			key = controls.binding_text(action_id, Controls.DEVICE_KEYBOARD)
+			pad = controls.binding_text(action_id, Controls.DEVICE_CONTROLLER)
+		else:
+			for raw: Variant in action.get("keyboard", []):
+				if not key.is_empty():
+					key += " / "
+				key += Controls.binding_label(raw)
+			for raw: Variant in action.get("controller", []):
+				if not pad.is_empty():
+					pad += " / "
+				pad += Controls.binding_label(raw)
+		out.append({"id": action_id, "name": name, "key": key, "pad": pad})
+	return out

@@ -1,0 +1,153 @@
+# Player manual
+
+This is the plain-words manual shown in the game. Open it from the Settings
+screen with the **Manual** button, or with the **Open manual** action (`F1` on
+a keyboard, the `Share` button on a gamepad). Scroll with the mouse wheel, the
+arrow keys, Page Up and Page Down, or the D-pad and left stick on a gamepad.
+Close it with Escape, `B`, or the Close button.
+
+## Getting around
+
+- Move with W, A, S and D on the keyboard, or with the left stick on a gamepad.
+- You can also tap the arrow keys or the D-pad to move in menus.
+- Look around the town by moving: the camera follows behind you. Use the mouse
+  wheel or `[` and `]` to move the camera closer or farther.
+- On a gamepad, move the right stick left and right to change the camera
+  distance.
+- The camera starts behind your character. If you cannot see a doorway, walk a
+  step and the camera follows.
+
+## Picking things and using them
+
+- Pick / click (Space or left click, or Y on a gamepad) picks the tile or card
+  you point at. Near a training target it makes a sweep.
+- Walk close to a person, sign, door or the well and a prompt at the bottom of
+  the screen names the action and the key. Press Use / interact (E or the
+  middle mouse button, or A on a gamepad) to do it.
+- Pick up items that lie on the ground with Pick / click. The server checks the
+  pile and your bag.
+- Open your bag with Inventory / bag (I, or LB on a gamepad). Your bag shows
+  what you carry, and the drop command drops one item you name.
+- Talk and chat with other players in the chat line. Press Chat (Enter, or R3 on
+  a gamepad) to put the cursor in the line, type your words and press Enter to
+  send.
+- Open the chat line with Talk (T, or L3 on a gamepad) to start a message to
+  nearby players.
+
+## Fighting in the training yard
+
+- The training yard sits beside the town square. It has a straw dummy and a
+  sparring post. Neither one can hurt you.
+- Walk within two tiles of a target. A prompt shows the attack key and the
+  target's health.
+- Light strike: press Attack quickly (F, or X on a gamepad). It is fast and
+  safe. You can act again almost at once.
+- Heavy strike: hold Attack down for about a third of a second, then let go. It
+  does more harm, but you stay open longer before you can act again. Hold it
+  when the target is not about to swing back.
+- Sweep: press Pick aimed at the ground near the targets (Space or left click,
+  or Y on a gamepad). It hits every target in reach for less harm each, and you
+  stay open a little longer than after a light strike.
+- Reach is how close you must stand. If a target is out of reach, step closer
+  until the prompt appears again.
+- Open windows are the short moments after your strike when you cannot act.
+  Light has the shortest open window, sweep is longer, and heavy is the longest.
+  Plan your next press after you can act again.
+- Every hit, miss and point of harm comes from the server. A miss reads as a
+  plain line such as "You miss the straw dummy".
+
+## Growing stronger
+
+- Melee rises each time you land a hit on a training target. A higher Melee
+  level makes your strikes more likely to land.
+- Toughness rises when the sparring post swings back at you in a spar. A higher
+  Toughness level raises your full health. The post never lowers your health.
+- Both skills start at level one, rise by use with no classes, and save with
+  your character.
+- Beating a target gives training experience. When enough builds up, a plain
+  line says your training level rose.
+- Once a day for each target, the first landed hit finds a small item: a straw
+  wisp from the dummy or a splinter from the post. It goes into your bag. Use
+  drop to let it go.
+
+## Health, the well and the waterskin
+
+- Your health drops in real fights and comes back when you rest at the rest
+  spot or drink at the well on the square.
+- Drink at the well with Use / interact when the prompt appears. It restores a
+  little health and fills your waterskin by one charge, up to three charges. The
+  well needs a short moment before it can be used again.
+- Use your waterskin with the chat command use waterskin, or the use waterskin
+  action. It restores the same small amount of health as the well and uses one
+  charge.
+- A full health bar or an empty waterskin refuses the use with a plain line.
+  Fill the waterskin again at the well.
+
+## Settings and this manual
+
+- Open Settings (O, or the Start button on a gamepad) from the title screen or
+  while you play.
+- The Settings screen has four tabs: Controls, Display, Quality and Server. It
+  also has a button to open this manual.
+- Controls lists every action with its key and gamepad button. Press a row, then
+  press the new key or gamepad button. If another action already uses it, the
+  line names that action and refuses the change. Reset to defaults restores
+  every shipped default.
+- Display sets the UI scale from 75 to 150 percent, windowed or fullscreen,
+  vertical sync, and render distance near, normal or far.
+- Quality has three presets, Low, Normal and High. Each one sets shadows,
+  anti-aliasing and render distance together. Turn shadows off alone with the
+  advanced toggle.
+- The Server tab is read only. It shows the server name and the protocol
+  number, which the server owns.
+- Open this manual with Open manual (F1, or the Share button on a gamepad), or
+  from the Settings screen. Scroll with the mouse wheel, the arrow keys, Page Up
+  and Page Down, or the D-pad and left stick on a gamepad.
+- Close the manual with Escape, B on a gamepad, or the Close button.
+
+## All controls
+
+<!-- ACTION_TABLE_START -->
+| Action name | Key | Gamepad button |
+| --- | --- | --- |
+| Move up | W | Left stick up |
+| Move down | S | Left stick down |
+| Move left | A | Left stick left |
+| Move right | D | Left stick right |
+| Camera zoom in | ] | Right stick right |
+| Camera zoom out | [ | Right stick left |
+| Use / interact | E / Middle click | A |
+| Pick / click | Space / Left click | Y |
+| Attack / fight | F | X |
+| Talk | T | L3 |
+| Chat | Enter | R3 |
+| Inventory / bag | I | LB |
+| Character / skills | C | RB |
+| Map | M | Back |
+| Shop | P | LT |
+| Bank | B | RT |
+| Work | G | D-pad up |
+| Rest | R | D-pad down |
+| Join event | J | D-pad left |
+| Skills panel | K | D-pad right |
+| Character sheet | V | Right stick up |
+| Parry | Space | L3 |
+| Menu up | Up arrow | D-pad up |
+| Menu down | Down arrow | D-pad down |
+| Menu left | Left arrow | D-pad left |
+| Menu right | Right arrow | D-pad right |
+| Confirm | Enter | A |
+| Cancel / close | Escape / Right click | B |
+| Open settings | O | Start |
+| Open manual | F1 | Share |
+| Fight move 1 | 1 | X |
+| Fight move 2 | 2 | Y |
+| Fight move 3 | 3 | LB |
+| Fight move 4 | 4 | RB |
+| Fight move 5 | 5 | LT |
+| Fight move 6 | 6 | RT |
+| Fight move 7 | 7 | Right stick left |
+| Fight move 8 | 8 | Right stick up |
+| Fight move 9 | 9 | Right stick down |
+| Fight move 10 | 0 | Right stick right |
+<!-- ACTION_TABLE_END -->

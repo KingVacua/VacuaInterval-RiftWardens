@@ -398,6 +398,42 @@ jobs:
             exit 1
           fi
           echo "A password is hashed, a character survives a restart, a save is safe, a party keeps its seats."
+      - name: Settings check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/settings_check.gd > settings.log 2>&1
+          code=$?
+          set -e
+          cat settings.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Settings check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "SETTINGS OK" settings.log; then
+            echo "::error title=Settings check failed::the log has no SETTINGS OK"
+            exit 1
+          fi
+          echo "Every action has defaults, a rebind round-trips, duplicates are refused, reset restores defaults and each quality preset maps to its values."
+      - name: Manual check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/manual_check.gd > manual.log 2>&1
+          code=$?
+          set -e
+          cat manual.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Manual check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "MANUAL OK" manual.log; then
+            echo "::error title=Manual check failed::the log has no MANUAL OK"
+            exit 1
+          fi
+          echo "Every action in the manual exists in the input map, every input action is in the manual, and the manual scrolls by keyboard, mouse wheel and gamepad."
       - name: World check (blocking)
         shell: bash
         run: |

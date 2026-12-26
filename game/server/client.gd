@@ -32,6 +32,7 @@ const World3DScene := preload("res://world3d/world_3d.tscn")
 const ControlsScript := preload("res://controls/controls.gd")
 const GameSettings := preload("res://controls/game_settings.gd")
 const UiStyle := preload("res://controls/ui_style.gd")
+const ManualScene := preload("res://controls/manual_panel.tscn")
 const KEEP_ALIVE_SECONDS := 20.0
 
 @export var address := ""
@@ -81,6 +82,8 @@ var challenge: Dictionary = {}
 var controls
 ## The options manager: UI, graphics and performance settings.
 var settings
+## The in-game manual panel, opened with the Open manual action.
+var _manual_panel
 var _sheet_hidden := false
 var _map_open := false
 ## Training melee press state: press starts the timer, release chooses light or
@@ -182,6 +185,10 @@ func _ready() -> void:
 	)
 	settings.changed.connect(_on_settings_changed)
 	_options.setup(controls, settings)
+	_manual_panel = ManualScene.instantiate()
+	_manual_panel.name = "ManualPanel"
+	add_child(_manual_panel)
+	_manual_panel.setup(controls, settings)
 	_refresh_device_line()
 	_net.handshake_received.connect(receive_handshake)
 	_net.view_received.connect(receive_view)
@@ -1423,6 +1430,10 @@ func options_open() -> bool:
 	return _options != null and _options.is_open()
 
 
+func manual_open() -> bool:
+	return _manual_panel != null and _manual_panel.is_open()
+
+
 func _control_contexts() -> Array:
 	if _options != null and _options.is_open():
 		return ["menu"]
@@ -1435,6 +1446,8 @@ func _control_contexts() -> Array:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if controls == null:
+		return
+	if _manual_panel != null and _manual_panel.is_open():
 		return
 	controls.note_event(event)
 	if _options != null and _options.is_open():
@@ -1490,6 +1503,11 @@ func _handle_control_action(action: String, event: InputEvent) -> bool:
 		if _options == null:
 			return false
 		_options.open()
+		return true
+	if action == "manual":
+		if _manual_panel == null:
+			return false
+		_manual_panel.open()
 		return true
 	if town_visible():
 		return _handle_town_action(action, event)

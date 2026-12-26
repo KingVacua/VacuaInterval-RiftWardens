@@ -52,6 +52,7 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_world_runs_with_no_art(root, tree, controls_path, settings_path, fail)
 	await _test_connected_client_spawns_in_3d(root, tree, controls_path, settings_path, fail)
 	await _test_town_actions_and_interior(root, tree, controls_path, settings_path, fail)
+	await _test_settings_and_manual_in_world(root, tree, fail)
 	_test_main_scene_opens_the_3d_world(fail)
 	_test_manual_lists_the_3d_setup(fail)
 	world.queue_free()
@@ -828,6 +829,118 @@ static func _test_town_actions_and_interior(
 		fail.call("town_leave has no plain street answer line: " + String(street_view.get("line", "")))
 
 
+## Opens the Settings screen and the manual inside the real 3D world, through
+## the Open settings and Open manual actions and the Manual button, and finds
+## their controls. It also proves the Display and Quality settings change only
+## the client camera and viewport.
+static func _test_settings_and_manual_in_world(
+	root: Node, tree: SceneTree, fail: Callable
+) -> void:
+	var controls_path := _temp_path("ui_controls")
+	var settings_path := _temp_path("ui_settings")
+	_remove_file(controls_path)
+	_remove_file(settings_path)
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	if world.settings_screen == null:
+		fail.call("the 3D world has no Settings screen")
+	else:
+		if world.settings_open():
+			fail.call("the Settings screen starts open")
+		if world.manual_open():
+			fail.call("the manual starts open")
+		# The Open settings key in town opens the Settings screen.
+		var key_o := InputEventKey.new()
+		key_o.keycode = KEY_O
+		key_o.pressed = true
+		world._unhandled_input(key_o)
+		if not world.settings_open():
+			fail.call("the Open settings key did not open Settings in the 3D world")
+		var screen = world.settings_screen
+		if screen.active_tab() != "Controls":
+			fail.call("Settings did not open on its Controls tab in the world")
+		for wanted: String in [
+			"move_up", "attack", "pick", "interact", "inventory", "chat", "options", "manual"
+		]:
+			if screen.action_row(wanted) == null:
+				fail.call("the in-world Settings Controls tab has no row for " + wanted)
+		screen.tab_button("Display").pressed.emit()
+		for setting_id: String in ["interface_scale", "window_mode", "vsync", "render_distance"]:
+			if screen.setting_control(setting_id) == null:
+				fail.call("the in-world Settings Display tab has no control for " + setting_id)
+		screen.tab_button("Quality").pressed.emit()
+		for key: String in ["low", "normal", "high"]:
+			if screen.preset_button(key) == null:
+				fail.call("the in-world Settings Quality tab has no preset button: " + key)
+		if screen.shadows_toggle() == null:
+			fail.call("the in-world Settings Quality tab has no advanced shadows toggle")
+		screen.tab_button("Server").pressed.emit()
+		if screen.server_text().find("Protocol: ") < 0:
+			fail.call("the in-world Settings Server tab has no protocol text")
+		# The Manual button opens the manual and its controls are on screen.
+		screen.manual_button().pressed.emit()
+		if not world.manual_open():
+			fail.call("the Settings Manual button did not open the manual in the world")
+		var manual = world.manual_panel()
+		if manual.scroll_container() == null:
+			fail.call("the in-world manual has no scroll container")
+		if manual.close_button() == null:
+			fail.call("the in-world manual has no Close button")
+		if manual.action_line("manual") == null or manual.action_line("options") == null:
+			fail.call("the in-world manual does not list the Open manual and Open settings actions")
+		manual.close_button().pressed.emit()
+		if world.manual_open():
+			fail.call("the manual Close button did not close the manual in the world")
+		# The Open manual key and the gamepad button open and close the manual.
+		screen._input(key_o)
+		if world.settings_open():
+			fail.call("the second Open settings press did not close Settings in the world")
+		var key_f1 := InputEventKey.new()
+		key_f1.keycode = KEY_F1
+		key_f1.pressed = true
+		world._unhandled_input(key_f1)
+		if not world.manual_open():
+			fail.call("the Open manual key did not open the manual in the 3D world")
+		manual.close_button().pressed.emit()
+		world.settings_screen.close()
+		var pad_start := InputEventJoypadButton.new()
+		pad_start.button_index = JOY_BUTTON_START
+		pad_start.pressed = true
+		world._unhandled_input(pad_start)
+		if not world.settings_open():
+			fail.call("the gamepad Start button did not open Settings in the 3D world")
+		world.settings_screen.close()
+		var pad_guide := InputEventJoypadButton.new()
+		pad_guide.button_index = JOY_BUTTON_MISC1
+		pad_guide.pressed = true
+		world._unhandled_input(pad_guide)
+		if not world.manual_open():
+			fail.call("the gamepad Share button did not open the manual in the 3D world")
+		world.settings_screen.close()
+		# A setting changes only what the client draws.
+		world.settings.set_value("render_distance", "near")
+		if not is_equal_approx(world.camera.far, 45.0):
+			fail.call("Render distance Near did not shorten the camera far plane: " + str(world.camera.far))
+		world.settings.set_value("render_distance", "far")
+		if not is_equal_approx(world.camera.far, 180.0):
+			fail.call("Render distance Far did not lengthen the camera far plane: " + str(world.camera.far))
+		world.settings.set_value("quality", "low")
+		if world.sun.shadow_enabled:
+			fail.call("the Low quality preset left shadows on")
+		world.settings.set_value("quality", "high")
+		if not world.sun.shadow_enabled:
+			fail.call("the High quality preset did not turn shadows on")
+		if world.get_viewport().msaa_3d != Viewport.MSAA_4X:
+			fail.call("the High quality preset did not set 4x anti-aliasing")
+	world.queue_free()
+	await tree.process_frame
+	_remove_file(controls_path)
+	_remove_file(settings_path)
+
+
 static func _test_main_scene_opens_the_3d_world(fail: Callable) -> void:
 	var main_source := FileAccess.get_file_as_string("res://main.gd")
 	if main_source.find("res://world3d/world_3d.tscn") < 0:
@@ -871,9 +984,12 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-town-training-yard.png",
 		"3d-town-training-combat-log.png",
 		"3d-town-skills-panel.png",
+		"3d-settings-controls.png",
+		"3d-settings-display.png",
+		"3d-manual.png",
 		"Town lighting",
 		"night option",
-		"fifteen shots",
+		"eighteen shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",

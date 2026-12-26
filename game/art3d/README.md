@@ -59,6 +59,9 @@ numbers mean. The fifteen shots are:
   miss.
 - 3d-town-skills-panel.png: the skills panel with the Melee and Toughness
   levels.
+- 3d-settings-controls.png: the Settings screen with its Controls tab.
+- 3d-settings-display.png: the Settings screen with its Display tab.
+- 3d-manual.png: the scrollable in-game player manual.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,

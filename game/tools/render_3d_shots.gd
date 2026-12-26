@@ -14,7 +14,7 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 15" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 19" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const MapLoader := preload("res://world/map.gd")
@@ -215,6 +215,45 @@ const SHOTS := [
 		"training_setup": "skills",
 		"panel": "skills",
 	},
+	{
+		"name": "3d-settings-controls",
+		"caption": "The Settings screen over the 3D town with its Controls tab: one row per action with the current key and gamepad button.",
+		"players": [{"name": "Ash", "x": 16, "y": 13}],
+		"you": Vector2i(16, 13),
+		"distance": 10.0,
+		"pitch": 20.0,
+		"yaw": 0.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"settings_tab": "Controls",
+	},
+	{
+		"name": "3d-settings-display",
+		"caption": "The Settings screen over the 3D town with its Display tab: UI scale, window mode, vertical sync and render distance.",
+		"players": [{"name": "Ash", "x": 16, "y": 13}],
+		"you": Vector2i(16, 13),
+		"distance": 10.0,
+		"pitch": 20.0,
+		"yaw": 0.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"settings_tab": "Display",
+	},
+	{
+		"name": "3d-manual",
+		"caption": "The scrollable in-game player manual in plain words over the 3D town.",
+		"players": [{"name": "Ash", "x": 16, "y": 13}],
+		"you": Vector2i(16, 13),
+		"distance": 10.0,
+		"pitch": 20.0,
+		"yaw": 0.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"manual_shot": true,
+	},
 ]
 
 var shots := 0
@@ -330,6 +369,10 @@ func _take_shot(world, shot: Dictionary) -> void:
 		panel.refresh()
 	world.set_camera_distance(float(shot["distance"]))
 	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))
+	if shot.has("settings_tab"):
+		world.open_settings(String(shot["settings_tab"]))
+	elif bool(shot.get("manual_shot", false)):
+		world.open_manual()
 	for i in SETTLE_FRAMES:
 		await process_frame
 	await RenderingServer.frame_post_draw
@@ -344,6 +387,9 @@ func _take_shot(world, shot: Dictionary) -> void:
 		return
 	shots += 1
 	print("SHOT ", path, " ", image.get_size(), " ", FileAccess.get_file_as_bytes(path).size(), " bytes")
+	if world.settings_screen != null and world.settings_screen.is_open():
+		world.settings_screen.close()
+		await process_frame
 	if panel != null and is_instance_valid(panel):
 		panel.queue_free()
 		await process_frame

@@ -86,10 +86,13 @@ growing and in game/world/training.json. The protocol is now 26.
   placeholder body and ground stay in use and the game logs one line starting
   with PLACEHOLDER 3D.
 
-Press `O` or the `Start` button to open **Controls and options**. Every action
-is listed there with its keyboard and mouse binding, its controller binding,
+Press `O` or the `Start` button to open Settings or the controls options. Every
+action is listed with its keyboard and mouse binding, its controller binding,
 and a short description. You can change any binding, reset one action, or reset
-all actions. Changes are saved on disk as soon as you make them.
+all actions. Changes are saved on disk as soon as you make them. The Settings
+screen is described in [settings.md](settings.md), and the plain-words player
+manual is in [manual.md](manual.md). Press `F1` or the `Share` button to open
+the in-game manual.
 
 ## Keyboard and mouse defaults
 
@@ -109,7 +112,8 @@ all actions. Changes are saved on disk as soon as you make them.
   `Space`.
 - Confirm with `Enter`, cancel or close with `Escape` or right click, and move
   menu focus with the arrow keys.
-- Open or close options with `O`.
+- Open or close settings with `O`.
+- Open or close the in-game manual with `F1`.
 
 ## Controller defaults
 
@@ -130,7 +134,8 @@ all actions. Changes are saved on disk as soon as you make them.
 - In a fight, the ten moves are on `X`, `Y`, `LB`, `RB`, `LT`, `RT`, and the
   four right-stick directions. Parry is on `L3`.
 - Use `D-pad` to move menu focus, `A` to confirm, `B` to cancel, and `Start`
-  for options.
+  for settings.
+- Open or close the in-game manual with the `Share` button.
 
 Some buttons do different jobs on different screens. For example, `X` starts a
 fight in town and is fight move 1 in a fight, and `LB` opens your bag in town
@@ -219,7 +224,8 @@ tell allows, never the hidden choice. It adds no key or button binding.
 | Menu right | Right arrow | D-pad right | Move the menu focus right. |
 | Confirm | `Enter` | `A` | Press the focused button or pick a card. |
 | Cancel / close | `Esc`, Right click | `B` | Close a panel, leave a menu, or stop walking. |
-| Options | `O` | `Start` | Open or close the controls options panel. |
+| Open settings | `O` | `Start` | Open or close the settings screen. |
+| Open manual | `F1` | `Share` | Open or close the in-game player manual. |
 
 ## Change a binding
 

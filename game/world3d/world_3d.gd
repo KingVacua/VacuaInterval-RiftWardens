@@ -28,6 +28,7 @@ const DropIn := preload("res://art3d/drop_in.gd")
 const Town3D := preload("res://world3d/town_3d.gd")
 const ControlsScript := preload("res://controls/controls.gd")
 const GameSettings := preload("res://controls/game_settings.gd")
+const SettingsScreenScene := preload("res://controls/settings_screen.tscn")
 const CameraRig := preload("res://world/camera_rig.gd")
 
 const TOWN_MAP_PATH := "res://world/maps/town.txt"
@@ -120,6 +121,9 @@ var server_name := ""
 ## The controls manager and settings manager for this world.
 var controls
 var settings
+## The in-world Settings screen and its manual panel. Both are client-only.
+var settings_screen
+var ui_layer: CanvasLayer
 ## The clamped third-person camera distance in metres.
 var camera_distance := CameraRig.DISTANCE_DEFAULT
 ## The drop-in model file paths loaded into the Models node.
@@ -183,10 +187,44 @@ func _ready() -> void:
 		camera.fov = CAMERA_FOV_DEGREES
 	_setup_prompt()
 	_setup_combat_log()
+	_setup_settings_ui()
 	_update_player_label()
 	reload_drop_ins()
 	_apply_settings()
 	_place_camera()
+
+
+func _setup_settings_ui() -> void:
+	ui_layer = CanvasLayer.new()
+	ui_layer.name = "SettingsUI"
+	ui_layer.layer = 5
+	add_child(ui_layer)
+	settings_screen = SettingsScreenScene.instantiate()
+	settings_screen.name = "SettingsScreen"
+	ui_layer.add_child(settings_screen)
+	settings_screen.setup(controls, settings)
+
+
+func open_settings(tab_name := "Controls") -> void:
+	if settings_screen != null:
+		settings_screen.open(tab_name)
+
+
+func open_manual() -> void:
+	if settings_screen != null:
+		settings_screen.open_manual()
+
+
+func manual_panel():
+	return settings_screen.manual_panel() if settings_screen != null else null
+
+
+func settings_open() -> bool:
+	return settings_screen != null and settings_screen.is_open()
+
+
+func manual_open() -> bool:
+	return manual_panel() != null and manual_panel().is_open()
 
 
 func _on_settings_changed(_id: Variant = null, _value: Variant = null) -> void:
@@ -200,6 +238,12 @@ func _apply_settings() -> void:
 	var shadows := String(settings.get_value("shadows"))
 	if sun != null:
 		sun.shadow_enabled = shadows != "off"
+	if camera != null:
+		camera.far = GameSettings.render_far_distance(settings.get_value("render_distance"))
+	if is_inside_tree():
+		var viewport := get_viewport()
+		if viewport != null:
+			viewport.msaa_3d = GameSettings.msaa_mode(settings.get_value("anti_aliasing"))
 	_apply_look()
 	_place_camera()
 
@@ -327,6 +371,8 @@ func _physics_process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if controls == null or not is_visible_in_tree():
 		return
+	if settings_open() or manual_open():
+		return
 	controls.note_event(event)
 	# The mouse wheel is a fixed convenience zoom in the 3D world.
 	if event is InputEventMouseButton and event.pressed:
@@ -345,6 +391,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif action == "camera_zoom_out":
 		set_camera_distance(camera_distance + ZOOM_STEP)
+		get_viewport().set_input_as_handled()
+	elif action == "options":
+		open_settings()
+		get_viewport().set_input_as_handled()
+	elif action == "manual":
+		open_manual()
 		get_viewport().set_input_as_handled()
 	_update_prompt()
 

@@ -48,19 +48,35 @@ const PRESETS := {
 		"effects": "low",
 		"texture_filter": "nearest",
 		"pixel_snap": true,
+		"anti_aliasing": "off",
+		"render_distance": "near",
 	},
 	"medium": {
 		"shadows": "low",
 		"effects": "medium",
 		"texture_filter": "linear",
 		"pixel_snap": false,
+		"anti_aliasing": "2x",
+		"render_distance": "normal",
 	},
 	"high": {
 		"shadows": "high",
 		"effects": "high",
 		"texture_filter": "linear",
 		"pixel_snap": false,
+		"anti_aliasing": "4x",
+		"render_distance": "far",
 	},
+}
+const RENDER_FAR_DISTANCE := {
+	"near": 45.0,
+	"normal": 90.0,
+	"far": 180.0,
+}
+const MSAA_MODES := {
+	"off": Viewport.MSAA_DISABLED,
+	"2x": Viewport.MSAA_2X,
+	"4x": Viewport.MSAA_4X,
 }
 const DEFINITIONS := [
 	{
@@ -109,6 +125,15 @@ const DEFINITIONS := [
 		"tab": "Display",
 		"type": "bool",
 		"default": false,
+	},
+	{
+		"id": "render_distance",
+		"name": "Render distance",
+		"description": "Draw the 3D world near, normal or far. Far shows more of the town at once.",
+		"tab": "Display",
+		"type": "choice",
+		"default": "far",
+		"choices": ["near", "normal", "far"],
 	},
 	{
 		"id": "quality",
@@ -194,6 +219,15 @@ const DEFINITIONS := [
 		"tab": "Graphics",
 		"type": "bool",
 		"default": false,
+	},
+	{
+		"id": "anti_aliasing",
+		"name": "Anti-aliasing",
+		"description": "Smooth jagged 3D edges with no anti-aliasing, 2x or 4x.",
+		"tab": "Graphics",
+		"type": "choice",
+		"default": "4x",
+		"choices": ["off", "2x", "4x"],
 	},
 	{
 		"id": "view_zoom",
@@ -353,11 +387,27 @@ static func choice_label(setting_id: String, value: Variant) -> String:
 			"low":
 				return "Low"
 			"medium":
-				return "Medium"
+				return "Normal"
 			"high":
 				return "High"
 			"custom":
 				return "Custom"
+	if setting_id == "render_distance":
+		match String(value):
+			"near":
+				return "Near"
+			"normal":
+				return "Normal"
+			_:
+				return "Far"
+	if setting_id == "anti_aliasing":
+		match String(value):
+			"off":
+				return "Off"
+			"2x":
+				return "2x"
+			_:
+				return "4x"
 	if setting_id == "window_mode":
 		return "Borderless fullscreen" if String(value) == "borderless_fullscreen" else "Windowed"
 	if setting_id == "window_size":
@@ -762,6 +812,14 @@ static func _whole(raw: Variant) -> int:
 	return -1
 
 
+static func render_far_distance(value: Variant) -> float:
+	return float(RENDER_FAR_DISTANCE.get(String(value), RENDER_FAR_DISTANCE["far"]))
+
+
+static func msaa_mode(value: Variant) -> int:
+	return int(MSAA_MODES.get(String(value), Viewport.MSAA_4X))
+
+
 func apply_engine(focused := true, viewport: Viewport = null) -> void:
 	var cap := String(get_value("fps_cap"))
 	Engine.max_fps = 0 if cap == "unlimited" else int(cap)
@@ -783,6 +841,7 @@ func apply_engine(focused := true, viewport: Viewport = null) -> void:
 		var snap := bool(get_value("pixel_snap"))
 		viewport.snap_2d_transforms_to_pixel = snap
 		viewport.snap_2d_vertices_to_pixel = snap
+		viewport.msaa_3d = msaa_mode(get_value("anti_aliasing"))
 
 
 func apply_background_behavior(focused: bool) -> void:
