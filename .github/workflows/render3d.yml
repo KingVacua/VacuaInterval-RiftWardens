@@ -47,8 +47,15 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          set +e
           /tmp/godot/Godot_v4.4-stable_linux.x86_64 --headless --path game --import > import.log 2>&1
+          code=$?
+          set -e
           tail -20 import.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Import failed::Godot import exited $code; see import.log tail above"
+            exit "$code"
+          fi
           if grep -E "SCRIPT ERROR|Parse Error" import.log; then
             echo "::error title=Import found a script error::see the step log"
             exit 1
