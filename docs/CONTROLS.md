@@ -9,7 +9,23 @@ right stick up to open or close the **Character sheet panel**. You can rebind
 these actions like every other control in **Controls and options**.
 
 The 3D world uses a third-person camera. The controls below drive the 3D player
-and camera, and the same actions work on the older 2D town map.
+and camera. Solo play and connected play use the same 3D world; in connected
+play the server gives your position and your move actions ask the server to
+walk one tile.
+
+## What you should see
+
+- A flat ground plane, 60 by 60 metres, centred at the origin.
+- A 2 metre tall capsule player body, 0.8 metres wide, standing on the ground.
+- A third-person camera behind the player. At the default Camera distance of
+  12 metres the camera sits about 7.3 metres above the ground and looks down
+  25 degrees at the player. The field of view is 75 degrees.
+- Camera distance can be set from 6 to 20 metres. The default is 12 metres.
+- In connected play, other online players appear as 3D bodies at their server
+  tiles, each with a plain name label above it.
+- With no art files in the drop-in folders, the simple
+  placeholder body and ground stay in use and the game logs one line starting
+  with PLACEHOLDER 3D.
 
 Press `O` or the `Start` button to open **Controls and options**. Every action
 is listed there with its keyboard and mouse binding, its controller binding,

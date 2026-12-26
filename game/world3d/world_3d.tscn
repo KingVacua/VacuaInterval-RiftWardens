@@ -58,6 +58,8 @@ shape = SubResource("BoxShape_ground")
 
 [node name="Models" type="Node3D" parent="."]
 
+[node name="OtherPlayers" type="Node3D" parent="."]
+
 [node name="Player" type="CharacterBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 
@@ -75,3 +77,4 @@ surface_material_override/0 = SubResource("Mat_facing")
 
 [node name="Camera" type="Camera3D" parent="."]
 current = true
+fov = 75.0

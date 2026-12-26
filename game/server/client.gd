@@ -28,6 +28,7 @@ const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const NetScript := preload("res://server/net.gd")
 const TownView := preload("res://world/town_view.gd")
+const World3DScene := preload("res://world3d/world_3d.tscn")
 const ControlsScript := preload("res://controls/controls.gd")
 const GameSettings := preload("res://controls/game_settings.gd")
 const UiStyle := preload("res://controls/ui_style.gd")
@@ -83,6 +84,8 @@ var settings
 var _sheet_hidden := false
 var _map_open := false
 var _perf_readout_timer := 0.0
+## The shared 3D world scene. Connected play uses the same scene as solo play.
+var _world3d = null
 
 var roles: Array = []
 var items: Dictionary = {}
@@ -380,6 +383,8 @@ func receive_view(data: Dictionary) -> void:
 	if is_inside_tree():
 		_show_game()
 		_show_view()
+		if _world3d != null and is_instance_valid(_world3d):
+			_world3d.apply_server_view(data)
 
 
 ## Turns a typed plain command into a server action. The server cleans, checks
@@ -990,7 +995,7 @@ func login_visible() -> bool:
 
 ## True once the client has left the login page: the town or the chapter page.
 func game_visible() -> bool:
-	return _game.visible or _town.visible
+	return _game.visible or _town.visible or _world_visible()
 
 
 ## True when the chapter page is the one on screen, not the town.
@@ -999,7 +1004,11 @@ func page_visible() -> bool:
 
 
 func town_visible() -> bool:
-	return _town.visible
+	return _town.visible or _world_visible()
+
+
+func _world_visible() -> bool:
+	return _world3d != null and is_instance_valid(_world3d) and bool(_world3d.visible)
 
 
 ## True when the fight scene is the one on screen.
@@ -1015,6 +1024,7 @@ func _show_login() -> void:
 	_show_command_ui(false)
 	_map_open = false
 	_sheet_hidden = false
+	_hide_world()
 	_map_line.hide()
 	_sheet.show()
 	_login.show()
@@ -1034,6 +1044,7 @@ func _show_characters() -> void:
 	_show_command_ui(false)
 	_map_open = false
 	_sheet_hidden = false
+	_hide_world()
 	_map_line.hide()
 	_sheet.show()
 	_login.hide()
@@ -1067,7 +1078,31 @@ func _show_game() -> void:
 	_login.hide()
 	_characters.hide()
 	_log_out.show()
-	_town.show()
+	_ensure_world3d()
+	_town.hide()
+
+
+## Creates the shared 3D world once and gives it the same controls and
+## settings as the client, so connected play and solo play use one world and
+## the Camera distance option works in both.
+func _ensure_world3d() -> void:
+	if _world3d != null and is_instance_valid(_world3d):
+		return
+	var world = World3DScene.instantiate()
+	world.name = "World3D"
+	world.controls = controls
+	world.settings = settings
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	world.server_controlled = true
+	add_child(world)
+	move_child(world, 0)
+	_world3d = world
+
+
+func _hide_world() -> void:
+	if _world3d != null and is_instance_valid(_world3d):
+		_world3d.visible = false
 
 
 func _show_view() -> void:
@@ -1082,9 +1117,14 @@ func _show_view() -> void:
 	_login.hide()
 	_characters.hide()
 	_log_out.show()
+	_ensure_world3d()
 	_fight.visible = in_fight
 	_game.visible = page and not in_fight
-	_town.visible = not page and not in_fight
+	# Connected play draws the shared world in 3D. The older 2D town view is
+	# kept up to date for its hints and map panel, but it is not drawn.
+	_town.visible = false
+	if _world3d != null and is_instance_valid(_world3d):
+		_world3d.visible = not page and not in_fight
 	_town_line.visible = not page and not in_fight
 	var event_here: Dictionary = (
 		view.get("event_here", {}) if typeof(view.get("event_here", null)) == TYPE_DICTIONARY else {}
@@ -1353,7 +1393,7 @@ func _control_contexts() -> Array:
 		return ["menu"]
 	if _fight != null and _fight.visible:
 		return ["fight"]
-	if _town != null and _town.visible:
+	if town_visible():
 		return ["town"]
 	return ["menu"]
 
@@ -1381,7 +1421,7 @@ func _handle_control_action(action: String, event: InputEvent) -> bool:
 			return false
 		_options.open()
 		return true
-	if _town != null and _town.visible:
+	if town_visible():
 		return _handle_town_action(action, event)
 	if _fight != null and _fight.visible:
 		return _handle_fight_action(action)
@@ -1509,7 +1549,7 @@ func _toggle_map() -> void:
 	_map_open = not _map_open
 	if _map_line != null:
 		_map_line.text = map_panel_text()
-		_map_line.visible = _map_open and _town.visible
+		_map_line.visible = _map_open and town_visible()
 
 
 
