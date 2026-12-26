@@ -83,6 +83,16 @@ var controls
 var settings
 var _sheet_hidden := false
 var _map_open := false
+## Training melee press state: press starts the timer, release chooses light or
+## heavy. The server owns every roll after the client sends the beat name.
+const TRAINING_HEAVY_HOLD_MS := 350
+var _attack_pending := false
+var _attack_press_ms := 0.0
+var _attack_target := ""
+## Input hold clock in milliseconds, advanced by the engine process delta. The
+## client never reads wall time or a random number; the server owns the fight
+## and training rolls.
+var _input_clock_ms := 0.0
 var _perf_readout_timer := 0.0
 ## The shared 3D world scene. Connected play uses the same scene as solo play.
 var _world3d = null
@@ -242,6 +252,7 @@ static func _server_url(given: String, default_port: int) -> String:
 
 ## Counts time in play for the quiet ping and refreshes the optional readout.
 func _process(delta: float) -> void:
+	_input_clock_ms += maxf(0.0, delta) * 1000.0
 	_keep_alive(delta)
 	if settings != null:
 		settings.apply_background_behavior(_window_focused())
@@ -463,9 +474,24 @@ func submit_command(line: String) -> void:
 			return
 		send("talk", {"target": "shopkeeper"})
 		return
+	if key == "waterskin":
+		if not rest.is_empty():
+			_refuse_command("Use waterskin.")
+			return
+		send("use_waterskin", {})
+		return
+	if key == "drink":
+		if rest.to_lower() != "waterskin":
+			_refuse_command("Use drink waterskin.")
+			return
+		send("use_waterskin", {})
+		return
 	if key == "use" or key == "interact":
 		if rest.is_empty():
 			_refuse_command("Use use <id>.")
+			return
+		if rest.to_lower() == "waterskin" or rest == "item-waterskin":
+			send("use_waterskin", {})
 			return
 		send("use", {"id": rest})
 		return
@@ -1198,10 +1224,19 @@ func _show_view() -> void:
 	_offer.text = ""
 	if not offer.is_empty():
 		_offer.text = String(offer.get("hint", "")) + "\nCost: " + String(offer.get("cost", ""))
+	var sheet_items: Dictionary = items.duplicate()
+	var training_now: Variant = view.get("training", null)
+	if typeof(training_now) == TYPE_DICTIONARY:
+		var defs_raw: Variant = (training_now as Dictionary).get("items", null)
+		if typeof(defs_raw) == TYPE_DICTIONARY:
+			for def_key: Variant in (defs_raw as Dictionary):
+				var def_entry: Variant = (defs_raw as Dictionary)[def_key]
+				if typeof(def_entry) == TYPE_DICTIONARY and not sheet_items.has(String(def_key)):
+					sheet_items[String(def_key)] = (def_entry as Dictionary).duplicate(true)
 	_sheet.show_party(
 		view.get("party", {}),
 		roles,
-		items,
+		sheet_items,
 		traits,
 		String(view.get("role", "")),
 		skills,
@@ -1408,11 +1443,46 @@ func _unhandled_input(event: InputEvent) -> void:
 			_options.close()
 			get_viewport().set_input_as_handled()
 		return
+	if _attack_pending and controls.release_for_event(event) == "attack":
+		finish_attack_press(_input_clock_ms - _attack_press_ms)
+		get_viewport().set_input_as_handled()
+		return
 	var action: String = controls.action_for_event(event, _control_contexts())
 	if action.is_empty():
 		return
 	if _handle_control_action(action, event):
 		get_viewport().set_input_as_handled()
+
+
+## Quick press is a light strike, held press is a heavy strike. The threshold
+## is a client input choice only; the server owns the hit, miss and harm.
+static func training_beat_for_press(elapsed_ms: int) -> String:
+	return "heavy" if elapsed_ms >= TRAINING_HEAVY_HOLD_MS else "light"
+
+
+func _training_target_here() -> Dictionary:
+	if not _world_visible() or _world3d == null:
+		return {}
+	return _world3d.training_target_in_reach()
+
+
+## Ends a held attack press and sends the chosen beat to the server. The
+## elapsed hold time is in milliseconds from the engine delta clock. A quick
+## press sends light, a held press sends heavy. Any error leaves it to the
+## server to refuse with a plain line.
+func finish_attack_press(elapsed_ms: float) -> bool:
+	if not _attack_pending:
+		return false
+	_attack_pending = false
+	var beat := training_beat_for_press(int(elapsed_ms))
+	var target_id := _attack_target
+	if target_id.is_empty():
+		var target: Dictionary = _training_target_here()
+		target_id = String(target.get("id", ""))
+	if target_id.is_empty():
+		return false
+	send("training_strike", {"beat": beat, "target": target_id})
+	return true
 
 
 func _handle_control_action(action: String, event: InputEvent) -> bool:
@@ -1450,11 +1520,22 @@ func _handle_town_action(action: String, event: InputEvent) -> bool:
 			send("press", {})
 			return true
 		"pick":
+			var sweep_target := _training_target_here()
+			if not sweep_target.is_empty():
+				send("training_strike", {"beat": "sweep", "target": String(sweep_target.get("id", ""))})
+				return true
 			if event is InputEventMouseButton:
 				return false
 			send("press", {})
 			return true
 		"attack":
+			var held_target := _training_target_here()
+			if not held_target.is_empty():
+				_attack_pending = true
+				_attack_press_ms = _input_clock_ms
+				_attack_target = String(held_target.get("id", ""))
+				return true
+			_attack_pending = false
 			send("start_fight", {})
 			return true
 		"talk":

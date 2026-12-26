@@ -845,6 +845,19 @@ func binding_for_event(event: InputEvent, device: String) -> Dictionary:
 	return {}
 
 
+## Returns the action whose binding matches a key, mouse or controller release.
+## Training melee uses the attack press and release: quick press light, held
+## press heavy. A press still goes through action_for_event.
+func release_for_event(event: InputEvent) -> String:
+	for action: Dictionary in actions():
+		var action_id := String(action.get("id", ""))
+		for device: String in [DEVICE_KEYBOARD, DEVICE_CONTROLLER]:
+			for raw: Variant in bindings.get(action_id, {}).get(device, []):
+				if typeof(raw) == TYPE_DICTIONARY and event_matches_release(raw, event):
+					return action_id
+	return ""
+
+
 func action_for_event(event: InputEvent, active_contexts: Array = []) -> String:
 	for action: Dictionary in actions():
 		if (
@@ -947,6 +960,36 @@ static func event_matches(binding: Dictionary, event: InputEvent) -> bool:
 		if float(binding.get("value", 0.0)) < 0.0:
 			return motion.axis_value <= -0.5
 		return motion.axis_value >= 0.5
+	return false
+
+
+static func event_matches_release(binding: Dictionary, event: InputEvent) -> bool:
+	var kind := String(binding.get("kind", ""))
+	if kind == "key":
+		if not event is InputEventKey:
+			return false
+		var key := event as InputEventKey
+		if key.pressed:
+			return false
+		var code := int(binding.get("code", 0))
+		return key.keycode == code or key.physical_keycode == code
+	if kind == "mouse":
+		if not event is InputEventMouseButton:
+			return false
+		var mouse := event as InputEventMouseButton
+		return not mouse.pressed and int(mouse.button_index) == int(binding.get("button", 0))
+	if kind == "joy_button":
+		if not event is InputEventJoypadButton:
+			return false
+		var pad := event as InputEventJoypadButton
+		return not pad.pressed and int(pad.button_index) == int(binding.get("button", 0))
+	if kind == "joy_axis":
+		if not event is InputEventJoypadMotion:
+			return false
+		var motion := event as InputEventJoypadMotion
+		if int(motion.axis) != int(binding.get("axis", 0)):
+			return false
+		return absf(motion.axis_value) < 0.2
 	return false
 
 

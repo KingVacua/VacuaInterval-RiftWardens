@@ -64,8 +64,8 @@ jobs:
           set -Eeuo pipefail
           python3 game/tools/check_3d_screenshots.py docs/screenshots/3d
           count=$(ls docs/screenshots/3d/*.png 2>/dev/null | wc -l)
-          if [ "$count" -lt 12 ]; then
-            echo "::error title=No 3D screenshots::expected at least 12 PNG files, found $count"
+          if [ "$count" -lt 15 ]; then
+            echo "::error title=No 3D screenshots::expected at least 15 PNG files, found $count"
             exit 1
           fi
           echo "Found $count 3D screenshots."

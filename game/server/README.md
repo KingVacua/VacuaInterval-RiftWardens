@@ -25,7 +25,7 @@ over. At start the server copies the saved accounts and characters into
 `backups/<time>/` and keeps the newest five backup folders.
 
 At connect the client sends a hello with the protocol version (`net.gd`,
-`PROTOCOL_VERSION`, now 25). A client with another version gets
+`PROTOCOL_VERSION`, now 26). A client with another version gets
 `This game is out of date. Update it and try again.` and goes back to the
 login page, instead of failing later on a message whose shape changed. A
 current client gets a handshake answer with the server world clock and weather,
@@ -1095,3 +1095,24 @@ registered in the server maps at start, so serving, saving beside `x` and `y`,
 walking inside and restoring work the same way as the other maps. The client
 prompt shows the interactive key from the existing Use / interact binding.
 Headless tests live in `game/tests/world3d_selftest.gd`.
+
+## Fighting and growing in the training yard
+
+`game/server/world_training.gd` owns the training yard from
+`game/world/training.json`. The straw dummy and sparring post stand beside the
+square with health, a server-recorded reset timer and a damage total. The
+server rolls every hit, miss and harm number with its own random generator. A
+client sends only `training_strike` with a beat name (`light`, `heavy` or
+`sweep`) and an optional target id; any `hit`, `harm`, `damage`, `roll`,
+`accuracy` or result field is refused as server-owned with the plain line
+`the server owns the training rolls`. Melee rises on a landed hit and raises
+accuracy by 3 per level above 1; Toughness rises when the sparring post swings
+back and raises full health by 1 per level above 1. A target never lowers the
+player's health. Beating a target gives 5 training experience and one plain
+level line; the first landed hit on each target each day finds one straw wisp
+or splinter in the existing inventory, where `drop` works. A well drink also
+fills one waterskin charge (maximum 3, health 1); `use_waterskin`, `waterskin`
+or `use_item` on the item uses one charge and restores the same small health
+as drinking at the well. The view adds `training`, `combat_log`,
+`training_targets` and `training_radius`; these fields make protocol 26.
+The tuning numbers live in `game/world/training.json` and `docs/PLAY-GUIDE.md`.

@@ -197,6 +197,51 @@ door back to the street and the prompt for the way out.
 - Look height: 1.3 m above the ground
 - Camera height: about 3.7 m above the ground
 
+### Training yard with a target and its health
+
+![Training yard with a target and its health](3d-town-training-yard.png)
+
+The training yard beside the square: the straw dummy and sparring post with
+their plain name and health labels, and the strike prompt for the straw dummy
+with the attack key and target health.
+
+- Town lighting: Day
+- Camera distance: 10 m
+- Camera pitch: 22 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 5.0 m above the ground
+
+### Combat log after a heavy strike with a miss
+
+![Combat log after a heavy strike with a miss](3d-town-training-combat-log.png)
+
+The combat log panel after a heavy strike on the straw dummy and a light miss:
+the log shows the heavy hit and the plain miss line, and the dummy label shows
+its reduced health.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 18 degrees down
+- Camera yaw: -15 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.1 m above the ground
+
+### Skills panel with Melee and Toughness levels
+
+![Skills panel with Melee and Toughness levels](3d-town-skills-panel.png)
+
+The real skills panel over the town after practice in the yard: the ordinary
+skill rows plus the server training rows for Melee and Toughness with their
+levels, uses and effects.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 18 degrees down
+- Camera yaw: 0 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.1 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.

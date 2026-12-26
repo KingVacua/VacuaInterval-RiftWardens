@@ -108,9 +108,9 @@ def test_state_file_written_only_when_stock_changes():
         assert name in check
 
 
-def test_protocol_is_25_and_shop_view_has_restock_wait():
+def test_protocol_is_26_and_shop_view_has_restock_wait():
     net = NET_CODE.read_text(encoding="utf-8")
-    assert re.search(r"const PROTOCOL_VERSION := 25$", net, re.MULTILINE)
+    assert re.search(r"const PROTOCOL_VERSION := 26$", net, re.MULTILINE)
     contract = load_json(CONTRACT)
     text = json.dumps(contract)
     assert "protocol 24" in text

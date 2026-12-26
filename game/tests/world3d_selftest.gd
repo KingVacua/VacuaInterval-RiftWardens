@@ -868,13 +868,17 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-town-wall-corner.png",
 		"3d-town-prompt-square.png",
 		"3d-town-interior.png",
+		"3d-town-training-yard.png",
+		"3d-town-training-combat-log.png",
+		"3d-town-skills-panel.png",
 		"Town lighting",
 		"night option",
-		"twelve shots",
+		"fifteen shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",
-		"protocol is now 25",
+		"Fighting and growing",
+		"protocol is now 26",
 	]:
 		if guide.find(phrase) < 0:
 			fail.call("the player guide is missing the 3D setup phrase: " + phrase)
@@ -890,7 +894,8 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"7.3 metres",
 		"75 degrees",
 		"Acting in the town",
-		"protocol is now 25",
+		"Fighting and growing",
+		"protocol is now 26",
 	]:
 		if controls_doc.find(phrase) < 0:
 			fail.call("the controls manual is missing the 3D setup phrase: " + phrase)
@@ -913,6 +918,9 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-town-wall-corner.png",
 		"3d-town-prompt-square.png",
 		"3d-town-interior.png",
+		"3d-town-training-yard.png",
+		"3d-town-training-combat-log.png",
+		"3d-town-skills-panel.png",
 		"Town lighting",
 		"night option",
 		"render3d.yml",

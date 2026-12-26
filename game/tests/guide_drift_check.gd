@@ -58,7 +58,7 @@ const COMMANDS := [
 	"use_exit",
 ]
 const KEY_WORDS := [
-	"J", "W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "1", "0", "K", "V", "O", "Start", "[", "]"]
+	"J", "W", "A", "S", "D", "Escape", "M", "Back", "E", "R", "G", "P", "F", "X", "Space", "Y", "1", "0", "K", "V", "O", "Start", "[", "]"]
 const STATE_WORDS := ["taken", "ready", "open", "closed", "lit"]
 
 var failures: Array = []
@@ -201,6 +201,15 @@ func _load_data(repo_root: String) -> Dictionary:
 		var currency := String((shop_doc as Dictionary).get("currency_name", ""))
 		if not currency.is_empty():
 			data["placeholder_names"][currency] = true
+	var training_doc: Variant = _read_json(repo_root.path_join("game/world/training.json"))
+	data["training_targets"] = {}
+	if typeof(training_doc) == TYPE_DICTIONARY:
+		for raw_target: Variant in (training_doc as Dictionary).get("targets", []):
+			if typeof(raw_target) == TYPE_DICTIONARY:
+				var target: Dictionary = raw_target
+				data["training_targets"][String(target.get("id", ""))] = Vector2i(
+					int(target.get("x", -1)), int(target.get("y", -1))
+				)
 	return data
 
 
@@ -285,13 +294,17 @@ func _check_guide_text(text: String, data: Dictionary, repo_root: String, out: A
 		"3d-town-wall-corner.png",
 		"3d-town-prompt-square.png",
 		"3d-town-interior.png",
+		"3d-town-training-yard.png",
+		"3d-town-training-combat-log.png",
+		"3d-town-skills-panel.png",
 		"Town lighting",
 		"night option",
-		"twelve shots",
+		"fifteen shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",
-		"protocol is now 25",
+		"Fighting and growing",
+		"protocol is now 26",
 	]:
 		if text.find(phrase) < 0:
 			out.append("guide is missing the 3D setup phrase: " + phrase)
@@ -491,6 +504,28 @@ func _check_coordinates(normalized: String, data: Dictionary, out: Array) -> voi
 			out.append(
 				"guide position example (" + str(mx) + ", " + str(my) + ") does not match the town mark"
 			)
+	# Training yard targets named in the guide must match training.json.
+	var training_targets: Dictionary = data.get("training_targets", {})
+	var yard_rx := RegEx.new()
+	yard_rx.compile("straw dummy on tile (\\d+), (\\d+) and a sparring post on tile (\\d+), (\\d+)")
+	for m: RegExMatch in yard_rx.search_all(normalized):
+		covered += 2
+		if training_targets.get("straw_dummy", Vector2i(-1, -1)) != Vector2i(int(m.get_string(1)), int(m.get_string(2))):
+			out.append("guide straw dummy coordinate does not match training.json")
+		if training_targets.get("sparring_post", Vector2i(-1, -1)) != Vector2i(int(m.get_string(3)), int(m.get_string(4))):
+			out.append("guide sparring post coordinate does not match training.json")
+	var dummy_tune_rx := RegEx.new()
+	dummy_tune_rx.compile("straw dummy at (\\d+), (\\d+) with")
+	for m: RegExMatch in dummy_tune_rx.search_all(normalized):
+		covered += 1
+		if training_targets.get("straw_dummy", Vector2i(-1, -1)) != Vector2i(int(m.get_string(1)), int(m.get_string(2))):
+			out.append("guide tuning dummy coordinate does not match training.json")
+	var post_tune_rx := RegEx.new()
+	post_tune_rx.compile("sparring post at (\\d+), (\\d+) with")
+	for m: RegExMatch in post_tune_rx.search_all(normalized):
+		covered += 1
+		if training_targets.get("sparring_post", Vector2i(-1, -1)) != Vector2i(int(m.get_string(1)), int(m.get_string(2))):
+			out.append("guide tuning sparring post coordinate does not match training.json")
 	# Any coordinate not covered by a known data check is drift.
 	var coord_rx := RegEx.new()
 	coord_rx.compile("(\\d+), (\\d+)(?![0-9:])")

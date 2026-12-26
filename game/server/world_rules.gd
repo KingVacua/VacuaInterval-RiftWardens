@@ -44,6 +44,7 @@ const WorldEvents := preload("res://server/world_events.gd")
 const WorldAreas := preload("res://server/world_areas.gd")
 const WorldInteractives := preload("res://server/world_interactives.gd")
 const WorldTownActions := preload("res://server/world_town_actions.gd")
+const WorldTraining := preload("res://server/world_training.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -434,6 +435,10 @@ var routine_path := WorldRoutine.CONFIG_PATH
 var interactives
 ## The interactive data path; tests can point it at a temporary file.
 var interactives_path := WorldInteractives.CONFIG_PATH
+## Server-owned training yard from game/world/training.json.
+var training
+## The training data path; tests can point it at a temporary file.
+var training_path := WorldTraining.CONFIG_PATH
 ## Server-owned 3D town actions from game/world/town_actions.json.
 var town_actions
 ## The town action data path; tests can point it at a temporary file.
@@ -592,6 +597,9 @@ func start(path: String, save_path := "") -> bool:
 	town_actions = WorldTownActions.new()
 	if not town_actions.setup(map, town_actions_path):
 		return _config_failure("town_actions.json", town_actions_path, town_actions.errors)
+	training = WorldTraining.new()
+	if not training.setup(map, training_path):
+		return _config_failure("training.json", training_path, training.errors)
 	maps[WorldTownActions.INTERIOR_MAP_ID] = town_actions.interior_map
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
@@ -677,6 +685,7 @@ func _abort_start() -> void:
 	rare_limits = {}
 	interactives = null
 	town_actions = null
+	training = null
 	env = null
 	_routine_state_loaded = false
 	players = {}
@@ -739,6 +748,8 @@ func join(name: String, peer := 0) -> Dictionary:
 		"interactive_rest": {},
 		"fight_id": "",
 		"fight_log": [],
+		"training_log": [],
+		"training_open_until": 0.0,
 		"last_fight": {},
 	}
 	trade.set_inventory(clean, [])
@@ -797,6 +808,16 @@ func view(name: String) -> Dictionary:
 	if people != null and env != null and not people.shop_open(env.total_minutes()):
 		shop_facts["text"] = WorldRoutine.SHOP_CLOSED_LINE
 		shop_facts["lines"] = [WorldRoutine.SHOP_CLOSED_LINE]
+	var training_facts: Dictionary = {}
+	if training != null and env != null:
+		training_facts = training.view_state(
+			character,
+			trade.inventory_of(name) if trade != null else [],
+			p,
+			now_time,
+			_training_day(),
+			player_map == TOWN_MAP
+		)
 	return {
 		"name": name,
 		"role": role,
@@ -809,6 +830,10 @@ func view(name: String) -> Dictionary:
 		else [],
 		"town_actions": town_actions.view_actions(player_map) if town_actions != null else [],
 		"town_action_radius": town_actions.radius if town_actions != null else 0,
+		"training": training_facts,
+		"combat_log": training_facts.get("combat_log", []),
+		"training_targets": training_facts.get("targets", []),
+		"training_radius": int(training_facts.get("radius", 0)),
 		"wallet": wallet,
 		"shop": shop_facts,
 		"shopkeeper":
@@ -1397,6 +1422,8 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"interactive_rest": {},
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
+		"training_log": doc.get("training_log", []).duplicate(true) if typeof(doc.get("training_log", [])) == TYPE_ARRAY else [],
+		"training_open_until": 0.0,
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	_load_inventory(name, doc)
@@ -1441,6 +1468,8 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 		"interactive_rest": {},
 		"fight_id": "",
 		"fight_log": doc.get("fight_log", []).duplicate(true),
+		"training_log": doc.get("training_log", []).duplicate(true) if typeof(doc.get("training_log", [])) == TYPE_ARRAY else [],
+		"training_open_until": 0.0,
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	_load_inventory(name, doc)
@@ -1506,6 +1535,7 @@ func _save_one(name: String) -> void:
 		"interactive_rest": p.get("interactive_rest", {}).duplicate(true) if typeof(p.get("interactive_rest", {})) == TYPE_DICTIONARY else {},
 		"interactive_world": interactives.snapshot() if interactives != null else {},
 		"fight_log": p.get("fight_log", []),
+		"training_log": p.get("training_log", []),
 		"last_fight": p.get("last_fight", {}),
 		"session_id": String(owned.get("session_id", "")),
 		"login_time": owned.get("login_time", 0),
@@ -1615,6 +1645,24 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		and (
 			action
 			in [
+				"training_strike",
+				"train_strike",
+				"training_attack",
+				"train_attack",
+				"attack_target",
+				"strike",
+				"train",
+				"spar",
+				"train_light",
+				"train_heavy",
+				"train_sweep",
+				"training_light",
+				"training_heavy",
+				"training_sweep",
+				"use_waterskin",
+				"drink_waterskin",
+				"waterskin",
+				"waterskin_use",
 				"choose",
 				"advance",
 				"use_item",
@@ -1779,6 +1827,16 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _town_talk(name, payload)
 		"town_drink", "drink":
 			answer = _town_drink(name, payload)
+		"training_strike", "train_strike", "training_attack", "train_attack", "attack_target", "strike", "train", "spar":
+			answer = _training_strike(name, payload)
+		"train_light", "training_light":
+			answer = _training_strike(name, payload, "light")
+		"train_heavy", "training_heavy":
+			answer = _training_strike(name, payload, "heavy")
+		"train_sweep", "training_sweep":
+			answer = _training_strike(name, payload, "sweep")
+		"use_waterskin", "drink_waterskin", "waterskin", "waterskin_use":
+			answer = _use_waterskin(name, payload)
 		"town_read_sign", "read_sign":
 			answer = _town_read_sign(name, payload)
 		"town_enter", "enter_building":
@@ -4874,7 +4932,11 @@ func _town_drink(name: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, busy)
 	var full := _full_health(name)
 	var health := _health_of(name)
-	if health >= full:
+	var item_id: String = training.waterskin_id if training != null else ""
+	var charges: int = trade.count_item(name, item_id) if trade != null and not item_id.is_empty() else 0
+	var room: bool = trade == null or trade.inventory_of(name).size() < WorldGround.MAX_HELD_ITEMS
+	var can_fill: bool = training != null and not item_id.is_empty() and charges < int(training.waterskin_max_charges) and room
+	if health >= full and not can_fill:
 		return _no_change(name, WorldRest.FULL_HEALTH_LINE)
 	var now: int = int(env.total_minutes()) if env != null else 0
 	var last := int(p.get("well_drink_at", -1))
@@ -4887,8 +4949,151 @@ func _town_drink(name: String, payload: Dictionary) -> Dictionary:
 	health_table[role] = next
 	party["health"] = health_table
 	p["well_drink_at"] = now
-	var line := WorldTownActions.drink_line(next - health, next, full)
+	var line := ""
+	if next > health:
+		line = WorldTownActions.drink_line(next - health, next, full)
+	else:
+		line = "you drink at the well: health is already full"
+	var filled := false
+	if can_fill and trade != null:
+		trade.add_items(name, [item_id])
+		if not (party.get("items", []) as Array).has(item_id):
+			(party["items"] as Array).append(item_id)
+		filled = true
+		var now_charges: int = trade.count_item(name, item_id)
+		line += ", waterskin " + str(now_charges) + " of " + str(int(training.waterskin_max_charges)) + " charges"
 	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": next != health or filled, "ignored": ""}
+
+
+## Which day the training finds use. One day is 1440 game minutes, counted
+## from the server clock; a new day allows each target to find its item again.
+func _training_day() -> int:
+	if env == null:
+		return 0
+	return int(floor(env.total_minutes() / 1440.0))
+
+
+## The server owns the training rolls. Only a beat name and a target id are
+## read; any other key, such as a client hit, harm, damage or roll, refuses.
+func _training_strike(name: String, payload: Dictionary, beat_hint := "") -> Dictionary:
+	if training == null or not _town_payload_allowed(payload, ["beat", "target"]):
+		return _no_change(name, WorldTraining.SERVER_OWNS_LINE)
+	if not _town_on_map(name, TOWN_MAP):
+		return _no_change(name, WorldTraining.WRONG_MAP_LINE)
+	var beat := beat_hint
+	if payload.has("beat"):
+		if typeof(payload["beat"]) != TYPE_STRING:
+			return _no_change(name, WorldTraining.SERVER_OWNS_LINE)
+		var asked := String(payload["beat"]).strip_edges().to_lower()
+		if not WorldTraining.BEAT_IDS.has(asked):
+			return _no_change(name, WorldTraining.BAD_BEAT_LINE)
+		if beat.is_empty():
+			beat = asked
+		elif asked != beat:
+			return _no_change(name, WorldTraining.SERVER_OWNS_LINE)
+	if beat.is_empty():
+		beat = "light"
+	if not WorldTraining.BEAT_IDS.has(beat):
+		return _no_change(name, WorldTraining.BAD_BEAT_LINE)
+	var target_id := ""
+	if payload.has("target"):
+		if typeof(payload["target"]) != TYPE_STRING:
+			return _no_change(name, WorldTraining.SERVER_OWNS_LINE)
+		target_id = String(payload["target"]).strip_edges()
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var p: Dictionary = players[name]
+	var role := String(p["role"])
+	var character := Method.character(party, role)
+	var tile := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var result: Dictionary = training.strike(character, tile, beat, target_id, now_time, _training_day())
+	if not bool(result.get("ok", false)):
+		return _no_change(name, String(result.get("line", WorldTraining.NO_TARGET_LINE)))
+	p["training_open_until"] = now_time + float(result.get("open_seconds", 0.0))
+	var lines: Array = (result.get("lines", []) as Array).duplicate()
+	for raw_find: Variant in result.get("found", []):
+		var find: Dictionary = raw_find
+		var item_id := String(find.get("item", ""))
+		var count := maxi(1, int(find.get("count", 1)))
+		var item_def: Dictionary = training.items.get(item_id, {})
+		var item_list: Array = []
+		for _i in count:
+			item_list.append(item_id)
+		var carry: String = trade.carry_refusal(name, item_list) if trade != null else ""
+		if (
+			carry.is_empty()
+			and trade != null
+			and trade.inventory_of(name).size() + count <= WorldGround.MAX_HELD_ITEMS
+		):
+			trade.add_items(name, item_list)
+			if not (party.get("items", []) as Array).has(item_id):
+				(party["items"] as Array).append(item_id)
+			lines.append("You put " + String(item_def.get("name", item_id)) + " x" + str(count) + " in your inventory.")
+		else:
+			lines.append("You find " + String(item_def.get("name", item_id)) + " but your inventory is full.")
+	var log: Array = p.get("training_log", []) if typeof(p.get("training_log", [])) == TYPE_ARRAY else []
+	for raw_line: Variant in lines:
+		var text := String(raw_line)
+		if text.is_empty():
+			continue
+		log.append(text)
+		while log.size() > WorldTraining.COMBAT_LOG_LINES:
+			log.pop_front()
+		Rules.add_log(party, text)
+	p["training_log"] = log
+	var last_line := String(lines[-1]) if not lines.is_empty() else ""
+	p["line"] = last_line
+	var out := view(name)
+	if not last_line.is_empty():
+		out["line"] = last_line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+## Drinks one waterskin charge. Each copy of the waterskin item is one charge.
+## It restores the same small health as the well and changes nothing when the
+## player is already at full health or carries no waterskin.
+func _use_waterskin(name: String, payload: Dictionary) -> Dictionary:
+	if training == null or not _town_payload_allowed(payload, ["item"]):
+		return _no_change(name, WorldTraining.SERVER_OWNS_LINE)
+	if payload.has("item") and String(payload["item"]) != training.waterskin_id:
+		return _no_change(name, WorldTraining.NO_ITEM_LINE)
+	if not players.has(name):
+		return _no_change(name, "unknown player")
+	if trade == null or trade.count_item(name, training.waterskin_id) <= 0:
+		return _no_change(name, WorldTraining.NO_ITEM_LINE)
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var full := _full_health(name)
+	var health := _health_of(name)
+	if health >= full:
+		return _no_change(name, WorldRest.FULL_HEALTH_LINE)
+	var role := String(players[name]["role"])
+	var next := mini(full, health + maxi(1, training.waterskin_health))
+	var health_table: Dictionary = party.get("health", {})
+	health_table[role] = next
+	party["health"] = health_table
+	trade.remove_items(name, [training.waterskin_id])
+	var left: int = trade.count_item(name, training.waterskin_id)
+	if left <= 0 and (party.get("items", []) as Array).has(training.waterskin_id):
+		(party["items"] as Array).erase(training.waterskin_id)
+	var line := (
+		"you drink from the waterskin: health +"
+		+ str(next - health)
+		+ ", now "
+		+ str(next)
+		+ " of "
+		+ str(full)
+		+ ", "
+		+ str(left)
+		+ " charges left"
+	)
+	players[name]["line"] = line
+	Rules.add_log(party, line)
 	var out := view(name)
 	out["line"] = line
 	return {"view": out, "changed": true, "ignored": ""}
@@ -5952,6 +6157,8 @@ func _use_item(name: String, payload: Dictionary) -> Dictionary:
 		item_id = String(payload.get("item", "")).strip_edges()
 	if item_id.is_empty() or trade.count_item(name, item_id) <= 0:
 		return _no_change(name, WorldTrade.NO_ITEM_LINE)
+	if training != null and item_id == training.waterskin_id:
+		return _use_waterskin(name, {})
 	var had_party := (party.get("items", []) as Array).has(item_id)
 	if not had_party:
 		party["items"].append(item_id)
@@ -6000,13 +6207,22 @@ func _health_of(name: String) -> int:
 
 
 ## Full health uses the same value as a fight: base health plus the Enduring
-## bonus. No rest code writes progress, skills or experience.
+## bonus and the Toughness training bonus. No rest code writes progress,
+## skills or experience.
 func _full_health(name: String) -> int:
 	var role := String(players.get(name, {}).get("role", ""))
 	if role.is_empty():
 		return Rules.HEALTH_MAX
 	var character := Method.character(party, role)
-	return Rules.HEALTH_MAX + Progress.bonus_of(character, "enduring")
+	var training_bonus: int = training.health_bonus_for(character) if training != null else 0
+	return Rules.HEALTH_MAX + Progress.bonus_of(character, "enduring") + training_bonus
+
+
+## Fixed training seed for deterministic hit, miss and harm checks. Hidden
+## checks call this on the server, never through a client action.
+func set_training_seed(value: int) -> void:
+	if training != null:
+		training.set_seed(value)
 
 
 func _at_rest(name: String) -> bool:
