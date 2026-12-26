@@ -4,6 +4,25 @@ This short guide tells you how to play **Unacceptable Online** in the living wor
 All names, places, prices and schedules here are current placeholders. Jermont
 will replace them with the final names later.
 
+## The 3D world
+
+Unacceptable Online is a 3D game in Godot 4. The game opens the 3D world from
+`game/world3d/world_3d.tscn`: a ground plane, a sun light, a sky background, a
+third-person camera and a 3D player body. The camera follows behind your
+character.
+
+- Move your character with `W`, `A`, `S` and `D` on the keyboard, or with the
+  left stick on a controller. The character turns to face the way it moves.
+- Change the camera distance with `]` (closer) and `[` (farther), with the
+  mouse wheel, or with the right stick left and right on a controller.
+- You can also set **Camera distance** under Graphics in **Controls and
+  options** (`O` or `Start`), from 6 to 20 metres. The default is 12 metres.
+- Every action has a keyboard and mouse default and a controller default. You
+  can rebind any action in **Controls and options**. The full button list is
+  in `docs/CONTROLS.md`.
+- Put 3D models in game/art3d/models/ and textures in game/art3d/textures/.
+  The drop-in rules are in `game/art3d/README.md`.
+
 ## Move
 
 - Click a free tile to walk there. The server finds the path and moves you one

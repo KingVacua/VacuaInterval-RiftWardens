@@ -809,8 +809,10 @@ static func _test_engine_info_text(fail: Callable) -> void:
 			fail.call("performance readout is missing: " + needed)
 	if not GameSettings.SERVER_TIMING_NOTE.contains("Server timing is set by the server"):
 		fail.call("the server timing note does not state who sets timing")
-	if not GameSettings.VIEW_DISTANCE_NOTE.contains("3D view distance"):
-		fail.call("the view distance note does not mention the later 3D view distance")
+	if not GameSettings.VIEW_DISTANCE_NOTE.contains("third-person camera"):
+		fail.call("the view distance note does not mention the 3D third-person camera")
+	if not GameSettings.VIEW_DISTANCE_NOTE.contains("3D world"):
+		fail.call("the view distance note does not mention the 3D world")
 	for row: Dictionary in GameSettings.definitions():
 		var setting_id := String(row.get("id", ""))
 		if setting_id.contains("physics") or setting_id.contains("tick"):
@@ -1304,7 +1306,7 @@ static func _allowed_text(row: Dictionary) -> String:
 		if setting_id == "interface_scale":
 			return "75% to 150% (step 5%)"
 		if setting_id == "camera_distance":
-			return "6 to 20 tiles (step 1)"
+			return "6 to 20 metres (step 1)"
 		return "0.75x to 1.50x (step 0.05x)"
 	var labels: Array = []
 	for raw: Variant in row.get("choices", []):
@@ -1326,8 +1328,8 @@ static func _test_manual_lists_every_setting(fail: Callable) -> void:
 		"options.json",
 		"Server timing is set by the\nserver",
 		"raise heat",
-		"True 3D view distance comes later",
-		"3D view distance",
+		"Map zoom changes the 2D town map view",
+		"third-person camera",
 	]:
 		if not text.contains(phrase):
 			fail.call("docs/OPTIONS.md is missing a required plain note: " + phrase)

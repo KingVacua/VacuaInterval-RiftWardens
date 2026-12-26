@@ -38,8 +38,9 @@ const SERVER_TIMING_NOTE := (
 	+ "do not change from this panel."
 )
 const VIEW_DISTANCE_NOTE := (
-	"In this 2D game, map zoom changes how much of the map fits on screen. "
-	+ "True 3D view distance comes later."
+	"Map zoom changes the 2D town map view. "
+	+ "In the 3D world, the camera distance sets how far the third-person camera "
+	+ "sits behind the player."
 )
 const PRESETS := {
 	"low": {
@@ -197,7 +198,7 @@ const DEFINITIONS := [
 	{
 		"id": "view_zoom",
 		"name": "Map zoom and view range",
-		"description": "Zoom the 2D map in or out. True 3D view distance comes later.",
+		"description": "Zoom the 2D town map in or out. The 3D world uses the camera distance instead.",
 		"tab": "Graphics",
 		"type": "range",
 		"default": 1.0,
@@ -208,7 +209,7 @@ const DEFINITIONS := [
 	{
 		"id": "camera_distance",
 		"name": "Camera distance",
-		"description": "How far the follow camera sits from the player, from 6 to 20 tiles.",
+		"description": "How far the third-person camera sits behind the player, from 6 to 20 metres.",
 		"tab": "Graphics",
 		"type": "range",
 		"default": 12.0,
@@ -386,7 +387,7 @@ static func value_label(setting_id: String, value: Variant) -> String:
 		if setting_id == "interface_scale":
 			return str(int(round(float(value) * 100.0))) + "%"
 		if setting_id == "camera_distance":
-			return str(int(round(float(value)))) + " tiles"
+			return str(int(round(float(value)))) + " m"
 		return "%.2fx" % float(value)
 	return choice_label(setting_id, value)
 

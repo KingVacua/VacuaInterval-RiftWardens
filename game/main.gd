@@ -9,6 +9,7 @@ extends Node
 ## chapter, so the check does not name a chapter and a rename cannot break it.
 
 const GameSettings := preload("res://controls/game_settings.gd")
+const World3DScene := preload("res://world3d/world_3d.tscn")
 const START_MARKER := "START OK"
 
 
@@ -36,6 +37,9 @@ func _ready() -> void:
 		push_error("progression: no chapter is open. Gate one chapter at 0.")
 		return
 	print(START_MARKER)
+	# The game opens in the 3D world. The server client is loaded only with
+	# --connect= above; solo play stays on this scene.
+	add_child(World3DScene.instantiate())
 	var next: String = Progression.next_chapter()
 	if next.is_empty():
 		print("The game is up to date with the book.")

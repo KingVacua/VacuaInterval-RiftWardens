@@ -2,6 +2,8 @@
 
 Unacceptable Online - a multiplayer massive online game (MMO) tied to the Unacceptable graphic novel, with pre-push audit and role-based member control.
 
+The game world is 3D in Godot 4: the main scene opens `game/world3d/world_3d.tscn` with a ground plane, sun light, third-person camera and 3D player body. 3D models and textures drop into `game/art3d/models/` and `game/art3d/textures/`; see `game/art3d/README.md`.
+
 In a fight, Unacceptable Online shows the percent to land your current choice and the percent to block the opponent's visible tell, with the posture triangle press beats hold, hold beats ground, ground beats press.
 
 In Unacceptable Online, the ring rules and fixed fight clock guard is in [docs/FIGHT-RULES-GUARD.md](docs/FIGHT-RULES-GUARD.md).

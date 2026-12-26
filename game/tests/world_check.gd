@@ -43,6 +43,7 @@ const TownViewScript := preload("res://world/town_view.gd")
 const ControlsSelfTest := preload("res://controls/controls_selftest.gd")
 const ControlsScript := preload("res://controls/controls.gd")
 const OptionsSelfTest := preload("res://controls/options_selftest.gd")
+const World3DSelfTest := preload("res://tests/world3d_selftest.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN := "res://world/maps/town.txt"
 const WILD := "res://world/maps/wild.txt"
@@ -218,6 +219,7 @@ func _run() -> void:
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
 	await _test_solo_play_is_unchanged()
+	await World3DSelfTest.run(root, Callable(self, "_fail"))
 	if failures.is_empty():
 		print("WORLD OK")
 		quit(0)
