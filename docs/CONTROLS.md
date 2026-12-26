@@ -13,6 +13,29 @@ and camera. Solo play and connected play use the same 3D world; in connected
 play the server gives your position and your move actions ask the server to
 walk one tile.
 
+## Acting in the town
+
+Walk within two tiles of a town object or the townsperson near the square and
+a prompt appears at the bottom of the screen. It names the action and the key.
+Press `E` or the middle mouse button on the keyboard, or `A` (Cross) on a
+controller. The prompt uses the existing Use / interact action, so rebinding
+it changes the prompt. Each action goes to the authoritative server, which
+accepts or rejects it and sends one plain answer line: talk to the townsperson,
+drink at the well on the square marker, read the sign, or enter a building and
+use the door back out. The protocol is now 25.
+
+The townsperson lines below are placeholders in game/world/town_actions.json
+for Jermont to replace:
+
+- Morning: Good morning. Market Lane is west along the road.
+- Morning: Morning. The mill yard is north of the square.
+- Day: Hello. The shore is east along the road.
+- Day: Good day. The wilds are south through the gate.
+- Evening: Good evening. The lamps are lit around the square.
+- Evening: Evening. The market lane is west of the square.
+- Night: Late night. The lamps still light the square.
+- Night: The town is quiet now. The wilds wait south through the gate.
+
 ## What you should see
 
 - A flat ground plane, 60 by 60 metres, centred at the origin.

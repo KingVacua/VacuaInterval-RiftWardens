@@ -43,6 +43,7 @@ const WorldCreatures := preload("res://server/world_creatures.gd")
 const WorldEvents := preload("res://server/world_events.gd")
 const WorldAreas := preload("res://server/world_areas.gd")
 const WorldInteractives := preload("res://server/world_interactives.gd")
+const WorldTownActions := preload("res://server/world_town_actions.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -433,6 +434,10 @@ var routine_path := WorldRoutine.CONFIG_PATH
 var interactives
 ## The interactive data path; tests can point it at a temporary file.
 var interactives_path := WorldInteractives.CONFIG_PATH
+## Server-owned 3D town actions from game/world/town_actions.json.
+var town_actions
+## The town action data path; tests can point it at a temporary file.
+var town_actions_path := WorldTownActions.CONFIG_PATH
 var _interactive_state_loaded := false
 var _routine_state_loaded := false
 var _event_announcements: Array = []
@@ -584,6 +589,10 @@ func start(path: String, save_path := "") -> bool:
 	interactives = WorldInteractives.new()
 	if not interactives.setup(interactives_path, areas, maps, items):
 		return _config_failure("interactives.json", interactives_path, interactives.errors)
+	town_actions = WorldTownActions.new()
+	if not town_actions.setup(map, town_actions_path):
+		return _config_failure("town_actions.json", town_actions_path, town_actions.errors)
+	maps[WorldTownActions.INTERIOR_MAP_ID] = town_actions.interior_map
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
 		errors.append("rest config is missing or invalid: " + WorldRest.CONFIG_PATH)
@@ -667,6 +676,7 @@ func _abort_start() -> void:
 	restock_config = {}
 	rare_limits = {}
 	interactives = null
+	town_actions = null
 	env = null
 	_routine_state_loaded = false
 	players = {}
@@ -791,12 +801,14 @@ func view(name: String) -> Dictionary:
 		"name": name,
 		"role": role,
 		"map": player_map if here_map != null else map_name,
-		"map_name": areas.display_name(player_map) if areas != null else player_map,
+		"map_name": _map_display_name(player_map),
 		"exits": _exits_view(player_map),
 		"interactives":
 		interactives.near_view(player_map, Vector2i(int(p.get("x", 0)), int(p.get("y", 0))), _interactive_taken_of(p))
 		if interactives != null
 		else [],
+		"town_actions": town_actions.view_actions(player_map) if town_actions != null else [],
+		"town_action_radius": town_actions.radius if town_actions != null else 0,
 		"wallet": wallet,
 		"shop": shop_facts,
 		"shopkeeper":
@@ -1629,6 +1641,16 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 				"use",
 				"use_interactive",
 				"interact",
+				"town_talk",
+				"talk_townsperson",
+				"town_drink",
+				"drink",
+				"town_read_sign",
+				"read_sign",
+				"town_enter",
+				"enter_building",
+				"town_leave",
+				"leave_building",
 			]
 		)
 	):
@@ -1753,6 +1775,16 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _shopkeeper_talk(name, payload)
 		"use", "use_interactive", "interact":
 			answer = _use_interactive(name, payload)
+		"town_talk", "talk_townsperson":
+			answer = _town_talk(name, payload)
+		"town_drink", "drink":
+			answer = _town_drink(name, payload)
+		"town_read_sign", "read_sign":
+			answer = _town_read_sign(name, payload)
+		"town_enter", "enter_building":
+			answer = _town_enter(name, payload)
+		"town_leave", "leave_building":
+			answer = _town_leave(name, payload)
 		"skills":
 			answer = _skills(name)
 		"discoveries":
@@ -4755,6 +4787,243 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 	var out := view(name)
 	out["line"] = line
 	return {"view": out, "changed": changed, "ignored": ""}
+
+
+## The display name for one map, including the server-owned interior room.
+func _map_display_name(map_id: String) -> String:
+	if town_actions != null and town_actions.is_interior_map(map_id):
+		return town_actions.interior_name
+	if areas != null:
+		return areas.display_name(map_id)
+	return map_id
+
+
+## True when the payload has only the allowed keys.
+func _town_payload_allowed(payload: Dictionary, allowed: Array) -> bool:
+	for raw_key: Variant in payload:
+		if not allowed.has(String(raw_key)):
+			return false
+	return true
+
+
+func _town_on_map(name: String, map_id: String) -> bool:
+	return _map_of_player(name) == map_id
+
+
+func _town_gap_to(player: Dictionary, entry: Dictionary) -> int:
+	var here := Vector2i(int(player.get("x", 0)), int(player.get("y", 0)))
+	var there := Vector2i(int(entry.get("x", 0)), int(entry.get("y", 0)))
+	return WorldTownActions.candidate_gap(here, there)
+
+
+## The busy line for the 3D town actions. Standing near the bank does not
+## count as busy here, because the square marker well and the townsperson are
+## near the bank tile. Chapter open, a trade offer and work still refuse.
+func _town_action_busy_line(name: String) -> String:
+	var p: Dictionary = players.get(name, {})
+	if bool(p.get("page", false)):
+		return "the chapter is open"
+	if trade != null and not trade.offer_id_for(name).is_empty():
+		return CREATURE_TRADING_LINE
+	var last := WorldWork.last_of(p.get("work", {}))
+	if (
+		bool(p.get("working", false))
+		or (last >= 0.0 and now_time - last < _work_cooldown_seconds())
+	):
+		return CREATURE_WORKING_LINE
+	return ""
+
+
+## Talk to the townsperson near the square. The server picks the line from
+## the data by the person name and the time of day.
+func _town_talk(name: String, payload: Dictionary) -> Dictionary:
+	if town_actions == null or not _town_payload_allowed(payload, []):
+		return _no_change(name, WorldTownActions.SERVER_OWNS_LINE)
+	if not _town_on_map(name, TOWN_MAP):
+		return _no_change(name, WorldTownActions.WRONG_MAP_LINE)
+	var p: Dictionary = players[name]
+	var entry: Dictionary = town_actions.action_of_kind("talk")
+	if entry.is_empty() or _town_gap_to(p, entry) > town_actions.radius:
+		return _no_change(name, WorldTownActions.TOO_FAR_TALK_LINE)
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var line: String = town_actions.line_for(int(env.total_minutes()) if env != null else 0)
+	if line.is_empty():
+		return _no_change(name, WorldTownActions.TOO_FAR_TALK_LINE)
+	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## Drink at the well on the square marker. It restores a little health through
+## the same party health table the rest and fight rules use, with the cooldown
+## kept on the server for this character.
+func _town_drink(name: String, payload: Dictionary) -> Dictionary:
+	if town_actions == null or not _town_payload_allowed(payload, []):
+		return _no_change(name, WorldTownActions.SERVER_OWNS_LINE)
+	if not _town_on_map(name, TOWN_MAP):
+		return _no_change(name, WorldTownActions.WRONG_MAP_LINE)
+	var p: Dictionary = players[name]
+	var entry: Dictionary = town_actions.action_of_kind("well")
+	if entry.is_empty() or _town_gap_to(p, entry) > town_actions.radius:
+		return _no_change(name, WorldTownActions.TOO_FAR_DRINK_LINE)
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var full := _full_health(name)
+	var health := _health_of(name)
+	if health >= full:
+		return _no_change(name, WorldRest.FULL_HEALTH_LINE)
+	var now: int = int(env.total_minutes()) if env != null else 0
+	var last := int(p.get("well_drink_at", -1))
+	if last >= 0 and now - last < town_actions.well_cooldown:
+		return _no_change(name, WorldTownActions.WELL_WAIT_LINE)
+	var amount := maxi(1, town_actions.well_health)
+	var next := mini(full, health + amount)
+	var role := String(p.get("role", ""))
+	var health_table: Dictionary = party.get("health", {})
+	health_table[role] = next
+	party["health"] = health_table
+	p["well_drink_at"] = now
+	var line := WorldTownActions.drink_line(next - health, next, full)
+	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+## Read the town sign. The plain line names the town and the square marker.
+func _town_read_sign(name: String, payload: Dictionary) -> Dictionary:
+	if town_actions == null or not _town_payload_allowed(payload, []):
+		return _no_change(name, WorldTownActions.SERVER_OWNS_LINE)
+	if not _town_on_map(name, TOWN_MAP):
+		return _no_change(name, WorldTownActions.WRONG_MAP_LINE)
+	var p: Dictionary = players[name]
+	var entry: Dictionary = town_actions.action_of_kind("sign")
+	if entry.is_empty() or _town_gap_to(p, entry) > town_actions.radius:
+		return _no_change(name, WorldTownActions.TOO_FAR_SIGN_LINE)
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var town_map = _map_of(TOWN_MAP)
+	var mark := Vector2i(-1, -1)
+	if town_map != null:
+		mark = town_map.mark
+	var town_name: String = areas.display_name(TOWN_MAP) if areas != null else TOWN_MAP
+	var line: String = town_actions.sign_line(town_name, mark)
+	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## The first walkable street tile next to a town door, for the way back out.
+func _street_tile_beside_door(door: Vector2i, name: String) -> Vector2i:
+	var town_map = _map_of(TOWN_MAP)
+	if town_map == null:
+		return Vector2i(-1, -1)
+	var blocked := _blocked_tiles(TOWN_MAP, name)
+	for step: Vector2i in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)]:
+		var tile := door + step
+		if town_map.walkable(tile.x, tile.y) and not blocked.has(tile):
+			return tile
+	return Vector2i(-1, -1)
+
+
+## Enter the building through a door on the town map. The server moves the
+## player into the interior room and keeps the street tile for the door out.
+func _town_enter(name: String, payload: Dictionary) -> Dictionary:
+	if town_actions == null or not _town_payload_allowed(payload, ["door", "id"]):
+		return _no_change(name, WorldTownActions.SERVER_OWNS_LINE)
+	if not _town_on_map(name, TOWN_MAP):
+		return _no_change(name, WorldTownActions.WRONG_MAP_LINE)
+	var p: Dictionary = players[name]
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var wanted := ""
+	for key: String in ["door", "id"]:
+		if payload.has(key):
+			if typeof(payload.get(key, null)) != TYPE_STRING:
+				return _no_change(name, WorldTownActions.SERVER_OWNS_LINE)
+			wanted = String(payload.get(key, "")).strip_edges()
+	if not wanted.is_empty():
+		var picked: Dictionary = town_actions.entry_of(wanted)
+		if picked.is_empty() or String(picked.get("kind", "")) != "door":
+			return _no_change(name, WorldTownActions.TOO_FAR_DOOR_LINE)
+		if _town_gap_to(p, picked) > town_actions.radius:
+			return _no_change(name, WorldTownActions.TOO_FAR_DOOR_LINE)
+	else:
+		var best := 9999
+		var found := false
+		for raw: Variant in town_actions.actions_of_kind("door"):
+			var gap := _town_gap_to(p, raw)
+			if gap <= town_actions.radius and gap < best:
+				best = gap
+				found = true
+		if not found:
+			return _no_change(name, WorldTownActions.TOO_FAR_DOOR_LINE)
+	var door_tile := Vector2i(int(p.get("x", -1)), int(p.get("y", -1)))
+	# Find the door the player used, so the way back lands beside that door.
+	for raw: Variant in town_actions.actions_of_kind("door"):
+		var entry: Dictionary = raw
+		if wanted.is_empty() or String(entry.get("id", "")) == wanted:
+			if _town_gap_to(p, entry) <= town_actions.radius:
+				door_tile = Vector2i(int(entry.get("x", 0)), int(entry.get("y", 0)))
+				if not wanted.is_empty():
+					break
+	var street := _street_tile_beside_door(door_tile, name)
+	if street.x < 0:
+		var safe := _safe_place(name)
+		street = Vector2i(int(safe.get("x", 0)), int(safe.get("y", 0)))
+	p["interior_return"] = {"x": street.x, "y": street.y}
+	p["map"] = WorldTownActions.INTERIOR_MAP_ID
+	p["x"] = town_actions.interior_enter.x
+	p["y"] = town_actions.interior_enter.y
+	p["path"] = []
+	p["resting"] = false
+	p["line"] = WorldTownActions.ENTER_LINE
+	var out := view(name)
+	out["line"] = WorldTownActions.ENTER_LINE
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+## Use the door back out of the interior room. The server returns the player
+## to the street tile beside the door that was used.
+func _town_leave(name: String, payload: Dictionary) -> Dictionary:
+	if town_actions == null or not _town_payload_allowed(payload, []):
+		return _no_change(name, WorldTownActions.SERVER_OWNS_LINE)
+	if not _town_on_map(name, WorldTownActions.INTERIOR_MAP_ID):
+		return _no_change(name, WorldTownActions.WRONG_MAP_LINE)
+	var p: Dictionary = players[name]
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	var here := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	if WorldTownActions.candidate_gap(here, town_actions.interior_door) > town_actions.radius:
+		return _no_change(name, WorldTownActions.TOO_FAR_EXIT_LINE)
+	var town_map = _map_of(TOWN_MAP)
+	var street := Vector2i(-1, -1)
+	if typeof(p.get("interior_return", null)) == TYPE_DICTIONARY:
+		var back: Dictionary = p.get("interior_return", {})
+		var tile := Vector2i(int(back.get("x", -1)), int(back.get("y", -1)))
+		if town_map != null and town_map.walkable(tile.x, tile.y):
+			street = tile
+	if street.x < 0:
+		var safe := _safe_place(name)
+		street = Vector2i(int(safe.get("x", 0)), int(safe.get("y", 0)))
+	p["map"] = TOWN_MAP
+	p["x"] = street.x
+	p["y"] = street.y
+	p["path"] = []
+	p["resting"] = false
+	p["line"] = WorldTownActions.LEAVE_LINE
+	_remember_safe_town(name, street)
+	var out := view(name)
+	out["line"] = WorldTownActions.LEAVE_LINE
+	return {"view": out, "changed": true, "ignored": ""}
 
 
 ## Reduces the event-owned share left on a tile after a character takes from

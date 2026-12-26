@@ -30,6 +30,8 @@ SHOT_NAMES = [
     "3d-town-two-players-street.png",
     "3d-town-night.png",
     "3d-town-wall-corner.png",
+    "3d-town-prompt-square.png",
+    "3d-town-interior.png",
 ]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_BYTES = 4096

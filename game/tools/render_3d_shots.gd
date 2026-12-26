@@ -14,9 +14,12 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 10" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 12" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
+const MapLoader := preload("res://world/map.gd")
+const WorldTownActions := preload("res://server/world_town_actions.gd")
+const TOWN_MAP_PATH := "res://world/maps/town.txt"
 const SIZE := Vector2i(1280, 720)
 const SETTLE_FRAMES := 10
 ## Fixed random seed. The shots use no random input, and the seed keeps that
@@ -143,10 +146,37 @@ const SHOTS := [
 		"look_height": 1.6,
 		"look": "day",
 	},
+	{
+		"name": "3d-town-prompt-square",
+		"caption": "Connected-play view at the square: the prompt line names the action and the interact key, the square marker sits under the player and the townsperson stands nearby.",
+		"players": [{"name": "Ash", "x": 16, "y": 13}],
+		"you": Vector2i(16, 13),
+		"distance": 9.0,
+		"pitch": 18.0,
+		"yaw": 20.0,
+		"look_height": 1.4,
+		"look": "day",
+		"map": "town",
+		"town_actions": "town",
+	},
+	{
+		"name": "3d-town-interior",
+		"caption": "Simple interior room inside a town building: pavement floor, walls, the door back to the street and the prompt for the way out.",
+		"players": [{"name": "Ash", "x": 4, "y": 2}],
+		"you": Vector2i(4, 2),
+		"distance": 7.0,
+		"pitch": 20.0,
+		"yaw": 0.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "interior",
+		"town_actions": "interior",
+	},
 ]
 
 var shots := 0
 var out_dir := ""
+var town_actions_reader = null
 
 
 func _initialize() -> void:
@@ -160,6 +190,13 @@ func _run() -> void:
 	var err := DirAccess.make_dir_recursive_absolute(out_dir)
 	if err != OK and not DirAccess.dir_exists_absolute(out_dir):
 		_fail("cannot create the screenshot folder: " + out_dir)
+		quit(1)
+		return
+	var town_map = MapLoader.new()
+	town_map.load_file(TOWN_MAP_PATH)
+	town_actions_reader = WorldTownActions.new()
+	if not town_actions_reader.setup(town_map):
+		_fail("town actions did not load: " + str(town_actions_reader.errors))
 		quit(1)
 		return
 	var controls_path := "user://render3d_shots_%d_controls.json" % OS.get_process_id()
@@ -196,11 +233,17 @@ func _set_window() -> void:
 
 func _take_shot(world, shot: Dictionary) -> void:
 	world.settings.set_value("world_light", String(shot.get("look", "day")))
+	var you_tile: Vector2i = shot["you"]
 	var view := {
 		"name": "Ash",
-		"you": shot["you"],
+		"you": {"x": you_tile.x, "y": you_tile.y},
 		"players_at": shot["players"],
 	}
+	if shot.has("map"):
+		view["map"] = shot["map"]
+	if shot.has("town_actions"):
+		view["town_actions"] = town_actions_reader.view_actions(String(shot["town_actions"]))
+		view["town_action_radius"] = town_actions_reader.radius
 	world.apply_server_view(view)
 	world.set_camera_distance(float(shot["distance"]))
 	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))

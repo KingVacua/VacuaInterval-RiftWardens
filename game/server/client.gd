@@ -1439,6 +1439,14 @@ func _handle_town_action(action: String, event: InputEvent) -> bool:
 		"move_right":
 			return _walk_step(Vector2i(1, 0))
 		"interact":
+			if _world_visible() and _world3d != null:
+				var interaction: Dictionary = _world3d.current_interaction()
+				if not interaction.is_empty():
+					send(
+						String(interaction.get("action", "")),
+						interaction.get("payload", {})
+					)
+					return true
 			send("press", {})
 			return true
 		"pick":

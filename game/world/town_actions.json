@@ -1,0 +1,48 @@
+{
+  "note": "PLACEHOLDER: Town actions for Jermont to rename and tune. Every id, name, tile, number and townsperson line here is placeholder data. The server places the two building doors on the town map door tiles, the well on the map mark tile and the sign on the map sign tile; the townsperson stands on a walkable town tile near the square. The interior room is the small map file named here, with the door back to the street. Allowed townsperson line periods are morning, day, evening and night. Every townsperson line is plain text and listed at the end of docs/PLAY-GUIDE.md for Jermont to replace.",
+  "radius": 2,
+  "well_cooldown": 20,
+  "well_health": 1,
+  "townsperson": {
+    "id": "townsperson 1",
+    "name": "PLACEHOLDER: Townsperson 1",
+    "x": 12,
+    "y": 13,
+    "lines": {
+      "morning": [
+        "Good morning. Market Lane is west along the road.",
+        "Morning. The mill yard is north of the square."
+      ],
+      "day": [
+        "Hello. The shore is east along the road.",
+        "Good day. The wilds are south through the gate."
+      ],
+      "evening": [
+        "Good evening. The lamps are lit around the square.",
+        "Evening. The market lane is west of the square."
+      ],
+      "night": [
+        "Late night. The lamps still light the square.",
+        "The town is quiet now. The wilds wait south through the gate."
+      ]
+    }
+  },
+  "well": {
+    "id": "town_well",
+    "name": "PLACEHOLDER: Town Well"
+  },
+  "sign": {
+    "id": "town_sign",
+    "name": "PLACEHOLDER: Town Sign"
+  },
+  "door_name": "PLACEHOLDER: Town House Door",
+  "interior": {
+    "map": "interior",
+    "name": "PLACEHOLDER: Town House Room",
+    "file": "res://world/interior.txt",
+    "enter_x": 4,
+    "enter_y": 2,
+    "door_x": 4,
+    "door_y": 0
+  }
+}

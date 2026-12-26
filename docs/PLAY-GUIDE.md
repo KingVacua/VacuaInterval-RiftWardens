@@ -51,7 +51,7 @@ has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The ten shots are:
+what the numbers mean. The twelve shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -73,6 +73,10 @@ what the numbers mean. The ten shots are:
   light, warm lamp pools, lit windows and long shadows.
 - 3d-town-wall-corner.png: a close view of a wall corner at 5.5 metres, so the
   box wall shape and the blocked tile read.
+- 3d-town-prompt-square.png: connected play at the square, with the action
+  prompt line on screen and the townsperson standing nearby.
+- 3d-town-interior.png: the simple interior room inside a town building, with
+  the door back to the street and its prompt.
 
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark
@@ -86,6 +90,40 @@ The render3d.yml workflow renders these shots on every push to main inside a
 virtual display, with no editor and no screen needed, and saves them as the
 workflow artifact 3d-world-screenshots. Put your own models in
 game/art3d/models/ and textures in game/art3d/textures/; the next render shows them in the pictures.
+
+## Acting in the town
+
+In connected play the server sends the town actions for the map you are on: a
+door on each building, the well on the square marker, the town sign and one
+townsperson near the square. Walk within two tiles of one of them and a prompt
+appears at the bottom of the screen. It names the action and the key, for
+example "E: Talk to Townsperson 1". With a controller the prompt shows the
+controller button instead, such as "A: Talk to Townsperson 1". The prompt uses
+the existing Use / interact action, so rebinding it in Controls and options
+changes the key shown in the prompt.
+
+Press the key to send the action to the server. Every action goes through the
+authoritative server: the server checks your map and reach, accepts or rejects
+the action, and answers with one plain line that the game shows. The server
+refuses an action out of reach with a plain line such as "too far to talk".
+The protocol is now 25.
+
+- Talk to the townsperson. The server picks one line from the data by the
+  person name and the time of day (morning, day, evening or night). The lines
+  are plain greetings and directions to the town's places only.
+- Drink at the well on the square marker. It restores a little health through
+  the existing health rules. The server keeps a short cooldown, so a second
+  drink too soon is refused with "the well needs a moment".
+- Read the sign. The server answers with the town name and the tile of the
+  square marker.
+- Enter a building through its door. The server moves you into a simple
+  interior room. Press Use / interact near the door in the room to go back out
+  to the street beside the door you used.
+
+The town action data is in game/world/town_actions.json and the interior room
+map is game/world/interior.txt. The headless checks cover the prompt in range
+and out of range, the server accept and reject for each action, the well
+cooldown, the interior room load and the door back to the street.
 
 ## Move
 
@@ -336,3 +374,17 @@ It has walls, a roof and trees that use the map height fields.
 The server clock starts at day 1, 6:40 and moves one game minute per real
 second. Event names, hours, effects and join results are placeholder data in
 `game/world/events.json` and can change without code edits.
+
+## Townsperson lines for Jermont to replace
+
+Every line below is placeholder text in game/world/town_actions.json for the
+townsperson near the square, Townsperson 1. Replace them with the final text.
+
+- Morning: Good morning. Market Lane is west along the road.
+- Morning: Morning. The mill yard is north of the square.
+- Day: Hello. The shore is east along the road.
+- Day: Good day. The wilds are south through the gate.
+- Evening: Good evening. The lamps are lit around the square.
+- Evening: Evening. The market lane is west of the square.
+- Night: Late night. The lamps still light the square.
+- Night: The town is quiet now. The wilds wait south through the gate.

@@ -283,11 +283,15 @@ func _check_guide_text(text: String, data: Dictionary, repo_root: String, out: A
 		"3d-town-two-players-street.png",
 		"3d-town-night.png",
 		"3d-town-wall-corner.png",
+		"3d-town-prompt-square.png",
+		"3d-town-interior.png",
 		"Town lighting",
 		"night option",
-		"ten shots",
+		"twelve shots",
 		"render3d.yml",
 		"next render shows them",
+		"Acting in the town",
+		"protocol is now 25",
 	]:
 		if text.find(phrase) < 0:
 			out.append("guide is missing the 3D setup phrase: " + phrase)

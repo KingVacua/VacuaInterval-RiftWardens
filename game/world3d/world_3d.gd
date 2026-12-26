@@ -31,6 +31,9 @@ const GameSettings := preload("res://controls/game_settings.gd")
 const CameraRig := preload("res://world/camera_rig.gd")
 
 const TOWN_MAP_PATH := "res://world/maps/town.txt"
+const INTERIOR_MAP := "interior"
+const INTERIOR_MAP_PATH := "res://world/interior.txt"
+const PROMPT_FONT_SIZE := 30
 ## Model file stems that fill a named town art slot instead of loading as a
 ## free drop-in model under the Models node.
 const RESERVED_SLOT_STEMS := ["building", "lamp", "car", "bench", "bin", "fence", "sign", "tree", "square"]
@@ -132,6 +135,16 @@ var remote_players := {}
 ## The town layout built from the map data, and its one-line-per-kind
 ## placeholder messages when a slot uses a plain shape.
 var town: Node3D = null
+var current_map := "town"
+## The town actions the server sent for the current map, and the reach.
+var town_actions: Array = []
+var town_action_radius := 0
+## The action in reach right now, or {} when the prompt is hidden.
+var active_action: Dictionary = {}
+var prompt_layer: CanvasLayer = null
+var prompt_label: Label = null
+var town_actors: Node3D = null
+var _server_tile := Vector2i(-1, -1)
 var town_placeholder_lines: Array = []
 var _town_placeholder_kinds: Dictionary = {}
 var _placeholder_logged := false
@@ -161,6 +174,7 @@ func _ready() -> void:
 		sun.rotation_degrees = SUN_ROTATION_DEGREES
 	if camera != null:
 		camera.fov = CAMERA_FOV_DEGREES
+	_setup_prompt()
 	_update_player_label()
 	reload_drop_ins()
 	_apply_settings()
@@ -214,6 +228,33 @@ func _apply_look() -> void:
 
 func _process(_delta: float) -> void:
 	_place_camera()
+	_update_prompt()
+
+
+## Builds the on-screen interaction prompt once. The keyboard or controller
+## key label comes from the controls bindings, so rebinding updates it.
+func _setup_prompt() -> void:
+	prompt_layer = CanvasLayer.new()
+	prompt_layer.name = "PromptLayer"
+	add_child(prompt_layer)
+	prompt_label = Label.new()
+	prompt_label.name = "PromptLabel"
+	prompt_label.visible = false
+	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	prompt_label.anchor_left = 0.5
+	prompt_label.anchor_right = 0.5
+	prompt_label.anchor_top = 1.0
+	prompt_label.anchor_bottom = 1.0
+	prompt_label.offset_left = -460.0
+	prompt_label.offset_right = 460.0
+	prompt_label.offset_top = -150.0
+	prompt_label.offset_bottom = -86.0
+	prompt_label.add_theme_font_size_override("font_size", PROMPT_FONT_SIZE)
+	prompt_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.82, 1.0))
+	prompt_label.add_theme_color_override("font_outline_color", Color(0.05, 0.06, 0.09, 0.96))
+	prompt_label.add_theme_constant_override("outline_size", 12)
+	prompt_layer.add_child(prompt_label)
 
 
 func _physics_process(delta: float) -> void:
@@ -264,6 +305,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif action == "camera_zoom_out":
 		set_camera_distance(camera_distance + ZOOM_STEP)
 		get_viewport().set_input_as_handled()
+	_update_prompt()
 
 
 ## The world point for one server map tile. The tile grid is centred on the
@@ -289,6 +331,15 @@ func apply_server_view(view: Dictionary) -> void:
 	if typeof(view) != TYPE_DICTIONARY:
 		return
 	server_controlled = true
+	var map_value := String(view.get("map", ""))
+	if not map_value.is_empty() and map_value != current_map:
+		current_map = INTERIOR_MAP if map_value == INTERIOR_MAP else "town"
+		_apply_town_actions(view.get("town_actions", null), int(view.get("town_action_radius", 0)))
+		_rebuild_town()
+		_apply_look()
+		_update_prompt()
+	else:
+		_apply_town_actions(view.get("town_actions", null), int(view.get("town_action_radius", 0)))
 	var name_value := String(view.get("name", ""))
 	if not name_value.is_empty():
 		server_name = name_value
@@ -297,9 +348,151 @@ func apply_server_view(view: Dictionary) -> void:
 	if typeof(you_raw) == TYPE_DICTIONARY:
 		var you: Dictionary = you_raw
 		if you.has("x") and you.has("y"):
-			_place_player_at_tile(Vector2i(int(you.get("x", 0)), int(you.get("y", 0))))
+			var tile := Vector2i(int(you.get("x", 0)), int(you.get("y", 0)))
+			_server_tile = tile
+			_place_player_at_tile(tile)
 	_apply_other_players(view.get("players_at", null))
+	_update_prompt()
 	_place_camera()
+
+
+## Takes the server action list and reach for the current map. No action is
+## invented here: an empty or malformed list hides the prompt.
+func _apply_town_actions(raw: Variant, reach: int) -> void:
+	town_actions = []
+	town_action_radius = maxi(0, reach)
+	if typeof(raw) == TYPE_ARRAY:
+		for entry: Variant in raw:
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			var data: Dictionary = entry
+			var kind := String(data.get("kind", ""))
+			if kind.is_empty():
+				continue
+			town_actions.append(
+				{
+					"id": String(data.get("id", "")),
+					"kind": kind,
+					"name": String(data.get("name", "")),
+					"x": int(data.get("x", -1)),
+					"y": int(data.get("y", -1)),
+				}
+			)
+	active_action = {}
+	if town_holder != null and town != null:
+		_rebuild_actors()
+	_update_prompt()
+
+
+## The key label for the active input device from the controls bindings.
+func interact_key_label() -> String:
+	var device := "keyboard"
+	if controls != null:
+		device = String(controls.active_device)
+		var list: Array = controls.get_binding("interact", device)
+		if not list.is_empty() and typeof(list[0]) == TYPE_DICTIONARY:
+			return String(ControlsScript.binding_label(list[0]))
+	if device == "controller":
+		return "A"
+	return "E"
+
+
+## The plain action text for one server action entry.
+static func action_text_of(entry: Dictionary) -> String:
+	var kind := String(entry.get("kind", ""))
+	var action_name := String(entry.get("name", ""))
+	match kind:
+		"talk":
+			return "Talk to " + action_name
+		"well":
+			return "Drink at the well"
+		"sign":
+			return "Read the sign"
+		"door":
+			return "Enter the building"
+		"exit":
+			return "Go back to the street"
+	return ""
+
+
+## The full prompt line, for example "E: Talk to Townsperson 1".
+func prompt_text_for(entry: Dictionary) -> String:
+	var action_text := action_text_of(entry)
+	if action_text.is_empty():
+		return ""
+	return interact_key_label() + ": " + action_text
+
+
+## The prompt line on screen right now, or empty when it is hidden.
+func prompt_line() -> String:
+	if prompt_label == null or not prompt_label.visible:
+		return ""
+	return prompt_label.text
+
+
+func prompt_visible() -> bool:
+	return prompt_label != null and prompt_label.visible and not prompt_label.text.is_empty()
+
+
+## The server action and payload for the action in reach, or {} when there is
+## none. The client sends this to the server; the server checks range again.
+func current_interaction() -> Dictionary:
+	if active_action.is_empty():
+		return {}
+	var kind := String(active_action.get("kind", ""))
+	var action := ""
+	var payload: Dictionary = {}
+	match kind:
+		"talk":
+			action = "town_talk"
+		"well":
+			action = "town_drink"
+		"sign":
+			action = "town_read_sign"
+		"door":
+			action = "town_enter"
+			payload = {"door": String(active_action.get("id", ""))}
+		"exit":
+			action = "town_leave"
+		_:
+			return {}
+	return {
+		"action": action,
+		"payload": payload,
+		"id": String(active_action.get("id", "")),
+		"kind": kind,
+		"name": String(active_action.get("name", "")),
+	}
+
+
+## Shows the nearest server action inside the reach, or hides the prompt.
+func _update_prompt() -> void:
+	if prompt_label == null:
+		return
+	if not server_controlled or town_actions.is_empty() or town_action_radius <= 0 or _server_tile.x < 0:
+		active_action = {}
+		prompt_label.visible = false
+		prompt_label.text = ""
+		return
+	var best: Dictionary = {}
+	var best_gap := 9999
+	for raw: Variant in town_actions:
+		var entry: Dictionary = raw
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if tile.x < 0 or tile.y < 0:
+			continue
+		var gap := absi(tile.x - _server_tile.x) + absi(tile.y - _server_tile.y)
+		if gap <= town_action_radius and gap < best_gap:
+			best = entry
+			best_gap = gap
+	if best.is_empty():
+		active_action = {}
+		prompt_label.visible = false
+		prompt_label.text = ""
+		return
+	active_action = best.duplicate(true)
+	prompt_label.text = prompt_text_for(best)
+	prompt_label.visible = true
 
 
 func _place_player_at_tile(tile: Vector2i) -> void:
@@ -486,9 +679,11 @@ func _rebuild_town() -> void:
 	town = Town3D.new()
 	town.name = "TownLayout"
 	town_holder.add_child(town)
-	town.build(TOWN_MAP_PATH, model_dir)
+	var map_path := INTERIOR_MAP_PATH if current_map == INTERIOR_MAP else TOWN_MAP_PATH
+	town.build(map_path, model_dir)
 	if settings != null:
 		town.apply_look(String(settings.get_value("world_light")))
+	_rebuild_actors()
 	for raw_kind: Variant in town.placeholder_kinds:
 		var kind := String(raw_kind)
 		if _town_placeholder_kinds.has(kind):
@@ -505,6 +700,68 @@ func _rebuild_town() -> void:
 		)
 		town_placeholder_lines.append(line)
 		print(line)
+
+
+## Rebuilds the simple 3D townsperson figures at the server action tiles. Only
+## the talk action gets a figure; the doors, well and sign already stand in the
+## town built from the map.
+func _rebuild_actors() -> void:
+	town_actors = Node3D.new()
+	town_actors.name = "TownActors"
+	if town_holder != null:
+		town_holder.add_child(town_actors)
+	else:
+		add_child(town_actors)
+	for raw: Variant in town_actions:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		if String(entry.get("kind", "")) != "talk":
+			continue
+		var actor := _make_townsperson(String(entry.get("name", "")))
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if tile.x >= 0 and tile.y >= 0:
+			actor.position = tile_to_world(tile) - Vector3(0.0, PLAYER_STAND_HEIGHT, 0.0)
+		town_actors.add_child(actor)
+
+
+## A simple 3D townsperson figure with a plain name label above it.
+func _make_townsperson(person_name: String) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Townsperson_" + person_name.validate_node_name()
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.36
+	capsule.height = 1.9
+	body.mesh = capsule
+	body.position = Vector3(0.0, 0.95, 0.0)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.72, 0.56, 0.34, 1.0)
+	material.roughness = 0.75
+	body.set_surface_override_material(0, material)
+	root.add_child(body)
+	var facing := MeshInstance3D.new()
+	facing.name = "Facing"
+	var box := BoxMesh.new()
+	box.size = Vector3(0.22, 0.22, 0.22)
+	facing.mesh = box
+	var face_material := StandardMaterial3D.new()
+	face_material.albedo_color = Color(0.96, 0.9, 0.74, 1.0)
+	facing.set_surface_override_material(0, face_material)
+	facing.position = Vector3(0.0, 1.35, 0.4)
+	root.add_child(facing)
+	var label := Label3D.new()
+	label.name = "NameLabel"
+	label.text = person_name
+	label.position = Vector3(0.0, 2.2, 0.0)
+	label.font_size = 44
+	label.pixel_size = 0.01
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
+	root.add_child(label)
+	return root
 
 
 ## The number of buildings the 3D town built from the map data.

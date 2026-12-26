@@ -37,7 +37,11 @@ extends Node
 ## per-side `preview` weight and coin percents computed before a confirm. Version
 ## 23 adds the fixed town `shopkeeper` view field, the `talk` command, buy and
 ## sell `count`, and saved shop stock. Version 24 adds the shop row
-## `restock_in` wait field and one plain restock wait line per row.
+## `restock_in` wait field and one plain restock wait line per row. Version 25
+## adds the server-owned 3D town actions: the `town_actions` view field, the
+## `town_action_radius` view field, the `town_talk`, `town_drink`,
+## `town_read_sign`, `town_enter` and `town_leave` commands, and the interior
+## room map with the door back to the street.
 ##
 ## The server listens on `hello_received` and `message_received`. The client
 ## listens on `handshake_received`, `view_received` and `login_received`.
@@ -49,7 +53,7 @@ signal handshake_received(world: Dictionary)
 signal view_received(view: Dictionary)
 signal login_received(result: Dictionary)
 
-const PROTOCOL_VERSION := 24
+const PROTOCOL_VERSION := 25
 const OUTDATED_LINE := "This game is out of date. Update it and try again."
 ## Largest inbound WebSocket message from a client, in bytes. A command payload
 ## is also capped at 4096 JSON bytes in world.gd; this leaves room for the RPC
