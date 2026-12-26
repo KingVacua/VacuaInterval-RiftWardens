@@ -187,14 +187,17 @@ func _ready() -> void:
 		camera.fov = CAMERA_FOV_DEGREES
 	_setup_prompt()
 	_setup_combat_log()
-	_setup_settings_ui()
 	_update_player_label()
 	reload_drop_ins()
 	_apply_settings()
 	_place_camera()
 
 
-func _setup_settings_ui() -> void:
+## Builds the Settings screen and manual only when a player opens them, so
+## headless server worlds and link-only test clients do not pay for UI nodes.
+func _ensure_settings_ui() -> void:
+	if settings_screen != null:
+		return
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "SettingsUI"
 	ui_layer.layer = 5
@@ -206,13 +209,13 @@ func _setup_settings_ui() -> void:
 
 
 func open_settings(tab_name := "Controls") -> void:
-	if settings_screen != null:
-		settings_screen.open(tab_name)
+	_ensure_settings_ui()
+	settings_screen.open(tab_name)
 
 
 func open_manual() -> void:
-	if settings_screen != null:
-		settings_screen.open_manual()
+	_ensure_settings_ui()
+	settings_screen.open_manual()
 
 
 func manual_panel():

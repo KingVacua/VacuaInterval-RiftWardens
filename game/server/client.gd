@@ -185,10 +185,6 @@ func _ready() -> void:
 	)
 	settings.changed.connect(_on_settings_changed)
 	_options.setup(controls, settings)
-	_manual_panel = ManualScene.instantiate()
-	_manual_panel.name = "ManualPanel"
-	add_child(_manual_panel)
-	_manual_panel.setup(controls, settings)
 	_refresh_device_line()
 	_net.handshake_received.connect(receive_handshake)
 	_net.view_received.connect(receive_view)
@@ -1434,6 +1430,17 @@ func manual_open() -> bool:
 	return _manual_panel != null and _manual_panel.is_open()
 
 
+## Builds the manual only when a player opens it, so headless test clients do
+## not pay for the manual text nodes.
+func _ensure_manual_panel():
+	if _manual_panel == null:
+		_manual_panel = ManualScene.instantiate()
+		_manual_panel.name = "ManualPanel"
+		add_child(_manual_panel)
+		_manual_panel.setup(controls, settings)
+	return _manual_panel
+
+
 func _control_contexts() -> Array:
 	if _options != null and _options.is_open():
 		return ["menu"]
@@ -1505,9 +1512,7 @@ func _handle_control_action(action: String, event: InputEvent) -> bool:
 		_options.open()
 		return true
 	if action == "manual":
-		if _manual_panel == null:
-			return false
-		_manual_panel.open()
+		_ensure_manual_panel().open()
 		return true
 	if town_visible():
 		return _handle_town_action(action, event)
