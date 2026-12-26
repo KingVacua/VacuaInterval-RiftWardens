@@ -138,26 +138,37 @@ func _add_cylinder(parent: Node3D, pos: Vector3, radius: float, height: float, m
 	return node
 
 
+## Ground tiles are batched into one MultiMesh per colour, so the town keeps
+## the whole map layout without hundreds of mesh nodes in headless checks.
 func _build_tiles() -> void:
 	var tiles_root := Node3D.new()
 	tiles_root.name = "GroundTiles"
 	add_child(tiles_root)
+	var groups := {}
 	for y in map.height:
 		for x in map.width:
 			var tile: String = map.tile_at(x, y)
 			if not GROUND_TILES.has(tile):
 				continue
-			var colour_name := tile
-			if tile == "water":
-				colour_name = "water"
-			var slab := _add_box(
-				tiles_root,
-				_tile_center(x, y) + Vector3(0.0, 0.02, 0.0),
-				Vector3(TILE_SIZE_METRES, 0.04, TILE_SIZE_METRES),
-				_material(colour_name),
-				"Tile_%d_%d" % [x, y]
-			)
-			slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if not groups.has(tile):
+				groups[tile] = []
+			groups[tile].append(_tile_center(x, y) + Vector3(0.0, 0.02, 0.0))
+	for tile: String in groups:
+		var positions: Array = groups[tile]
+		var box := BoxMesh.new()
+		box.size = Vector3(TILE_SIZE_METRES, 0.04, TILE_SIZE_METRES)
+		box.material = _material(tile)
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = box
+		batch.instance_count = positions.size()
+		for index in positions.size():
+			batch.set_instance_transform(index, Transform3D(Basis.IDENTITY, positions[index]))
+		var node := MultiMeshInstance3D.new()
+		node.name = "Tiles_" + tile
+		node.multimesh = batch
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tiles_root.add_child(node)
 
 
 func _find_building_components() -> Array:
@@ -410,22 +421,37 @@ func _collision_height(tile: String) -> float:
 	return 1.0
 
 
+## Joins neighbouring blocked tiles of one row with the same height into one
+## box, so walls and buildings keep solid collision with few shape nodes.
 func _build_collision() -> void:
 	collision = StaticBody3D.new()
 	collision.name = "TownCollision"
 	add_child(collision)
 	for y in map.height:
-		for x in map.width:
+		var x := 0
+		while x < map.width:
 			var tile: String = map.tile_at(x, y)
 			if MapLoader.WALKABLE.has(tile):
+				x += 1
 				continue
 			var height := _collision_height(tile)
+			var start := x
+			while x < map.width:
+				var next_tile: String = map.tile_at(x, y)
+				if MapLoader.WALKABLE.has(next_tile) or _collision_height(next_tile) != height:
+					break
+				x += 1
+			var count := x - start
 			var shape_node := CollisionShape3D.new()
-			shape_node.name = "Cell_%d_%d" % [x, y]
+			shape_node.name = "Strip_%d_%d" % [start, y]
 			var box := BoxShape3D.new()
-			box.size = Vector3(TILE_SIZE_METRES, height, TILE_SIZE_METRES)
+			box.size = Vector3(float(count) * TILE_SIZE_METRES, height, TILE_SIZE_METRES)
 			shape_node.shape = box
-			shape_node.position = _tile_center(x, y) + Vector3(0.0, height * 0.5, 0.0)
+			shape_node.position = Vector3(
+				(float(start) + float(count) * 0.5 - float(TILE_GRID_X) * 0.5) * TILE_SIZE_METRES,
+				height * 0.5,
+				(float(y) + 0.5 - float(TILE_GRID_Y) * 0.5) * TILE_SIZE_METRES
+			)
 			collision.add_child(shape_node)
 
 
