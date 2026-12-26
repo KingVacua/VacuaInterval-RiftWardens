@@ -32,6 +32,9 @@ SHOT_NAMES = [
     "3d-town-wall-corner.png",
     "3d-town-prompt-square.png",
     "3d-town-interior.png",
+    "3d-town-training-yard.png",
+    "3d-town-training-combat-log.png",
+    "3d-town-skills-panel.png",
 ]
 PNG = b"\x89PNG\r\n\x1a\n"
 

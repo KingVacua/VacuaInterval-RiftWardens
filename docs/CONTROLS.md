@@ -22,7 +22,7 @@ controller. The prompt uses the existing Use / interact action, so rebinding
 it changes the prompt. Each action goes to the authoritative server, which
 accepts or rejects it and sends one plain answer line: talk to the townsperson,
 drink at the well on the square marker, read the sign, or enter a building and
-use the door back out. The protocol is now 25.
+use the door back out. The protocol is now 26.
 
 The townsperson lines below are placeholders in game/world/town_actions.json
 for Jermont to replace:
@@ -35,6 +35,42 @@ for Jermont to replace:
 - Evening: Evening. The market lane is west of the square.
 - Night: Late night. The lamps still light the square.
 - Night: The town is quiet now. The wilds wait south through the gate.
+
+## Fighting and growing
+
+Walk within two tiles of the straw dummy or the sparring post beside the
+square. The prompt shows the strike key and the target health. The three
+melee beats reuse the existing bindings, one default each for keyboard and
+controller:
+
+- Light strike: quick press Attack (`F` on keyboard, `X` on controller).
+- Heavy strike: hold Attack for at least 350 ms. It does more harm and leaves
+  you open longer (1.2 seconds instead of 0.4 seconds).
+- Sweep: press Pick aimed at the ground (`Space` or left click, `Y` on
+  controller). It hits both targets in reach for less harm each and leaves you
+  open for 0.8 seconds.
+
+The server owns every hit, miss and harm roll. The accuracy stat starts at
+70 and Melee adds 3 accuracy per level above 1; the light, heavy and sweep
+beats add 0, -10 and -15 accuracy. Strength starts at 2 with a spread of 1,
+and the beats add 0, +3 and -1, so light does 1 to 3 harm, heavy 4 to 6 and
+sweep 1 to 2 per target. A miss reads in the combat log as a plain line such
+as "You miss the straw dummy". The client never sends a hit; a hit, harm or
+roll from a client is refused.
+
+Melee rises on a landed hit and raises accuracy a little (3 per level above
+1). Toughness rises when the sparring post swings back in a spar and raises
+full health a little (1 per level above 1). Both save on the character. The
+post never lowers your health.
+
+Beating a target gives 5 training experience; the next level needs 5 times
+the current level, and a level rise prints a plain line such as "Training
+level 2.". Once per target per day the first landed hit finds a straw wisp
+(dummy) or a splinter (post) in your existing inventory, and the existing
+`drop` command drops it. Drinking at the well also fills one waterskin charge
+(max 3); using the waterskin restores the same 1 health as the well and uses
+one charge. The full tuning list is in docs/PLAY-GUIDE.md under Fighting and
+growing and in game/world/training.json. The protocol is now 26.
 
 ## What you should see
 
@@ -67,6 +103,8 @@ all actions. Changes are saved on disk as soon as you make them.
   with `K`, the character sheet panel with `V`, and the map with `M`.
 - Use the town services: shop `P`, bank `B`, work `G`, rest `R`, join an event `J`.
 - Start a fight with the training partner using `F`.
+- In the training yard, press `F` for a light strike, hold `F` for a heavy
+  strike, and press `Space` aimed at the ground for a sweep.
 - In a fight, use moves 1 to 10 with the number keys `1` to `0`, and parry with
   `Space`.
 - Confirm with `Enter`, cancel or close with `Escape` or right click, and move
@@ -87,6 +125,8 @@ all actions. Changes are saved on disk as soon as you make them.
 - Use the shop on `LT`, the bank on `RT`, work on `D-pad up`, rest on
   `D-pad down`, and join an event on `D-pad left`.
 - Start a fight with the training partner using `X`.
+- In the training yard, press `X` for a light strike, hold `X` for a heavy
+  strike, and press `Y` aimed at the ground for a sweep.
 - In a fight, the ten moves are on `X`, `Y`, `LB`, `RB`, `LT`, `RT`, and the
   four right-stick directions. Parry is on `L3`.
 - Use `D-pad` to move menu focus, `A` to confirm, `B` to cancel, and `Start`
@@ -115,8 +155,8 @@ two actions can be used on the same screen.
 | Action | Keyboard and mouse | Controller | What it does |
 | --- | --- | --- | --- |
 | Use / interact | `E`, Middle click | `A` | Use the tile under you, open the marked chapter, or use a service spot. |
-| Pick / click | `Space`, Left click | `Y` | Click a tile or card to pick it. With a controller, pick the tile under you. |
-| Attack / fight | `F` | `X` | Start a fight with the training partner when you stand next to them. |
+| Pick / click | `Space`, Left click | `Y` | Click a tile or card to pick it. With a controller, pick the tile under you. Near a training target it makes a sweep. |
+| Attack / fight | `F` | `X` | Strike a training target when one is in reach (quick press light, hold heavy); otherwise start a fight with the training partner when you stand next to them. |
 | Talk | `T` | `L3` | Open the chat line with say ready to talk to nearby players. |
 | Chat | `Enter` | `R3` | Put the cursor in the chat line to type a message or command. |
 | Inventory / bag | `I` | `LB` | Open or close your bag and character sheet. |

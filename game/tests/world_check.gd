@@ -44,6 +44,7 @@ const ControlsSelfTest := preload("res://controls/controls_selftest.gd")
 const ControlsScript := preload("res://controls/controls.gd")
 const OptionsSelfTest := preload("res://controls/options_selftest.gd")
 const World3DSelfTest := preload("res://tests/world3d_selftest.gd")
+const TrainingSelfTest := preload("res://tests/training_selftest.gd")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN := "res://world/maps/town.txt"
 const WILD := "res://world/maps/wild.txt"
@@ -219,6 +220,7 @@ func _run() -> void:
 	_test_the_beat_still_happens()
 	_test_a_door_names_itself()
 	await _test_solo_play_is_unchanged()
+	await TrainingSelfTest.run(root, Callable(self, "_fail"))
 	await World3DSelfTest.run(root, Callable(self, "_fail"))
 	if failures.is_empty():
 		print("WORLD OK")
@@ -3831,8 +3833,8 @@ func _p5_active_event_ids(rules) -> Array:
 
 
 func _test_p5_contract_and_network_shape() -> void:
-	if NetScript.PROTOCOL_VERSION != 25:
-		_fail("the P28e town actions view should make protocol 25: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 26:
+		_fail("the P28f training view should make protocol 26: " + str(NetScript.PROTOCOL_VERSION))
 	var rules = _rules()
 	rules.join("ann", 1)
 	var people: Array = rules.view("ann").get("townspeople", [])
@@ -3872,7 +3874,7 @@ func _test_p5_contract_and_network_shape() -> void:
 		_fail("docs/network-contract.json did not parse for P5")
 	else:
 		var contract: Dictionary = contract_raw
-		if int(contract.get("protocol_version", -1)) != 25:
+		if int(contract.get("protocol_version", -1)) != 26:
 			_fail("the contract protocol version changed: " + str(contract.get("protocol_version", null)))
 		var town_fields: Dictionary = (contract.get("townspeople", {}) as Dictionary).get("fields", {})
 		var activity_text := String(town_fields.get("townspeople[].activity", ""))
@@ -4134,8 +4136,8 @@ func _test_p8_unknown_event_kind_rejected() -> void:
 
 
 func _test_p8_client_key_button_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 25:
-		_fail("P28e protocol version is not 25: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 26:
+		_fail("P28f protocol version is not 26: " + str(NetScript.PROTOCOL_VERSION))
 	if not ControlsScript.action_ids().has("join_event"):
 		_fail("P8 controls have no join_event action")
 	else:
@@ -4169,8 +4171,8 @@ func _test_p8_client_key_button_and_contract() -> void:
 		_fail("P8 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 25:
-		_fail("P28e network contract protocol is not 25: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 26:
+		_fail("P28f network contract protocol is not 26: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("events", {}).get("fields", {})
 	for field_name: String in ["event_here", "event_here.joined", "events.active[].place", "events.active[].line", "join_event"]:
 		if not fields.has(field_name):
@@ -4686,8 +4688,8 @@ func _skill_score_for(rules, name: String) -> int:
 
 
 func _test_p9_party_client_docs_and_contract() -> void:
-	if NetScript.PROTOCOL_VERSION != 25:
-		_fail("P28e protocol version is not 25: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 26:
+		_fail("P28f protocol version is not 26: " + str(NetScript.PROTOCOL_VERSION))
 	var client_source := FileAccess.get_file_as_string("res://server/client.gd")
 	for needle: String in ["party", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick", "party accept", "party leave", "party kick"]:
 		if client_source.find(needle) < 0:
@@ -4708,8 +4710,8 @@ func _test_p9_party_client_docs_and_contract() -> void:
 		_fail("P9 network contract did not parse")
 		return
 	var contract: Dictionary = parsed
-	if int(contract.get("protocol_version", 0)) != 25:
-		_fail("P28e network contract protocol is not 25: " + str(contract.get("protocol_version", null)))
+	if int(contract.get("protocol_version", 0)) != 26:
+		_fail("P28f network contract protocol is not 26: " + str(contract.get("protocol_version", null)))
 	var fields: Dictionary = contract.get("parties", {}).get("fields", {})
 	for field_name: String in ["player_party", "player_party.leader", "player_party.members", "player_party.in_fight", "party_invite", "party_accept", "party_decline", "party_leave", "party_kick"]:
 		if not fields.has(field_name):
@@ -9139,8 +9141,8 @@ func _test_grant_log_rotation_and_privacy() -> void:
 	var text := JSON.stringify(view)
 	if text.find("grant ann:") >= 0 or text.find("grants.log") >= 0:
 		_fail("the view carries the grant log or its file name")
-	if NetScript.PROTOCOL_VERSION != 25:
-		_fail("the event view did not keep protocol 25: " + str(NetScript.PROTOCOL_VERSION))
+	if NetScript.PROTOCOL_VERSION != 26:
+		_fail("the event view did not keep protocol 26: " + str(NetScript.PROTOCOL_VERSION))
 	store.clear()
 
 
@@ -9500,8 +9502,8 @@ func _test_interactives_config_and_contract_drift() -> void:
 	for needle: String in ["interactives.json", "use", "reach", "server", "interactive_state.json"]:
 		if auth_text.find(needle) < 0:
 			_fail("the contract authority interactives text has no " + needle)
-	if int(contract.get("protocol_version", 0)) != 25:
-		_fail("the contract protocol version changed from 24")
+	if int(contract.get("protocol_version", 0)) != 26:
+		_fail("the contract protocol version changed from 25")
 	var entry_ids: Array = []
 	for raw_entry: Variant in config.get("interactives", []):
 		entry_ids.append(String((raw_entry as Dictionary).get("id", "")))

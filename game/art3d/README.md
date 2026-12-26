@@ -37,7 +37,7 @@ long shadows).
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md lists each shot, its camera numbers and what the
-numbers mean. The twelve shots are:
+numbers mean. The fifteen shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres.
@@ -53,6 +53,12 @@ numbers mean. The twelve shots are:
 - 3d-town-wall-corner.png: a close view of a wall corner at 5.5 metres.
 - 3d-town-prompt-square.png: the action prompt on screen at the square.
 - 3d-town-interior.png: the simple interior room with the door back out.
+- 3d-town-training-yard.png: the training yard with the straw dummy and
+  sparring post, their health labels and the strike prompt.
+- 3d-town-training-combat-log.png: the combat log after a heavy strike and a
+  miss.
+- 3d-town-skills-panel.png: the skills panel with the Melee and Toughness
+  levels.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,

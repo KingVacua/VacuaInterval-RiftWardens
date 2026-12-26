@@ -33,6 +33,7 @@ var _source: Dictionary = {}
 var _party: Dictionary = {}
 var _role := ""
 var _inventory: Array = []
+var _training_items: Dictionary = {}
 var _stat_line := ""
 var _experience_line := ""
 var _skill_lines: Array = []
@@ -185,6 +186,15 @@ func show_view(view_now: Dictionary, table := {}) -> void:
 	_source = _character_from(_party, _role)
 	var raw_inv: Variant = _save.get("inventory", null)
 	_inventory = _clean_inventory(raw_inv if typeof(raw_inv) == TYPE_ARRAY else [])
+	_training_items = {}
+	var raw_training: Variant = _save.get("training", null)
+	if typeof(raw_training) == TYPE_DICTIONARY:
+		var raw_defs: Variant = (raw_training as Dictionary).get("items", null)
+		if typeof(raw_defs) == TYPE_DICTIONARY:
+			for key: Variant in (raw_defs as Dictionary):
+				var def: Variant = (raw_defs as Dictionary)[key]
+				if typeof(def) == TYPE_DICTIONARY:
+					_training_items[String(key)] = (def as Dictionary).duplicate(true)
 	refresh()
 
 
@@ -294,11 +304,16 @@ func _stat_line_now() -> String:
 
 func _item_line(item_id: String, count: int) -> String:
 	var item: Dictionary = item_table.get(item_id, {})
+	if item.is_empty():
+		item = _training_items.get(item_id, {})
 	var fight_def: Dictionary = fight_items.get(item_id, {})
 	var item_name := String(item.get("name", item_id))
 	if item_name.is_empty():
 		item_name = item_id
 	if fight_def.is_empty():
+		var description := String(item.get("description", ""))
+		if not description.is_empty():
+			return "%s x%d - %s" % [item_name, count, description]
 		return "%s x%d - PLACEHOLDER: No fight effect in item data." % [item_name, count]
 	var label := String(fight_def.get("label", item_id))
 	var parts := PackedStringArray()

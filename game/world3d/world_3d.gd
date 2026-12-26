@@ -139,6 +139,13 @@ var current_map := "town"
 ## The town actions the server sent for the current map, and the reach.
 var town_actions: Array = []
 var town_action_radius := 0
+## The training targets the server sent for the current map, and their reach.
+var training_targets: Array = []
+var training_radius := 0
+var training_root: Node3D = null
+var training_combat_log: Array = []
+var combat_log_layer: CanvasLayer = null
+var combat_log_label: Label = null
 ## The action in reach right now, or {} when the prompt is hidden.
 var active_action: Dictionary = {}
 var prompt_layer: CanvasLayer = null
@@ -175,6 +182,7 @@ func _ready() -> void:
 	if camera != null:
 		camera.fov = CAMERA_FOV_DEGREES
 	_setup_prompt()
+	_setup_combat_log()
 	_update_player_label()
 	reload_drop_ins()
 	_apply_settings()
@@ -257,6 +265,39 @@ func _setup_prompt() -> void:
 	prompt_layer.add_child(prompt_label)
 
 
+## Builds the on-screen combat log panel once. It shows the recent training
+## lines the server sent, including misses and heavy strikes.
+func _setup_combat_log() -> void:
+	combat_log_layer = CanvasLayer.new()
+	combat_log_layer.name = "CombatLogLayer"
+	add_child(combat_log_layer)
+	var panel := PanelContainer.new()
+	panel.name = "CombatLogPanel"
+	panel.anchor_left = 0.0
+	panel.anchor_top = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_bottom = 0.0
+	panel.offset_left = 18.0
+	panel.offset_top = 18.0
+	panel.offset_right = 560.0
+	panel.offset_bottom = 190.0
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.05, 0.07, 0.72)
+	style.border_color = Color(0.75, 0.62, 0.36, 0.9)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(10)
+	panel.add_theme_stylebox_override("panel", style)
+	combat_log_label = Label.new()
+	combat_log_label.name = "CombatLogLabel"
+	combat_log_label.text = ""
+	combat_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	combat_log_label.add_theme_font_size_override("font_size", 15)
+	combat_log_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.82, 1.0))
+	panel.add_child(combat_log_label)
+	combat_log_layer.add_child(panel)
+
+
 func _physics_process(delta: float) -> void:
 	if player == null:
 		return
@@ -336,10 +377,12 @@ func apply_server_view(view: Dictionary) -> void:
 		current_map = INTERIOR_MAP if map_value == INTERIOR_MAP else "town"
 		_apply_town_actions(view.get("town_actions", null), int(view.get("town_action_radius", 0)))
 		_rebuild_town()
+		_apply_training(view)
 		_apply_look()
 		_update_prompt()
 	else:
 		_apply_town_actions(view.get("town_actions", null), int(view.get("town_action_radius", 0)))
+		_apply_training(view)
 	var name_value := String(view.get("name", ""))
 	if not name_value.is_empty():
 		server_name = name_value
@@ -384,6 +427,197 @@ func _apply_town_actions(raw: Variant, reach: int) -> void:
 	_update_prompt()
 
 
+## Takes the server training targets, reach and combat log for the current
+## map. No target is invented here: an empty or malformed list hides them.
+func _apply_training(view: Dictionary) -> void:
+	training_targets = []
+	training_radius = maxi(0, int(view.get("training_radius", 0)))
+	var raw_targets: Variant = view.get("training_targets", null)
+	if typeof(raw_targets) != TYPE_ARRAY:
+		var training_raw: Variant = view.get("training", null)
+		if typeof(training_raw) == TYPE_DICTIONARY:
+			raw_targets = (training_raw as Dictionary).get("targets", null)
+	if typeof(raw_targets) == TYPE_ARRAY:
+		for entry: Variant in raw_targets:
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			var data: Dictionary = entry
+			var target_id := String(data.get("id", ""))
+			if target_id.is_empty():
+				continue
+			training_targets.append(
+				{
+					"id": target_id,
+					"kind": String(data.get("kind", "dummy")),
+					"name": String(data.get("name", target_id)),
+					"x": int(data.get("x", -1)),
+					"y": int(data.get("y", -1)),
+					"health": int(data.get("health", 0)),
+					"health_max": int(data.get("health_max", 1)),
+					"active": bool(data.get("active", int(data.get("health", 0)) > 0)),
+					"reset_in": int(data.get("reset_in", 0)),
+					"reset_seconds": int(data.get("reset_seconds", 0)),
+				}
+			)
+	active_action = {}
+	_apply_combat_log(view)
+	if training_root != null and is_instance_valid(training_root):
+		training_root.queue_free()
+	training_root = null
+	if town_holder != null and town != null:
+		_rebuild_training_actors()
+	_update_prompt()
+
+
+func _apply_combat_log(view: Dictionary) -> void:
+	training_combat_log = []
+	var raw_log: Variant = view.get("combat_log", null)
+	if typeof(raw_log) != TYPE_ARRAY:
+		var training_raw: Variant = view.get("training", null)
+		if typeof(training_raw) == TYPE_DICTIONARY:
+			raw_log = (training_raw as Dictionary).get("combat_log", null)
+	if typeof(raw_log) == TYPE_ARRAY:
+		for line: Variant in raw_log:
+			if typeof(line) == TYPE_STRING and not String(line).is_empty():
+				training_combat_log.append(String(line))
+			elif typeof(line) == TYPE_DICTIONARY and String((line as Dictionary).get("text", "")) != "":
+				training_combat_log.append(String((line as Dictionary).get("text", "")))
+	if combat_log_label != null:
+		combat_log_label.text = "\n".join(PackedStringArray(training_combat_log))
+		if combat_log_layer != null:
+			combat_log_layer.visible = not training_combat_log.is_empty()
+
+
+## Rebuilds the simple 3D practice targets and their name-plus-health labels.
+func _rebuild_training_actors() -> void:
+	training_root = Node3D.new()
+	training_root.name = "TrainingTargets"
+	if town_holder != null:
+		town_holder.add_child(training_root)
+	else:
+		add_child(training_root)
+	for raw: Variant in training_targets:
+		var entry: Dictionary = raw
+		var actor := _make_training_target(entry)
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if tile.x >= 0 and tile.y >= 0:
+			actor.position = tile_to_world(tile) - Vector3(0.0, PLAYER_STAND_HEIGHT, 0.0)
+		training_root.add_child(actor)
+
+
+## A straw dummy or sparring post placeholder shape with a plain label that
+## names it and shows its server health.
+func _make_training_target(entry: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Target_" + String(entry.get("id", "")).validate_node_name()
+	var kind := String(entry.get("kind", "dummy"))
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	var material := StandardMaterial3D.new()
+	material.roughness = 0.85
+	if kind == "post":
+		var post := CylinderMesh.new()
+		post.top_radius = 0.16
+		post.bottom_radius = 0.2
+		post.height = 2.1
+		body.mesh = post
+		body.position = Vector3(0.0, 1.05, 0.0)
+		material.albedo_color = Color(0.45, 0.31, 0.18, 1.0)
+	else:
+		var torso := CapsuleMesh.new()
+		torso.radius = 0.42
+		torso.height = 1.7
+		body.mesh = torso
+		body.position = Vector3(0.0, 0.9, 0.0)
+		material.albedo_color = Color(0.82, 0.7, 0.36, 1.0)
+	body.set_surface_override_material(0, material)
+	root.add_child(body)
+	var base := MeshInstance3D.new()
+	base.name = "Base"
+	var base_mesh := CylinderMesh.new()
+	base_mesh.top_radius = 0.42
+	base_mesh.bottom_radius = 0.52
+	base_mesh.height = 0.16
+	base.mesh = base_mesh
+	base.position = Vector3(0.0, 0.08, 0.0)
+	var base_mat := StandardMaterial3D.new()
+	base_mat.albedo_color = Color(0.28, 0.22, 0.16, 1.0)
+	base.set_surface_override_material(0, base_mat)
+	root.add_child(base)
+	var label := Label3D.new()
+	label.name = "TargetLabel"
+	label.text = target_label_text(entry)
+	label.position = Vector3(0.0, 2.45, 0.0)
+	label.font_size = 40
+	label.pixel_size = 0.01
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
+	if not bool(entry.get("active", true)):
+		label.modulate = Color(0.7, 0.55, 0.5, 1.0)
+	root.add_child(label)
+	return root
+
+
+static func training_display_name(raw: String) -> String:
+	var text := raw.strip_edges()
+	if text.begins_with("PLACEHOLDER:"):
+		text = text.substr("PLACEHOLDER:".length()).strip_edges()
+	return text
+
+
+static func target_label_text(entry: Dictionary) -> String:
+	var shown := training_display_name(String(entry.get("name", entry.get("id", "target"))))
+	var health := int(entry.get("health", 0))
+	var health_max := maxi(1, int(entry.get("health_max", 1)))
+	if health <= 0:
+		return shown + "\nDown, resets in " + str(int(entry.get("reset_in", 0))) + "s"
+	return shown + "\nHealth " + str(health) + " / " + str(health_max)
+
+
+## The nearest active training target inside the server reach from the player
+## tile, or {}. Used by the client to choose a training beat over a fight.
+func training_target_in_reach() -> Dictionary:
+	if not server_controlled or training_targets.is_empty() or training_radius <= 0 or _server_tile.x < 0:
+		return {}
+	var best: Dictionary = {}
+	var best_gap := 9999
+	for raw: Variant in training_targets:
+		var entry: Dictionary = raw
+		if not bool(entry.get("active", true)):
+			continue
+		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+		if tile.x < 0 or tile.y < 0:
+			continue
+		var gap := absi(tile.x - _server_tile.x) + absi(tile.y - _server_tile.y)
+		if gap <= training_radius and gap < best_gap:
+			best = entry
+			best_gap = gap
+	return best
+
+
+func training_target_label_text(target_id: String) -> String:
+	for raw: Variant in training_targets:
+		var entry: Dictionary = raw
+		if String(entry.get("id", "")) == target_id:
+			return target_label_text(entry)
+	return ""
+
+
+func training_target_count() -> int:
+	return training_targets.size()
+
+
+func combat_log_text() -> String:
+	if combat_log_label == null:
+		return ""
+	return combat_log_label.text
+
+
+func combat_log_visible() -> bool:
+	return combat_log_layer != null and combat_log_layer.visible and combat_log_label != null and not combat_log_label.text.is_empty()
+
+
 ## The key label for the active input device from the controls bindings.
 func interact_key_label() -> String:
 	var device := "keyboard"
@@ -415,8 +649,32 @@ static func action_text_of(entry: Dictionary) -> String:
 	return ""
 
 
+## The attack key label from the controls bindings (F on keyboard, X on pad).
+func attack_key_label() -> String:
+	var device := "keyboard"
+	if controls != null:
+		device = String(controls.active_device)
+		var list: Array = controls.get_binding("attack", device)
+		if not list.is_empty() and typeof(list[0]) == TYPE_DICTIONARY:
+			return String(ControlsScript.binding_label(list[0]))
+	if device == "controller":
+		return "X"
+	return "F"
+
+
 ## The full prompt line, for example "E: Talk to Townsperson 1".
 func prompt_text_for(entry: Dictionary) -> String:
+	if String(entry.get("kind", "")) == "training":
+		var target_name := training_display_name(String(entry.get("name", "target")))
+		var extra := ""
+		for raw: Variant in training_targets:
+			var target: Dictionary = raw
+			if String(target.get("id", "")) == String(entry.get("id", "")):
+				var health := int(target.get("health", 0))
+				var health_max := maxi(1, int(target.get("health_max", 1)))
+				extra = " (" + str(health) + "/" + str(health_max) + ")"
+				break
+		return attack_key_label() + ": Strike the " + target_name + extra
 	var action_text := action_text_of(entry)
 	if action_text.is_empty():
 		return ""
@@ -454,6 +712,9 @@ func current_interaction() -> Dictionary:
 			payload = {"door": String(active_action.get("id", ""))}
 		"exit":
 			action = "town_leave"
+		"training":
+			action = "training_strike"
+			payload = {"beat": "light", "target": String(active_action.get("id", ""))}
 		_:
 			return {}
 	return {
@@ -469,22 +730,41 @@ func current_interaction() -> Dictionary:
 func _update_prompt() -> void:
 	if prompt_label == null:
 		return
-	if not server_controlled or town_actions.is_empty() or town_action_radius <= 0 or _server_tile.x < 0:
+	if not server_controlled or _server_tile.x < 0:
 		active_action = {}
 		prompt_label.visible = false
 		prompt_label.text = ""
 		return
 	var best: Dictionary = {}
 	var best_gap := 9999
-	for raw: Variant in town_actions:
-		var entry: Dictionary = raw
-		var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
-		if tile.x < 0 or tile.y < 0:
-			continue
-		var gap := absi(tile.x - _server_tile.x) + absi(tile.y - _server_tile.y)
-		if gap <= town_action_radius and gap < best_gap:
-			best = entry
-			best_gap = gap
+	if not town_actions.is_empty() and town_action_radius > 0:
+		for raw: Variant in town_actions:
+			var entry: Dictionary = raw
+			var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+			if tile.x < 0 or tile.y < 0:
+				continue
+			var gap := absi(tile.x - _server_tile.x) + absi(tile.y - _server_tile.y)
+			if gap <= town_action_radius and gap < best_gap:
+				best = entry
+				best_gap = gap
+	if not training_targets.is_empty() and training_radius > 0:
+		for raw: Variant in training_targets:
+			var entry: Dictionary = raw
+			if not bool(entry.get("active", true)):
+				continue
+			var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+			if tile.x < 0 or tile.y < 0:
+				continue
+			var gap := absi(tile.x - _server_tile.x) + absi(tile.y - _server_tile.y)
+			if gap <= training_radius and gap < best_gap:
+				best = {
+					"id": String(entry.get("id", "")),
+					"kind": "training",
+					"name": String(entry.get("name", "")),
+					"x": tile.x,
+					"y": tile.y,
+				}
+				best_gap = gap
 	if best.is_empty():
 		active_action = {}
 		prompt_label.visible = false

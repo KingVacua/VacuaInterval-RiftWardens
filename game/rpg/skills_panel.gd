@@ -13,6 +13,7 @@ var _controls
 var _save: Dictionary = {}
 var _source: Dictionary = {}
 var _lines: Array = []
+var _training_lines: Array = []
 var _built := false
 var _was_paused := false
 var _pause_owned := false
@@ -90,10 +91,34 @@ func _sync_client_view() -> void:
 		else skill_table
 	)
 	show_save(party_view, table, role)
+	show_training(view_now.get("training", {}) if typeof(view_now.get("training", null)) == TYPE_DICTIONARY else {})
 
 
 func setup(controls_manager = null) -> void:
 	_controls = controls_manager
+
+
+## Adds the server training skill lines (Melee and Toughness) below the
+## standard skill rows. A missing or malformed training object clears them,
+## so a panel without training data keeps its usual row count.
+func show_training(training: Dictionary) -> void:
+	var out: Array = []
+	if typeof(training) == TYPE_DICTIONARY:
+		var raw_lines: Variant = training.get("skill_lines", null)
+		if typeof(raw_lines) == TYPE_ARRAY:
+			for line: Variant in raw_lines:
+				if typeof(line) == TYPE_STRING and not String(line).is_empty():
+					out.append(String(line))
+		elif typeof(training.get("skills", null)) == TYPE_ARRAY:
+			for raw_row: Variant in training.get("skills", []):
+				if typeof(raw_row) == TYPE_DICTIONARY:
+					var line := String((raw_row as Dictionary).get("line", ""))
+					if not line.is_empty():
+						out.append(line)
+	if out != _training_lines:
+		_training_lines = out
+		_lines = []
+		refresh()
 
 
 ## Shows one saved character. A plain character dictionary with a "skills"
@@ -186,6 +211,7 @@ func refresh() -> void:
 		if id.is_empty():
 			continue
 		out.append(Skills.line(clean, table, id))
+	out.append_array(_training_lines)
 	if _built and out == _lines:
 		return
 	_lines = out

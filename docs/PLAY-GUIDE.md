@@ -51,7 +51,7 @@ has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The twelve shots are:
+what the numbers mean. The fifteen shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -77,6 +77,13 @@ what the numbers mean. The twelve shots are:
   prompt line on screen and the townsperson standing nearby.
 - 3d-town-interior.png: the simple interior room inside a town building, with
   the door back to the street and its prompt.
+- 3d-town-training-yard.png: the training yard beside the square, with the
+  straw dummy and sparring post, their name and health labels, and the strike
+  prompt.
+- 3d-town-training-combat-log.png: the combat log after a heavy strike on the
+  straw dummy and a light miss, with the target health on screen.
+- 3d-town-skills-panel.png: the real skills panel showing the Melee and
+  Toughness levels after practice in the yard.
 
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark
@@ -106,7 +113,7 @@ Press the key to send the action to the server. Every action goes through the
 authoritative server: the server checks your map and reach, accepts or rejects
 the action, and answers with one plain line that the game shows. The server
 refuses an action out of reach with a plain line such as "too far to talk".
-The protocol is now 25.
+The protocol is now 26.
 
 - Talk to the townsperson. The server picks one line from the data by the
   person name and the time of day (morning, day, evening or night). The lines
@@ -124,6 +131,75 @@ The town action data is in game/world/town_actions.json and the interior room
 map is game/world/interior.txt. The headless checks cover the prompt in range
 and out of range, the server accept and reject for each action, the well
 cooldown, the interior room load and the door back to the street.
+
+## Fighting and growing
+
+The training yard sits beside the square. It has two practice targets: a straw
+dummy on tile 10, 12 and a sparring post on tile 12, 12. Each has health on
+the server, records the damage it takes and resets after 20 seconds. A target
+never hurts the player. Walk within two tiles of a target and the prompt names
+the strike key and the target health.
+
+Three melee beats map to presses with the existing input bindings:
+
+- Quick press Attack (`F` on keyboard, `X` on controller) is a light strike.
+- Hold Attack for at least 350 ms is a heavy strike. It does more harm and
+  leaves you open for 1.2 seconds instead of 0.4 seconds.
+- Press Pick aimed at the ground (`Space` or left click, `Y` on controller)
+  is a sweep. It rolls once and hits both targets in reach for less harm each,
+  and leaves you open for 0.8 seconds.
+
+Hit, miss and harm come from server numbers. The accuracy stat is 70 by
+default, raised by 3 for each Melee level above 1 and kept between 5 and 95.
+The light beat adds 0 accuracy, heavy adds -10 and sweep adds -15. Strength is
+2 by default, with a random spread of 1 up or down, so light does 1 to 3
+harm, heavy does 4 to 6 and sweep does 1 to 2 per target. A miss shows in the
+combat log as a plain line such as "You miss the straw dummy". The client
+sends only the beat name and target; any hit, harm, roll or damage the client
+sends is refused with "the server owns the training rolls".
+
+Two skills rise by use, with no classes. Melee rises by one level on every
+landed hit and raises accuracy by 3 per level above 1. Toughness rises by one
+level when the sparring post swings back in a spar, and raises full health by
+1 per level above 1. Both start at level 1, cap at level 20, and save on the
+character with the rest of the party. The sparring post never lowers your
+health when it swings back.
+
+Beating a target gives 5 training experience. The need for the next level is
+5 times the current level (5 at level 1 and 10 at level 2, and so on), and level
+gain prints a plain line such as "Training level 2.". Once per target per
+day, the first landed hit finds one item: a straw wisp from the dummy or a
+splinter from the post. Each item has a name, a count and a plain description
+and sits in the existing inventory; the existing `drop` command drops it.
+
+Drinking at the well restores a little health and also fills the waterskin by
+one charge, up to 3 charges. Using the waterskin restores the same 1 health as
+drinking at the well and uses one charge. Type use waterskin or call the
+use waterskin action; the server counts every charge and refuses a use at
+full health or with no waterskin.
+
+Tuning numbers for Jermont, all in game/world/training.json unless noted:
+
+- Training reach: 2 tiles (x plus y gap).
+- Accuracy: base 70, min 5, max 95.
+- Melee effect: +3 accuracy per level above 1, max level 20.
+- Toughness effect: +1 full health per level above 1, max level 20.
+- Beat accuracy: light 0, heavy -10, sweep -15.
+- Strength: base 2, random spread 1 (minus 1 to plus 1 on harm).
+- Beat strength: light 0, heavy +3, sweep -1.
+- Harm bounds: light 1 to 3, heavy 4 to 6, sweep 1 to 2 per target.
+- Open time after a beat: light 0.4 seconds, heavy 1.2 seconds, sweep 0.8 seconds.
+- Heavy hold threshold on the client: 350 ms.
+- Targets: straw dummy at 10, 12 with health 12, reset 20 seconds, no swing
+  back, 5 experience, find item-straw-wisp x1; sparring post at 12, 12 with
+  health 14, reset 20 seconds, swings back, 5 experience, find item-splinter x1.
+- Experience: 5 per level times the current level (beating one target crosses
+  level 1 to level 2).
+- Finds: 1 item per target per day, first landed hit, day is 1440 game minutes.
+- Waterskin: item-waterskin, max 3 charges, health 1 (same as well_health in
+  game/world/town_actions.json); well cooldown 20 real seconds.
+- Combat log keeps the last 12 training lines; the party log keeps its usual
+  short rotation.
 
 ## Move
 

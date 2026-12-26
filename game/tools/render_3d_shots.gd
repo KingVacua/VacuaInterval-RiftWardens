@@ -14,11 +14,14 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 12" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 15" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const MapLoader := preload("res://world/map.gd")
 const WorldTownActions := preload("res://server/world_town_actions.gd")
+const WorldRules := preload("res://server/world_rules.gd")
+const SkillsPanelScene := preload("res://rpg/skills_panel.tscn")
+const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN_MAP_PATH := "res://world/maps/town.txt"
 const SIZE := Vector2i(1280, 720)
 const SETTLE_FRAMES := 10
@@ -172,6 +175,46 @@ const SHOTS := [
 		"map": "interior",
 		"town_actions": "interior",
 	},
+	{
+		"name": "3d-town-training-yard",
+		"caption": "The training yard beside the square: the straw dummy and sparring post with name and health labels, and the strike prompt for the dummy.",
+		"players": [{"name": "Ash", "x": 11, "y": 12}],
+		"you": Vector2i(11, 12),
+		"distance": 10.0,
+		"pitch": 22.0,
+		"yaw": 0.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"training_setup": "yard",
+	},
+	{
+		"name": "3d-town-training-combat-log",
+		"caption": "The combat log after a heavy strike on the straw dummy and a light miss, with the target health and strike prompt on screen.",
+		"players": [{"name": "Ash", "x": 11, "y": 12}],
+		"you": Vector2i(11, 12),
+		"distance": 9.0,
+		"pitch": 18.0,
+		"yaw": -15.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"training_setup": "combat",
+	},
+	{
+		"name": "3d-town-skills-panel",
+		"caption": "The real skills panel with the server training skill lines: Melee and Toughness levels after practice in the yard.",
+		"players": [{"name": "Ash", "x": 11, "y": 12}],
+		"you": Vector2i(11, 12),
+		"distance": 9.0,
+		"pitch": 18.0,
+		"yaw": 0.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"training_setup": "skills",
+		"panel": "skills",
+	},
 ]
 
 var shots := 0
@@ -244,7 +287,47 @@ func _take_shot(world, shot: Dictionary) -> void:
 	if shot.has("town_actions"):
 		view["town_actions"] = town_actions_reader.view_actions(String(shot["town_actions"]))
 		view["town_action_radius"] = town_actions_reader.radius
+	var rules_for_shot = null
+	var server_view: Dictionary = {}
+	if shot.has("training_setup"):
+		rules_for_shot = WorldRules.new()
+		if not rules_for_shot.start(CHAPTER):
+			_fail("training rules did not start for " + String(shot["name"]) + ": " + str(rules_for_shot.errors))
+			return
+		rules_for_shot.join("Ash", 1)
+		rules_for_shot.players["Ash"]["x"] = 11
+		rules_for_shot.players["Ash"]["y"] = 12
+		_setup_training_shot(rules_for_shot, String(shot["training_setup"]))
+		server_view = rules_for_shot.view("Ash")
+		view["training"] = server_view.get("training", {})
+		view["combat_log"] = server_view.get("combat_log", [])
+		view["training_targets"] = server_view.get("training_targets", [])
+		view["training_radius"] = int(server_view.get("training_radius", 0))
+		if shot.has("town_actions"):
+			view["town_actions"] = []
+			view["town_action_radius"] = 0
+		if shot.has("panel"):
+			# The skills panel overlays an empty corner so its lines are clear.
+			view["you"] = {"x": 1, "y": 1}
+			view["players_at"] = [{"name": "Ash", "x": 1, "y": 1}]
+			view["combat_log"] = []
+			var panel_training: Dictionary = (server_view.get("training", {}) as Dictionary).duplicate(true)
+			panel_training["combat_log"] = []
+			view["training"] = panel_training
 	world.apply_server_view(view)
+	var panel: Control = null
+	if shot.has("panel") and String(shot.get("panel", "")) == "skills" and not server_view.is_empty():
+		panel = SkillsPanelScene.instantiate()
+		root.add_child(panel)
+		panel.setup(world.controls)
+		panel.show_save(
+			server_view.get("party", {}),
+			rules_for_shot.skills,
+			String(server_view.get("role", ""))
+		)
+		panel.show_training(server_view.get("training", {}))
+		panel.visible = true
+		panel.refresh()
 	world.set_camera_distance(float(shot["distance"]))
 	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))
 	for i in SETTLE_FRAMES:
@@ -261,6 +344,55 @@ func _take_shot(world, shot: Dictionary) -> void:
 		return
 	shots += 1
 	print("SHOT ", path, " ", image.get_size(), " ", FileAccess.get_file_as_bytes(path).size(), " bytes")
+	if panel != null and is_instance_valid(panel):
+		panel.queue_free()
+		await process_frame
+
+
+## Prepares real server training state for a shot. The yard shot starts fresh,
+## the combat log shot lands one heavy strike and then misses one light strike,
+## and the skills shot lands two heavy strikes on the sparring post so both
+## Melee and Toughness have risen to level 3.
+func _setup_training_shot(rules, mode: String) -> void:
+	var seq := 0
+	rules.training.reset_all()
+	if mode == "yard":
+		return
+	if mode == "combat":
+		var hit_seed := _find_training_seed(rules, "heavy", "straw_dummy", true)
+		var miss_seed := _find_training_seed(rules, "light", "straw_dummy", false)
+		rules.training.reset_all()
+		rules.set_training_seed(hit_seed)
+		seq += 1
+		rules.handle("Ash", "training_strike", {"beat": "heavy", "target": "straw_dummy"}, seq)
+		rules.set_training_seed(miss_seed)
+		seq += 1
+		rules.handle("Ash", "training_strike", {"beat": "light", "target": "straw_dummy"}, seq)
+		return
+	if mode == "skills":
+		for _i in 2:
+			rules.training.reset_all()
+			var seed_value := _find_training_seed(rules, "heavy", "sparring_post", true)
+			rules.set_training_seed(seed_value)
+			seq += 1
+			rules.handle("Ash", "training_strike", {"beat": "heavy", "target": "sparring_post"}, seq)
+
+
+func _find_training_seed(rules, beat: String, target_id: String, want_hit: bool) -> int:
+	for seed_value in range(1, 600):
+		rules.training.reset_all()
+		rules.set_training_seed(seed_value)
+		var scratch := {}
+		var result: Dictionary = rules.training.strike(scratch, Vector2i(11, 12), beat, target_id, rules.now_time, 0)
+		if not bool(result.get("ok", false)):
+			continue
+		var got := false
+		for raw: Variant in result.get("targets", []):
+			if bool((raw as Dictionary).get("hit", false)):
+				got = true
+		if got == want_hit:
+			return seed_value
+	return 1
 
 
 ## Places the camera at one fixed distance, pitch, yaw and look height around

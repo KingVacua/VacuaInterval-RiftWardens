@@ -42,4 +42,14 @@ them from returning.
 
 | ID | Cause | Prevention rule | Check |
 | --- | --- | --- | --- |
+## Training yard and skill loop
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| P28F-1 | The training client used `Time.get_ticks_msec()` to time the attack hold, and `account_check.gd` forbids every client file from reading local wall time or a random number (`Time.`, `randi`, `randf`). | A client never reads wall time or a random number, even for input timing. Advance an input hold clock from the engine process delta and send only the chosen beat name; the server owns all rolls and target state. | `game/tests/account_check.gd` client-time scan, `game/tests/training_selftest.gd` |
+
+## Fight rules guard
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
 | FR-1 | The Unacceptable Online ring triangle and fixed fight clock had no dedicated guard. A quiet edit could duplicate or drop a ring choice, add a self-beat or wrong-direction beat, change `Odds.ring_winner`, make `FIGHT_TICK_RATE_HZ` zero, negative or a float, or let the `advance_fights` tick accumulator drift without one blocking check catching it. | Keep one headless guard that checks each ring choice once, each choice beats exactly one other choice, the press beats hold, hold beats give_ground, give_ground beats press triangle has no self-beat or wrong-direction cycle, `RING_RULE` matches, `FIGHT_TICK_RATE_HZ` is a positive integer, and the fixed tick accumulator does not drift over a long run. Run it in a blocking `fight-rules` job in `godot.yml` on pull requests; print one `FIGHT RULES FAIL: <file>:<line>: <problem>` line for any break, guard the job shape with a pytest test, and prove the check with a copy-only break test that flips one beat in `RING_BEATS` and restores it. | `game/tests/fight_rules_guard_check.gd`, `tests/test_fight_rules_guard.py`, `scripts/fight_rules_breaks.py`, `tests/test_fight_rules_breaks.py`, `docs/FIGHT-RULES-GUARD.md` |

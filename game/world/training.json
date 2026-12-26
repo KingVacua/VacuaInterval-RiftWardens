@@ -1,0 +1,97 @@
+{
+  "note": "PLACEHOLDER: Training yard, practice targets, beats, skills, finds and waterskin for Jermont to rename and tune. Every name, tile and number here is placeholder data. The yard sits beside the square. The server owns every roll, target health, reset, skill level, experience and find. Change the numbers freely; no code edits are needed.",
+  "radius": 2,
+  "accuracy": {
+    "base": 70,
+    "min": 5,
+    "max": 95
+  },
+  "strength": {
+    "base": 2,
+    "spread": 1
+  },
+  "experience": {
+    "per_level": 5
+  },
+  "skills": {
+    "melee": {
+      "id": "melee",
+      "name": "PLACEHOLDER: Melee",
+      "accuracy_per_level": 3,
+      "max_level": 20
+    },
+    "toughness": {
+      "id": "toughness",
+      "name": "PLACEHOLDER: Toughness",
+      "health_per_level": 1,
+      "max_level": 20
+    }
+  },
+  "beats": {
+    "light": {
+      "name": "light strike",
+      "accuracy": 0,
+      "strength": 0,
+      "open_seconds": 0.4
+    },
+    "heavy": {
+      "name": "heavy strike",
+      "accuracy": -10,
+      "strength": 3,
+      "open_seconds": 1.2
+    },
+    "sweep": {
+      "name": "sweep",
+      "accuracy": -15,
+      "strength": -1,
+      "open_seconds": 0.8
+    }
+  },
+  "targets": [
+    {
+      "id": "straw_dummy",
+      "kind": "dummy",
+      "name": "PLACEHOLDER: Straw Dummy",
+      "x": 10,
+      "y": 12,
+      "health": 12,
+      "reset_seconds": 20,
+      "swings_back": false,
+      "experience": 5,
+      "find_item": "item-straw-wisp",
+      "find_count": 1
+    },
+    {
+      "id": "sparring_post",
+      "kind": "post",
+      "name": "PLACEHOLDER: Sparring Post",
+      "x": 12,
+      "y": 12,
+      "health": 14,
+      "reset_seconds": 20,
+      "swings_back": true,
+      "experience": 5,
+      "find_item": "item-splinter",
+      "find_count": 1
+    }
+  ],
+  "items": {
+    "item-straw-wisp": {
+      "name": "PLACEHOLDER: Straw Wisp",
+      "description": "PLACEHOLDER: A wisp of straw from the training dummy."
+    },
+    "item-splinter": {
+      "name": "PLACEHOLDER: Splinter",
+      "description": "PLACEHOLDER: A splinter of wood from the sparring post."
+    },
+    "item-waterskin": {
+      "name": "PLACEHOLDER: Waterskin",
+      "description": "PLACEHOLDER: A waterskin you can fill at the well and drink from."
+    }
+  },
+  "waterskin": {
+    "id": "item-waterskin",
+    "max_charges": 3,
+    "health": 1
+  }
+}
