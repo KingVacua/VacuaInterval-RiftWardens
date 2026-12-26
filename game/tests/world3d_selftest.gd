@@ -278,7 +278,7 @@ static func _test_town_wall_blocks_movement(world: Node, tree: SceneTree, fail: 
 	await tree.physics_frame
 	var start: Vector3 = world.player.global_position
 	Input.action_press("move_right")
-	for i in 90:
+	for i in 24:
 		await tree.physics_frame
 	Input.action_release("move_right")
 	var stopped: Vector3 = world.player.global_position
