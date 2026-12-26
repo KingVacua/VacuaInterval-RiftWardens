@@ -845,20 +845,18 @@ static func _test_settings_and_manual_in_world(
 	world.settings_path = settings_path
 	root.add_child(world)
 	await tree.process_frame
-	if world.settings_screen == null:
-		fail.call("the 3D world has no Settings screen")
+	if world.settings_open():
+		fail.call("the Settings screen starts open")
+	if world.manual_open():
+		fail.call("the manual starts open")
+	# The Open settings key in town opens the Settings screen.
+	var key_o := InputEventKey.new()
+	key_o.keycode = KEY_O
+	key_o.pressed = true
+	world._unhandled_input(key_o)
+	if not world.settings_open() or world.settings_screen == null:
+		fail.call("the Open settings key did not open Settings in the 3D world")
 	else:
-		if world.settings_open():
-			fail.call("the Settings screen starts open")
-		if world.manual_open():
-			fail.call("the manual starts open")
-		# The Open settings key in town opens the Settings screen.
-		var key_o := InputEventKey.new()
-		key_o.keycode = KEY_O
-		key_o.pressed = true
-		world._unhandled_input(key_o)
-		if not world.settings_open():
-			fail.call("the Open settings key did not open Settings in the 3D world")
 		var screen = world.settings_screen
 		if screen.active_tab() != "Controls":
 			fail.call("Settings did not open on its Controls tab in the world")
