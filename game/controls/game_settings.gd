@@ -227,6 +227,18 @@ const DEFINITIONS := [
 		"choices": ["low", "high"],
 	},
 	{
+		"id": "world_light",
+		"name": "Town lighting",
+		"description": (
+			"Choose the warm bright day look, an orange dusk, or a dark blue night "
+			+ "with warm lamp pools and long shadows."
+		),
+		"tab": "Graphics",
+		"type": "choice",
+		"default": "day",
+		"choices": ["day", "dusk", "night"],
+	},
+	{
 		"id": "background_behavior",
 		"name": "Background updates",
 		"description": "Run full speed in the background, or update less when the window is not focused.",
@@ -372,6 +384,14 @@ static func choice_label(setting_id: String, value: Variant) -> String:
 		return "Nearest (sharp pixels)" if String(value) == "nearest" else "Linear (smooth)"
 	if setting_id == "camera_pitch":
 		return "High (55 degrees)" if String(value) == "high" else "Low (35 degrees)"
+	if setting_id == "world_light":
+		match String(value):
+			"dusk":
+				return "Dusk"
+			"night":
+				return "Night"
+			_:
+				return "Day"
 	if setting_id == "background_behavior":
 		return "Run full speed" if String(value) == "full_speed" else "Lower updates in background"
 	if typeof(value) == TYPE_BOOL:

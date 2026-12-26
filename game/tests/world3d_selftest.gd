@@ -9,6 +9,8 @@ extends RefCounted
 ## the 3D world, and the manuals list the 3D setup.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
+const Town3D := preload("res://world3d/town_3d.gd")
+const MapLoader := preload("res://world/map.gd")
 const DropIn := preload("res://art3d/drop_in.gd")
 const CameraRig := preload("res://world/camera_rig.gd")
 const Controls := preload("res://controls/controls.gd")
@@ -19,6 +21,8 @@ const FIXTURE_MODELS := "res://tests/fixtures/art3d/models"
 const FIXTURE_TEXTURES := "res://tests/fixtures/art3d/textures"
 const MISSING_MODELS := "res://tests/fixtures/art3d/absent_models"
 const MISSING_TEXTURES := "res://tests/fixtures/art3d/absent_textures"
+const FIXTURE_SLOTS := "res://tests/fixtures/art3d/slot_models"
+const TOWN_MAP := "res://world/maps/town.txt"
 
 
 static func run(root: Node, fail: Callable) -> void:
@@ -38,6 +42,10 @@ static func run(root: Node, fail: Callable) -> void:
 	_test_light_and_camera(world, fail)
 	_test_player_body_is_3d(world, fail)
 	_test_drop_in_folders_exist_and_load(world, fail)
+	_test_town_from_map_data(world, fail)
+	_test_town_placeholder_lines(world, fail)
+	_test_town_lighting(world, fail)
+	await _test_town_wall_blocks_movement(world, tree, fail)
 	await _test_player_moves_and_camera_follows(world, tree, fail)
 	await _test_camera_distance_changes_in_play(world, tree, fail)
 	await _test_drop_in_model_and_texture(world, tree, fail)
@@ -134,6 +142,157 @@ static func _test_drop_in_folders_exist_and_load(world: Node, fail: Callable) ->
 		fail.call("the shipped 3D drop-in folder is not empty: " + str(world.loaded_models))
 
 
+static func _count_building_blocks(town_map) -> int:
+	var building_tiles := ["roof", "wall", "wall_top", "door", "window"]
+	var seen := {}
+	var total := 0
+	for y in town_map.height:
+		for x in town_map.width:
+			if not building_tiles.has(town_map.tile_at(x, y)):
+				continue
+			var start := Vector2i(x, y)
+			if seen.has(start):
+				continue
+			total += 1
+			seen[start] = true
+			var stack: Array = [start]
+			while not stack.is_empty():
+				var point: Vector2i = stack.pop_back()
+				for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var next := point + step
+					if next.x < 0 or next.y < 0 or next.x >= town_map.width or next.y >= town_map.height:
+						continue
+					if seen.has(next) or not building_tiles.has(town_map.tile_at(next.x, next.y)):
+						continue
+					seen[next] = true
+					stack.append(next)
+	return total
+
+
+static func _test_town_from_map_data(world: Node, fail: Callable) -> void:
+	if world.town == null or not is_instance_valid(world.town):
+		fail.call("the 3D world did not build the town")
+		return
+	var expected_map = MapLoader.new()
+	if not expected_map.load_file(TOWN_MAP):
+		fail.call("the town map data did not load: " + str(expected_map.errors))
+		return
+	var expected_blocks := _count_building_blocks(expected_map)
+	if world.town_building_count() != expected_blocks:
+		fail.call(
+			"the 3D town building count does not match the map data: "
+			+ str(world.town_building_count())
+			+ " not "
+			+ str(expected_blocks)
+		)
+	if expected_blocks < 2:
+		fail.call("the town map data no longer has the two building blocks: " + str(expected_blocks))
+	for tile_name: String in ["wall", "wall_top", "roof", "window", "door", "tree", "road", "grass", "pavement", "water"]:
+		if world.town.map.count(tile_name) != expected_map.count(tile_name):
+			fail.call(
+				"the 3D town tile count drifted for "
+				+ tile_name
+				+ ": "
+				+ str(world.town.map.count(tile_name))
+				+ " not "
+				+ str(expected_map.count(tile_name))
+			)
+	for kind: String in world.TOWN_PROP_KINDS:
+		var expected := expected_map.count(kind)
+		if world.town_prop_count(kind) != expected:
+			fail.call(
+				"the 3D town prop count drifted for "
+				+ kind
+				+ ": "
+				+ str(world.town_prop_count(kind))
+				+ " not "
+				+ str(expected)
+			)
+		if expected < 1:
+			fail.call("the town map has no prop of kind: " + kind)
+		var built := 0
+		for entry: Dictionary in world.town.prop_nodes:
+			if String(entry.get("kind", "")) == kind:
+				built += 1
+		if built < 1:
+			fail.call("the 3D town has no built prop of kind: " + kind)
+	if world.town.square_marker == null:
+		fail.call("the 3D town has no square marker")
+	if world.town.collision == null or world.town.collision.get_child_count() < 1:
+		fail.call("the 3D town has no collision shapes")
+	if world.town.placeholder_kinds.size() + world.town.slot_models.size() != Town3D.KINDS.size():
+		fail.call("the 3D town did not account for every art slot kind")
+
+
+static func _test_town_placeholder_lines(world: Node, fail: Callable) -> void:
+	if world.town_placeholder_lines.size() != world.town.placeholder_kinds.size():
+		fail.call(
+			"the 3D town placeholder lines do not match the missing kinds: "
+			+ str(world.town_placeholder_lines.size())
+			+ " not "
+			+ str(world.town.placeholder_kinds.size())
+		)
+	for line: String in world.town_placeholder_lines:
+		if line.find("PLACEHOLDER 3D") < 0:
+			fail.call("the town placeholder line is not clear: " + line)
+
+
+static func _test_town_lighting(world: Node, fail: Callable) -> void:
+	if world.town == null or world.town.lamp_lights.is_empty():
+		fail.call("the 3D town has no lamp lights for the night look")
+		return
+	world.settings.set_value("world_light", "night")
+	var environment_node := world.get_node_or_null("Environment") as WorldEnvironment
+	if environment_node == null or environment_node.environment == null:
+		fail.call("the 3D world has no environment for the night look")
+		return
+	var environment: Environment = environment_node.environment
+	if environment.ambient_light_color.b <= environment.ambient_light_color.r:
+		fail.call("the night ambient light is not dark blue: " + str(environment.ambient_light_color))
+	if environment.ambient_light_energy > 0.6:
+		fail.call("the night ambient light is too bright: " + str(environment.ambient_light_energy))
+	for light: OmniLight3D in world.town.lamp_lights:
+		if light.light_energy <= 0.0:
+			fail.call("a town lamp has no warm pool in the night look")
+	if world.sun.light_energy >= 0.8:
+		fail.call("the night sun is too bright: " + str(world.sun.light_energy))
+	world.settings.set_value("world_light", "day")
+	if world.sun.light_energy < 0.9:
+		fail.call("the default day look is not bright enough: " + str(world.sun.light_energy))
+	for light: OmniLight3D in world.town.lamp_lights:
+		if light.light_energy != 0.0:
+			fail.call("a town lamp is on in the default day look")
+	var plain_day: Environment = environment_node.environment
+	if plain_day.ambient_light_energy < 0.2:
+		fail.call("the default day ambient light is too dark: " + str(plain_day.ambient_light_energy))
+
+
+static func _test_town_wall_blocks_movement(world: Node, tree: SceneTree, fail: Callable) -> void:
+	if world.town == null or world.town.collision == null:
+		fail.call("the 3D town has no collision body for the wall check")
+		return
+	# Tile 5, 8 is ground next to the wall block that starts at tile 6, 8.
+	world.player.global_position = world.tile_to_world(Vector2i(5, 8))
+	world.player.velocity = Vector3.ZERO
+	await tree.physics_frame
+	await tree.physics_frame
+	var start: Vector3 = world.player.global_position
+	Input.action_press("move_right")
+	for i in 90:
+		await tree.physics_frame
+	Input.action_release("move_right")
+	var stopped: Vector3 = world.player.global_position
+	if stopped.x <= start.x + 0.05:
+		fail.call("the 3D player did not move toward the building wall: " + str(stopped))
+	if stopped.x > -21.05:
+		fail.call("the 3D player walked into the building wall: " + str(stopped))
+	if world.world_to_tile(stopped).x != 5:
+		fail.call("the 3D player crossed into the wall tile: " + str(world.world_to_tile(stopped)))
+	world.player.global_position = Vector3(0.0, 1.0, 0.0)
+	world.player.velocity = Vector3.ZERO
+	await tree.physics_frame
+
+
 static func _test_player_moves_and_camera_follows(world: Node, tree: SceneTree, fail: Callable) -> void:
 	var start: Vector3 = world.player.global_position
 	var camera_start: Vector3 = world.camera.global_position
@@ -221,6 +380,26 @@ static func _test_drop_in_model_and_texture(world: Node, tree: SceneTree, fail: 
 		fail.call("the player body has no material for the drop-in texture")
 	elif (player_material as StandardMaterial3D).albedo_texture == null:
 		fail.call("the player texture did not drop in from the textures folder")
+	world.model_dir = FIXTURE_SLOTS
+	world.texture_dir = FIXTURE_TEXTURES
+	world.reload_drop_ins()
+	await tree.process_frame
+	if not world.loaded_models.is_empty():
+		fail.call("a town slot model loaded as a generic drop-in model: " + str(world.loaded_models))
+	if world.town == null or not world.town.slot_models.has("lamp"):
+		fail.call("the 3D town did not pick up the lamp art slot model")
+	elif world.town.placeholder_kinds.has("lamp"):
+		fail.call("the 3D town still reports a placeholder for a lamp slot that exists")
+	else:
+		var lamp_uses_model := false
+		for entry: Dictionary in world.town.prop_nodes:
+			if String(entry.get("kind", "")) == "lamp":
+				var lamp_node: Node = entry.get("node", null)
+				if lamp_node != null and lamp_node.get_node_or_null("SlotArt") != null:
+					lamp_uses_model = true
+					break
+		if not lamp_uses_model:
+			fail.call("the 3D town lamp did not use the slot model file")
 	world.model_dir = DropIn.MODEL_DIR
 	world.texture_dir = DropIn.TEXTURE_DIR
 	world.reload_drop_ins()
@@ -246,6 +425,27 @@ static func _test_world_runs_with_no_art(
 		fail.call("the 3D placeholder line is not clear: " + world.placeholder_line)
 	if world.placeholder_line.find("body") < 0 or world.placeholder_line.find("ground") < 0:
 		fail.call("the 3D placeholder line does not name the body and ground: " + world.placeholder_line)
+	if world.town_placeholder_lines.size() != Town3D.KINDS.size():
+		fail.call(
+			"the 3D town did not log one placeholder line per kind: "
+			+ str(world.town_placeholder_lines.size())
+			+ " not "
+			+ str(Town3D.KINDS.size())
+		)
+	for kind: String in Town3D.KINDS:
+		var count := 0
+		for line: String in world.town_placeholder_lines:
+			if line.find("PLACEHOLDER 3D") < 0:
+				fail.call("a town placeholder line is not clear: " + line)
+			if line.find("town " + kind + ";") >= 0:
+				count += 1
+		if count != 1:
+			fail.call(
+				"the 3D town did not log exactly one placeholder line for kind "
+				+ kind
+				+ ": "
+				+ str(count)
+			)
 	if world.ground_mesh == null or not world.ground_mesh.mesh is PlaneMesh:
 		fail.call("the 3D world has no placeholder ground plane without art")
 	if world.player_body == null or not world.player_body.mesh is CapsuleMesh:
@@ -253,6 +453,8 @@ static func _test_world_runs_with_no_art(
 	world.reload_drop_ins()
 	if world.placeholder_logs != 1:
 		fail.call("the 3D world logged the placeholder more than once: " + str(world.placeholder_logs))
+	if world.town_placeholder_lines.size() != Town3D.KINDS.size():
+		fail.call("the 3D town logged placeholder lines again on reload: " + str(world.town_placeholder_lines.size()))
 	var start: Vector3 = world.player.global_position
 	Input.action_press("move_right")
 	for i in 8:
@@ -391,6 +593,15 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"docs/screenshots/3d",
 		"3d-world-default.png",
 		"3d-world-two-players.png",
+		"3d-town-square-low.png",
+		"3d-town-street-side.png",
+		"3d-town-rooftops-high.png",
+		"3d-town-two-players-street.png",
+		"3d-town-night.png",
+		"3d-town-wall-corner.png",
+		"Town lighting",
+		"night option",
+		"ten shots",
 		"render3d.yml",
 		"next render shows them",
 	]:
@@ -421,6 +632,14 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"docs/screenshots/3d",
 		"3d-world-default.png",
 		"3d-world-two-players.png",
+		"3d-town-square-low.png",
+		"3d-town-street-side.png",
+		"3d-town-rooftops-high.png",
+		"3d-town-two-players-street.png",
+		"3d-town-night.png",
+		"3d-town-wall-corner.png",
+		"Town lighting",
+		"night option",
 		"render3d.yml",
 		"next render shows them",
 	]:

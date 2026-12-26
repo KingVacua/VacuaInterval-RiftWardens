@@ -6,14 +6,15 @@ extends SceneTree
 ## pictures: the window is drawn to a 1280x720 viewport and each viewport frame
 ## is saved under docs/screenshots/3d/.
 ##
-## Every shot uses fixed camera numbers, fixed player tiles, a fixed sun and no
-## random input, so repeated renders write the same pictures. The world loads
-## the normal drop-in folders, so models in game/art3d/models/ and textures in
-## game/art3d/textures/ show up in the next render.
+## Every shot uses fixed camera numbers, fixed player tiles, a fixed look and
+## no random input, so repeated renders write the same pictures. The world
+## loads the town from the town map and the normal drop-in folders, so models
+## in game/art3d/models/ and textures in game/art3d/textures/ show up in the
+## next render.
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 4" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 10" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const SIZE := Vector2i(1280, 720)
@@ -23,18 +24,19 @@ const SETTLE_FRAMES := 10
 const RANDOM_SEED := 44
 
 ## Fixed shot list. Each shot names its file, player view, camera distance in
-## metres, camera pitch in degrees, camera yaw in degrees around the player and
-## the look target height in metres.
+## metres, camera pitch in degrees, camera yaw in degrees around the player,
+## the look target height in metres and the town look setting.
 const SHOTS := [
 	{
 		"name": "3d-world-default",
-		"caption": "Default third-person view of one player: small figure, big ground, low sun and long shadow.",
+		"caption": "Default third-person view of one player: town street, low sun and long shadow.",
 		"players": [{"name": "Ash", "x": 19, "y": 15}],
 		"you": Vector2i(19, 15),
 		"distance": 12.0,
 		"pitch": 25.0,
 		"yaw": 0.0,
 		"look_height": 1.2,
+		"look": "day",
 	},
 	{
 		"name": "3d-world-close",
@@ -45,20 +47,22 @@ const SHOTS := [
 		"pitch": 14.0,
 		"yaw": 28.0,
 		"look_height": 1.35,
+		"look": "day",
 	},
 	{
 		"name": "3d-world-far",
-		"caption": "High-angle far view of one player at 20 metres: small figure in the 60 metre world, long diagonal shadow.",
+		"caption": "High-angle far view of one player at 20 metres: the town blocks and the long diagonal shadow.",
 		"players": [{"name": "Ash", "x": 19, "y": 15}],
 		"you": Vector2i(19, 15),
 		"distance": 20.0,
 		"pitch": 36.0,
 		"yaw": -24.0,
 		"look_height": 1.2,
+		"look": "day",
 	},
 	{
 		"name": "3d-world-two-players",
-		"caption": "Connected-play view of two player bodies, Ash and Fen, with plain name labels above both bodies.",
+		"caption": "Connected-play view of two player bodies, Ash and Fen, on the town street with plain name labels.",
 		"players": [
 			{"name": "Ash", "x": 19, "y": 15},
 			{"name": "Fen", "x": 23, "y": 15},
@@ -68,6 +72,76 @@ const SHOTS := [
 		"pitch": 22.0,
 		"yaw": 8.0,
 		"look_height": 1.15,
+		"look": "day",
+	},
+	{
+		"name": "3d-town-square-low",
+		"caption": "Low-angle view of the town square from the map mark tile: building fronts, the square marker and lamp posts.",
+		"players": [{"name": "Ash", "x": 16, "y": 13}],
+		"you": Vector2i(16, 13),
+		"distance": 8.0,
+		"pitch": 8.0,
+		"yaw": 0.0,
+		"look_height": 1.5,
+		"look": "day",
+	},
+	{
+		"name": "3d-town-street-side",
+		"caption": "Side view along the east-west street: road, pavement, building fronts, car and props built from the map data.",
+		"players": [{"name": "Ash", "x": 12, "y": 15}],
+		"you": Vector2i(12, 15),
+		"distance": 12.0,
+		"pitch": 18.0,
+		"yaw": 75.0,
+		"look_height": 1.4,
+		"look": "day",
+	},
+	{
+		"name": "3d-town-rooftops-high",
+		"caption": "High view over the town: two roof blocks, the cross road, the fenced trees and the pond laid out from the 2D map.",
+		"players": [{"name": "Ash", "x": 16, "y": 13}],
+		"you": Vector2i(16, 13),
+		"distance": 20.0,
+		"pitch": 55.0,
+		"yaw": 0.0,
+		"look_height": 2.0,
+		"look": "day",
+	},
+	{
+		"name": "3d-town-two-players-street",
+		"caption": "Two player bodies, Ash and Fen, on the town street in connected play with buildings behind them.",
+		"players": [
+			{"name": "Ash", "x": 14, "y": 15},
+			{"name": "Fen", "x": 18, "y": 15},
+		],
+		"you": Vector2i(14, 15),
+		"distance": 11.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+	},
+	{
+		"name": "3d-town-night",
+		"caption": "Night look at the town square: dark blue ambient, warm lamp pools, lit windows and long shadows.",
+		"players": [{"name": "Ash", "x": 17, "y": 13}],
+		"you": Vector2i(17, 13),
+		"distance": 12.0,
+		"pitch": 22.0,
+		"yaw": 12.0,
+		"look_height": 1.3,
+		"look": "night",
+	},
+	{
+		"name": "3d-town-wall-corner",
+		"caption": "Close view of a building wall corner: box wall shape, roof edge and the blocked tile next to the player.",
+		"players": [{"name": "Ash", "x": 14, "y": 11}],
+		"you": Vector2i(14, 11),
+		"distance": 5.5,
+		"pitch": 12.0,
+		"yaw": 35.0,
+		"look_height": 1.6,
+		"look": "day",
 	},
 ]
 
@@ -121,6 +195,7 @@ func _set_window() -> void:
 
 
 func _take_shot(world, shot: Dictionary) -> void:
+	world.settings.set_value("world_light", String(shot.get("look", "day")))
 	var view := {
 		"name": "Ash",
 		"you": shot["you"],

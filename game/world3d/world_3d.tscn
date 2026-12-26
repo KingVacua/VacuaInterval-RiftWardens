@@ -87,6 +87,8 @@ surface_material_override/0 = SubResource("Mat_ground")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0)
 shape = SubResource("BoxShape_ground")
 
+[node name="Town" type="Node3D" parent="."]
+
 [node name="Models" type="Node3D" parent="."]
 
 [node name="OtherPlayers" type="Node3D" parent="."]

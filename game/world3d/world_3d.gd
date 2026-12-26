@@ -25,9 +25,59 @@ extends Node3D
 signal camera_distance_changed(distance: float)
 
 const DropIn := preload("res://art3d/drop_in.gd")
+const Town3D := preload("res://world3d/town_3d.gd")
 const ControlsScript := preload("res://controls/controls.gd")
 const GameSettings := preload("res://controls/game_settings.gd")
 const CameraRig := preload("res://world/camera_rig.gd")
+
+const TOWN_MAP_PATH := "res://world/maps/town.txt"
+## Model file stems that fill a named town art slot instead of loading as a
+## free drop-in model under the Models node.
+const RESERVED_SLOT_STEMS := ["building", "lamp", "car", "bench", "bin", "fence", "sign", "tree", "square"]
+const TOWN_PROP_KINDS := ["lamp", "car", "bench", "bin", "fence", "sign", "tree"]
+## The look presets. Day is the bright default; dusk and night add dark blue
+## ambient light, warm lamp pools and long low sun shadows.
+const LOOKS := {
+	"day": {
+		"sun_rotation": Vector3(-38.0, -52.0, 0.0),
+		"sun_color": Color(1.0, 0.83, 0.62, 1),
+		"sun_energy": 1.1,
+		"ambient_color": Color(0.56, 0.64, 0.78, 1),
+		"ambient_energy": 0.28,
+		"fog_color": Color(0.72, 0.64, 0.54, 1),
+		"fog_density": 0.006,
+		"sky_top": Color(0.11, 0.27, 0.52, 1),
+		"sky_horizon": Color(0.8, 0.62, 0.44, 1),
+		"ground_bottom": Color(0.15, 0.16, 0.13, 1),
+		"ground_horizon": Color(0.71, 0.6, 0.48, 1),
+	},
+	"dusk": {
+		"sun_rotation": Vector3(-14.0, -60.0, 0.0),
+		"sun_color": Color(1.0, 0.55, 0.32, 1),
+		"sun_energy": 0.55,
+		"ambient_color": Color(0.34, 0.33, 0.52, 1),
+		"ambient_energy": 0.36,
+		"fog_color": Color(0.44, 0.34, 0.42, 1),
+		"fog_density": 0.009,
+		"sky_top": Color(0.16, 0.2, 0.4, 1),
+		"sky_horizon": Color(0.75, 0.46, 0.34, 1),
+		"ground_bottom": Color(0.09, 0.1, 0.14, 1),
+		"ground_horizon": Color(0.42, 0.3, 0.3, 1),
+	},
+	"night": {
+		"sun_rotation": Vector3(-24.0, -68.0, 0.0),
+		"sun_color": Color(0.55, 0.66, 1.0, 1),
+		"sun_energy": 0.32,
+		"ambient_color": Color(0.12, 0.17, 0.36, 1),
+		"ambient_energy": 0.4,
+		"fog_color": Color(0.09, 0.12, 0.24, 1),
+		"fog_density": 0.012,
+		"sky_top": Color(0.03, 0.06, 0.16, 1),
+		"sky_horizon": Color(0.1, 0.15, 0.32, 1),
+		"ground_bottom": Color(0.03, 0.04, 0.08, 1),
+		"ground_horizon": Color(0.07, 0.1, 0.2, 1),
+	},
+}
 
 const MOVE_SPEED := 5.0
 const TURN_SPEED := 12.0
@@ -79,6 +129,11 @@ var placeholder_line := ""
 var placeholder_logs := 0
 ## Other online players as 3D bodies, keyed by character name.
 var remote_players := {}
+## The town layout built from the map data, and its one-line-per-kind
+## placeholder messages when a slot uses a plain shape.
+var town: Node3D = null
+var town_placeholder_lines: Array = []
+var _town_placeholder_kinds: Dictionary = {}
 var _placeholder_logged := false
 var _velocity := Vector3.ZERO
 
@@ -90,6 +145,7 @@ var _velocity := Vector3.ZERO
 @onready var player: CharacterBody3D = $Player
 @onready var player_body: MeshInstance3D = $Player/Body
 @onready var models: Node3D = $Models
+@onready var town_holder: Node3D = $Town
 @onready var other_players: Node3D = $OtherPlayers
 
 
@@ -106,8 +162,8 @@ func _ready() -> void:
 	if camera != null:
 		camera.fov = CAMERA_FOV_DEGREES
 	_update_player_label()
-	_apply_settings()
 	reload_drop_ins()
+	_apply_settings()
 	_place_camera()
 
 
@@ -122,7 +178,38 @@ func _apply_settings() -> void:
 	var shadows := String(settings.get_value("shadows"))
 	if sun != null:
 		sun.shadow_enabled = shadows != "off"
+	_apply_look()
 	_place_camera()
+
+
+## Applies the town look from the Town lighting setting to the sun, sky,
+## ambient light, fog, lamps and lit windows.
+func _apply_look() -> void:
+	var look := "day"
+	if settings != null:
+		look = String(settings.get_value("world_light"))
+	if not LOOKS.has(look):
+		look = "day"
+	var data: Dictionary = LOOKS[look]
+	if sun != null:
+		sun.rotation_degrees = data["sun_rotation"]
+		sun.light_color = data["sun_color"]
+		sun.light_energy = float(data["sun_energy"])
+	var environment_node := get_node_or_null("Environment") as WorldEnvironment
+	if environment_node != null and environment_node.environment != null:
+		var environment: Environment = environment_node.environment
+		environment.ambient_light_color = data["ambient_color"]
+		environment.ambient_light_energy = float(data["ambient_energy"])
+		environment.fog_light_color = data["fog_color"]
+		environment.fog_density = float(data["fog_density"])
+		if environment.sky != null and environment.sky.sky_material is ProceduralSkyMaterial:
+			var sky := environment.sky.sky_material as ProceduralSkyMaterial
+			sky.sky_top_color = data["sky_top"]
+			sky.sky_horizon_color = data["sky_horizon"]
+			sky.ground_bottom_color = data["ground_bottom"]
+			sky.ground_horizon_color = data["ground_horizon"]
+	if town != null and is_instance_valid(town):
+		town.apply_look(look)
 
 
 func _process(_delta: float) -> void:
@@ -359,11 +446,14 @@ func reload_drop_ins() -> void:
 			models.remove_child(child)
 			child.queue_free()
 	for path: String in DropIn.model_files(model_dir):
+		if RESERVED_SLOT_STEMS.has(path.get_file().get_basename()):
+			continue
 		var node: Node = DropIn.load_model(path)
 		if node == null:
 			continue
 		models.add_child(node)
 		loaded_models.append(path)
+	_rebuild_town()
 	var ground_texture := DropIn.find_texture(texture_dir, "ground")
 	if ground_texture != null and ground_mesh != null:
 		_apply_texture(ground_mesh, ground_texture)
@@ -382,6 +472,53 @@ func reload_drop_ins() -> void:
 			_placeholder_logged = true
 			placeholder_logs += 1
 			print(placeholder_line)
+
+
+## Builds the 3D town layout from the town map data into the Town node. A
+## model file named after a kind fills that slot; otherwise the town builder
+## uses a plain shape and this world prints one placeholder line per kind.
+func _rebuild_town() -> void:
+	if town_holder == null:
+		return
+	for child: Node in town_holder.get_children():
+		town_holder.remove_child(child)
+		child.queue_free()
+	town = Town3D.new()
+	town.name = "TownLayout"
+	town_holder.add_child(town)
+	town.build(TOWN_MAP_PATH, model_dir)
+	if settings != null:
+		town.apply_look(String(settings.get_value("world_light")))
+	for raw_kind: Variant in town.placeholder_kinds:
+		var kind := String(raw_kind)
+		if _town_placeholder_kinds.has(kind):
+			continue
+		_town_placeholder_kinds[kind] = true
+		var line := (
+			"PLACEHOLDER 3D: using plain shape for town "
+			+ kind
+			+ "; no "
+			+ kind
+			+ " model in "
+			+ model_dir
+			+ "."
+		)
+		town_placeholder_lines.append(line)
+		print(line)
+
+
+## The number of buildings the 3D town built from the map data.
+func town_building_count() -> int:
+	if town == null or not is_instance_valid(town):
+		return 0
+	return town.buildings.size()
+
+
+## How many props of one kind the 3D town built from the map data.
+func town_prop_count(kind: String) -> int:
+	if town == null or not is_instance_valid(town):
+		return 0
+	return int(town.prop_counts.get(kind, 0))
 
 
 ## Keeps the simple body and ground meshes in place when the scene is opened

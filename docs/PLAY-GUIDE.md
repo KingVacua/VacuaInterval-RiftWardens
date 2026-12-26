@@ -41,18 +41,46 @@ the 3D ground at the tile the server gives, and other online players appear as
 
 ## See the 3D world
 
+The 3D world shows the town from the same map data as the 2D town view: roads,
+pavements, grass, water, box buildings with roofs, doors and windows, fences,
+lamp posts, trees, the car, bench, bin, sign and a square marker at the map mark
+tile. The layout is generated from the town map, so the 2D map and the 3D world
+never disagree. A model file named after a kind in game/art3d/models/ replaces
+the plain shape for that kind; the game logs one placeholder line per kind that
+has no model.
+
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
-docs/screenshots/3d/README.md gives the camera numbers for each shot. The four
-shots are:
+docs/screenshots/3d/README.md gives the camera numbers for each shot and says
+what the numbers mean. The ten shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
-  metres, with a low sun and a long shadow.
+  metres, with the town street, low sun and a long shadow.
 - 3d-world-close.png: a low-angle close view at 6 metres, with the player
   body, facing mark and name label.
-- 3d-world-far.png: a high-angle far view at 20 metres that shows the small
-  figure in the big world.
+- 3d-world-far.png: a high-angle far view at 20 metres that shows the town
+  blocks and the long diagonal shadow.
 - 3d-world-two-players.png: two player bodies, Ash and Fen, in connected play,
   with the plain name labels shown above both bodies.
+- 3d-town-square-low.png: the square from a low angle at 8 metres, looking at
+  the building fronts, the square marker and the lamp posts.
+- 3d-town-street-side.png: a street from the side at 12 metres, with the road,
+  pavement, building fronts, car and props.
+- 3d-town-rooftops-high.png: the rooftops from high at 20 metres, showing both
+  roof blocks, the cross road, the fenced trees and the pond.
+- 3d-town-two-players-street.png: two player bodies, Ash and Fen, on the town
+  street in connected play with buildings behind them.
+- 3d-town-night.png: the night look at the square, with dark blue ambient
+  light, warm lamp pools, lit windows and long shadows.
+- 3d-town-wall-corner.png: a close view of a wall corner at 5.5 metres, so the
+  box wall shape and the blocked tile read.
+
+The night option is the Town lighting setting in Options under Graphics: Day is
+the warm, bright default, Dusk adds orange low light, and Night adds the dark
+blue ambient look with warm lamp pools and long shadows. The numbers in each
+caption are the camera distance in metres, the camera pitch in degrees down,
+the yaw in degrees around the player, the look height in metres and the camera
+height above the ground. Every shot uses a fixed seed, 75 degrees field of view
+and 1280 by 720.
 
 The render3d.yml workflow renders these shots on every push to main inside a
 virtual display, with no editor and no screen needed, and saves them as the
