@@ -45,6 +45,7 @@ const WorldAreas := preload("res://server/world_areas.gd")
 const WorldInteractives := preload("res://server/world_interactives.gd")
 const WorldTownActions := preload("res://server/world_town_actions.gd")
 const WorldTraining := preload("res://server/world_training.gd")
+const WorldWeapons := preload("res://server/world_weapons.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -443,6 +444,11 @@ var training_path := WorldTraining.CONFIG_PATH
 var town_actions
 ## The town action data path; tests can point it at a temporary file.
 var town_actions_path := WorldTownActions.CONFIG_PATH
+## Server-owned weapon forging, enhancement, hardening and gun rule from
+## game/world/weapons.json.
+var weapons
+## The weapons data path; tests can point it at a temporary file.
+var weapons_path := WorldWeapons.CONFIG_PATH
 var _interactive_state_loaded := false
 var _routine_state_loaded := false
 var _event_announcements: Array = []
@@ -600,6 +606,9 @@ func start(path: String, save_path := "") -> bool:
 	training = WorldTraining.new()
 	if not training.setup(map, training_path):
 		return _config_failure("training.json", training_path, training.errors)
+	weapons = WorldWeapons.new()
+	if not weapons.setup(map, weapons_path, _weapon_known_discoveries()):
+		return _config_failure("weapons.json", weapons_path, weapons.errors)
 	maps[WorldTownActions.INTERIOR_MAP_ID] = town_actions.interior_map
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
@@ -695,6 +704,7 @@ func _abort_start() -> void:
 	interactives = null
 	town_actions = null
 	training = null
+	weapons = null
 	env = null
 	_routine_state_loaded = false
 	players = {}
@@ -827,6 +837,14 @@ func view(name: String) -> Dictionary:
 			_training_day(),
 			player_map == TOWN_MAP
 		)
+	var weapon_facts: Dictionary = {}
+	if weapons != null:
+		weapon_facts = weapons.build_view(
+			character,
+			player_map,
+			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
+			now_time
+		)
 	return {
 		"name": name,
 		"role": role,
@@ -840,6 +858,7 @@ func view(name: String) -> Dictionary:
 		"town_actions": town_actions.view_actions(player_map) if town_actions != null else [],
 		"town_action_radius": town_actions.radius if town_actions != null else 0,
 		"training": training_facts,
+		"weapons": weapon_facts,
 		"combat_log": training_facts.get("combat_log", []),
 		"training_targets": training_facts.get("targets", []),
 		"training_radius": int(training_facts.get("radius", 0)),
@@ -1437,6 +1456,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"training_open_until": 0.0,
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
+	_restore_weapon_state(doc, String(players[name].get("role", "")))
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
@@ -1490,6 +1510,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	_load_interactive_rest(name, doc)
 	order.append(name)
 	_add_role(role)
+	_restore_weapon_state(doc, role)
 	if beat_id.is_empty() and not finished:
 		_enter(String(chapter["start"]))
 	_note_start_grant(name, "join")
@@ -1521,6 +1542,10 @@ func _save_one(name: String) -> void:
 	# Keep the account that owns this character, so a saved character still
 	# belongs to its account after a restart.
 	var owned: Dictionary = store.load_character(id)
+	var character_role := String(p.get("role", ""))
+	var weapon_state: Dictionary = {}
+	if weapons != null and not character_role.is_empty():
+		weapon_state = weapons.ensure_state(Method.character(party, character_role)).duplicate(true)
 	var doc := {
 		"id": id,
 		"account": String(owned.get("account", "")),
@@ -1538,6 +1563,7 @@ func _save_one(name: String) -> void:
 		"x": int(p.get("x", 0)),
 		"y": int(p.get("y", 0)),
 		"party": party,
+		"weapons": weapon_state,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
 		"wallet": shop.wallet_of(name) if shop != null else 0,
@@ -1717,6 +1743,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	if _map_of_player(name) != TOWN_MAP and CHAPTER_ACTIONS.has(action):
 		return _no_change(name, NO_CHAPTER_LINE)
 	if (
+		_in_fight(name)
+		and action
+		in ["weapon_make", "forge_weapon", "make_weapon", "weapon_forge", "weapon_enhance", "enhance_weapon", "weapon_harden", "harden_weapon"]
+	):
+		return _no_change(name, "the fight is open")
+	if (
 		(action.begins_with("fight_") or action in ["challenge", "start_fight", "creature_fight"])
 		and not _client_number_refusal(payload).is_empty()
 	):
@@ -1858,6 +1890,18 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _skills(name)
 		"discoveries":
 			answer = _discoveries(name)
+		"weapons", "weapon_list", "weapon_show":
+			answer = _weapons(name)
+		"weapon_make", "forge_weapon", "make_weapon", "weapon_forge":
+			answer = _weapon_make(name, payload)
+		"weapon_enhance", "enhance_weapon":
+			answer = _weapon_enhance(name, payload)
+		"weapon_harden", "harden_weapon":
+			answer = _weapon_harden(name, payload)
+		"weapon_carry", "carry_weapon":
+			answer = _weapon_carry(name, payload)
+		"law_check", "guard_check", "weapon_law_check":
+			answer = _weapon_law_check(name, payload)
 	return answer
 
 
@@ -5769,6 +5813,220 @@ func _clean_plain(raw: String) -> String:
 	return raw.strip_edges()
 
 
+## The discovery ids a weapon design may require: every wild creature kind and
+## every interactive discover effect. The weapons data is checked against it.
+func _weapon_known_discoveries() -> Array:
+	var out: Array = []
+	if creatures != null:
+		for raw: Variant in creatures.plain_kinds():
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var kind_id := String((raw as Dictionary).get("id", ""))
+			if not kind_id.is_empty() and not out.has(kind_id):
+				out.append(kind_id)
+	if interactives != null:
+		for raw: Variant in interactives.entries:
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var effect: Variant = (raw as Dictionary).get("effect", {})
+			if typeof(effect) != TYPE_DICTIONARY:
+				continue
+			if String((effect as Dictionary).get("kind", "")) != "discover":
+				continue
+			var did := String((effect as Dictionary).get("discovery", ""))
+			if not did.is_empty() and not out.has(did):
+				out.append(did)
+	return out
+
+
+## Puts saved weapon state back on the seated character. The party save already
+## carries it; the top-level field covers a saved character that joins a live
+## party under a fresh seat.
+func _restore_weapon_state(doc: Dictionary, role: String) -> void:
+	if weapons == null or role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var saved: Variant = doc.get("weapons", null)
+	if typeof(saved) == TYPE_DICTIONARY and not (saved as Dictionary).is_empty():
+		var current: Variant = character.get(WorldWeapons.STATE_FIELD, null)
+		if typeof(current) != TYPE_DICTIONARY or (current as Dictionary).is_empty():
+			character[WorldWeapons.STATE_FIELD] = (saved as Dictionary).duplicate(true)
+	elif typeof(character.get(WorldWeapons.STATE_FIELD, null)) != TYPE_DICTIONARY:
+		var saved_party: Variant = doc.get("party", {})
+		if typeof(saved_party) == TYPE_DICTIONARY:
+			var chars: Variant = (saved_party as Dictionary).get("characters", {})
+			if typeof(chars) == TYPE_DICTIONARY:
+				var saved_role := String(doc.get("role", role))
+				var saved_char: Variant = (chars as Dictionary).get(saved_role, {})
+				if typeof(saved_char) == TYPE_DICTIONARY:
+					var raw_weapons: Variant = (saved_char as Dictionary).get(WorldWeapons.STATE_FIELD, null)
+					if typeof(raw_weapons) == TYPE_DICTIONARY:
+						character[WorldWeapons.STATE_FIELD] = (raw_weapons as Dictionary).duplicate(true)
+	weapons.ensure_state(character)
+
+
+## The refusal line for forge work: the right map, forge reach and no busy
+## state. Empty means the forge may be used.
+func _weapon_forge_refusal(name: String) -> String:
+	if weapons == null:
+		return WorldWeapons.SERVER_OWNS_LINE
+	if _in_fight(name):
+		return "the fight is open"
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return busy
+	var map_id := _map_of_player(name)
+	if map_id != weapons.forge_map:
+		return WorldWeapons.WRONG_FORGE_MAP_LINE
+	var p: Dictionary = players[name]
+	var tile := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	if not weapons.at_forge(map_id, tile):
+		return WorldWeapons.TOO_FAR_FORGE_LINE
+	return ""
+
+
+func set_weapon_seed(value: int) -> void:
+	if weapons != null:
+		weapons.set_seed(value)
+
+
+func _weapons(name: String) -> Dictionary:
+	var out := view(name)
+	var facts: Dictionary = out.get("weapons", {})
+	var text := String(facts.get("text", ""))
+	players[name]["line"] = text
+	out["line"] = text
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+func _weapon_make(name: String, payload: Dictionary) -> Dictionary:
+	var refusal := _weapon_forge_refusal(name)
+	if not refusal.is_empty():
+		return _no_change(name, refusal)
+	var p: Dictionary = players[name]
+	var character := Method.character(party, String(p["role"]))
+	var result: Dictionary = weapons.make_weapon(character, payload, now_time)
+	if not bool(result.get("ok", false)):
+		return _no_change(name, String(result.get("line", WorldWeapons.SERVER_OWNS_LINE)))
+	var line := String(result.get("line", ""))
+	p["line"] = line
+	Rules.add_log(party, line)
+	var record: Dictionary = result.get("weapon", {})
+	_write_grant(name, ["weapon " + String(record.get("id", "")) + " forged"], "weapon forge")
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+func _weapon_enhance(name: String, payload: Dictionary) -> Dictionary:
+	var refusal := _weapon_forge_refusal(name)
+	if not refusal.is_empty():
+		return _no_change(name, refusal)
+	var p: Dictionary = players[name]
+	var character := Method.character(party, String(p["role"]))
+	var result: Dictionary = weapons.enhance_weapon(character, payload, now_time)
+	if not bool(result.get("ok", false)):
+		return _no_change(name, String(result.get("line", WorldWeapons.SERVER_OWNS_LINE)))
+	var line := String(result.get("line", ""))
+	p["line"] = line
+	Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+func _weapon_harden(name: String, payload: Dictionary) -> Dictionary:
+	var refusal := _weapon_forge_refusal(name)
+	if not refusal.is_empty():
+		return _no_change(name, refusal)
+	var p: Dictionary = players[name]
+	var character := Method.character(party, String(p["role"]))
+	var result: Dictionary = weapons.harden_weapon(character, payload, now_time)
+	if not bool(result.get("ok", false)):
+		return _no_change(name, String(result.get("line", WorldWeapons.SERVER_OWNS_LINE)))
+	var line := String(result.get("line", ""))
+	p["line"] = line
+	Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+func _weapon_carry(name: String, payload: Dictionary) -> Dictionary:
+	if weapons == null:
+		return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+	if _in_fight(name):
+		return _no_change(name, "the fight is open")
+	var busy := _town_action_busy_line(name)
+	if not busy.is_empty():
+		return _no_change(name, busy)
+	if not _town_payload_allowed(payload, ["weapon", "id", "concealed"]):
+		return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+	var weapon_id := ""
+	for key: String in ["weapon", "id"]:
+		if not payload.has(key):
+			continue
+		if typeof(payload[key]) != TYPE_STRING:
+			return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+		var value := String(payload[key]).strip_edges()
+		if not weapon_id.is_empty() and value != weapon_id:
+			return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+		weapon_id = value
+	var concealed := false
+	if payload.has("concealed"):
+		if typeof(payload["concealed"]) != TYPE_BOOL:
+			return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+		concealed = bool(payload["concealed"])
+	var p: Dictionary = players[name]
+	var character := Method.character(party, String(p["role"]))
+	var result: Dictionary = weapons.carry_weapon(character, weapon_id, concealed)
+	if not bool(result.get("ok", false)):
+		return _no_change(name, String(result.get("line", WorldWeapons.SERVER_OWNS_LINE)))
+	var line := String(result.get("line", ""))
+	p["line"] = line
+	Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	return {"view": out, "changed": true, "ignored": ""}
+
+
+func _weapon_law_check(name: String, payload: Dictionary) -> Dictionary:
+	if weapons == null:
+		return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+	if not payload.is_empty():
+		return _no_change(name, WorldWeapons.SERVER_OWNS_LINE)
+	var p: Dictionary = players[name]
+	var character := Method.character(party, String(p["role"]))
+	var result: Dictionary = weapons.law_check(character)
+	var line := String(result.get("line", ""))
+	p["line"] = line
+	var out := view(name)
+	out["line"] = line
+	if bool(result.get("refused", false)):
+		return {"view": out, "changed": false, "ignored": line}
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## The only server entrance for a gun. It is not a client command: a future
+## fight or underground source calls this with the source that earned it.
+func grant_gun(name: String, design_id: String, path: String, source: Variant) -> Dictionary:
+	if weapons == null or not players.has(name):
+		return {"ok": false, "line": WorldWeapons.NO_GUN_FOUND_LINE, "found": false}
+	var p: Dictionary = players[name]
+	var character := Method.character(party, String(p["role"]))
+	var result: Dictionary = weapons.grant_gun(character, design_id, path, source, now_time)
+	if not bool(result.get("ok", false)):
+		return result
+	var line := String(result.get("line", ""))
+	p["line"] = line
+	Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	result["view"] = out
+	result["changed"] = true
+	return result
+
+
 func _no_change(name: String, why: String) -> Dictionary:
 	return {"view": view(name), "changed": false, "ignored": why}
 
@@ -6122,6 +6380,14 @@ func _grant_reason(action: String) -> String:
 			return "fight"
 		"walk_away", "fight_creature", "creature_fight":
 			return "fight"
+		"weapon_make", "forge_weapon", "make_weapon", "weapon_forge":
+			return "weapon forge"
+		"weapon_enhance", "enhance_weapon":
+			return "weapon enhance"
+		"weapon_harden", "harden_weapon":
+			return "weapon harden"
+		"weapon_carry", "carry_weapon":
+			return "weapon carry"
 		"walk":
 			return "walk"
 		"stop":

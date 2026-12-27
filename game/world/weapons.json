@@ -1,0 +1,341 @@
+{
+  "note": "PLACEHOLDER: Weapon forging data for Jermont to rename and tune. Every name, description, tile, design, part, material, process, mark, trait, gun path and number here is placeholder data. All names and descriptions start with PLACEHOLDER: and every number a player sees or a roll uses lives in this file. Designs come from discoveries and never from a shop. Guns are never forgeable and never sold or dropped as common items; they reach a player only through the elite, villain or underground path and are refused by a guard or a law check when carried in the open.",
+  "forge": {
+    "name": "PLACEHOLDER: The Forge",
+    "map": "town",
+    "x": 20,
+    "y": 13,
+    "radius": 2
+  },
+  "skill": {
+    "id": "weapon_smithing",
+    "name": "PLACEHOLDER: Weapon Smithing"
+  },
+  "base_stats": {
+    "weight": 100,
+    "reach": 100,
+    "speed": 50,
+    "edge": 20,
+    "damage_min": 4,
+    "damage_max": 7,
+    "poise": 5,
+    "wear": 20,
+    "repair_need": 2
+  },
+  "parts": {
+    "head": [
+      {
+        "id": "straight_blade",
+        "name": "PLACEHOLDER: Straight Blade",
+        "trait": "balanced",
+        "mods": {"weight": 10, "reach": 20, "speed": 2, "edge": 2, "damage_min": 1, "damage_max": 1, "poise": 0, "wear": 1, "repair_need": 0}
+      },
+      {
+        "id": "curved_blade",
+        "name": "PLACEHOLDER: Curved Blade",
+        "trait": "quick_draw",
+        "mods": {"weight": 5, "reach": 15, "speed": 4, "edge": 1, "damage_min": 1, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 1}
+      },
+      {
+        "id": "broad_head",
+        "name": "PLACEHOLDER: Broad Head",
+        "trait": "heavy_poise",
+        "mods": {"weight": 30, "reach": 5, "speed": -6, "edge": 1, "damage_min": 2, "damage_max": 2, "poise": 3, "wear": 3, "repair_need": 1}
+      },
+      {
+        "id": "hooked_head",
+        "name": "PLACEHOLDER: Hooked Head",
+        "trait": "hooking",
+        "mods": {"weight": 15, "reach": 10, "speed": -1, "edge": 0, "damage_min": 1, "damage_max": 2, "poise": 1, "wear": 1, "repair_need": 1}
+      }
+    ],
+    "guard": [
+      {
+        "id": "cross_guard",
+        "name": "PLACEHOLDER: Cross Guard",
+        "trait": "guarded",
+        "mods": {"weight": 8, "reach": 0, "speed": -1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 2, "wear": 1, "repair_need": 0}
+      },
+      {
+        "id": "ring_guard",
+        "name": "PLACEHOLDER: Ring Guard",
+        "trait": "balanced",
+        "mods": {"weight": 4, "reach": 2, "speed": 1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 0, "repair_need": 0}
+      },
+      {
+        "id": "short_collar",
+        "name": "PLACEHOLDER: Short Collar",
+        "trait": "light_hilt",
+        "mods": {"weight": -4, "reach": 0, "speed": 2, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": -1, "repair_need": -1}
+      },
+      {
+        "id": "weighted_guard",
+        "name": "PLACEHOLDER: Weighted Guard",
+        "trait": "heavy_poise",
+        "mods": {"weight": 20, "reach": 0, "speed": -3, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 4, "wear": 2, "repair_need": 1}
+      }
+    ],
+    "grip": [
+      {
+        "id": "short_grip",
+        "name": "PLACEHOLDER: Short Grip",
+        "trait": "light_hilt",
+        "mods": {"weight": -6, "reach": -3, "speed": 3, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": -1, "wear": 0, "repair_need": 0}
+      },
+      {
+        "id": "long_grip",
+        "name": "PLACEHOLDER: Long Grip",
+        "trait": "long_grip",
+        "mods": {"weight": 6, "reach": 8, "speed": -2, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+      },
+      {
+        "id": "wrapped_grip",
+        "name": "PLACEHOLDER: Wrapped Grip",
+        "trait": "guarded",
+        "mods": {"weight": 2, "reach": 0, "speed": 1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 2, "repair_need": -1}
+      },
+      {
+        "id": "hooked_grip",
+        "name": "PLACEHOLDER: Hooked Grip",
+        "trait": "hooking",
+        "mods": {"weight": 3, "reach": 2, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 0, "repair_need": 0}
+      }
+    ]
+  },
+  "materials": [
+    {
+      "id": "bog_iron",
+      "name": "PLACEHOLDER: Bog Iron",
+      "quality": 2,
+      "mods": {"weight": 8, "reach": 0, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 1, "repair_need": 1}
+    },
+    {
+      "id": "folded_steel",
+      "name": "PLACEHOLDER: Folded Steel",
+      "quality": 4,
+      "mods": {"weight": 12, "reach": 0, "speed": -1, "edge": 2, "damage_min": 1, "damage_max": 1, "poise": 1, "wear": 3, "repair_need": 0}
+    },
+    {
+      "id": "old_bronze",
+      "name": "PLACEHOLDER: Old Bronze",
+      "quality": 3,
+      "mods": {"weight": 6, "reach": 0, "speed": 1, "edge": 1, "damage_min": 0, "damage_max": 1, "poise": 0, "wear": 1, "repair_need": 1}
+    },
+    {
+      "id": "black_wood",
+      "name": "PLACEHOLDER: Black Wood",
+      "quality": 1,
+      "mods": {"weight": -10, "reach": 4, "speed": 2, "edge": -1, "damage_min": -1, "damage_max": 0, "poise": -1, "wear": -1, "repair_need": -1}
+    },
+    {
+      "id": "river_bone",
+      "name": "PLACEHOLDER: River Bone",
+      "quality": 2,
+      "mods": {"weight": -4, "reach": 1, "speed": 1, "edge": 1, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 0, "repair_need": 0}
+    }
+  ],
+  "heats": [
+    {
+      "id": "low_heat",
+      "name": "PLACEHOLDER: Low Heat",
+      "mods": {"weight": 0, "reach": 0, "speed": 1, "edge": -1, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": -1, "repair_need": 0}
+    },
+    {
+      "id": "even_heat",
+      "name": "PLACEHOLDER: Even Heat",
+      "mods": {"weight": 0, "reach": 0, "speed": 0, "edge": 1, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "fierce_heat",
+      "name": "PLACEHOLDER: Fierce Heat",
+      "mods": {"weight": 0, "reach": 0, "speed": -1, "edge": 1, "damage_min": 1, "damage_max": 1, "poise": 0, "wear": -1, "repair_need": 1}
+    }
+  ],
+  "quenches": [
+    {
+      "id": "oil_quench",
+      "name": "PLACEHOLDER: Oil Quench",
+      "mods": {"weight": 0, "reach": 0, "speed": 2, "edge": 1, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 1, "repair_need": 0}
+    },
+    {
+      "id": "water_quench",
+      "name": "PLACEHOLDER: Water Quench",
+      "mods": {"weight": 0, "reach": 0, "speed": 0, "edge": 2, "damage_min": 1, "damage_max": 0, "poise": 0, "wear": -1, "repair_need": 1}
+    },
+    {
+      "id": "brine_quench",
+      "name": "PLACEHOLDER: Brine Quench",
+      "mods": {"weight": 0, "reach": 0, "speed": -2, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 2, "wear": 2, "repair_need": 2}
+    }
+  ],
+  "marks": [
+    {
+      "id": "mark_ash",
+      "name": "PLACEHOLDER: Ash Mark",
+      "mods": {"weight": -2, "reach": 0, "speed": 1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "mark_bell",
+      "name": "PLACEHOLDER: Bell Mark",
+      "mods": {"weight": 0, "reach": 0, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 1, "repair_need": 0}
+    },
+    {
+      "id": "mark_crow",
+      "name": "PLACEHOLDER: Crow Mark",
+      "mods": {"weight": -1, "reach": 2, "speed": 0, "edge": 1, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "mark_dune",
+      "name": "PLACEHOLDER: Dune Mark",
+      "mods": {"weight": 2, "reach": 0, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 1, "poise": 0, "wear": 1, "repair_need": 1}
+    },
+    {
+      "id": "mark_ember",
+      "name": "PLACEHOLDER: Ember Mark",
+      "mods": {"weight": 0, "reach": 0, "speed": 0, "edge": 1, "damage_min": 1, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 1}
+    },
+    {
+      "id": "mark_frost",
+      "name": "PLACEHOLDER: Frost Mark",
+      "mods": {"weight": 0, "reach": 0, "speed": 1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 1, "repair_need": -1}
+    },
+    {
+      "id": "mark_glass",
+      "name": "PLACEHOLDER: Glass Mark",
+      "mods": {"weight": -1, "reach": 3, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": -1, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "mark_hollow",
+      "name": "PLACEHOLDER: Hollow Mark",
+      "mods": {"weight": -2, "reach": 0, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": -1, "repair_need": -1}
+    }
+  ],
+  "mark_pick": 2,
+  "traits": [
+    {
+      "id": "balanced",
+      "name": "PLACEHOLDER: Balanced",
+      "mods": {"weight": 0, "reach": 0, "speed": 1, "edge": 1, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "quick_draw",
+      "name": "PLACEHOLDER: Quick Draw",
+      "mods": {"weight": 0, "reach": 0, "speed": 3, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": -1, "repair_need": 0}
+    },
+    {
+      "id": "heavy_poise",
+      "name": "PLACEHOLDER: Heavy Poise",
+      "mods": {"weight": 0, "reach": 0, "speed": -2, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 2, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "hooking",
+      "name": "PLACEHOLDER: Hooking",
+      "mods": {"weight": 0, "reach": 2, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 1, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "guarded",
+      "name": "PLACEHOLDER: Guarded",
+      "mods": {"weight": 0, "reach": 0, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 1, "repair_need": 0}
+    },
+    {
+      "id": "light_hilt",
+      "name": "PLACEHOLDER: Light Hilt",
+      "mods": {"weight": -8, "reach": 0, "speed": 1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "long_grip",
+      "name": "PLACEHOLDER: Long Grip",
+      "mods": {"weight": 4, "reach": 8, "speed": -1, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "keen",
+      "name": "PLACEHOLDER: Keen",
+      "mods": {"weight": 0, "reach": 0, "speed": 0, "edge": 2, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 1}
+    }
+  ],
+  "trait_limit": 4,
+  "craft_quality": {
+    "min": 0,
+    "max": 2,
+    "per_point": {"weight": 2, "reach": 1, "speed": 1, "edge": 1, "damage_min": 1, "damage_max": 1, "poise": 1, "wear": 2, "repair_need": -1}
+  },
+  "designs": [
+    {
+      "id": "road_pattern",
+      "name": "PLACEHOLDER: Road Pattern",
+      "description": "PLACEHOLDER: A plain first pattern, known without a discovery.",
+      "requires_discovery": "",
+      "base": {"weight": 0, "reach": 0, "speed": 0, "edge": 0, "damage_min": 0, "damage_max": 0, "poise": 0, "wear": 0, "repair_need": 0}
+    },
+    {
+      "id": "standing_stone_pattern",
+      "name": "PLACEHOLDER: Standing Stone Pattern",
+      "description": "PLACEHOLDER: A stronger pattern found from the shore standing stone discovery.",
+      "requires_discovery": "shore standing stone",
+      "base": {"weight": 2, "reach": 2, "speed": 0, "edge": 2, "damage_min": 1, "damage_max": 1, "poise": 1, "wear": 2, "repair_need": 0}
+    },
+    {
+      "id": "wild_pattern",
+      "name": "PLACEHOLDER: Wild Pattern",
+      "description": "PLACEHOLDER: A stronger pattern found from the wild creature discovery.",
+      "requires_discovery": "wild creature 1",
+      "base": {"weight": 3, "reach": 1, "speed": 1, "edge": 1, "damage_min": 1, "damage_max": 2, "poise": 2, "wear": 1, "repair_need": 0}
+    }
+  ],
+  "starting_materials": {
+    "bog_iron": 6,
+    "folded_steel": 6,
+    "old_bronze": 6,
+    "black_wood": 6,
+    "river_bone": 6
+  },
+  "roll": {
+    "die": 100,
+    "base_chance": 30,
+    "skill_per_level": 5,
+    "quality_per_point": 3,
+    "min_chance": 5,
+    "max_chance": 95,
+    "waste_reserve": 1,
+    "poor": {"weight": 4, "reach": -3, "speed": -3, "edge": -2, "damage_min": -1, "damage_max": -2, "poise": -1, "wear": -3, "repair_need": 3}
+  },
+  "hardening": {
+    "max_steps": 4,
+    "per_step": {"weight": 0, "reach": 0, "speed": -2, "edge": 2, "damage_min": 0, "damage_max": 0, "poise": 1, "wear": 2, "repair_need": 1}
+  },
+  "enhance": {
+    "material": "folded_steel",
+    "units": 1,
+    "time_seconds": 60.0,
+    "chance_base": 40,
+    "skill_per_level": 6,
+    "quality_per_point": 2,
+    "chance_min": 10,
+    "chance_max": 90,
+    "stat_gain": 1,
+    "stat_choices": ["edge", "damage_min", "damage_max", "speed", "poise", "wear", "reach"],
+    "failure_damage": 2,
+    "failure_repair_need": 3,
+    "failure_wear": 2,
+    "trait_limit": 4
+  },
+  "gun_rule": {
+    "open_carry_refusal": "PLACEHOLDER: A gun in the open is refused by the guard and the law.",
+    "allowed_owner_paths": ["elite", "villain", "underground"],
+    "rare_roll": 100,
+    "paths": {
+      "elite": {"name": "PLACEHOLDER: Rare Elite", "kind": "elite", "min_rank": 2, "chance": 5},
+      "villain": {"name": "PLACEHOLDER: High Villain", "kind": "villain", "min_level": 3, "chance": 5},
+      "underground": {"name": "PLACEHOLDER: Underground Few", "kind": "underground", "min_rank": 1, "few": true, "chance": 4}
+    },
+    "designs": [
+      {
+        "id": "sidearm_pattern",
+        "name": "PLACEHOLDER: Sidearm Pattern",
+        "description": "PLACEHOLDER: A small gun pattern kept off shop shelves and common drops.",
+        "trait": "keen",
+        "mods": {"weight": 6, "reach": 30, "speed": 8, "edge": 4, "damage_min": 5, "damage_max": 9, "poise": 1, "wear": 6, "repair_need": 4}
+      }
+    ]
+  }
+}

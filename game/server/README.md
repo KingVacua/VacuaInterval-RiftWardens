@@ -1116,3 +1116,44 @@ or `use_item` on the item uses one charge and restores the same small health
 as drinking at the well. The view adds `training`, `combat_log`,
 `training_targets` and `training_radius`; these fields make protocol 26.
 The tuning numbers live in `game/world/training.json` and `docs/PLAY-GUIDE.md`.
+
+## Weapon forging, enhancement, hardening and the gun rule
+
+`game/server/world_weapons.gd` owns the server side of the weapon system from
+`game/world/weapons.json`. Every name, description, tile, design, part,
+material, heat, quench, mark, trait, gun path and number lives in that data
+file and starts with `PLACEHOLDER:`. A weapon is its own record on the character
+under `weapons`, with its own id, parts, materials per part, process, maker
+marks, forge quality, hardening steps, roll, enhancements, derived stats and
+traits. It saves in the party character and in a top-level `weapons` document
+field, so reconnect and server restart keep it.
+
+The forge stands at the data tile in town, within the data reach. A make needs
+a discovered design, a part for each slot, a material for each part, a heat, a
+quench and enough material stock. The server owns every roll: the make roll
+uses the weapon-smithing skill level from the shared skill curve and the total
+quality of the three materials. Any client-sent `roll`, stat, record or other
+field is refused with `the server owns the forge rolls`. A good roll refunds
+the waste reserve; a poor roll keeps it as waste, adds the poor penalty, and
+still produces a weapon. The attempt is never destroyed for nothing.
+
+Commands: `weapons` (aliases `weapon_list`, `weapon_show`), `weapon_make`
+(aliases `forge_weapon`, `make_weapon`, `weapon_forge`), `weapon_enhance`
+(alias `enhance_weapon`), `weapon_harden` (alias `harden_weapon`),
+`weapon_carry` (alias `carry_weapon`) and `law_check` (aliases `guard_check`,
+`weapon_law_check`). Make, enhance and harden need forge reach. Enhance costs
+material and server time, adds one trait or raises one chosen stat on success,
+and damages the weapon on failure; a failure never adds a trait or stat and
+never beats a success. Hardening raises edge, wear and poise, and lowers speed
+and raises repair need, up to the data step limit. The weapon-smithing skill
+rises by use on the same rules curve as the other skills, and designs unlock
+only from discoveries, never from a shop.
+
+The gun rule lives in the same data file. Guns are never forgeable and never
+appear in shop stock, ordinary items or common drops. Only a rare elite, a high
+villain or one of the few underground sources may pass a gun to a player,
+through the server-only `grant_gun` path with its rarity roll. Carrying a gun
+in the open makes both `guard_check` and `law_check` refuse with the data line;
+a concealed gun passes the same check. A second player never sees another
+player's weapons. Headless checks live in `game/tests/weapon_selftest.gd` and
+`game/tests/weapon_check.gd`, and `world_check.gd` runs the same checks.
