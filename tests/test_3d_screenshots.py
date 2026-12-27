@@ -38,12 +38,19 @@ SHOT_NAMES = [
     "3d-settings-controls.png",
     "3d-settings-display.png",
     "3d-manual.png",
+    "3d-shore-arrival.png",
+    "3d-shore-stone-close.png",
+    "3d-shore-rest.png",
+    "3d-shore-gate-closed.png",
+    "3d-shore-gate-open.png",
+    "3d-shore-stone-found.png",
+    "3d-shore-back-to-town.png",
 ]
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
 class TestShots:
-    def test_all_twelve_pictures_are_real_and_small(self):
+    def test_all_pictures_are_real_and_small(self):
         for name in SHOT_NAMES:
             path = SHOTS / name
             assert path.is_file(), name
@@ -122,6 +129,12 @@ class TestCaptionsAndDocs:
             "Camera pitch: 20 degrees",
             "Camera pitch: 12 degrees",
             "Camera yaw: 75 degrees",
+            "Camera yaw: 38 degrees",
+            "Camera yaw: -20 degrees",
+            "Camera yaw: -30 degrees",
+            "Camera yaw: 170 degrees",
+            "Camera pitch: 24 degrees",
+            "Camera pitch: 16 degrees",
             "Town lighting: Night",
             "Town lighting: Day",
             "75 degrees",

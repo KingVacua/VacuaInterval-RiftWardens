@@ -44,14 +44,17 @@ the 3D ground at the tile the server gives, and other online players appear as
 The 3D world shows the town from the same map data as the 2D town view: roads,
 pavements, grass, water, box buildings with roofs, doors and windows, fences,
 lamp posts, trees, the car, bench, bin, sign and a square marker at the map mark
-tile. The layout is generated from the town map, so the 2D map and the 3D world
-never disagree. A model file named after a kind in game/art3d/models/ replaces
-the plain shape for that kind; the game logs one placeholder line per kind that
+tile. The shore map is built the same way from its own map data and server
+data: sand and rock beside the water, the standing stone, the gate and lever,
+the rest spot and the exit arches on the routes to town and to the wood. The
+layout is generated from the map, so the 2D map and the 3D world never
+disagree. A model file named after a kind in game/art3d/models/ replaces the
+plain shape for that kind; the game logs one placeholder line per kind that
 has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The eighteen shots are:
+what the numbers mean. The twenty-five shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -89,6 +92,20 @@ what the numbers mean. The eighteen shots are:
 - 3d-settings-display.png: the Settings screen with its Display tab: UI scale,
   window mode, vertical sync and render distance.
 - 3d-manual.png: the scrollable in-game player manual in plain words.
+- 3d-shore-arrival.png: the shore from the arrival path, with sand beside
+  water, rock outcrops and the standing stone in view.
+- 3d-shore-stone-close.png: the shore standing stone up close, a tall
+  weathered monolith with a soft rune and the examine prompt.
+- 3d-shore-rest.png: the shore rest spot at its map rest tile, with a clear
+  bed mark beside the shore campfire.
+- 3d-shore-gate-closed.png: the shore gate closed, with its bars across the
+  opening and the use prompt.
+- 3d-shore-gate-open.png: the shore gate after the server opened it, with the
+  bars swung aside and the opening clear.
+- 3d-shore-stone-found.png: the standing stone after the server discovery,
+  with the rune glowing bright and the examine prompt still shown.
+- 3d-shore-back-to-town.png: the view back toward town from the shore path,
+  with the town exit arch and its plain label.
 
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark

@@ -1,14 +1,19 @@
 extends Node3D
-## Builds the 3D town from the same text map the 2D town view reads.
+## Builds the 3D world map from the same text map the 2D view reads.
 ##
-## Every tile, building block, prop and the square marker come from
-## res://world/maps/town.txt and res://world/palette.json. Nothing is placed
-## by hand, so the 2D map and the 3D world cannot drift apart.
+## Every tile, building block, prop and the square marker come from the map
+## text file and res://world/palette.json. Exits, rest spots and interactive
+## objects come from res://world/areas.json, the map rest header and
+## res://world/interactives.json. Nothing is placed by hand, so the 2D map,
+## the server data and the 3D world cannot drift apart.
 ##
 ## Art slots: if a model file named after a kind (building, lamp, car, bench,
 ## bin, fence, sign, tree, square) is in the models folder, that model is used
 ## for every object of that kind. Otherwise a plain shape is built. The 3D
 ## world logs one PLACEHOLDER 3D line per missing kind.
+##
+## The shore map gets its own ground: sand along the water edge, rock outcrops
+## in the shallows and a sand-tinted ground plane.
 
 const MapLoader := preload("res://world/map.gd")
 const Palette := preload("res://world/palette.gd")
@@ -23,6 +28,12 @@ const PROP_KINDS := ["lamp", "car", "bench", "bin", "fence", "sign", "tree"]
 const KINDS := ["building", "lamp", "car", "bench", "bin", "fence", "sign", "tree", "square"]
 const BUILDING_TILES := ["roof", "wall", "wall_top", "door", "window"]
 const GROUND_TILES := ["ground", "road", "pavement", "grass", "water"]
+const SHORE_MAP := "shore"
+const AREAS_PATH := "res://world/areas.json"
+const INTERACTIVES_PATH := "res://world/interactives.json"
+const INTERACTIVE_PROP_KINDS := ["landmark", "gate", "lever", "campfire"]
+const TOWN_GROUND_COLOUR := Color(0.23, 0.32, 0.18, 1.0)
+const SHORE_GROUND_SHADE := 0.46
 const LOOKS := {
 	"day": {"lamp_energy": 0.0, "window_energy": 0.12},
 	"dusk": {"lamp_energy": 1.6, "window_energy": 1.5},
@@ -32,6 +43,27 @@ const LOOKS := {
 var palette
 var map
 var model_dir := ""
+## The map id this layout was built for (town, shore, wood and so on).
+var map_id := "town"
+## The matching areas.json entry, including exits, or {} when there is none.
+var area_entry: Dictionary = {}
+## Plain exit entries read from areas.json for this map.
+var exits: Array = []
+## One entry per built exit marker: {tile, to, node}.
+var exit_nodes: Array = []
+## Interactive entries read from interactives.json for this map.
+var interactives: Array = []
+## Interactive id -> built prop node.
+var interactive_nodes: Dictionary = {}
+## Interactive id -> true when open (gate, lever, door).
+var interactive_states: Dictionary = {}
+## The rest tile from the map rest header, or (-1, -1).
+var rest_tile := Vector2i(-1, -1)
+var rest_marker: Node3D = null
+## Number of rock instances placed in the shore shallows.
+var shore_rock_count := 0
+## The ground plane colour this map theme uses.
+var theme_ground_colour := TOWN_GROUND_COLOUR
 ## The buildings found as connected blocks of building tiles from the map.
 var buildings: Array = []
 ## How many tiles of each prop kind the map has.
@@ -48,12 +80,15 @@ var lamp_lights: Array = []
 var square_marker: Node3D
 var _materials: Dictionary = {}
 var _emissive_materials: Dictionary = {}
+var _rune_materials: Dictionary = {}
+var _area_names: Dictionary = {}
 
 
-## Builds the whole town from the map file and the models folder. Returns the
-## map load result.
-func build(map_path: String, models_dir: String) -> bool:
+## Builds the whole map layout from the map file, the world data and the
+## models folder. Returns the map load result.
+func build(map_path: String, models_dir: String, area_id := "town") -> bool:
 	model_dir = models_dir
+	map_id = area_id
 	palette = Palette.new()
 	palette.load_file()
 	map = MapLoader.new()
@@ -61,14 +96,108 @@ func build(map_path: String, models_dir: String) -> bool:
 	shape_root = Node3D.new()
 	shape_root.name = "Shapes"
 	add_child(shape_root)
+	_load_world_data()
 	_find_slots()
 	_build_tiles()
 	_build_buildings()
 	_build_props()
 	_build_square()
+	_build_shore_rocks()
+	_build_interactives()
+	_build_exits()
+	_build_rest_marker()
 	_build_prop_lights()
 	_build_collision()
 	return ok
+
+
+## Reads the area exits and interactive objects for this map from the same
+## data files the server uses. A missing or malformed file leaves the map
+## without those props and never stops the world from loading.
+func _load_world_data() -> void:
+	area_entry = {}
+	exits = []
+	interactives = []
+	interactive_nodes = {}
+	interactive_states = {}
+	_rune_materials = {}
+	_area_names = {}
+	theme_ground_colour = TOWN_GROUND_COLOUR
+	if map_id == SHORE_MAP and palette != null:
+		theme_ground_colour = palette.color("sand").darkened(SHORE_GROUND_SHADE)
+	var areas_data := _read_json(AREAS_PATH)
+	var raw_areas: Variant = areas_data.get("areas", null)
+	if typeof(raw_areas) == TYPE_ARRAY:
+		for raw_area: Variant in raw_areas:
+			if typeof(raw_area) != TYPE_DICTIONARY:
+				continue
+			var area: Dictionary = raw_area
+			var id := String(area.get("id", ""))
+			if id.is_empty():
+				continue
+			_area_names[id] = _plain_display_name(String(area.get("name", id)))
+			if id == map_id:
+				area_entry = area
+	if not area_entry.is_empty():
+		var raw_exits: Variant = area_entry.get("exits", null)
+		if typeof(raw_exits) == TYPE_ARRAY:
+			for raw_exit: Variant in raw_exits:
+				if typeof(raw_exit) != TYPE_DICTIONARY:
+					continue
+				var exit: Dictionary = raw_exit
+				var exit_tile := Vector2i(int(exit.get("x", -1)), int(exit.get("y", -1)))
+				var to_id := String(exit.get("to", ""))
+				if exit_tile.x < 0 or exit_tile.y < 0 or to_id.is_empty():
+					continue
+				exits.append({"x": exit_tile.x, "y": exit_tile.y, "to": to_id})
+	var interactive_data := _read_json(INTERACTIVES_PATH)
+	var raw_entries: Variant = interactive_data.get("interactives", null)
+	if typeof(raw_entries) == TYPE_ARRAY:
+		for raw_entry: Variant in raw_entries:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var entry: Dictionary = raw_entry
+			if String(entry.get("map", "")) != map_id:
+				continue
+			var kind := String(entry.get("kind", ""))
+			if not INTERACTIVE_PROP_KINDS.has(kind):
+				continue
+			var clean := {
+				"id": String(entry.get("id", "")),
+				"kind": kind,
+				"x": int(entry.get("x", 0)),
+				"y": int(entry.get("y", 0)),
+				"label": String(entry.get("label", "")),
+				"description": String(entry.get("description", "")),
+				"effect": entry.get("effect", {}),
+			}
+			if String(clean["id"]).is_empty():
+				continue
+			interactives.append(clean)
+			var effect: Dictionary = clean["effect"] if typeof(clean["effect"]) == TYPE_DICTIONARY else {}
+			if kind == "gate" or kind == "lever" or kind == "door":
+				interactive_states[String(clean["id"])] = bool(effect.get("starts_open", false))
+
+
+func _read_json(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		return {}
+	var json := JSON.new()
+	if json.parse(text) != OK:
+		return {}
+	if typeof(json.data) != TYPE_DICTIONARY:
+		return {}
+	return json.data as Dictionary
+
+
+static func _plain_display_name(raw: String) -> String:
+	var text := raw.strip_edges()
+	if text.begins_with("PLACEHOLDER:"):
+		text = text.substr("PLACEHOLDER:".length()).strip_edges()
+	return text
 
 
 func _find_slots() -> void:
@@ -138,8 +267,9 @@ func _add_cylinder(parent: Node3D, pos: Vector3, radius: float, height: float, m
 	return node
 
 
-## Ground tiles are batched into one MultiMesh per colour, so the town keeps
-## the whole map layout without hundreds of mesh nodes in headless checks.
+## Ground tiles are batched into one MultiMesh per colour, so the map keeps
+## the whole layout without hundreds of mesh nodes in headless checks. On the
+## shore the grass beside water becomes sand and the ground path is sand too.
 func _build_tiles() -> void:
 	var tiles_root := Node3D.new()
 	tiles_root.name = "GroundTiles"
@@ -150,9 +280,10 @@ func _build_tiles() -> void:
 			var tile: String = map.tile_at(x, y)
 			if not GROUND_TILES.has(tile):
 				continue
-			if not groups.has(tile):
-				groups[tile] = []
-			groups[tile].append(_tile_center(x, y) + Vector3(0.0, 0.02, 0.0))
+			var visual := _visual_tile(x, y, tile)
+			if not groups.has(visual):
+				groups[visual] = []
+			groups[visual].append(_tile_center(x, y) + Vector3(0.0, 0.02, 0.0))
 	for tile: String in groups:
 		var positions: Array = groups[tile]
 		var box := BoxMesh.new()
@@ -170,6 +301,34 @@ func _build_tiles() -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		tiles_root.add_child(node)
 
+
+## The palette colour a map tile renders as. The shore uses sand for its
+## ground path and for grass that touches water, so every pond has a beach.
+func _visual_tile(x: int, y: int, tile: String) -> String:
+	if map_id != SHORE_MAP:
+		return tile
+	match tile:
+		"water":
+			return "water"
+		"ground":
+			return "sand"
+		"grass":
+			return "sand" if _touches_water(x, y) else "grass"
+	return tile
+
+
+func _touches_water(x: int, y: int) -> bool:
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if dx == 0 and dy == 0:
+				continue
+			var nx := x + dx
+			var ny := y + dy
+			if nx < 0 or ny < 0 or nx >= map.width or ny >= map.height:
+				continue
+			if map.tile_at(nx, ny) == "water":
+				return true
+	return false
 
 func _find_building_components() -> Array:
 	var seen := {}
@@ -385,6 +544,349 @@ func _build_square() -> void:
 	add_child(square_marker)
 	_add_cylinder(square_marker, Vector3(0.0, 0.18, 0.0), 0.66, 0.36, _material("pavement"), "Plinth")
 	_add_cylinder(square_marker, Vector3(0.0, 0.385, 0.0), 0.5, 0.08, _material("now", true), "Cap")
+
+
+## Low rock outcrops in the shallows beside the shore path. One MultiMesh
+## carries every rock, so the shore edge reads as rock beside water without
+## adding many mesh nodes. Rocks sit on the water side only.
+func _build_shore_rocks() -> void:
+	shore_rock_count = 0
+	if map_id != SHORE_MAP:
+		return
+	var transforms: Array = []
+	for y in map.height:
+		for x: int in map.width:
+			if map.tile_at(x, y) != "water":
+				continue
+			for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nx: int = x + step.x
+				var ny: int = y + step.y
+				if nx < 0 or ny < 0 or nx >= map.width or ny >= map.height:
+					continue
+				if map.tile_at(nx, ny) == "water":
+					continue
+				var pick: int = posmod(x * 73 + y * 131 + step.x * 17 + step.y * 29, 5)
+				if pick >= 2:
+					continue
+				var centre := _tile_center(x, y)
+				var scale_x: float = 0.26 + float(pick) * 0.12
+				var scale_y: float = 0.22 + float(posmod(x + y * 3, 3)) * 0.1
+				var scale_z: float = 0.3 + float(posmod(x * 2 + y, 2)) * 0.12
+				var basis := Basis(Vector3.UP, float(posmod(x * 7 + y * 5, 6)) * 0.5).scaled(
+					Vector3(scale_x, scale_y, scale_z)
+				)
+				var pos := centre + Vector3(
+					float(step.x) * 0.34, 0.02 + scale_y * 0.5, float(step.y) * 0.34
+				)
+				transforms.append(Transform3D(basis, pos))
+	if transforms.is_empty():
+		return
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 1.0
+	sphere.radial_segments = 6
+	sphere.rings = 2
+	sphere.material = _material("rock")
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = sphere
+	batch.instance_count = transforms.size()
+	for index in transforms.size():
+		batch.set_instance_transform(index, transforms[index])
+	var node := MultiMeshInstance3D.new()
+	node.name = "ShoreRocks"
+	node.multimesh = batch
+	add_child(node)
+	shore_rock_count = transforms.size()
+
+
+## Builds the landmarks, gates, levers and campfires on this map from the
+## server data. Their default open or closed state comes from starts_open; the
+## server view then updates it near the player.
+func _build_interactives() -> void:
+	if interactives.is_empty():
+		return
+	var root := Node3D.new()
+	root.name = "Interactives"
+	add_child(root)
+	for raw: Variant in interactives:
+		var entry: Dictionary = raw
+		var node := _interactive_shape(entry)
+		if node == null:
+			continue
+		var entry_id := String(entry.get("id", ""))
+		var tile := Vector2i(int(entry.get("x", 0)), int(entry.get("y", 0)))
+		node.name = "Interactive_" + entry_id.validate_node_name()
+		node.position = _tile_center(tile.x, tile.y)
+		var effect: Dictionary = entry.get("effect", {}) if typeof(entry.get("effect")) == TYPE_DICTIONARY else {}
+		node.set_meta("interactive_id", entry_id)
+		node.set_meta("kind", String(entry.get("kind", "")))
+		node.set_meta("tile", tile)
+		node.set_meta("label", String(entry.get("label", "")))
+		if effect.has("discovery"):
+			node.set_meta("discovery", String(effect.get("discovery", "")))
+		root.add_child(node)
+		interactive_nodes[entry_id] = node
+	var state_ids: Array = interactive_states.keys()
+	for raw_id: Variant in state_ids:
+		var state_id := String(raw_id)
+		set_interactive_state(state_id, bool(interactive_states.get(state_id, false)))
+
+
+func _interactive_shape(entry: Dictionary) -> Node3D:
+	match String(entry.get("kind", "")):
+		"landmark":
+			return _make_landmark(entry)
+		"gate":
+			return _make_gate()
+		"lever":
+			return _make_lever()
+		"campfire":
+			return _make_campfire()
+	return null
+
+
+## A tall, weathered standing stone with a carved rune. The rune glows soft
+## blue when the landmark has not been found and bright when it has.
+func _make_landmark(entry: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var rock := _material("rock")
+	_add_box(root, Vector3(0.0, 0.11, 0.0), Vector3(1.45, 0.22, 1.15), rock, "BaseSlab")
+	_add_box(root, Vector3(0.62, 0.24, 0.28), Vector3(0.42, 0.48, 0.4), rock, "SideStone")
+	_add_box(root, Vector3(-0.6, 0.18, -0.22), Vector3(0.34, 0.36, 0.34), rock, "BackStone")
+	var moss := _material("grass_dark")
+	_add_box(root, Vector3(-0.32, 0.36, 0.26), Vector3(0.5, 0.3, 0.4), moss, "MossLeft")
+	_add_box(root, Vector3(0.24, 0.32, -0.32), Vector3(0.46, 0.26, 0.4), moss, "MossRight")
+	var stone := Node3D.new()
+	stone.name = "Stone"
+	stone.position = Vector3(0.0, 1.53, 0.0)
+	stone.rotation_degrees = Vector3(-3.0, 12.0, 6.0)
+	root.add_child(stone)
+	var monolith := _add_cylinder(stone, Vector3.ZERO, 0.44, 3.0, rock, "Monolith")
+	var body := monolith.mesh as CylinderMesh
+	body.top_radius = 0.29
+	body.bottom_radius = 0.5
+	body.radial_segments = 7
+	body.height = 3.0
+	_add_box(stone, Vector3(0.12, 1.5, 0.02), Vector3(0.38, 0.42, 0.36), rock, "TopChunk")
+	var entry_id := String(entry.get("id", ""))
+	var rune := _rune_material(entry_id)
+	_add_box(stone, Vector3(0.0, 0.24, 0.4), Vector3(0.13, 0.98, 0.06), rune, "RuneStem")
+	var arm := _add_box(stone, Vector3(0.1, 0.5, 0.41), Vector3(0.42, 0.11, 0.06), rune, "RuneArm")
+	arm.rotation_degrees = Vector3(0.0, 0.0, -34.0)
+	var foot := _add_box(stone, Vector3(-0.09, 0.06, 0.41), Vector3(0.32, 0.1, 0.06), rune, "RuneFoot")
+	foot.rotation_degrees = Vector3(0.0, 0.0, 24.0)
+	var glow := OmniLight3D.new()
+	glow.name = "RuneGlow"
+	glow.light_color = palette.color("water_hi")
+	glow.omni_range = 4.5
+	glow.omni_attenuation = 1.4
+	glow.light_energy = 0.0
+	glow.position = Vector3(0.0, 0.4, 0.85)
+	stone.add_child(glow)
+	var effect: Dictionary = entry.get("effect", {}) if typeof(entry.get("effect")) == TYPE_DICTIONARY else {}
+	root.set_meta("discovery", String(effect.get("discovery", "")))
+	root.set_meta("found", false)
+	return root
+
+
+func _rune_material(entry_id: String) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	var colour: Color = palette.color("water_hi")
+	material.albedo_color = colour
+	material.roughness = 0.45
+	material.emission_enabled = true
+	material.emission = colour
+	material.emission_energy_multiplier = 0.22
+	_rune_materials[entry_id] = material
+	return material
+
+
+## A wooden shore gate: two posts and a top beam hold swinging bars. Closed
+## bars block the opening; open bars swing aside on the left post.
+func _make_gate() -> Node3D:
+	var root := Node3D.new()
+	var wood := _material("fence")
+	var dark := _material("bench")
+	_add_box(root, Vector3(-0.68, 0.85, 0.0), Vector3(0.18, 1.7, 0.18), dark, "PostLeft")
+	_add_box(root, Vector3(0.68, 0.85, 0.0), Vector3(0.18, 1.7, 0.18), dark, "PostRight")
+	_add_box(root, Vector3(0.0, 1.64, 0.0), Vector3(1.56, 0.16, 0.2), wood, "TopBeam")
+	var bars := Node3D.new()
+	bars.name = "Bars"
+	bars.position = Vector3(-0.58, 0.0, 0.0)
+	root.add_child(bars)
+	_add_box(bars, Vector3(0.58, 0.48, 0.0), Vector3(1.16, 0.14, 0.09), wood, "BarLow")
+	_add_box(bars, Vector3(0.58, 0.88, 0.0), Vector3(1.16, 0.14, 0.09), wood, "BarMid")
+	_add_box(bars, Vector3(0.58, 1.28, 0.0), Vector3(1.16, 0.14, 0.09), wood, "BarHigh")
+	_add_box(bars, Vector3(0.58, 0.86, 0.07), Vector3(0.12, 1.08, 0.08), dark, "Brace")
+	return root
+
+
+func _make_lever() -> Node3D:
+	var root := Node3D.new()
+	_add_box(root, Vector3(0.0, 0.12, 0.0), Vector3(0.66, 0.24, 0.66), _material("rock"), "Base")
+	_add_box(root, Vector3(0.0, 0.46, 0.0), Vector3(0.22, 0.6, 0.22), _material("outline"), "Post")
+	var handle := Node3D.new()
+	handle.name = "Handle"
+	handle.position = Vector3(0.0, 0.64, 0.0)
+	root.add_child(handle)
+	_add_box(handle, Vector3(0.0, 0.4, 0.0), Vector3(0.1, 0.9, 0.1), _material("bench"), "LeverArm")
+	_add_box(handle, Vector3(0.0, 0.88, 0.0), Vector3(0.22, 0.22, 0.22), _material("now"), "Knob")
+	return root
+
+
+func _make_campfire() -> Node3D:
+	var root := Node3D.new()
+	var stone := _material("rock")
+	for i in 6:
+		var angle := float(i) * TAU / 6.0
+		_add_box(
+			root,
+			Vector3(cos(angle) * 0.42, 0.13, sin(angle) * 0.42),
+			Vector3(0.24, 0.26, 0.24),
+			stone,
+			"Stone_%d" % i
+		)
+	var log_a := _add_box(root, Vector3(0.0, 0.17, 0.0), Vector3(0.7, 0.16, 0.16), _material("bench"), "LogA")
+	log_a.rotation_degrees = Vector3(0.0, 28.0, 0.0)
+	var log_b := _add_box(root, Vector3(0.0, 0.17, 0.0), Vector3(0.7, 0.16, 0.16), _material("bench"), "LogB")
+	log_b.rotation_degrees = Vector3(0.0, -34.0, 0.0)
+	_add_box(root, Vector3(0.0, 0.46, 0.0), Vector3(0.3, 0.46, 0.3), _material("lamp_light", true), "Flame")
+	_add_box(root, Vector3(0.0, 0.78, 0.0), Vector3(0.16, 0.26, 0.16), _material("window", true), "FlameTip")
+	return root
+
+
+## Route markers for the exits from areas.json. Each is an open arch with a
+## plain label naming the destination, so the way on reads in 3D.
+func _build_exits() -> void:
+	exit_nodes = []
+	if exits.is_empty():
+		return
+	var root := Node3D.new()
+	root.name = "Exits"
+	add_child(root)
+	for raw: Variant in exits:
+		var exit: Dictionary = raw
+		var tile := Vector2i(int(exit.get("x", 0)), int(exit.get("y", 0)))
+		var to_id := String(exit.get("to", ""))
+		var node := _make_exit_marker(to_id)
+		node.name = "Exit_%d_%d" % [tile.x, tile.y]
+		node.position = _tile_center(tile.x, tile.y)
+		node.set_meta("to", to_id)
+		node.set_meta("tile", tile)
+		root.add_child(node)
+		exit_nodes.append({"tile": tile, "to": to_id, "node": node})
+
+
+func _make_exit_marker(to_id: String) -> Node3D:
+	var root := Node3D.new()
+	_add_box(root, Vector3(-0.64, 1.02, 0.0), Vector3(0.14, 2.04, 0.14), _material("outline"), "PostLeft")
+	_add_box(root, Vector3(0.64, 1.02, 0.0), Vector3(0.14, 2.04, 0.14), _material("outline"), "PostRight")
+	_add_box(root, Vector3(0.0, 2.0, 0.0), Vector3(1.54, 0.12, 0.18), _material("outline"), "Beam")
+	_add_box(root, Vector3(0.0, 1.64, 0.0), Vector3(1.22, 0.44, 0.1), _material("sign"), "Board")
+	var label := Label3D.new()
+	label.name = "ExitLabel"
+	label.text = "To " + String(_area_names.get(to_id, to_id))
+	label.position = Vector3(0.0, 2.34, 0.0)
+	label.font_size = 40
+	label.pixel_size = 0.01
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
+	root.add_child(label)
+	return root
+
+
+## The rest spot from the map rest header, drawn as a small bed like the 2D
+## rest marker: frame, mattress, pillow and blanket.
+func _build_rest_marker() -> void:
+	rest_marker = null
+	rest_tile = map.rest
+	if rest_tile.x < 0 or rest_tile.y < 0:
+		return
+	var root := Node3D.new()
+	root.name = "RestMarker_%d_%d" % [rest_tile.x, rest_tile.y]
+	root.position = _tile_center(rest_tile.x, rest_tile.y)
+	add_child(root)
+	_add_box(root, Vector3(0.0, 0.16, 0.0), Vector3(0.86, 0.18, 1.12), _material("bench"), "Frame")
+	_add_box(root, Vector3(0.0, 0.32, 0.05), Vector3(0.76, 0.16, 0.94), _material("cloth_light"), "Mattress")
+	_add_box(root, Vector3(0.0, 0.43, -0.33), Vector3(0.62, 0.12, 0.26), _material("frame_light"), "Pillow")
+	_add_box(root, Vector3(0.0, 0.42, 0.14), Vector3(0.78, 0.06, 0.56), _material("cloth_mid"), "Blanket")
+	_add_box(root, Vector3(-0.34, 0.05, 0.0), Vector3(0.1, 0.1, 1.0), _material("outline"), "LegLeft")
+	_add_box(root, Vector3(0.34, 0.05, 0.0), Vector3(0.1, 0.1, 1.0), _material("outline"), "LegRight")
+	root.set_meta("tile", rest_tile)
+	rest_marker = root
+
+
+## Sets one gate or lever open or closed from the server view. A gate swings
+## its bars aside when open; a lever tilts its handle.
+func set_interactive_state(entry_id: String, open_value: bool) -> void:
+	if not interactive_nodes.has(entry_id):
+		return
+	interactive_states[entry_id] = open_value
+	var node: Node3D = interactive_nodes[entry_id]
+	if node == null or not is_instance_valid(node):
+		return
+	var kind := String(node.get_meta("kind", ""))
+	if kind == "gate":
+		var bars := node.get_node_or_null("Bars") as Node3D
+		if bars != null:
+			bars.rotation_degrees = Vector3(0.0, -82.0 if open_value else 0.0, 0.0)
+	elif kind == "lever":
+		var handle := node.get_node_or_null("Handle") as Node3D
+		if handle != null:
+			handle.rotation_degrees = Vector3(0.0, 0.0, 38.0 if open_value else -38.0)
+	node.set_meta("open", open_value)
+
+
+func interactive_is_open(entry_id: String) -> bool:
+	return bool(interactive_states.get(entry_id, false))
+
+
+func interactive_entry(entry_id: String) -> Dictionary:
+	for raw: Variant in interactives:
+		var entry: Dictionary = raw
+		if String(entry.get("id", "")) == entry_id:
+			return entry
+	return {}
+
+
+## Turns the landmark runes on or off from the server discoveries rows.
+func apply_discoveries(found_ids: Dictionary) -> void:
+	for raw: Variant in interactives:
+		var entry: Dictionary = raw
+		var effect: Dictionary = entry.get("effect", {}) if typeof(entry.get("effect")) == TYPE_DICTIONARY else {}
+		if String(effect.get("kind", "")) != "discover":
+			continue
+		var discovery_id := String(effect.get("discovery", ""))
+		set_discovery_found(discovery_id, found_ids.has(discovery_id))
+
+
+func set_discovery_found(discovery_id: String, found: bool) -> void:
+	if discovery_id.is_empty():
+		return
+	for raw: Variant in interactives:
+		var entry: Dictionary = raw
+		var effect: Dictionary = entry.get("effect", {}) if typeof(entry.get("effect")) == TYPE_DICTIONARY else {}
+		if String(effect.get("kind", "")) != "discover" or String(effect.get("discovery", "")) != discovery_id:
+			continue
+		var entry_id := String(entry.get("id", ""))
+		if _rune_materials.has(entry_id):
+			var rune: StandardMaterial3D = _rune_materials[entry_id]
+			rune.emission_energy_multiplier = 1.8 if found else 0.22
+		if interactive_nodes.has(entry_id):
+			var node: Node3D = interactive_nodes[entry_id]
+			if node != null and is_instance_valid(node):
+				node.set_meta("found", found)
+				var glow := node.get_node_or_null("Stone/RuneGlow") as OmniLight3D
+				if glow != null:
+					glow.light_energy = 2.2 if found else 0.0
+
+
+func landmark_rune_energy(entry_id: String) -> float:
+	if not _rune_materials.has(entry_id):
+		return 0.0
+	return (_rune_materials[entry_id] as StandardMaterial3D).emission_energy_multiplier
 
 
 func _build_prop_lights() -> void:

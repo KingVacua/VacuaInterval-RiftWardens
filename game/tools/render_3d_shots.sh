@@ -7,9 +7,9 @@
 #   Mesa GL     software OpenGL:  apt-get install -y libgl1-mesa-dri
 #
 # No editor and no screen are needed. The script removes the old target PNGs
-# first, so a broken render cannot pass on stale pictures. It writes the four
-# fixed views, each under 500 KB, and game/tools/check_3d_screenshots.py checks
-# they all exist.
+# first, so a broken render cannot pass on stale pictures. It writes the fixed
+# views, each under 500 KB, and game/tools/check_3d_screenshots.py checks they
+# all exist.
 
 set -eu
 
@@ -27,6 +27,9 @@ command -v "$godot_bin" >/dev/null || {
 mkdir -p "$out"
 rm -f "$out/3d-world-default.png" "$out/3d-world-close.png" "$out/3d-world-far.png" "$out/3d-world-two-players.png"
 rm -f "$out/3d-settings-controls.png" "$out/3d-settings-display.png" "$out/3d-manual.png"
+rm -f "$out/3d-shore-arrival.png" "$out/3d-shore-stone-close.png" "$out/3d-shore-rest.png"
+rm -f "$out/3d-shore-gate-closed.png" "$out/3d-shore-gate-open.png" "$out/3d-shore-stone-found.png"
+rm -f "$out/3d-shore-back-to-town.png"
 
 # No GPU here: draw with Mesa's software renderer through the normal OpenGL
 # renderer inside a virtual display.
