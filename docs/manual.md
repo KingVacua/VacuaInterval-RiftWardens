@@ -92,6 +92,29 @@ Close it with Escape, `B`, or the Close button.
   can still lose.
 - Magic stays the hardest knowledge, with the longest gaps and the most proof.
 
+## Awareness, evade and block
+
+- The player never presses Block or Evade. There is no Block or Evade button,
+  command, menu line or key binding.
+- Your character reads each incoming blow from awareness: surroundings, cover,
+  walls and open ground; weather, rain, wind and dark; footing; balance at that
+  moment; distance; timing inside the exchange; chance; combat knowledge; the
+  defending skill that fits the attack; and the attacker's skill in the attack.
+- The server decides whether the character slips the blow, catches it,
+  half-catches it or takes it. A high-awareness fighter in good footing and
+  clear weather reads a weak attacker cleanly. A low-awareness fighter on mud
+  in the dark misses the read and takes the hit.
+- Awareness stacks with the hidden-intent fight rules: press beats hold, hold
+  beats ground, ground beats press. Intent is still your read. The body's
+  answer is awareness.
+- The fight log tells you in plain words why the read went your way or did not,
+  such as "you step aside" or "you take it on the arm", so you learn what
+  raised or lowered it.
+- Skills that shape awareness rise by use like every other skill, with the same
+  five tiers and proof in play.
+- All awareness numbers, words and lines are placeholder data for the designer
+  to tune in `game/fight/awareness.json`.
+
 ## Health, the well and the waterskin
 
 - Your health drops in real fights and comes back when you rest at the rest

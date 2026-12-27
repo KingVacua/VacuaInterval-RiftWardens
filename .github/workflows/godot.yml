@@ -252,6 +252,28 @@ jobs:
             exit 1
           fi
           echo "Five tiers with proof in play, small practice with falloff, server-owned tiers, and a basic user loses, a mastery reader wins, a careless mastery user loses."
+      - name: Awareness check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/awareness_check.gd > awareness.log 2>&1
+          code=$?
+          set -e
+          cat awareness.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Awareness check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "AWARENESS OK" awareness.log; then
+            echo "::error title=Awareness check failed::the log has no AWARENESS OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" awareness.log; then
+            echo "::error title=Awareness check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Evade and block come from awareness, never a button; clear footing slips a weak blow, mud and dark take it, a strong attacker lowers the read, and no input commands block or evade."
       - name: Character sheet check (blocking)
         shell: bash
         run: |

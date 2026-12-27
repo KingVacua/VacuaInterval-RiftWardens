@@ -1,0 +1,162 @@
+{
+  "note": "PLACEHOLDER: Awareness defense for Jermont to tune. Every number, word and line here is placeholder data. The player never presses Block or Evade. The server reads the fight from the defender's awareness: surroundings (cover, walls, open ground), weather, light and dark, footing, balance, distance, timing inside the exchange, one chance roll, combat knowledge, the defending skill that fits the attack, and the attacker's skill in the attack launched. A read is slip, catch, half-catch or take. Skill levels below are capped to the five tiers so old level numbers cannot break the read. The practice block names the skills that rise when a read succeeds.",
+  "base_score": -10,
+  "min_chance": 5,
+  "max_chance": 150,
+  "skill_ids": {
+    "defending": "guarding",
+    "notice": "notice"
+  },
+  "defending_for_attack": {
+    "default": "guarding",
+    "fight hand to hand": "guarding",
+    "shoot": "guarding"
+  },
+  "weights": {
+    "open_ground": 4,
+    "cornered": -8,
+    "cover_each": 3,
+    "cover_max": 9,
+    "wall_each": 3,
+    "weather": {
+      "clear": 4,
+      "rain": -8,
+      "wind": -6,
+      "cold": -5,
+      "rain_heavy": -10,
+      "downpour": -14,
+      "wind_gust": -10,
+      "gale": -12,
+      "sleet": -10
+    },
+    "light": {
+      "day": 4,
+      "dusk": -4,
+      "night": -14,
+      "lamp_pool": 6,
+      "shadow": -6,
+      "glare": -6
+    },
+    "footing": {
+      "dry": 4,
+      "wet": -6,
+      "gravel": -3,
+      "mud": -16,
+      "slope": -5,
+      "stairs": -6
+    },
+    "balance_center": 4,
+    "balance_point": 2,
+    "distance": {
+      "close": -4,
+      "near": 4,
+      "mid": 2,
+      "far": -6
+    },
+    "timing": {
+      "idle": 0,
+      "windup": 6,
+      "active": -10,
+      "recovery": 3
+    },
+    "wits_point": 2,
+    "combat_skill_point": 5,
+    "notice_tier_point": 5,
+    "defend_level_point": 5,
+    "defend_tier_point": 8,
+    "attacker_skill_point": -9,
+    "attacker_tier_point": -5
+  },
+  "outcomes": {
+    "slip": {
+      "margin": 80,
+      "damage_percent": 0,
+      "poise_percent": 0,
+      "min_damage": 0,
+      "min_poise": 0
+    },
+    "catch": {
+      "margin": 55,
+      "damage_percent": 0,
+      "poise_percent": 0,
+      "min_damage": 0,
+      "min_poise": 0
+    },
+    "half": {
+      "margin": 45,
+      "damage_percent": 50,
+      "poise_percent": 50,
+      "min_damage": 1,
+      "min_poise": 0
+    },
+    "take": {
+      "margin": -9999,
+      "damage_percent": 100,
+      "poise_percent": 100,
+      "min_damage": 0,
+      "min_poise": 0
+    }
+  },
+  "practice": {
+    "skills": [
+      "guarding",
+      "notice"
+    ],
+    "proof_event": "guard_act"
+  },
+  "words": {
+    "weather": {
+      "clear": "PLACEHOLDER: clear weather",
+      "rain": "PLACEHOLDER: rain",
+      "wind": "PLACEHOLDER: wind",
+      "cold": "PLACEHOLDER: cold",
+      "rain_heavy": "PLACEHOLDER: heavy rain",
+      "downpour": "PLACEHOLDER: downpour",
+      "wind_gust": "PLACEHOLDER: gusting wind",
+      "gale": "PLACEHOLDER: gale",
+      "sleet": "PLACEHOLDER: sleet"
+    },
+    "light": {
+      "day": "PLACEHOLDER: daylight",
+      "dusk": "PLACEHOLDER: dusk",
+      "night": "PLACEHOLDER: dark",
+      "lamp_pool": "PLACEHOLDER: lamp light",
+      "shadow": "PLACEHOLDER: deep shadow",
+      "glare": "PLACEHOLDER: glare"
+    },
+    "footing": {
+      "dry": "PLACEHOLDER: dry footing",
+      "wet": "PLACEHOLDER: wet footing",
+      "gravel": "PLACEHOLDER: loose gravel",
+      "mud": "PLACEHOLDER: mud footing",
+      "slope": "PLACEHOLDER: sloping footing",
+      "stairs": "PLACEHOLDER: stairs"
+    },
+    "open_ground": "PLACEHOLDER: open ground",
+    "cornered": "PLACEHOLDER: no room to move",
+    "cover": "PLACEHOLDER: cover near you",
+    "wall": "PLACEHOLDER: a wall at your back",
+    "balance_high": "PLACEHOLDER: steady balance",
+    "balance_low": "PLACEHOLDER: unsteady balance",
+    "distance_good": "PLACEHOLDER: good distance",
+    "distance_bad": "PLACEHOLDER: poor distance",
+    "timing_good": "PLACEHOLDER: clean timing",
+    "timing_bad": "PLACEHOLDER: caught mid-step",
+    "knowledge": "PLACEHOLDER: combat knowledge",
+    "defend": "PLACEHOLDER: fitting defense skill",
+    "attacker": "PLACEHOLDER: attacker skill"
+  },
+  "lines": {
+    "slip_you": "PLACEHOLDER: You read it cleanly and step aside. %s's %s misses.",
+    "slip_other": "PLACEHOLDER: %s reads it cleanly and steps aside. %s's %s misses.",
+    "catch_you": "PLACEHOLDER: You catch it cleanly. %s's %s is turned aside.",
+    "catch_other": "PLACEHOLDER: %s catches it cleanly. %s's %s is turned aside.",
+    "half_you": "PLACEHOLDER: You half-catch it and take it on the arm. %s's %s does half harm.",
+    "half_other": "PLACEHOLDER: %s half-catches it and takes it on the arm. %s's %s does half harm.",
+    "take_you": "PLACEHOLDER: You take it on the arm. %s's %s lands.",
+    "take_other": "PLACEHOLDER: %s takes it on the arm. %s's %s lands.",
+    "reason": "PLACEHOLDER: Read %d%% (roll %d). Helped: %s. Hurt: %s.",
+    "no_help": "PLACEHOLDER: nothing helped",
+    "no_hurt": "PLACEHOLDER: nothing hurt"
+  }
+}
