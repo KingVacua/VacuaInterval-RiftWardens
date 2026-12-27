@@ -55,6 +55,12 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"chat",
 		"Settings",
 		"manual",
+		"pet house",
+		"loyalty",
+		"bond",
+		"stray",
+		"Tame",
+		"capture",
 	]:
 		if plain.find(phrase) < 0:
 			fail.call("the in-game manual does not cover the topic: " + phrase)
@@ -76,6 +82,9 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"waterskin",
 		"Open settings",
 		"Open manual",
+		"pet house",
+		"loyalty",
+		"stray",
 	]:
 		if doc.find(phrase) < 0:
 			fail.call("docs/manual.md is missing the manual phrase: " + phrase)

@@ -46,6 +46,7 @@ const WorldInteractives := preload("res://server/world_interactives.gd")
 const WorldTownActions := preload("res://server/world_town_actions.gd")
 const WorldTraining := preload("res://server/world_training.gd")
 const WorldWeapons := preload("res://server/world_weapons.gd")
+const WorldPets := preload("res://server/world_pets.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -449,6 +450,11 @@ var town_actions_path := WorldTownActions.CONFIG_PATH
 var weapons
 ## The weapons data path; tests can point it at a temporary file.
 var weapons_path := WorldWeapons.CONFIG_PATH
+## Server-owned pet house, pets, loyalty, bond, stray timers, taming and
+## capturing from game/world/pets.json.
+var pets
+## The pets data path; tests can point it at a temporary file.
+var pets_path := WorldPets.CONFIG_PATH
 var _interactive_state_loaded := false
 var _routine_state_loaded := false
 var _event_announcements: Array = []
@@ -609,6 +615,9 @@ func start(path: String, save_path := "") -> bool:
 	weapons = WorldWeapons.new()
 	if not weapons.setup(map, weapons_path, _weapon_known_discoveries()):
 		return _config_failure("weapons.json", weapons_path, weapons.errors)
+	pets = WorldPets.new()
+	if not pets.setup(maps.get(WILD_MAP, map), pets_path):
+		return _config_failure("pets.json", pets_path, pets.errors)
 	maps[WorldTownActions.INTERIOR_MAP_ID] = town_actions.interior_map
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
@@ -705,6 +714,7 @@ func _abort_start() -> void:
 	town_actions = null
 	training = null
 	weapons = null
+	pets = null
 	env = null
 	_routine_state_loaded = false
 	players = {}
@@ -845,6 +855,17 @@ func view(name: String) -> Dictionary:
 			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
 			now_time
 		)
+	var pet_facts: Dictionary = {}
+	if pets != null:
+		pet_facts = pets.build_view(
+			party,
+			character,
+			role,
+			player_map,
+			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
+			now_time,
+			_online_roles()
+		)
 	return {
 		"name": name,
 		"role": role,
@@ -859,6 +880,7 @@ func view(name: String) -> Dictionary:
 		"town_action_radius": town_actions.radius if town_actions != null else 0,
 		"training": training_facts,
 		"weapons": weapon_facts,
+		"pets": pet_facts,
 		"combat_log": training_facts.get("combat_log", []),
 		"training_targets": training_facts.get("targets", []),
 		"training_radius": int(training_facts.get("radius", 0)),
@@ -966,6 +988,9 @@ func advance_world(delta: float) -> bool:
 		changed = true
 	if creatures != null and creatures.advance(delta):
 		changed = true
+	if pets != null and pets.advance_pets(party, _online_roles(), delta, now_time):
+		changed = true
+		save_all()
 	if world_events != null:
 		var announced: Array = world_events.advance(env.total_minutes())
 		if not announced.is_empty():
@@ -1457,6 +1482,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	_restore_weapon_state(doc, String(players[name].get("role", "")))
+	_restore_pet_state(doc, String(players[name].get("role", "")))
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
@@ -1511,6 +1537,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	order.append(name)
 	_add_role(role)
 	_restore_weapon_state(doc, role)
+	_restore_pet_state(doc, role)
 	if beat_id.is_empty() and not finished:
 		_enter(String(chapter["start"]))
 	_note_start_grant(name, "join")
@@ -1546,6 +1573,9 @@ func _save_one(name: String) -> void:
 	var weapon_state: Dictionary = {}
 	if weapons != null and not character_role.is_empty():
 		weapon_state = weapons.ensure_state(Method.character(party, character_role)).duplicate(true)
+	var pet_state: Dictionary = {}
+	if pets != null and not character_role.is_empty():
+		pet_state = pets.ensure_state(Method.character(party, character_role)).duplicate(true)
 	var doc := {
 		"id": id,
 		"account": String(owned.get("account", "")),
@@ -1564,6 +1594,7 @@ func _save_one(name: String) -> void:
 		"y": int(p.get("y", 0)),
 		"party": party,
 		"weapons": weapon_state,
+		"pets": pet_state,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
 		"wallet": shop.wallet_of(name) if shop != null else 0,
@@ -1902,6 +1933,18 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _weapon_carry(name, payload)
 		"law_check", "guard_check", "weapon_law_check":
 			answer = _weapon_law_check(name, payload)
+		"pets", "pet_list", "pet_view":
+			answer = _pets(name)
+		"pet_tame", "tame_pet":
+			answer = _pet_action(name, payload, "tame")
+		"pet_capture", "capture_pet":
+			answer = _pet_action(name, payload, "capture")
+		"pet_catch", "catch_stray", "pet_stray":
+			answer = _pet_action(name, payload, "catch")
+		"pet_call", "call_pet":
+			answer = _pet_action(name, payload, "call")
+		"pet_spend_time", "pet_time", "spend_time_pet":
+			answer = _pet_action(name, payload, "time")
 	return answer
 
 
@@ -5888,6 +5931,112 @@ func _weapon_forge_refusal(name: String) -> String:
 func set_weapon_seed(value: int) -> void:
 	if weapons != null:
 		weapons.set_seed(value)
+
+
+## Roles with at least one online player right now.
+func _online_roles() -> Dictionary:
+	var out: Dictionary = {}
+	for pname: String in players:
+		var p: Dictionary = players[pname]
+		if not bool(p.get("online", true)):
+			continue
+		var role := String(p.get("role", ""))
+		if not role.is_empty():
+			out[role] = true
+	return out
+
+
+func set_pet_seed(value: int) -> void:
+	if pets != null:
+		pets.set_seed(value)
+
+
+## Puts saved pet state back on the seated character, like weapons.
+func _restore_pet_state(doc: Dictionary, role: String) -> void:
+	if pets == null or role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var saved: Variant = doc.get("pets", null)
+	if typeof(saved) == TYPE_DICTIONARY and not (saved as Dictionary).is_empty():
+		var current: Variant = character.get(WorldPets.STATE_FIELD, null)
+		if typeof(current) != TYPE_DICTIONARY or (current as Dictionary).is_empty():
+			character[WorldPets.STATE_FIELD] = (saved as Dictionary).duplicate(true)
+	elif typeof(character.get(WorldPets.STATE_FIELD, null)) != TYPE_DICTIONARY:
+		var saved_party: Variant = doc.get("party", {})
+		if typeof(saved_party) == TYPE_DICTIONARY:
+			var chars: Variant = (saved_party as Dictionary).get("characters", {})
+			if typeof(chars) == TYPE_DICTIONARY:
+				var saved_role := String(doc.get("role", role))
+				var saved_char: Variant = (chars as Dictionary).get(saved_role, {})
+				if typeof(saved_char) == TYPE_DICTIONARY:
+					var raw_pets: Variant = (saved_char as Dictionary).get(WorldPets.STATE_FIELD, null)
+					if typeof(raw_pets) == TYPE_DICTIONARY:
+						character[WorldPets.STATE_FIELD] = (raw_pets as Dictionary).duplicate(true)
+	pets.ensure_state(character)
+
+
+## The pets view as the player's plain answer line. No roll happens here.
+func _pets(name: String) -> Dictionary:
+	if pets == null:
+		return _no_change(name, "the server owns the pets")
+	var out := view(name)
+	var facts: Dictionary = out.get("pets", {})
+	var text := String(facts.get("text", ""))
+	players[name]["line"] = text
+	out["line"] = text
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## One server entrance for every pet action: tame, capture a wild creature,
+## catch another player's stray, call a pet back and spend time with a pet.
+func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
+	if pets == null:
+		return _no_change(name, "the server owns the pets")
+	if _in_fight(name):
+		return _no_change(name, "the fight is open")
+	var p: Dictionary = players[name]
+	var role := String(p.get("role", ""))
+	var character := Method.character(party, role)
+	var map_id := _map_of_player(name)
+	var tile := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var pet_id := String(payload.get("pet", payload.get("pet_id", payload.get("id", ""))))
+	var species_id := String(payload.get("species", payload.get("creature", "")))
+	var approach := String(payload.get("approach", ""))
+	var result: Dictionary = {}
+	match kind:
+		"tame":
+			result = pets.tame(character, map_id, tile, species_id, approach, now_time, name, role)
+		"capture":
+			result = pets.capture_wild(character, map_id, tile, species_id, approach, now_time, name, role)
+		"catch":
+			result = pets.catch_stray(
+				party, character, role, name, map_id, tile, pet_id, approach, now_time, _online_roles()
+			)
+		"call":
+			result = pets.call_pet(character, pet_id, now_time)
+		"time":
+			result = pets.spend_time(character, pet_id, map_id, tile, now_time)
+		_:
+			return _no_change(name, "no such pet action")
+	var line := String(result.get("line", ""))
+	var changed := bool(result.get("changed", false))
+	if changed and pets != null and not pets.skill_id.is_empty():
+		if Skills.use_one(character, skills, pets.skill_id):
+			line = String(result.get("line", ""))
+	p["line"] = line
+	if bool(result.get("ok", false)) or changed:
+		Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	result["view"] = out
+	result["changed"] = changed
+	if not changed:
+		result["ignored"] = line if bool(result.get("refused", false)) or not bool(result.get("ok", false)) else ""
+	else:
+		result["ignored"] = ""
+	if changed and kind == "catch" and bool(result.get("ok", false)):
+		_write_grant(name, ["pet " + String(result.get("pet_id", "")) + " caught"], "pet catch")
+	return result
 
 
 func _weapons(name: String) -> Dictionary:

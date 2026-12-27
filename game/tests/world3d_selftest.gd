@@ -17,6 +17,7 @@ const Controls := preload("res://controls/controls.gd")
 const WorldRules := preload("res://server/world_rules.gd")
 const ClientScene := preload("res://server/client.tscn")
 const CHAPTER := "res://chapters/chapter_01.json"
+const RpgMethod := preload("res://rpg/method.gd")
 const FIXTURE_MODELS := "res://tests/fixtures/art3d/models"
 const FIXTURE_TEXTURES := "res://tests/fixtures/art3d/textures"
 const MISSING_MODELS := "res://tests/fixtures/art3d/absent_models"
@@ -53,6 +54,7 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_connected_client_spawns_in_3d(root, tree, controls_path, settings_path, fail)
 	await _test_town_actions_and_interior(root, tree, controls_path, settings_path, fail)
 	await _test_forge_station_and_panel(root, tree, controls_path, settings_path, fail)
+	await _test_pet_house_and_panel(root, tree, controls_path, settings_path, fail)
 	await _test_shore_3d_from_server_data(root, tree, controls_path, settings_path, fail)
 	await _test_settings_and_manual_in_world(root, tree, fail)
 	_test_main_scene_opens_the_3d_world(fail)
@@ -663,6 +665,142 @@ static func _test_forge_station_and_panel(
 				break
 		if not design_name.is_empty() and panel_lines.find(design_name) < 0:
 			fail.call("the opened forge panel does not show the server design: " + design_name)
+	client.queue_free()
+	await tree.process_frame
+
+
+static func _test_pet_house_and_panel(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	var pets_data := _json_file("res://world/pets.json")
+	var raw_house: Variant = pets_data.get("house", {})
+	var house_data: Dictionary = raw_house if typeof(raw_house) == TYPE_DICTIONARY else {}
+	var house_tile := Vector2i(int(house_data.get("x", -1)), int(house_data.get("y", -1)))
+	var door_tile := Vector2i(int(house_data.get("door_x", -1)), int(house_data.get("door_y", -1)))
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		fail.call("the pet 3D check rules did not start: " + str(rules.errors))
+		world.queue_free()
+		return
+	rules.join("Ash", 1)
+	rules.players["Ash"]["map"] = "wild"
+	rules.players["Ash"]["x"] = house_tile.x
+	rules.players["Ash"]["y"] = house_tile.y
+	rules.players["Ash"]["path"] = []
+	rules.set_pet_seed(19)
+	var character = RpgMethod.character(rules.party, String(rules.players["Ash"].get("role", "")))
+	var seq := 0
+	for attempt in 60:
+		seq += 1
+		rules.handle("Ash", "pet_capture", {"species": "hearth_hound", "approach": "calm"}, seq)
+		if not (rules.pets.ensure_state(character).get("list", []) as Array).is_empty():
+			break
+	if (rules.pets.ensure_state(character).get("list", []) as Array).is_empty():
+		fail.call("the pet 3D check could not create a pet")
+		world.queue_free()
+		return
+	var view: Dictionary = rules.view("Ash")
+	world.apply_server_view(view)
+	await tree.process_frame
+	if world.current_map != String(house_data.get("map", "")):
+		fail.call("the pet 3D view did not load the pet house map: " + String(world.current_map))
+	world.queue_free()
+	await tree.process_frame
+	# The wild map carries the pet house with a pen and a door built from pets.json.
+	var wild_world = World3DScene.instantiate()
+	wild_world.controls_path = controls_path
+	wild_world.settings_path = settings_path
+	root.add_child(wild_world)
+	await tree.process_frame
+	wild_world.apply_server_view(view)
+	await tree.process_frame
+	if wild_world.town == null or wild_world.town.pet_house_node == null:
+		fail.call("the 3D wild map has no pet house")
+		wild_world.queue_free()
+		return
+	if wild_world.town.pet_house_tile != house_tile:
+		fail.call("the 3D pet house tile does not follow pets.json: " + str(wild_world.town.pet_house_tile))
+	if not wild_world.town.map.walkable(house_tile.x, house_tile.y):
+		fail.call("the pets.json pet house tile is not walkable wild ground: " + str(house_tile))
+	if not wild_world.town.map.walkable(door_tile.x, door_tile.y):
+		fail.call("the pets.json pet house door tile is not walkable wild ground: " + str(door_tile))
+	var pet_house: Node3D = wild_world.town.pet_house_node
+	if pet_house.get_node_or_null("PetHouseWalls") == null:
+		fail.call("the 3D pet house has no walls")
+	if pet_house.get_node_or_null("PetHouseDoor") == null:
+		fail.call("the 3D pet house has no door")
+	var pen := pet_house.get_node_or_null("PetPen")
+	if pen == null or pen.get_child_count() < 2:
+		fail.call("the 3D pet house has no pen")
+	var label := pet_house.get_node_or_null("PetHouseLabel") as Label3D
+	var house_name := String(house_data.get("name", "")).trim_prefix("PLACEHOLDER:").strip_edges()
+	if label == null or label.text != house_name:
+		fail.call("the 3D pet house label does not use the name from pets.json")
+	# Pets are visible in the world as palette shapes at the server tile.
+	if wild_world.pet_count() < 1:
+		fail.call("the 3D world does not show the pet from the server view")
+	else:
+		var pet_node: Node3D = wild_world.pet_nodes.get_child(0)
+		if pet_node.get_node_or_null("Body") == null:
+			fail.call("the visible pet has no body shape")
+		if String(pet_node.get_meta("colour_name", "")).is_empty():
+			fail.call("the visible pet has no palette colour")
+	var prompt: String = wild_world.prompt_line()
+	if not wild_world.prompt_visible() or prompt.find(house_name) < 0:
+		fail.call("standing at the pet house gives no prompt naming it: " + prompt)
+	var interaction: Dictionary = wild_world.current_interaction()
+	if String(interaction.get("kind", "")) != "pet_house" or String(interaction.get("action", "")) != "pets":
+		fail.call("the pet house prompt does not ask the server pets view: " + str(interaction))
+	# Leave the wild map: the pet house prompt and pet shapes are gone in town.
+	rules.players["Ash"]["map"] = "town"
+	rules.players["Ash"]["x"] = 11
+	rules.players["Ash"]["y"] = 12
+	wild_world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	if String(wild_world.current_interaction().get("kind", "")) == "pet_house":
+		fail.call("the pet house prompt still shows in town")
+	if wild_world.pet_count() != 0:
+		fail.call("wild pets are drawn on the town map")
+	wild_world.queue_free()
+	await tree.process_frame
+	# The connected client opens the pet panel from the pet house action and asks
+	# the server for the pets view.
+	rules.players["Ash"]["map"] = "wild"
+	rules.players["Ash"]["x"] = house_tile.x
+	rules.players["Ash"]["y"] = house_tile.y
+	var client = ClientScene.instantiate()
+	client.address = ""
+	client.controls_path = controls_path
+	client.settings_path = settings_path
+	root.add_child(client)
+	await tree.process_frame
+	var actions: Array = []
+	client.link = func(message: Dictionary) -> void: actions.append(message.duplicate(true))
+	client.receive_view(rules.view("Ash"))
+	await tree.process_frame
+	await tree.process_frame
+	client._handle_town_action("interact", InputEventAction.new())
+	await tree.process_frame
+	var panel = client.pet_panel()
+	if panel == null or not panel.is_open():
+		fail.call("the pet house action did not open the pet panel in the connected client")
+	elif panel.active_tab() != "pets":
+		fail.call("the pet house action opened the pet panel on the wrong tab: " + panel.active_tab())
+	var sent_pets := false
+	for raw: Variant in actions:
+		if String((raw as Dictionary).get("action", "")) == "pets":
+			sent_pets = true
+	if not sent_pets:
+		fail.call("the pet house action did not ask the server for the pets view")
+	if panel != null:
+		var pet_name := String((rules.view("Ash").get("pets", {}) as Dictionary).get("pets", [])[0].get("name", ""))
+		if panel.panel_text().find(pet_name) < 0:
+			fail.call("the opened pet panel does not show the server pet: " + pet_name)
 	client.queue_free()
 	await tree.process_frame
 
@@ -1435,9 +1573,17 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-forge-enhance.png",
 		"3d-forge-harden.png",
 		"3d-forge-law-refusal.png",
+		"3d-pet-house.png",
+		"3d-pet-panel.png",
+		"3d-pet-tame.png",
+		"3d-pet-capture.png",
+		"3d-pet-capture-refusal.png",
+		"Pets outside town",
+		"loyalty",
+		"stray timer",
 		"Town lighting",
 		"night option",
-		"thirty-three shots",
+		"thirty-eight shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",
@@ -1500,6 +1646,14 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-forge-enhance.png",
 		"3d-forge-harden.png",
 		"3d-forge-law-refusal.png",
+		"3d-pet-house.png",
+		"3d-pet-panel.png",
+		"3d-pet-tame.png",
+		"3d-pet-capture.png",
+		"3d-pet-capture-refusal.png",
+		"Pets outside town",
+		"loyalty",
+		"stray timer",
 		"Town lighting",
 		"night option",
 		"render3d.yml",

@@ -39,6 +39,9 @@ const INTERIOR_MAP_PATH := "res://world/interior.txt"
 const INTERACTIVE_REACH := 4
 const TOWN_GROUND_COLOUR := Color(0.23, 0.32, 0.18, 1.0)
 const PROMPT_FONT_SIZE := 30
+## The last pets view from the server: pet house, pets and their plain words.
+var pet_view: Dictionary = {}
+var pet_nodes: Node3D = null
 ## Model file stems that fill a named town art slot instead of loading as a
 ## free drop-in model under the Models node.
 const RESERVED_SLOT_STEMS := ["building", "lamp", "car", "bench", "bin", "fence", "sign", "tree", "square"]
@@ -441,6 +444,8 @@ func apply_server_view(view: Dictionary) -> void:
 	server_controlled = true
 	var raw_weapons: Variant = view.get("weapons", null)
 	weapon_view = raw_weapons if typeof(raw_weapons) == TYPE_DICTIONARY else {}
+	var raw_pets: Variant = view.get("pets", null)
+	pet_view = raw_pets if typeof(raw_pets) == TYPE_DICTIONARY else {}
 	var map_value := String(view.get("map", ""))
 	if not map_value.is_empty() and map_value != current_map and _is_known_map(map_value):
 		current_map = map_value
@@ -466,6 +471,7 @@ func apply_server_view(view: Dictionary) -> void:
 			_server_tile = tile
 			_place_player_at_tile(tile)
 	_apply_other_players(view.get("players_at", null))
+	_rebuild_pets()
 	_update_prompt()
 	_place_camera()
 
@@ -838,6 +844,8 @@ func prompt_text_for(entry: Dictionary) -> String:
 	if String(entry.get("kind", "")) == "forge":
 		var forge_name := String(entry.get("name", ""))
 		return interact_key_label() + ": Use " + forge_name
+	if String(entry.get("kind", "")) == "pet_house":
+		return interact_key_label() + ": Visit " + String(entry.get("name", ""))
 	if String(entry.get("kind", "")) == "interactive":
 		return (
 			interact_key_label()
@@ -900,6 +908,9 @@ func current_interaction() -> Dictionary:
 		"forge":
 			action = "weapons"
 			payload = {}
+		"pet_house":
+			action = "pets"
+			payload = {}
 		"interactive":
 			action = "use_interactive"
 			payload = {"id": String(active_action.get("id", ""))}
@@ -936,6 +947,26 @@ func _update_prompt() -> void:
 		return
 	var best: Dictionary = {}
 	var best_gap := 9999
+	var raw_pet_house: Variant = pet_view.get("house", null)
+	if typeof(raw_pet_house) == TYPE_DICTIONARY:
+		var pet_house: Dictionary = raw_pet_house
+		var house_tile := Vector2i(int(pet_house.get("x", -1)), int(pet_house.get("y", -1)))
+		var house_radius := maxi(0, int(pet_house.get("radius", 0)))
+		if (
+			bool(pet_house.get("here", false))
+			and house_tile.x >= 0
+			and house_tile.y >= 0
+			and absi(house_tile.x - _server_tile.x) + absi(house_tile.y - _server_tile.y) <= house_radius
+		):
+			var house_gap := absi(house_tile.x - _server_tile.x) + absi(house_tile.y - _server_tile.y)
+			best = {
+				"id": "pet_house",
+				"kind": "pet_house",
+				"name": training_display_name(String(pet_house.get("name", ""))),
+				"x": house_tile.x,
+				"y": house_tile.y,
+			}
+			best_gap = house_gap
 	var raw_forge: Variant = weapon_view.get("forge", null)
 	if typeof(raw_forge) == TYPE_DICTIONARY:
 		var forge: Dictionary = raw_forge
@@ -1222,6 +1253,108 @@ func _rebuild_town() -> void:
 		)
 		town_placeholder_lines.append(line)
 		print(line)
+
+
+## Rebuilds the visible pets from the server pets view as palette shapes.
+## Only pets on the current map are drawn. Each body shape uses the pet's
+## palette colour and carries a plain name label until real art lands.
+func _rebuild_pets() -> void:
+	if pet_nodes != null and is_instance_valid(pet_nodes):
+		if pet_nodes.get_parent() != null:
+			pet_nodes.get_parent().remove_child(pet_nodes)
+		pet_nodes.queue_free()
+	pet_nodes = null
+	var holder: Node3D = town_holder if town_holder != null else self
+	pet_nodes = Node3D.new()
+	pet_nodes.name = "Pets"
+	holder.add_child(pet_nodes)
+	var raw_list: Variant = pet_view.get("all_pets", [])
+	if typeof(raw_list) != TYPE_ARRAY:
+		return
+	var palette_obj = town.palette if town != null and is_instance_valid(town) and town.palette != null else null
+	for raw: Variant in raw_list:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = raw
+		if String(row.get("map", "")) != current_map:
+			continue
+		var tile := Vector2i(int(row.get("x", -1)), int(row.get("y", -1)))
+		if tile.x < 0 or tile.y < 0:
+			continue
+		var colour_name := String(row.get("colour", "vanguard"))
+		var colour := Color(0.85, 0.45, 0.32, 1.0)
+		if palette_obj != null:
+			colour = palette_obj.color(colour_name)
+		var pet := _make_pet_shape(row, colour)
+		pet.position = tile_to_world(tile) - Vector3(0.0, PLAYER_STAND_HEIGHT, 0.0)
+		pet_nodes.add_child(pet)
+
+
+func _make_pet_shape(row: Dictionary, colour: Color) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Pet_" + String(row.get("id", "")).validate_node_name()
+	root.set_meta("pet_id", String(row.get("id", "")))
+	root.set_meta("shape", String(row.get("shape", "dog")))
+	root.set_meta("colour_name", String(row.get("colour", "")))
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colour
+	material.roughness = 0.85
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	var shape := String(row.get("shape", "dog"))
+	var box := BoxMesh.new()
+	match shape:
+		"cat", "hare":
+			box.size = Vector3(0.42, 0.34, 0.62)
+			body.position = Vector3(0.0, 0.28, 0.0)
+		"troll":
+			box.size = Vector3(0.62, 0.7, 0.7)
+			body.position = Vector3(0.0, 0.42, 0.0)
+		"stag", "boar":
+			box.size = Vector3(0.5, 0.48, 0.82)
+			body.position = Vector3(0.0, 0.36, 0.0)
+		"wisp":
+			box.size = Vector3(0.34, 0.42, 0.34)
+			body.position = Vector3(0.0, 0.48, 0.0)
+		_:
+			box.size = Vector3(0.46, 0.42, 0.76)
+			body.position = Vector3(0.0, 0.34, 0.0)
+	body.mesh = box
+	body.set_surface_override_material(0, material)
+	root.add_child(body)
+	var head := MeshInstance3D.new()
+	head.name = "Head"
+	var head_mesh := BoxMesh.new()
+	head_mesh.size = Vector3(0.3, 0.28, 0.3)
+	head.mesh = head_mesh
+	head.position = Vector3(0.0, float(body.position.y) + box.size.y * 0.5 + 0.06, box.size.z * 0.5 + 0.04)
+	head.set_surface_override_material(0, material)
+	root.add_child(head)
+	var tail := MeshInstance3D.new()
+	tail.name = "Tail"
+	var tail_mesh := BoxMesh.new()
+	tail_mesh.size = Vector3(0.12, 0.12, 0.34)
+	tail.mesh = tail_mesh
+	tail.position = Vector3(0.0, float(body.position.y) + 0.08, -box.size.z * 0.5 - 0.12)
+	tail.set_surface_override_material(0, material)
+	root.add_child(tail)
+	var label := Label3D.new()
+	label.name = "NameLabel"
+	label.text = String(row.get("name", "Pet")) + "\n" + training_display_name(String(row.get("state_word", "")))
+	label.position = Vector3(0.0, 1.25, 0.0)
+	label.font_size = 34
+	label.pixel_size = 0.01
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
+	root.add_child(label)
+	return root
+
+
+func pet_count() -> int:
+	if pet_nodes == null or not is_instance_valid(pet_nodes):
+		return 0
+	return pet_nodes.get_child_count()
 
 
 ## Tints the ground plane and horizon for the current map. The town keeps the

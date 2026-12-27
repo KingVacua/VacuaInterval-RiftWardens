@@ -32,6 +32,7 @@ const SHORE_MAP := "shore"
 const AREAS_PATH := "res://world/areas.json"
 const INTERACTIVES_PATH := "res://world/interactives.json"
 const WEAPONS_PATH := "res://world/weapons.json"
+const PETS_PATH := "res://world/pets.json"
 const INTERACTIVE_PROP_KINDS := ["landmark", "gate", "lever", "campfire"]
 const TOWN_GROUND_COLOUR := Color(0.23, 0.32, 0.18, 1.0)
 const SHORE_GROUND_SHADE := 0.46
@@ -68,6 +69,13 @@ var forge_station_tile := Vector2i(-1, -1)
 var forge_name := ""
 var forge_radius := 0
 var forge_fire_light: OmniLight3D = null
+## The pet house with its pen and door from game/world/pets.json.
+var pet_house_node: Node3D = null
+var pet_house_tile := Vector2i(-1, -1)
+var pet_door_tile := Vector2i(-1, -1)
+var pet_house_name := ""
+var pet_house_radius := 0
+var pet_pen_tiles: Array = []
 ## Number of rock instances placed in the shore shallows.
 var shore_rock_count := 0
 ## The ground plane colour this map theme uses.
@@ -115,6 +123,7 @@ func build(map_path: String, models_dir: String, area_id := "town") -> bool:
 	_build_exits()
 	_build_rest_marker()
 	_build_forge()
+	_build_pet_house()
 	_build_prop_lights()
 	_build_collision()
 	return ok
@@ -137,6 +146,12 @@ func _load_world_data() -> void:
 	forge_name = ""
 	forge_radius = 0
 	forge_fire_light = null
+	pet_house_node = null
+	pet_house_tile = Vector2i(-1, -1)
+	pet_door_tile = Vector2i(-1, -1)
+	pet_house_name = ""
+	pet_house_radius = 0
+	pet_pen_tiles = []
 	theme_ground_colour = TOWN_GROUND_COLOUR
 	var weapons_data := _read_json(WEAPONS_PATH)
 	var raw_forge: Variant = weapons_data.get("forge", null)
@@ -148,6 +163,29 @@ func _load_world_data() -> void:
 			)
 			forge_name = _plain_display_name(String(forge_data.get("name", "")))
 			forge_radius = int(forge_data.get("radius", 0))
+	var pets_data := _read_json(PETS_PATH)
+	var raw_pet_house: Variant = pets_data.get("house", null)
+	if typeof(raw_pet_house) == TYPE_DICTIONARY:
+		var pet_data: Dictionary = raw_pet_house
+		if String(pet_data.get("map", "")) == map_id:
+			pet_house_tile = Vector2i(
+				int(pet_data.get("x", -1)), int(pet_data.get("y", -1))
+			)
+			pet_door_tile = Vector2i(
+				int(pet_data.get("door_x", -1)), int(pet_data.get("door_y", -1))
+			)
+			pet_house_name = _plain_display_name(String(pet_data.get("name", "")))
+			pet_house_radius = int(pet_data.get("radius", 0))
+			var raw_pen: Variant = pet_data.get("pen", [])
+			if typeof(raw_pen) == TYPE_ARRAY:
+				for raw_tile: Variant in raw_pen:
+					if typeof(raw_tile) == TYPE_DICTIONARY:
+						pet_pen_tiles.append(
+							Vector2i(
+								int((raw_tile as Dictionary).get("x", -1)),
+								int((raw_tile as Dictionary).get("y", -1))
+							)
+						)
 	if map_id == SHORE_MAP and palette != null:
 		theme_ground_colour = palette.color("sand").darkened(SHORE_GROUND_SHADE)
 	var areas_data := _read_json(AREAS_PATH)
@@ -991,6 +1029,80 @@ func _build_forge() -> void:
 	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
 	root.add_child(label)
 	forge_station = root
+
+
+## Builds the pet house with a pen and a door from game/world/pets.json. It
+## stands outside town on the wild map, built from the same palette colours as
+## the rest of the world. No car is part of it.
+func _build_pet_house() -> void:
+	if pet_house_tile.x < 0 or pet_house_tile.y < 0 or pet_house_name.is_empty():
+		return
+	if not map.walkable(pet_house_tile.x, pet_house_tile.y):
+		return
+	var root := Node3D.new()
+	root.name = "PetHouse"
+	root.position = _tile_center(pet_house_tile.x, pet_house_tile.y)
+	root.set_meta("pet_house_tile", pet_house_tile)
+	root.set_meta("pet_door_tile", pet_door_tile)
+	root.set_meta("name", pet_house_name)
+	root.set_meta("radius", pet_house_radius)
+	add_child(root)
+	var wall := _material("wall")
+	var wall_top := _material("wall_top")
+	var roof_mat := _material("wall_top")
+	var door_mat := _material("door")
+	var fence := _material("fence")
+	var wood := _material("bench")
+	var stone := _material("rock")
+	var grass := _material("grass")
+	_add_box(root, Vector3(0.0, 0.06, 0.0), Vector3(1.28, 0.12, 1.28), stone, "PetHouseBase")
+	_add_box(root, Vector3(-0.28, 0.66, -0.28), Vector3(0.78, 1.08, 0.72), wall, "PetHouseWalls")
+	_add_box(root, Vector3(-0.28, 1.24, -0.28), Vector3(0.94, 0.16, 0.88), roof_mat, "PetHouseRoof")
+	_add_box(root, Vector3(-0.28, 1.46, -0.28), Vector3(0.62, 0.26, 0.56), wall_top, "PetHouseRoofTop")
+	# The door faces the pen on the wild map.
+	var door_local := Vector3(float(pet_door_tile.x - pet_house_tile.x), 0.0, float(pet_door_tile.y - pet_house_tile.y))
+	var door_side := "x" if absf(door_local.x) >= absf(door_local.z) else "z"
+	var door_offset := Vector3(0.0, 0.48, 0.0)
+	if door_side == "x":
+		door_offset.x = signf(door_local.x) * 0.05 if door_local.x != 0.0 else 0.05
+		door_offset.x = (0.11 if door_local.x >= 0.0 else -0.11)
+		_add_box(root, Vector3(-0.28 + door_offset.x, 0.48, -0.28), Vector3(0.12, 0.72, 0.36), door_mat, "PetHouseDoor")
+	else:
+		door_offset.z = 0.11 if door_local.z >= 0.0 else -0.11
+		_add_box(root, Vector3(-0.28, 0.48, -0.28 + door_offset.z), Vector3(0.36, 0.72, 0.12), door_mat, "PetHouseDoor")
+	_add_box(root, Vector3(-0.28, 1.02, 0.08), Vector3(0.98, 0.1, 0.34), roof_mat, "PetHousePorchRoof")
+	_add_box(root, Vector3(-0.52, 0.6, 0.08), Vector3(0.08, 0.6, 0.08), wood, "PetHousePorchPost")
+	_add_box(root, Vector3(-0.04, 0.6, 0.08), Vector3(0.08, 0.6, 0.08), wood, "PetHousePorchPost2")
+	# Pen tiles from pets.json each get a low bed and fence posts.
+	var pen := Node3D.new()
+	pen.name = "PetPen"
+	root.add_child(pen)
+	for index in pet_pen_tiles.size():
+		var tile: Vector2i = pet_pen_tiles[index]
+		var center := _tile_center(tile.x, tile.y) - root.position
+		_add_box(pen, center + Vector3(0.0, 0.03, 0.0), Vector3(1.12, 0.06, 1.12), grass, "PenGround_%d" % index)
+		_add_box(pen, center + Vector3(0.0, 0.14, 0.0), Vector3(0.48, 0.16, 0.4), wood, "PenBed_%d" % index)
+		for corner: Vector2i in [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1)]:
+			_add_box(
+				pen,
+				center + Vector3(float(corner.x) * 0.5, 0.32, float(corner.y) * 0.5),
+				Vector3(0.08, 0.64, 0.08),
+				fence,
+				"PenPost_%d_%d_%d" % [index, corner.x, corner.y]
+			)
+		_add_box(pen, center + Vector3(0.0, 0.34, -0.5), Vector3(1.08, 0.07, 0.06), fence, "PenRail_%d_N" % index)
+		_add_box(pen, center + Vector3(-0.5, 0.34, 0.0), Vector3(0.06, 0.07, 1.08), fence, "PenRail_%d_W" % index)
+	var label := Label3D.new()
+	label.name = "PetHouseLabel"
+	label.text = pet_house_name
+	label.position = Vector3(0.0, 2.05, 0.0)
+	label.font_size = 34
+	label.pixel_size = 0.01
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
+	root.add_child(label)
+	pet_house_node = root
 
 
 func _fire_material(colour_name: String, energy: float) -> StandardMaterial3D:

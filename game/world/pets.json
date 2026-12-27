@@ -1,0 +1,394 @@
+{
+  "note": "PLACEHOLDER: Pet house, pet species, intelligence ranks, strategies and tuning for Jermont to rename and tune. The server owns every roll, timer and record. All names and numbers a player sees live here. Pets live in a house outside town with a pen and a door. A pet that strays too far may be caught and captured by another player. No cars appear anywhere in this world.",
+  "house": {
+    "id": "wild_pet_house",
+    "name": "PLACEHOLDER: Pet House",
+    "map": "wild",
+    "x": 14,
+    "y": 2,
+    "radius": 3,
+    "door_x": 14,
+    "door_y": 3,
+    "pen": [
+      {
+        "x": 15,
+        "y": 2
+      },
+      {
+        "x": 15,
+        "y": 3
+      },
+      {
+        "x": 14,
+        "y": 3
+      }
+    ],
+    "stray_tile": {
+      "x": 19,
+      "y": 7
+    }
+  },
+  "skill": {
+    "id": "notice",
+    "name": "PLACEHOLDER: Notice"
+  },
+  "stray": {
+    "wander_after_seconds": 60.0,
+    "stray_after_seconds": 180.0,
+    "wander_tile": {
+      "x": 16,
+      "y": 5
+    },
+    "capture_radius": 2,
+    "capture_owner_must_be_away": true,
+    "capture_loyalty_start": 10,
+    "capture_bond_start": 4
+  },
+  "loyalty": {
+    "start_loyalty": 20,
+    "start_bond": 8,
+    "max_loyalty": 100,
+    "max_bond": 100,
+    "time_seconds_per_step": 30.0,
+    "loyalty_per_step": 2,
+    "bond_per_step": 1,
+    "time_action_seconds": 20.0,
+    "low_loyalty_below": 30,
+    "high_loyalty_at": 70,
+    "call_loyalty_cost": 5
+  },
+  "words": {
+    "loyalty": [
+      {
+        "at": 0,
+        "word": "PLACEHOLDER: wary"
+      },
+      {
+        "at": 25,
+        "word": "PLACEHOLDER: warming"
+      },
+      {
+        "at": 50,
+        "word": "PLACEHOLDER: loyal"
+      },
+      {
+        "at": 80,
+        "word": "PLACEHOLDER: devoted"
+      }
+    ],
+    "bond": [
+      {
+        "at": 0,
+        "word": "PLACEHOLDER: distant"
+      },
+      {
+        "at": 20,
+        "word": "PLACEHOLDER: familiar"
+      },
+      {
+        "at": 50,
+        "word": "PLACEHOLDER: close"
+      },
+      {
+        "at": 80,
+        "word": "PLACEHOLDER: bonded"
+      }
+    ],
+    "state": {
+      "home": "PLACEHOLDER: at home in the pet house",
+      "wandering": "PLACEHOLDER: wandering near the house",
+      "strayed": "PLACEHOLDER: strayed far from home"
+    }
+  },
+  "strategies": [
+    {
+      "id": "lure",
+      "name": "PLACEHOLDER: Lure",
+      "line": "Offer food and wait at a distance."
+    },
+    {
+      "id": "worn_down",
+      "name": "PLACEHOLDER: Wear it down",
+      "line": "Tire the creature first, then step in."
+    },
+    {
+      "id": "patience",
+      "name": "PLACEHOLDER: Wait quietly",
+      "line": "Sit still and let it come to you."
+    },
+    {
+      "id": "ritual",
+      "name": "PLACEHOLDER: Ritual",
+      "line": "Speak the old words and keep still."
+    },
+    {
+      "id": "group_trap",
+      "name": "PLACEHOLDER: Ring of traps",
+      "line": "Close every way out before you approach."
+    },
+    {
+      "id": "maker_method",
+      "name": "PLACEHOLDER: Maker's method",
+      "line": "Use the maker's sign and the right tool."
+    },
+    {
+      "id": "calm",
+      "name": "PLACEHOLDER: Calm it",
+      "line": "Lower your voice and slow your hands."
+    },
+    {
+      "id": "quiet",
+      "name": "PLACEHOLDER: Close and quiet",
+      "line": "Step close without a sound."
+    },
+    {
+      "id": "bait",
+      "name": "PLACEHOLDER: Bait",
+      "line": "Leave bait and stand downwind."
+    },
+    {
+      "id": "net",
+      "name": "PLACEHOLDER: Net",
+      "line": "Drop the net from close range."
+    },
+    {
+      "id": "trap",
+      "name": "PLACEHOLDER: Trap",
+      "line": "Set the trap on its path."
+    }
+  ],
+  "intelligence": [
+    {
+      "id": "normal",
+      "rank": 1,
+      "name": "PLACEHOLDER: Normal creature",
+      "behaviour": "PLACEHOLDER: Settles quickly and follows simple commands.",
+      "tame_difficulty": 1,
+      "capture_difficulty": 1,
+      "tame_approach": "lure",
+      "capture_approach": "calm",
+      "catch_approach": "quiet",
+      "tame_steps": 2,
+      "tame_step_seconds": 10.0,
+      "tame_chance_base": 70,
+      "tame_trust_loss": 6,
+      "loyalty_step_percent": 100,
+      "bond_step_percent": 100
+    },
+    {
+      "id": "monster",
+      "rank": 2,
+      "name": "PLACEHOLDER: Monster",
+      "behaviour": "PLACEHOLDER: Tests your nerve and tests your patience.",
+      "tame_difficulty": 2,
+      "capture_difficulty": 2,
+      "tame_approach": "worn_down",
+      "capture_approach": "worn_down",
+      "catch_approach": "quiet",
+      "tame_steps": 3,
+      "tame_step_seconds": 15.0,
+      "tame_chance_base": 58,
+      "tame_trust_loss": 9,
+      "loyalty_step_percent": 80,
+      "bond_step_percent": 85
+    },
+    {
+      "id": "cryptid",
+      "rank": 3,
+      "name": "PLACEHOLDER: Cryptid",
+      "behaviour": "PLACEHOLDER: Shy and watchful, and it remembers a slight.",
+      "tame_difficulty": 3,
+      "capture_difficulty": 3,
+      "tame_approach": "patience",
+      "capture_approach": "quiet",
+      "catch_approach": "quiet",
+      "tame_steps": 4,
+      "tame_step_seconds": 20.0,
+      "tame_chance_base": 50,
+      "tame_trust_loss": 12,
+      "loyalty_step_percent": 65,
+      "bond_step_percent": 70
+    },
+    {
+      "id": "fabled",
+      "rank": 4,
+      "name": "PLACEHOLDER: Fabled creature",
+      "behaviour": "PLACEHOLDER: Comes only when the old words are spoken right.",
+      "tame_difficulty": 4,
+      "capture_difficulty": 4,
+      "tame_approach": "ritual",
+      "capture_approach": "ritual",
+      "catch_approach": "quiet",
+      "tame_steps": 5,
+      "tame_step_seconds": 25.0,
+      "tame_chance_base": 42,
+      "tame_trust_loss": 15,
+      "loyalty_step_percent": 50,
+      "bond_step_percent": 55
+    },
+    {
+      "id": "ancient",
+      "rank": 5,
+      "name": "PLACEHOLDER: Ancient beast",
+      "behaviour": "PLACEHOLDER: Slow to trust and slow to forget.",
+      "tame_difficulty": 5,
+      "capture_difficulty": 5,
+      "tame_approach": "group_trap",
+      "capture_approach": "group_trap",
+      "catch_approach": "quiet",
+      "tame_steps": 6,
+      "tame_step_seconds": 30.0,
+      "tame_chance_base": 34,
+      "tame_trust_loss": 18,
+      "loyalty_step_percent": 38,
+      "bond_step_percent": 42
+    },
+    {
+      "id": "hybrid",
+      "rank": 6,
+      "name": "PLACEHOLDER: Created hybrid animal",
+      "behaviour": "PLACEHOLDER: Made by a maker's hand and quick to read yours.",
+      "tame_difficulty": 6,
+      "capture_difficulty": 6,
+      "tame_approach": "maker_method",
+      "capture_approach": "maker_method",
+      "catch_approach": "quiet",
+      "tame_steps": 7,
+      "tame_step_seconds": 35.0,
+      "tame_chance_base": 26,
+      "tame_trust_loss": 20,
+      "loyalty_step_percent": 28,
+      "bond_step_percent": 32
+    }
+  ],
+  "species": [
+    {
+      "id": "hearth_hound",
+      "name": "PLACEHOLDER: Hearth Hound",
+      "intelligence": "normal",
+      "colour": "vanguard",
+      "shape": "dog",
+      "pen_tile": {
+        "x": 15,
+        "y": 2
+      }
+    },
+    {
+      "id": "bramble_cat",
+      "name": "PLACEHOLDER: Bramble Cat",
+      "intelligence": "normal",
+      "colour": "sentinel",
+      "shape": "cat",
+      "pen_tile": {
+        "x": 15,
+        "y": 3
+      }
+    },
+    {
+      "id": "mire_troll",
+      "name": "PLACEHOLDER: Mire Troll",
+      "intelligence": "monster",
+      "colour": "cipher",
+      "shape": "troll",
+      "pen_tile": {
+        "x": 14,
+        "y": 3
+      }
+    },
+    {
+      "id": "reed_wisp",
+      "name": "PLACEHOLDER: Reed Wisp",
+      "intelligence": "cryptid",
+      "colour": "weaver",
+      "shape": "wisp",
+      "pen_tile": {
+        "x": 15,
+        "y": 2
+      }
+    },
+    {
+      "id": "ember_stag",
+      "name": "PLACEHOLDER: Ember Stag",
+      "intelligence": "fabled",
+      "colour": "vanguard",
+      "shape": "stag",
+      "pen_tile": {
+        "x": 15,
+        "y": 3
+      }
+    },
+    {
+      "id": "old_stone_boar",
+      "name": "PLACEHOLDER: Old Stone Boar",
+      "intelligence": "ancient",
+      "colour": "sentinel",
+      "shape": "boar",
+      "pen_tile": {
+        "x": 14,
+        "y": 3
+      }
+    },
+    {
+      "id": "stitched_hare",
+      "name": "PLACEHOLDER: Stitched Hare",
+      "intelligence": "hybrid",
+      "colour": "cipher",
+      "shape": "hare",
+      "pen_tile": {
+        "x": 15,
+        "y": 2
+      }
+    }
+  ],
+  "taming": {
+    "approach_bonus": 1,
+    "wrong_approach_line": "That approach will not tame this creature.",
+    "wrong_catch_approach_line": "A stray is caught only when you are close and quiet.",
+    "too_far_line": "You are too far from the stray to catch it.",
+    "wrong_map_line": "The stray is not on this map.",
+    "not_strayed_line": "This pet has not strayed far enough to catch.",
+    "owner_present_line": "The owner is here and calls the pet back.",
+    "no_such_pet_line": "No such pet.",
+    "no_such_species_line": "No such creature.",
+    "not_at_house_line": "The pet house is not here.",
+    "too_far_house_line": "You are too far from the pet house.",
+    "wait_line": "Give the creature time before the next step.",
+    "tame_success_line": "The creature accepts you.",
+    "tame_fail_line": "The creature pulls away and loses some trust.",
+    "catch_success_line": "You catch the stray and bring it into your care.",
+    "catch_fail_line": "The stray slips away into the brush.",
+    "capture_success_line": "You capture the stray pet.",
+    "capture_fail_line": "The pet dodges your hands and stays loose.",
+    "capture_changed_owner_line": "Your pet was caught by another player and now lives with them.",
+    "call_line": "You call your pet back. It returns to the pet house.",
+    "call_no_pet_line": "You have no pet to call back.",
+    "time_line": "You spend quiet time with your pet. Its loyalty and bond grow.",
+    "time_no_pet_line": "You have no pet here to spend time with.",
+    "max_line": "Your pet could not be more loyal or closer to you.",
+    "low_loyalty_wander_line": "Low loyalty makes the pet wander sooner.",
+    "wrong_capture_approach_line": "This creature must be worn down or calmed first.",
+    "own_pet_line": "That is your own pet.",
+    "capture_step_line": "The creature calms in your hands.",
+    "no_stray_line": "No strayed pet is nearby to catch.",
+    "already_home_line": "Your pet is already at the pet house.",
+    "tame_step_line": "The creature accepts one more step.",
+    "catch_skill_line": "Notice rises."
+  },
+  "capture": {
+    "chance_base": 55,
+    "skill_per_level": 6,
+    "difficulty_per_rank": 7,
+    "chance_min": 15,
+    "chance_max": 90,
+    "require_strayed": true,
+    "require_owner_away": true
+  },
+  "tame": {
+    "skill_per_level": 6,
+    "difficulty_per_rank": 7,
+    "chance_min": 10,
+    "chance_max": 92,
+    "trust_gain": 10,
+    "max_trust": 100
+  }
+}
