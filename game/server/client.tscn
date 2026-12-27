@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://server/client.gd" id="1_client"]
 [ext_resource type="Script" path="res://server/net.gd" id="2_net"]
@@ -9,6 +9,7 @@
 [ext_resource type="PackedScene" path="res://controls/options_panel.tscn" id="7_options"]
 [ext_resource type="PackedScene" path="res://rpg/skills_panel.tscn" id="8_skills"]
 [ext_resource type="PackedScene" path="res://rpg/character_sheet_panel.tscn" id="9_character_sheet"]
+[ext_resource type="PackedScene" path="res://rpg/weapon_panel.tscn" id="10_weapon"]
 
 [node name="World" type="Control"]
 layout_mode = 3
@@ -451,5 +452,9 @@ visible = false
 layout_mode = 1
 
 [node name="CharacterSheet" parent="." instance=ExtResource("9_character_sheet")]
+visible = false
+layout_mode = 1
+
+[node name="WeaponPanel" parent="." instance=ExtResource("10_weapon")]
 visible = false
 layout_mode = 1

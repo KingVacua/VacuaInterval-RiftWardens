@@ -384,6 +384,119 @@ arch and its plain label, with the shore edge beside the path.
 - Look height: 1.5 m above the ground
 - Camera height: about 7.0 m above the ground
 
+### Forge in town
+
+![The forge station on the town street](3d-forge-in-town.png)
+
+The forge station on the town street from a few tiles away: the stone hearth
+with its orange fire, the dark anvil on its stand and the quench barrel beside
+the pavement. Standing near the forge shows the use prompt.
+
+- Town lighting: Day
+- Camera distance: 6 m
+- Camera pitch: 16 degrees down
+- Camera yaw: -68 degrees
+- Look height: 1.15 m above the ground
+- Camera height: about 2.8 m above the ground
+
+### Forge up close
+
+![The forge station up close near the forge tile](3d-forge-close.png)
+
+The forge station up close near the forge tile: hearth, flame, anvil, quench
+barrel, its plain name label and the use prompt on screen.
+
+- Town lighting: Day
+- Camera distance: 5.5 m
+- Camera pitch: 16 degrees down
+- Camera yaw: -35 degrees
+- Look height: 1 m above the ground
+- Camera height: about 2.5 m above the ground
+
+### Forge view with parts chosen
+
+![The forge view with every choice picked](3d-forge-view-parts.png)
+
+The forge view open with a design, head, guard and grip chosen, a material
+for each part, heat and quench chosen, and the make button ready.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.4 m above the ground
+
+### Finished weapon panel
+
+![A finished weapon in the weapon panel](3d-forge-weapon-panel.png)
+
+A finished weapon in the weapon panel: weight, reach, speed, damage band,
+poise, wear, repair need and traits in plain words.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.4 m above the ground
+
+### Trait list
+
+![The trait list in the weapon panel](3d-forge-traits.png)
+
+The trait list in the weapon panel, read from the server trait rows, with one
+plain line per trait.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.4 m above the ground
+
+### Enhance step
+
+![The enhance step with its cost and risk](3d-forge-enhance.png)
+
+The enhance step in the weapon panel with its material cost and failure risk
+shown before the enhance button.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.4 m above the ground
+
+### Harden step
+
+![The harden step with its step number, cost and risk](3d-forge-harden.png)
+
+The harden step in the weapon panel with its step number, cost and trade-off
+risk shown before the harden button.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.4 m above the ground
+
+### Law refusal on a gun item
+
+![A gun item in the weapon panel with the law refusal](3d-forge-law-refusal.png)
+
+A gun item in the weapon panel with the guard and law refusal in plain words
+from the server gun rule, and the open-carry line.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 20 degrees
+- Look height: 1.3 m above the ground
+- Camera height: about 4.4 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.

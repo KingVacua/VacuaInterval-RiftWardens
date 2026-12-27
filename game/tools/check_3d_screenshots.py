@@ -45,6 +45,14 @@ SHOT_NAMES = [
     "3d-shore-gate-open.png",
     "3d-shore-stone-found.png",
     "3d-shore-back-to-town.png",
+    "3d-forge-in-town.png",
+    "3d-forge-close.png",
+    "3d-forge-view-parts.png",
+    "3d-forge-weapon-panel.png",
+    "3d-forge-traits.png",
+    "3d-forge-enhance.png",
+    "3d-forge-harden.png",
+    "3d-forge-law-refusal.png",
 ]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_BYTES = 4096

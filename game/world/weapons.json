@@ -3,7 +3,7 @@
   "forge": {
     "name": "PLACEHOLDER: The Forge",
     "map": "town",
-    "x": 20,
+    "x": 22,
     "y": 13,
     "radius": 2
   },

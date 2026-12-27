@@ -171,9 +171,12 @@ var _keep_alive_time := 0.0
 @onready var _log_out: Button = $Margin/Rows/Main/LogOut
 @onready var _perf_readout: Label = $Margin/Rows/Main/PerfReadout
 @onready var _options = $Options
+@onready var _weapon_panel = $WeaponPanel
 
 
 func _ready() -> void:
+	if _weapon_panel != null:
+		_weapon_panel.visibility_changed.connect(_on_weapon_panel_visibility_changed)
 	roles = Rules.load_roles()
 	items = Rules.load_items()
 	traits = Method.load_traits()
@@ -1535,6 +1538,9 @@ func _handle_town_action(action: String, event: InputEvent) -> bool:
 			if _world_visible() and _world3d != null:
 				var interaction: Dictionary = _world3d.current_interaction()
 				if not interaction.is_empty():
+					if String(interaction.get("kind", "")) == "forge":
+						_open_weapon_panel("forge")
+						return true
 					send(
 						String(interaction.get("action", "")),
 						interaction.get("payload", {})
@@ -1609,6 +1615,27 @@ func _handle_fight_action(action: String) -> bool:
 		_on_fight_close()
 		return true
 	return false
+
+
+## Opens the forge and weapon panel on the requested tab and asks the server
+## for the current weapons view. The panel reads every line from that view.
+func _open_weapon_panel(tab_name := "forge") -> void:
+	if _weapon_panel == null:
+		return
+	_weapon_panel.open(tab_name)
+	if _world3d != null and is_instance_valid(_world3d):
+		_world3d.set_prompt_suppressed(true)
+	send("weapons", {})
+
+
+func _on_weapon_panel_visibility_changed() -> void:
+	if _world3d == null or not is_instance_valid(_world3d):
+		return
+	_world3d.set_prompt_suppressed(_weapon_panel != null and _weapon_panel.visible)
+
+
+func weapon_panel():
+	return _weapon_panel
 
 
 func _handle_menu_action(action: String) -> bool:
