@@ -29,5 +29,5 @@ Unacceptable Online, the MMORPG tied to the Unacceptable graphic novel. This rep
 ## Required checks on main
 
 - `audit` (`.github/workflows/audit.yml`).
-- `gdscript`, `contracts`, `headless`, `world-coverage` and `fight-rules` (`.github/workflows/godot.yml`).
+- `gdscript`, `contracts`, `headless`, `headless-fight-play`, `world-coverage` and `fight-rules` (`.github/workflows/godot.yml`).
 - `alert-guard.yml` runs weekly and by hand only; it is read-only and pushes nothing.

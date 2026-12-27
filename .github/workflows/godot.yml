@@ -470,24 +470,6 @@ jobs:
             exit 1
           fi
           echo "The sample draws at both sizes, every colour comes from the palette, and the depth order shows."
-      - name: Fight check (blocking)
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          set +e
-          godot --headless --path game --script res://tests/fight_check.gd > fight.log 2>&1
-          code=$?
-          set -e
-          cat fight.log
-          if [ "$code" -ne 0 ]; then
-            echo "::error title=Fight check failed::godot returned $code"
-            exit 1
-          fi
-          if ! grep -q "FIGHT OK" fight.log; then
-            echo "::error title=Fight check failed::the log has no FIGHT OK"
-            exit 1
-          fi
-          echo "The fight engine, the scene, the server and the save hold."
       - name: Fight odds view check (blocking)
         shell: bash
         run: |
@@ -510,6 +492,58 @@ jobs:
             exit 1
           fi
           echo "The fight view shows the odds code numbers for every posture pair, near and far, fresh and winded, and a hidden tell shows a set and range."
+
+  headless-fight-play:
+    permissions:
+      contents: read
+    name: headless-fight-play
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: barichello/godot-ci:4.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Godot is on PATH (blocking)
+        run: |
+          command -v godot >/dev/null || { echo "::error title=No engine::godot not found on PATH"; exit 1; }
+          godot --version
+      - name: Import the project (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --import > import.log 2>&1
+          code=$?
+          set -e
+          tail -20 import.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Import failed::godot returned $code"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then
+            echo "::error title=Import found a script error::see the step log"
+            exit 1
+          fi
+          echo "The import passed with exit code 0."
+      - name: Fight check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/fight_check.gd > fight.log 2>&1
+          code=$?
+          set -e
+          cat fight.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Fight check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "FIGHT OK" fight.log; then
+            echo "::error title=Fight check failed::the log has no FIGHT OK"
+            exit 1
+          fi
+          echo "The fight engine, the scene, the server and the save hold."
       - name: Play through check (blocking)
         shell: bash
         run: |

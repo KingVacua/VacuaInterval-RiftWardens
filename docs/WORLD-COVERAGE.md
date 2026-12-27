@@ -102,18 +102,20 @@ single-outlier pattern and fixes it without removing coverage work.
 ## CI wiring and time cap
 
 The check now performs 20 passes in one process, about 2 minutes locally.
-The `headless` job already runs about 14 minutes against its 15-minute cap, so
-putting 20 passes inside it would exceed the cap. No timeout was raised.
-Instead, `.github/workflows/godot.yml` has a dedicated blocking
-`world-coverage` job that checks out, imports the project, runs the same
-script, and requires:
+The `headless` job used to run close to its 15-minute cap, so putting 20 passes
+inside it would exceed the cap. No timeout was raised. Instead,
+`.github/workflows/godot.yml` has a dedicated blocking `world-coverage` job
+that checks out, imports the project, runs the same script, and requires:
 
 - exit code 0,
 - `WORLD COVERAGE OK`,
 - `WORLD COVERAGE REPEAT OK (20 runs, same result)`,
 - no `SCRIPT ERROR`, `Parse Error` or `^ERROR:` line.
 
-The script itself is unchanged by wiring and can still be run directly.
+The long `Fight check` and `Play through check` steps now run in parallel in
+`headless-fight-play`, so both it and `headless` keep room under their
+15-minute caps. The script itself is unchanged by wiring and can still be run
+directly.
 
 ## Prevention rule for CI notes
 
