@@ -440,7 +440,7 @@ func _check_coordinates(normalized: String, data: Dictionary, out: Array) -> voi
 	for m: RegExMatch in return_rx.search_all(normalized):
 		covered += 1
 		_check_exit_coord(m.get_string(1), m.get_string(4), int(m.get_string(2)), int(m.get_string(3)), data, out)
-	# Town rest spot.
+	# Rest spots: every map rest tile from WorldRest.REST_TILES.
 	var town_map = data["maps"].get("town", null)
 	var rest_rx := RegEx.new()
 	rest_rx.compile("rest spot at `(\\d+), (\\d+)`")
@@ -448,9 +448,30 @@ func _check_coordinates(normalized: String, data: Dictionary, out: Array) -> voi
 		covered += 1
 		var rx := int(m.get_string(1))
 		var ry := int(m.get_string(2))
-		if town_map == null or town_map.rest != Vector2i(rx, ry) or WorldRest.REST_TILE != Vector2i(rx, ry):
+		var rest_found := false
+		for map_id: String in WorldRest.REST_TILES:
+			var rest_want: Vector2i = WorldRest.REST_TILES[map_id]
+			if rest_want != Vector2i(rx, ry):
+				continue
+			rest_found = true
+			var area_map = data["maps"].get(map_id, null)
+			if area_map == null or area_map.rest != rest_want:
+				out.append(
+					"guide rest coordinate ("
+					+ str(rx)
+					+ ", "
+					+ str(ry)
+					+ ") does not match the "
+					+ map_id
+					+ " rest tile"
+				)
+		if not rest_found:
 			out.append(
-				"guide rest coordinate (" + str(rx) + ", " + str(ry) + ") does not match the town rest tile"
+				"guide rest coordinate ("
+				+ str(rx)
+				+ ", "
+				+ str(ry)
+				+ ") does not match any map rest tile"
 			)
 	# Town work spot.
 	var work_rx := RegEx.new()

@@ -1251,6 +1251,18 @@ func _use_interactive(id: String) -> bool:
         if line != String(entry.get("description", "")):
             _fail("interactive " + id + " did not return its discovery description: " + line)
             return false
+        var discovery_id := String(effect.get("discovery", ""))
+        var found: Dictionary = _discovery_rows().get(discovery_id, {})
+        if found.is_empty() or not bool(found.get("seen", false)):
+            _fail(
+                "interactive "
+                + id
+                + " did not record discovery "
+                + discovery_id
+                + ": "
+                + str(_discovery_rows())
+            )
+            return false
     _cover("interactives.json", id)
     return true
 

@@ -47,11 +47,11 @@ map text file, then drives the live world through all content:
 | `areas.json` | 6/6 | `town`, `wild`, `market_lane`, `wood`, `shore`, `mill_yard`; all 12 directed exit tiles walked by normal movement, including `mill_yard` |
 | `creatures.json` | 2/2 | `wild creature 1`, `wild creature 2`; all 11 fixed spawn tiles fought, both kinds met and beaten, both discovery rows report `seen` and `beaten` |
 | `events.json` | 7/7 | work morning, market evening, rest evening, gather day, wild surge, mill gather and mill work, each checked at its active clock window with its effect |
-| `interactives.json` | 13/13 | every sign, door, chest, campfire, well, gate and lever used from a free reachable tile inside reach, with its state, inventory, light or health effect checked |
+| `interactives.json` | 14/14 | every sign, door, chest, campfire, well, gate, lever and standing stone landmark used from a free reachable tile inside reach, with its state, inventory, light, health or discovery effect checked |
 | `rest.json` | 1/1 | rest tile `14,14` used during the rest-evening bonus (+2 tick) and again with no event active (base +1 per tick until full) |
 | `shop.json` | 3/3 | `shop` lists all rows and `item-might`, `item-wits`, `item-rest` are bought and checked against the starting wallet |
 
-Total: 32/32 entries covered, 0 `UNREACHED`, 0 `ORPHAN`. The same pass also
+Total: 33/33 entries covered, 0 `UNREACHED`, 0 `ORPHAN`. The same pass also
 checks the work tile, work cooldown cut, bank read/deposit/withdraw, town
 chapter mark page open/close, gather ground pile `take`, and the extra wild
 surge creature tile. Any missing map, non-walkable exit/spawn/interactive/rest
