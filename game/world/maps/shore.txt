@@ -1,5 +1,6 @@
 # name: shore
 # time: day
+# rest: 17 10
 # legend: g grass
 # legend: . ground
 # legend: ~ water

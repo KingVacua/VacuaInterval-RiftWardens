@@ -1247,6 +1247,10 @@ func _use_interactive(id: String) -> bool:
         if not line.begins_with("you light the "):
             _fail("interactive " + id + " did not light: " + line)
             return false
+    elif kind == "discover":
+        if line != String(entry.get("description", "")):
+            _fail("interactive " + id + " did not return its discovery description: " + line)
+            return false
     _cover("interactives.json", id)
     return true
 

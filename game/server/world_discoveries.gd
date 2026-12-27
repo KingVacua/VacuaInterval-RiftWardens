@@ -14,9 +14,22 @@ const BEATEN_WORD := "beaten"
 const BOTH_WORDS := "met and beaten"
 const UNKNOWN_PREFIX := "Still unknown: "
 const UNKNOWN_NONE := "none"
+const AREA_WORD := "found"
 
 
-static func build(character: Dictionary, kinds: Array) -> Dictionary:
+## Strips the PLACEHOLDER: marker from a display name for plain output.
+static func display_name(raw: String) -> String:
+	var text := raw.strip_edges()
+	if text.begins_with("PLACEHOLDER:"):
+		text = text.substr("PLACEHOLDER:".length()).strip_edges()
+	return text
+
+
+## Builds the viewing player's discoveries view. The creature kinds give the
+## met/beaten rows and the Still unknown line. Extra area kinds (a landmark
+## discovery) appear as one plain found line only after the character has
+## recorded them, so an unseen area discovery is never named as a creature.
+static func build(character: Dictionary, kinds: Array, area_kinds: Array = []) -> Dictionary:
 	var state: Dictionary = Discoveries.state_of(character)
 	var rows: Array = []
 	var unknown: Array = []
@@ -54,6 +67,28 @@ static func build(character: Dictionary, kinds: Array) -> Dictionary:
 			)
 		)
 		lines.append(line)
+	for raw_extra: Variant in area_kinds:
+		if typeof(raw_extra) != TYPE_DICTIONARY:
+			continue
+		var extra: Dictionary = raw_extra
+		var extra_id := String(extra.get("id", ""))
+		if extra_id.is_empty():
+			continue
+		var extra_state: Dictionary = state.get(extra_id, {})
+		if not bool(extra_state.get("seen", false)):
+			continue
+		var extra_name := display_name(String(extra.get("name", extra_id)))
+		var extra_line := "%s: %s." % [extra_name, AREA_WORD]
+		rows.append(
+			{
+				"kind": extra_id,
+				"name": extra_name,
+				"seen": true,
+				"beaten": false,
+				"line": extra_line,
+			}
+		)
+		lines.append(extra_line)
 	var unknown_text := UNKNOWN_NONE
 	if not unknown.is_empty():
 		unknown_text = ", ".join(PackedStringArray(unknown))

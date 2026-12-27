@@ -629,11 +629,24 @@
       "PLACEHOLDER wood campfire",
       "PLACEHOLDER shore lever",
       "PLACEHOLDER shore gate",
-      "PLACEHOLDER shore campfire"
+      "PLACEHOLDER shore campfire",
+      "PLACEHOLDER shore standing stone"
     ],
     "placeholders": "every interactive id, kind, map, tile, label, description, effect, item and number in interactives.json is PLACEHOLDER for Jermont to tune; labels and descriptions start with PLACEHOLDER:",
-    "kinds": ["sign", "door", "chest", "well", "campfire", "lever", "gate"],
-    "effect_kinds": ["read_text", "open_close", "open", "close", "take_once", "rest_bonus", "light"],
+    "kinds": ["sign", "door", "chest", "well", "campfire",     "lever",
+    "gate",
+    "landmark"
+  ],
+  "effect_kinds": [
+    "read_text",
+    "open_close",
+    "open",
+    "close",
+    "take_once",
+    "rest_bonus",
+    "light",
+    "discover"
+  ],
     "reach": "the same 4-tile x-plus-y rule as the shop (WorldInteractives.INTERACTIVE_DISTANCE = 4); the player and the interactive must be on the same map; at gap 4 use works and at gap 5 it is refused with too far to use",
     "actions": ["use", "use_interactive", "interact"],
     "payload": "one string id or target key only; extra keys are refused with the server owns the world objects line; a missing, non-string or unknown id is refused with no such interactive",
@@ -643,7 +656,8 @@
       "open_close": "door, gate or lever with mode toggle, open or close and starts_open; toggle flips open/closed, open refuses when already open and close refuses when already closed; state saves under interactive_state.json and survives restart",
       "take_once": "chest with item and positive whole count; adds that item count to the holding character and party carried items if absent; each character can take the chest once, saved in character interactive_taken; another character may still take the same chest once",
       "rest_bonus": "well or campfire with positive whole health; heals that amount up to full health, refuses at full health with the existing rest line, and a character can take the rest bonus from the same interactive only once per game clock minute; saves the character party health and interactive_rest",
-      "light": "campfire or light object with positive radius and starts_lit; lights it once, refuses already lit; state saves under interactive_state.json and survives restart"
+      "light": "campfire or light object with positive radius and starts_lit; lights it once, refuses already lit; state saves under interactive_state.json and survives restart",
+      "discover": "landmark with a non-empty discovery id; records the discovery through progress/discoveries.gd on first use, gives its existing discovery reward once, writes one journal row on the character, and returns the landmark description; repeat uses return the description and change nothing"
     },
     "rules": "the server loads and validates the whole file before start: malformed JSON, missing interactives array, unknown keys, huge file, non-string text, kind and effect mismatch, unknown kind, map, tile, item or effect, blocked tile, exit tile, creature spawn tile, duplicate id or shared tile, non-placeholder label or description, out-of-range or non-positive number stops server start with clear interactive errors; every refusal changes nothing; every interactive use is refused while a fight is open or a town service is busy; no interactive grant lines are written",
     "saved": {
