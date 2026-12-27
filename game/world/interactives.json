@@ -1,5 +1,5 @@
 {
-  "note": "PLACEHOLDER: World interactive objects for Jermont to rename and tune. Every id, kind, map id, tile, label, description, effect and number here is placeholder data. Allowed kinds are sign, door, chest, well, campfire, lever and gate. Allowed effect kinds are read_text, open_close (with mode toggle, open or close), open, close, take_once, rest_bonus and light. Labels and descriptions start with PLACEHOLDER: and remain plain server lines.",
+  "note": "PLACEHOLDER: World interactive objects for Jermont to rename and tune. Every id, kind, map id, tile, label, description, effect and number here is placeholder data. Allowed kinds are sign, door, chest, well, campfire, lever, gate and landmark. Allowed effect kinds are read_text, open_close (with mode toggle, open or close), open, close, take_once, rest_bonus, light and discover. Labels and descriptions start with PLACEHOLDER: and remain plain server lines.",
   "interactives": [
     {
       "id": "PLACEHOLDER town sign",
@@ -130,6 +130,16 @@
       "label": "PLACEHOLDER: Shore Campfire",
       "description": "PLACEHOLDER: A campfire near the shore.",
       "effect": {"kind": "rest_bonus", "health": 1}
+    },
+    {
+      "id": "PLACEHOLDER shore standing stone",
+      "kind": "landmark",
+      "map": "shore",
+      "x": 7,
+      "y": 6,
+      "label": "PLACEHOLDER: Shore Standing Stone",
+      "description": "PLACEHOLDER: A standing stone at the water's edge. You look closely and find a mark cut into its face.",
+      "effect": {"kind": "discover", "discovery": "shore standing stone"}
     }
   ]
 }

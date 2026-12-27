@@ -452,6 +452,28 @@ jobs:
             exit 1
           fi
           echo "The palette loads, the town loads, depth and light hold, a path goes around a wall, a teleport is refused."
+      - name: Shore playthrough check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/shore_playthrough_check.gd > shore.log 2>&1
+          code=$?
+          set -e
+          cat shore.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Shore playthrough check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "SHORE PLAYTHROUGH OK" shore.log; then
+            echo "::error title=Shore playthrough check failed::the log has no SHORE PLAYTHROUGH OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" shore.log; then
+            echo "::error title=Shore playthrough check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The shore is reachable from town, the standing stone pays once and shows in the journal, the shore rest tile heals, the way back is clear, and the shore place survives reconnect and restart."
       - name: Art check (blocking)
         shell: bash
         run: |

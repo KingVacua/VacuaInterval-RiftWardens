@@ -229,7 +229,7 @@ map panel only shows what the server sends.
 
 ## Travel between the five areas
 
-There are five areas at present. These are current placeholder names:
+There are six areas at present. These are current placeholder names:
 
 - `PLACEHOLDER: Town` (`town`): the safe home area with the chapter mark, rest
   spot, work spot, shop, door and chest.
@@ -237,7 +237,7 @@ There are five areas at present. These are current placeholder names:
 - `PLACEHOLDER: Market Lane` (`market_lane`): the market, well, sign and gate.
 - `PLACEHOLDER: The Wood` (`wood`): the wood with a chest, lever and campfire.
 - PLACEHOLDER: The Mill Yard (`mill_yard`): the safe mill yard with wall, roof and tree height fields.
-- `PLACEHOLDER: The Shore` (`shore`): the shore with a gate, lever and campfire.
+- `PLACEHOLDER: The Shore` (`shore`): the shore with a gate, lever, campfire and standing stone landmark.
 
 Walk onto an exit tile to travel to the next area. You arrive at the matching
 return exit tile. Two players cannot arrive on the same return tile at the same
@@ -270,14 +270,18 @@ Current placeholder kinds:
   changes it or the server restarts.
 - **Campfire or well**: some give back health; the wood campfire can be lit.
   A lit campfire stays lit for everyone and is saved with the world.
-- **Rest spot**: the town rest spot at `14, 14` lets you rest.
+- **Rest spot**: the town rest spot at `14, 14` and the shore rest spot at `17, 10` let you rest.
+- **Landmark**: look closely at the shore standing stone inside reach. The first
+  look records a discovery in your journal and pays its discovery reward once.
+  Later looks repeat the line and pay nothing. A landmark refuses use from
+  another area, from too far away, or during a fight.
 
 ## Rest
 
-Stand on the town rest tile and type `rest` or press `R`. The server heals you
+Stand on a rest tile and type `rest` or press `R`. The server heals you
 a little at a time while you rest. Rest stops when you are at full health or
 when you move, type another command, trade, bank or work. Rest only works in
-Town and does not raise skills.
+Town and on the Shore and does not raise skills.
 
 ## Work
 

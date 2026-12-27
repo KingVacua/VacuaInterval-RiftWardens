@@ -21,8 +21,8 @@ const MAX_REST_HEALTH := 1000
 const MAX_LIGHT_RADIUS := 64
 ## Same reach rule as the shop: the sum of the x and y tile gaps, at most 4.
 const INTERACTIVE_DISTANCE := 4
-const KINDS := ["sign", "door", "chest", "well", "campfire", "lever", "gate"]
-const EFFECT_KINDS := ["read_text", "open_close", "open", "close", "take_once", "rest_bonus", "light"]
+const KINDS := ["sign", "door", "chest", "well", "campfire", "lever", "gate", "landmark"]
+const EFFECT_KINDS := ["read_text", "open_close", "open", "close", "take_once", "rest_bonus", "light", "discover"]
 const KIND_EFFECTS := {
 	"sign": ["read_text"],
 	"door": ["open_close", "open", "close"],
@@ -31,6 +31,7 @@ const KIND_EFFECTS := {
 	"chest": ["take_once"],
 	"well": ["rest_bonus"],
 	"campfire": ["rest_bonus", "light"],
+	"landmark": ["discover"],
 }
 const TOP_KEYS := ["note", "interactives"]
 const ENTRY_KEYS := ["id", "kind", "map", "x", "y", "label", "description", "effect"]
@@ -42,6 +43,7 @@ const EFFECT_KEYS := {
 	"take_once": ["kind", "item", "count"],
 	"rest_bonus": ["kind", "health"],
 	"light": ["kind", "radius", "starts_lit"],
+	"discover": ["kind", "discovery"],
 }
 const BAD_TARGET_LINE := "no such interactive"
 const WRONG_MAP_LINE := "that is not on this map"
@@ -276,6 +278,12 @@ func _load_entry(
 					starts_lit = bool(effect.get("starts_lit", false))
 			clean_effect["radius"] = maxi(1, mini(MAX_LIGHT_RADIUS, int(effect.get("radius", 3))))
 			clean_effect["starts_lit"] = starts_lit
+		"discover":
+			var raw_discovery: Variant = effect.get("discovery", null)
+			var discovery_id := String(raw_discovery).strip_edges() if typeof(raw_discovery) == TYPE_STRING else ""
+			if discovery_id.is_empty() or not _plain_text(discovery_id, 80):
+				errors.append("interactive discover needs a discovery id: " + entry_id)
+			clean_effect["discovery"] = discovery_id
 	var entry := {
 		"id": entry_id,
 		"kind": kind,

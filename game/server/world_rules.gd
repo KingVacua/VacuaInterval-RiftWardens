@@ -610,6 +610,15 @@ func start(path: String, save_path := "") -> bool:
 		errors.append("town rest tile does not match world_rest REST_TILE")
 		_abort_start()
 		return false
+	for rest_map_id: String in WorldRest.REST_TILES:
+		var rest_map = _map_of(rest_map_id)
+		var rest_want: Vector2i = WorldRest.REST_TILES[rest_map_id]
+		if rest_map == null or rest_map.rest != rest_want:
+			errors.append(
+				rest_map_id + " rest tile does not match world_rest REST_TILES"
+			)
+			_abort_start()
+			return false
 	trainer_conf = {}
 	var trainer_text := FileAccess.get_file_as_string(TRAINER)
 	if not trainer_text.is_empty():
@@ -852,7 +861,9 @@ func view(name: String) -> Dictionary:
 		"skills":
 		WorldSkills.build(party, character, skills, progress_config, now_time),
 		"discoveries":
-		WorldDiscoveries.build(character, creatures.plain_kinds() if creatures != null else []),
+		WorldDiscoveries.build(
+			character, creatures.plain_kinds() if creatures != null else [], _area_discovery_kinds()
+		),
 		"you": {"x": int(p.get("x", 0)), "y": int(p.get("y", 0))},
 		"path": _tiles_json(p.get("path", [])),
 		"marked": {"x": here_map.mark.x, "y": here_map.mark.y} if here_map != null else {},
@@ -4357,6 +4368,26 @@ func _note_creature_discovery(name: String, kind_id: String, event: String) -> v
 	_write_grant(name, ["discovery " + kind_id + " " + event], "creature discovery")
 
 
+## Extra area discovery kinds from discover interactives, so the player's own
+## discoveries view can show a found landmark beside the creature kinds.
+func _area_discovery_kinds() -> Array:
+	var out: Array = []
+	if interactives == null:
+		return out
+	for raw_entry: Variant in interactives.entries:
+		var entry: Dictionary = raw_entry
+		var effect: Dictionary = entry.get("effect", {})
+		if String(effect.get("kind", "")) != "discover":
+			continue
+		out.append(
+			{
+				"id": String(effect.get("discovery", "")),
+				"name": String(entry.get("label", "")),
+			}
+		)
+	return out
+
+
 ## The player's own plain discoveries view. It works in town and wild, is
 ## refused during an open fight round that waits for a move pick like skills,
 ## and follows the rest rule because the dispatcher ends rest first.
@@ -4839,6 +4870,29 @@ func _use_interactive(name: String, payload: Dictionary) -> Dictionary:
 			interactives.set_lit(target, true)
 			line = "you light the " + label
 			changed = true
+		"discover":
+			var discovery_id := String(effect.get("discovery", ""))
+			var role := String(p.get("role", ""))
+			var character: Dictionary = Method.character(party, role)
+			var recorded: Dictionary = Discoveries.record(
+				character, discovery_id, "seen", discoveries_config, progress_config
+			)
+			if bool(recorded.get("changed", false)):
+				if typeof(character.get("journal", null)) != TYPE_ARRAY:
+					character["journal"] = []
+				var journal: Array = character["journal"]
+				journal.append(
+					{
+						"act": String(entry.get("description", "")),
+						"became": WorldDiscoveries.display_name(label),
+						"kind": "discovery",
+						"id": discovery_id,
+					}
+				)
+				character["journal"] = journal
+				_write_grant(name, ["discovery " + discovery_id + " seen"], "area discovery")
+				changed = true
+			line = String(entry.get("description", ""))
 		_:
 			return _no_change(name, WorldInteractives.BAD_TARGET_LINE)
 	p["line"] = line
@@ -6228,13 +6282,11 @@ func set_training_seed(value: int) -> void:
 func _at_rest(name: String) -> bool:
 	if not players.has(name):
 		return false
-	if _map_of_player(name) != TOWN_MAP:
+	var tile: Vector2i = WorldRest.rest_tile_for(_map_of_player(name))
+	if tile.x < 0 or tile.y < 0:
 		return false
 	var p: Dictionary = players[name]
-	return (
-		int(p.get("x", -1)) == WorldRest.REST_TILE.x
-		and int(p.get("y", -1)) == WorldRest.REST_TILE.y
-	)
+	return int(p.get("x", -1)) == tile.x and int(p.get("y", -1)) == tile.y
 
 
 func _end_rest(name: String) -> bool:
@@ -6273,11 +6325,11 @@ func _rest_block_line(name: String) -> String:
 	return _town_busy_line(name)
 
 
-## Starts or stays in resting on the town rest tile. A refusal never changes
-## health or position, and rest never works on the wild map.
+## Starts or stays in resting on a rest tile. A refusal never changes
+## health or position, and rest only works on a map that has a rest spot.
 func _rest_at_spot(name: String) -> Dictionary:
 	var p: Dictionary = players[name]
-	if _map_of_player(name) != TOWN_MAP or not _at_rest(name):
+	if not _at_rest(name):
 		return _no_change(name, WorldRest.NO_REST_LINE)
 	var busy := _rest_block_line(name)
 	if not busy.is_empty():

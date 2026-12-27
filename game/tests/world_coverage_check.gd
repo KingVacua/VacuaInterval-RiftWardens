@@ -534,6 +534,7 @@ func _drive_world() -> void:
     _use_interactive("PLACEHOLDER shore campfire")
     _use_spawn("shore", "wild creature 1", 0, -1, "m2")
     _use_interactive("PLACEHOLDER shore lever")
+    _use_interactive("PLACEHOLDER shore standing stone")
     _travel("shore", "wood")
     # Wood to wild and wild to town complete the wood->wild and wild->town exits.
     _travel("wood", "wild")
