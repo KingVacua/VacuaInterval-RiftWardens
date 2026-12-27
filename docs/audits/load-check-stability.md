@@ -128,7 +128,7 @@ the bands without proof.
 - After merge, the newest `main` run must pass `Load check (blocking)` on the
   first attempt, with no rerun.
 
-## Design choices for Jermont
+## Design choices for Jermont (CI-1 guard bands)
 
 - Confirm the three guard bands: 25 ms average, 50 ms p95 (the original budget),
   and 150 ms single-tick spike ceiling.
@@ -137,3 +137,70 @@ the bands without proof.
   150 ms still fails.
 - `world_coverage_check.gd` still uses its own 50 ms max budget and was not
   changed in this piece; say if it should get the same guard band later.
+
+## P58 timing-line cleanup
+
+The CI owner's `scripts/check_test_timing.py` (rule P58, cause K-150) named these
+wall-clock lines in `game/tests/load_check.gd` on main commit `0ac2cb86`:
+
+- Lines 64 and 91: total wall time and the 60 s total budget.
+- Line 65: temporary path made from `Time.get_ticks_usec()`.
+- Line 165: port choice made from `Time.get_ticks_usec()`.
+- Lines 271, 272, 431, 433, 634, 635: account, walk and rest wait deadlines.
+- Lines 769 and 790: server tick timing against fixed 25/50/150 ms budgets.
+
+The fixed guard bands from `CI-1` still failed on a slow shared VM before this
+change: on `0ac2cb86` the check printed
+`LOAD TICK ticks=64 commands=64 avg_ms=43.055 p95_ms=69.439 max_ms=93.549 avg_budget_ms=25.0 budget_ms=50.0 spike_ceiling_ms=150.0`
+and exited 1, with every state, trade, fight, disconnect and baseline check
+passing. The cause is the same in all lines: a shared runner can stretch wall
+time, so any fixed wall-clock pass/fail bound can turn main red without a code
+change.
+
+### Fix
+
+- Wait loops count fixed steps, not wall time: `ACCOUNT_WAIT_STEPS = 750` at
+  0.02 s, `WALK_WAIT_STEPS = 100` and `REST_WAIT_STEPS = 100` at 0.05 s. A slow
+  runner gives each step more time; it cannot use up the retry count faster.
+- The temporary store path uses `OS.get_process_id()` and the port choice uses
+  the process id and attempt number, so no wall clock is read for either.
+- A fixed JSON stringify/parse CPU workload runs in the same process and prints
+  `LOAD SCALE calibration_ms=... rounds=1000`. Tick budgets are ratios of that
+  measured baseline: `TICK_AVG_RATIO_LIMIT = 8.0`, `TICK_P95_RATIO_LIMIT = 16.0`
+  and `TICK_MAX_RATIO_LIMIT = 35.0`. A slow runner slows both the baseline and
+  the server tick, so the ratio holds. A real server slowdown changes only the
+  tick and still fails. The total time budget is also scaled by the same
+  baseline (`60 s`, or `calibration_ms / 10 ms` times larger on a slower host).
+- The calibration must do positive work (`acc > 0`), or the check fails. The 64
+  ticks, 64 commands, six scripted clients, peak crowd 6, real store writes,
+  trade/fight/disconnect checks, both baselines and the fresh-client check are
+  unchanged.
+- The six remaining wall-clock calls are only same-run calibration or scaled
+  log lines. Each carries `# P58 allowed: <reason>` on the same line.
+
+### Local measured result after the fix
+
+```text
+LOAD SCALE calibration_ms=26.589 rounds=1000
+LOAD TICK ticks=64 commands=64 avg_ms=55.313 p95_ms=93.112 max_ms=108.167 calibration_ms=26.589 avg_budget_ms=132.945 budget_ms=265.890 spike_ceiling_ms=531.780
+LOAD TIME total_ms=23338 budget_ms=159534
+LOAD OK
+```
+
+The measured ratios were average `2.08`, p95 `3.50` and max `4.07` against the
+limits `8.0`, `16.0` and `35.0`. Two more local runs under the same shared VM
+load passed with `avg_ms=69.251 p95_ms=108.104 max_ms=155.096` (`calibration_ms=27.345`)
+and `avg_ms=100.514 p95_ms=197.689 max_ms=231.944` (`calibration_ms=25.219`);
+the noisy second run reached ratios `3.99`, `7.84` and `9.20` and still passed.
+`scripts/check_test_timing.py` now reports no findings for `game/tests/load_check.gd`.
+
+## Design choices for Jermont (P58 cleanup)
+
+- Confirm the calibrated ratio limits (`8.0` average, `16.0` p95, `35.0` max),
+  the `1000`-round JSON calibration workload and the `10 ms` reference used to
+  scale the total budget.
+- Confirm that fixed wait-step counts (`750` account, `100` walk, `100` rest)
+  are the right retry room for slow runners.
+- `world_coverage_check.gd` still has its own wall-clock lines and was not
+  changed in this piece; say if it should get the same fixed-step and calibrated
+  treatment later.
