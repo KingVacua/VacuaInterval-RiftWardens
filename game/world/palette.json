@@ -8,6 +8,8 @@
 		"wall": "#7a5c46",
 		"wall_top": "#9a7658",
 		"water": "#2c5a6e",
+		"sand": "#c9b27a",
+		"rock": "#6f6a62",
 		"grass": "#46743e",
 		"door": "#b07a3a",
 		"window": "#f0c860",

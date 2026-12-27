@@ -32,8 +32,12 @@ const SettingsScreenScene := preload("res://controls/settings_screen.tscn")
 const CameraRig := preload("res://world/camera_rig.gd")
 
 const TOWN_MAP_PATH := "res://world/maps/town.txt"
+const AREAS_PATH := "res://world/areas.json"
 const INTERIOR_MAP := "interior"
 const INTERIOR_MAP_PATH := "res://world/interior.txt"
+## The same x-plus-y reach the server uses for world interactive objects.
+const INTERACTIVE_REACH := 4
+const TOWN_GROUND_COLOUR := Color(0.23, 0.32, 0.18, 1.0)
 const PROMPT_FONT_SIZE := 30
 ## Model file stems that fill a named town art slot instead of loading as a
 ## free drop-in model under the Models node.
@@ -143,6 +147,10 @@ var current_map := "town"
 ## The town actions the server sent for the current map, and the reach.
 var town_actions: Array = []
 var town_action_radius := 0
+## The near interactive objects from the server view for the current map.
+var near_interactives: Array = []
+## Area id -> map file path read from areas.json.
+var _area_map_paths: Dictionary = {}
 ## The training targets the server sent for the current map, and their reach.
 var training_targets: Array = []
 var training_radius := 0
@@ -428,16 +436,18 @@ func apply_server_view(view: Dictionary) -> void:
 		return
 	server_controlled = true
 	var map_value := String(view.get("map", ""))
-	if not map_value.is_empty() and map_value != current_map:
-		current_map = INTERIOR_MAP if map_value == INTERIOR_MAP else "town"
+	if not map_value.is_empty() and map_value != current_map and _is_known_map(map_value):
+		current_map = map_value
 		_apply_town_actions(view.get("town_actions", null), int(view.get("town_action_radius", 0)))
 		_rebuild_town()
 		_apply_training(view)
 		_apply_look()
+		_apply_interactives(view)
 		_update_prompt()
 	else:
 		_apply_town_actions(view.get("town_actions", null), int(view.get("town_action_radius", 0)))
 		_apply_training(view)
+		_apply_interactives(view)
 	var name_value := String(view.get("name", ""))
 	if not name_value.is_empty():
 		server_name = name_value
@@ -480,6 +490,85 @@ func _apply_town_actions(raw: Variant, reach: int) -> void:
 	if town_holder != null and town != null:
 		_rebuild_actors()
 	_update_prompt()
+
+
+## Takes the near interactive objects and the discovery rows from the server
+## view. Gate and lever open states and landmark rune glow follow the server
+## data; no state is invented here.
+func _apply_interactives(view: Dictionary) -> void:
+	near_interactives = []
+	var raw_near: Variant = view.get("interactives", null)
+	if typeof(raw_near) == TYPE_ARRAY:
+		for raw_entry: Variant in raw_near:
+			if typeof(raw_entry) != TYPE_DICTIONARY:
+				continue
+			var data: Dictionary = raw_entry
+			var entry_id := String(data.get("id", ""))
+			if entry_id.is_empty():
+				continue
+			var kind := String(data.get("kind", ""))
+			var state := String(data.get("state", ""))
+			near_interactives.append(
+				{
+					"id": entry_id,
+					"kind": kind,
+					"x": int(data.get("x", -1)),
+					"y": int(data.get("y", -1)),
+					"label": String(data.get("label", "")),
+					"state": state,
+					"description": String(data.get("description", "")),
+				}
+			)
+			if town != null and is_instance_valid(town) and kind in ["gate", "lever", "door"]:
+				town.set_interactive_state(entry_id, state == "open")
+	var found_ids: Dictionary = {}
+	var raw_facts: Variant = view.get("discoveries", null)
+	if typeof(raw_facts) == TYPE_DICTIONARY:
+		var raw_rows: Variant = (raw_facts as Dictionary).get("rows", null)
+		if typeof(raw_rows) == TYPE_ARRAY:
+			for raw_row: Variant in raw_rows:
+				if typeof(raw_row) != TYPE_DICTIONARY:
+					continue
+				var row: Dictionary = raw_row
+				if bool(row.get("seen", false)):
+					found_ids[String(row.get("kind", ""))] = true
+	if town != null and is_instance_valid(town):
+		town.apply_discoveries(found_ids)
+
+
+## Reads the area map paths from areas.json once, so any server area map can
+## be drawn in 3D without a hardcoded map list.
+func _load_area_map_paths() -> void:
+	if not _area_map_paths.is_empty():
+		return
+	_area_map_paths[INTERIOR_MAP] = INTERIOR_MAP_PATH
+	if not FileAccess.file_exists(AREAS_PATH):
+		return
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(AREAS_PATH)) != OK:
+		return
+	if typeof(json.data) != TYPE_DICTIONARY:
+		return
+	var raw_areas: Variant = (json.data as Dictionary).get("areas", null)
+	if typeof(raw_areas) != TYPE_ARRAY:
+		return
+	for raw_area: Variant in raw_areas:
+		if typeof(raw_area) != TYPE_DICTIONARY:
+			continue
+		var area: Dictionary = raw_area
+		var area_id := String(area.get("id", ""))
+		var file_path := String(area.get("file", ""))
+		if not area_id.is_empty() and not file_path.is_empty():
+			_area_map_paths[area_id] = file_path
+
+
+func _map_path_for(map_id: String) -> String:
+	_load_area_map_paths()
+	return String(_area_map_paths.get(map_id, ""))
+
+
+func _is_known_map(map_id: String) -> bool:
+	return not _map_path_for(map_id).is_empty()
 
 
 ## Takes the server training targets, reach and combat log for the current
@@ -686,6 +775,16 @@ func interact_key_label() -> String:
 	return "E"
 
 
+## The plain action text for one server interactive kind, after the key.
+static func interactive_action_text(kind: String, display: String) -> String:
+	match kind:
+		"landmark":
+			return "Examine the " + display
+		"campfire":
+			return "Rest at the " + display
+	return "Use the " + display
+
+
 ## The plain action text for one server action entry.
 static func action_text_of(entry: Dictionary) -> String:
 	var kind := String(entry.get("kind", ""))
@@ -719,6 +818,14 @@ func attack_key_label() -> String:
 
 ## The full prompt line, for example "E: Talk to Townsperson 1".
 func prompt_text_for(entry: Dictionary) -> String:
+	if String(entry.get("kind", "")) == "interactive":
+		return (
+			interact_key_label()
+			+ ": "
+			+ interactive_action_text(
+				String(entry.get("interactive_kind", "")), String(entry.get("name", ""))
+			)
+		)
 	if String(entry.get("kind", "")) == "training":
 		var target_name := training_display_name(String(entry.get("name", "target")))
 		var extra := ""
@@ -770,6 +877,9 @@ func current_interaction() -> Dictionary:
 		"training":
 			action = "training_strike"
 			payload = {"beat": "light", "target": String(active_action.get("id", ""))}
+		"interactive":
+			action = "use_interactive"
+			payload = {"id": String(active_action.get("id", ""))}
 		_:
 			return {}
 	return {
@@ -820,6 +930,26 @@ func _update_prompt() -> void:
 					"y": tile.y,
 				}
 				best_gap = gap
+	if not near_interactives.is_empty():
+		for raw: Variant in near_interactives:
+			var entry: Dictionary = raw
+			var tile := Vector2i(int(entry.get("x", -1)), int(entry.get("y", -1)))
+			if tile.x < 0 or tile.y < 0:
+				continue
+			var gap := absi(tile.x - _server_tile.x) + absi(tile.y - _server_tile.y)
+			if gap > INTERACTIVE_REACH or gap >= best_gap:
+				continue
+			best = {
+				"id": String(entry.get("id", "")),
+				"kind": "interactive",
+				"interactive_kind": String(entry.get("kind", "")),
+				"name": training_display_name(String(entry.get("label", ""))),
+				"label": String(entry.get("label", "")),
+				"state": String(entry.get("state", "")),
+				"x": tile.x,
+				"y": tile.y,
+			}
+			best_gap = gap
 	if best.is_empty():
 		active_action = {}
 		prompt_label.visible = false
@@ -1014,8 +1144,11 @@ func _rebuild_town() -> void:
 	town = Town3D.new()
 	town.name = "TownLayout"
 	town_holder.add_child(town)
-	var map_path := INTERIOR_MAP_PATH if current_map == INTERIOR_MAP else TOWN_MAP_PATH
-	town.build(map_path, model_dir)
+	var map_path := _map_path_for(current_map)
+	if map_path.is_empty():
+		map_path = TOWN_MAP_PATH
+	town.build(map_path, model_dir, current_map)
+	_apply_map_theme()
 	if settings != null:
 		town.apply_look(String(settings.get_value("world_light")))
 	_rebuild_actors()
@@ -1035,6 +1168,23 @@ func _rebuild_town() -> void:
 		)
 		town_placeholder_lines.append(line)
 		print(line)
+
+
+## Tints the ground plane and horizon for the current map. The town keeps the
+## plain green ground; the shore uses a sand-tinted ground from the palette.
+func _apply_map_theme() -> void:
+	var colour := TOWN_GROUND_COLOUR
+	if town != null and is_instance_valid(town):
+		colour = town.theme_ground_colour
+	for mesh_node: MeshInstance3D in [ground_mesh, horizon_mesh]:
+		if mesh_node == null:
+			continue
+		var active: Material = mesh_node.get_active_material(0)
+		var material := StandardMaterial3D.new()
+		if active is StandardMaterial3D:
+			material = (active as StandardMaterial3D).duplicate() as StandardMaterial3D
+		material.albedo_color = colour
+		mesh_node.set_surface_override_material(0, material)
 
 
 ## Rebuilds the simple 3D townsperson figures at the server action tiles. Only

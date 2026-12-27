@@ -11,7 +11,10 @@ The shots use a fixed random seed (44), fixed player tiles and fixed camera
 settings, so repeated renders give the same pictures. The town is built from
 the same map data as the 2D town view: roads, pavements, grass, water, box
 buildings with roofs and lit windows, fences, lamp posts, trees, props and a
-square marker at the map mark tile, all on the 60 by 60 metre playable ground. The day look uses a warm sun at rotation
+square marker at the map mark tile, all on the 60 by 60 metre playable ground.
+The shore shots come from the shore map and the server data: sand and rock
+beside the water, the standing stone, the gate and lever, the rest spot and the
+exit arches, drawn on the same ground plane. The day look uses a warm sun at rotation
 (-38, -52, 0) degrees with shadows on and a low side angle for long shadows.
 The night look uses dark blue ambient light, warm lamp pools, lit windows and a
 low sun for long shadows. The camera field of view is 75 degrees in every shot.
@@ -280,6 +283,106 @@ mouse wheel, keyboard and gamepad.
 - Camera pitch: 20 degrees down
 - Camera yaw: 0 degrees
 - Look height: 1.3 m above the ground
+
+### Shore from the arrival path
+
+![The shore from the arrival path with the standing stone in view](3d-shore-arrival.png)
+
+The shore from the arrival path: sand and rock beside the water, the water edge
+beside the shore path, rock outcrops in the shallows and the standing stone in
+view. The map is the same data as the 2D shore view.
+
+- Town lighting: Day
+- Camera distance: 12 m
+- Camera pitch: 24 degrees down
+- Camera yaw: 38 degrees
+- Look height: 1.5 m above the ground
+- Camera height: about 7.4 m above the ground
+
+### Standing stone up close
+
+![The shore standing stone up close with the examine prompt](3d-shore-stone-close.png)
+
+The shore standing stone at its map tile up close: a tall weathered monolith
+with a soft rune on its face and the examine prompt on screen, from the server
+interactive data.
+
+- Town lighting: Day
+- Camera distance: 6 m
+- Camera pitch: 12 degrees down
+- Camera yaw: 12 degrees
+- Look height: 2 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### Shore rest spot
+
+![The shore rest spot at its map rest tile](3d-shore-rest.png)
+
+The shore rest spot at the map rest tile: a clear bed mark with frame, blanket
+and pillow, the same mark as the town rest spot, beside the shore campfire.
+
+- Town lighting: Day
+- Camera distance: 8 m
+- Camera pitch: 24 degrees down
+- Camera yaw: 8 degrees
+- Look height: 1.2 m above the ground
+- Camera height: about 5.5 m above the ground
+
+### Shore gate closed
+
+![The shore gate closed with its bars across the opening](3d-shore-gate-closed.png)
+
+The shore gate closed as the server view says: the bars span the opening
+between the posts and the use prompt names the gate.
+
+- Town lighting: Day
+- Camera distance: 8 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 175 degrees
+- Look height: 1.2 m above the ground
+- Camera height: about 4.9 m above the ground
+
+### Shore gate open
+
+![The shore gate after the server opened it](3d-shore-gate-open.png)
+
+The shore gate after the server opened it: the bars swing aside and the
+opening is clear.
+
+- Town lighting: Day
+- Camera distance: 8 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 175 degrees
+- Look height: 1.2 m above the ground
+- Camera height: about 4.9 m above the ground
+
+### Standing stone after the discovery
+
+![The shore standing stone after the server discovery](3d-shore-stone-found.png)
+
+The standing stone after the server discovery: the rune glows bright and the
+examine prompt is still shown. The server answer line names the discovery.
+
+- Town lighting: Day
+- Camera distance: 6 m
+- Camera pitch: 12 degrees down
+- Camera yaw: 12 degrees
+- Look height: 2 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### View back toward town
+
+![The view back toward town from the shore path](3d-shore-back-to-town.png)
+
+The view back toward town from the shore path: the ground path, the town exit
+arch and its plain label, with the water and shore edge beside the path.
+
+- Town lighting: Day
+- Camera distance: 12 m
+- Camera pitch: 22 degrees down
+- Camera yaw: -146 degrees
+- Look height: 1.5 m above the ground
+- Camera height: about 7.0 m above the ground
 
 ## Use your own models
 

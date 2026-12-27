@@ -38,6 +38,13 @@ SHOT_NAMES = [
     "3d-settings-controls.png",
     "3d-settings-display.png",
     "3d-manual.png",
+    "3d-shore-arrival.png",
+    "3d-shore-stone-close.png",
+    "3d-shore-rest.png",
+    "3d-shore-gate-closed.png",
+    "3d-shore-gate-open.png",
+    "3d-shore-stone-found.png",
+    "3d-shore-back-to-town.png",
 ]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_BYTES = 4096

@@ -14,7 +14,7 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 19" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 25" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const MapLoader := preload("res://world/map.gd")
@@ -23,6 +23,7 @@ const WorldRules := preload("res://server/world_rules.gd")
 const SkillsPanelScene := preload("res://rpg/skills_panel.tscn")
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN_MAP_PATH := "res://world/maps/town.txt"
+const SHORE_MAP := "shore"
 const SIZE := Vector2i(1280, 720)
 const SETTLE_FRAMES := 10
 ## Fixed random seed. The shots use no random input, and the seed keeps that
@@ -254,6 +255,99 @@ const SHOTS := [
 		"map": "town",
 		"manual_shot": true,
 	},
+	{
+		"name": "3d-shore-arrival",
+		"caption": "The shore from the arrival path: sand beside water, rock outcrops and the standing stone in view.",
+		"players": [{"name": "Ash", "x": 10, "y": 10}],
+		"you": Vector2i(10, 10),
+		"distance": 12.0,
+		"pitch": 24.0,
+		"yaw": 38.0,
+		"look_height": 1.5,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+	},
+	{
+		"name": "3d-shore-stone-close",
+		"caption": "The shore standing stone up close: a tall weathered monolith with a soft rune and the examine prompt.",
+		"players": [{"name": "Ash", "x": 7, "y": 7}],
+		"you": Vector2i(7, 7),
+		"distance": 6.0,
+		"pitch": 12.0,
+		"yaw": 12.0,
+		"look_height": 2.0,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+	},
+	{
+		"name": "3d-shore-rest",
+		"caption": "The shore rest spot at its map rest tile: a clear bed mark beside the shore campfire.",
+		"players": [{"name": "Ash", "x": 17, "y": 11}],
+		"you": Vector2i(17, 11),
+		"distance": 8.0,
+		"pitch": 24.0,
+		"yaw": 8.0,
+		"look_height": 1.2,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+	},
+	{
+		"name": "3d-shore-gate-closed",
+		"caption": "The shore gate closed: its bars span the opening between the posts, with the use prompt on screen.",
+		"players": [{"name": "Ash", "x": 20, "y": 11}],
+		"you": Vector2i(20, 11),
+		"distance": 8.0,
+		"pitch": 20.0,
+		"yaw": 175.0,
+		"look_height": 1.2,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+	},
+	{
+		"name": "3d-shore-gate-open",
+		"caption": "The shore gate after the server opened it: the bars swing aside and the opening is clear.",
+		"players": [{"name": "Ash", "x": 20, "y": 11}],
+		"you": Vector2i(20, 11),
+		"distance": 8.0,
+		"pitch": 20.0,
+		"yaw": 175.0,
+		"look_height": 1.2,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+		"server_actions": [{"action": "use_interactive", "payload": {"id": "PLACEHOLDER shore gate"}}],
+	},
+	{
+		"name": "3d-shore-stone-found",
+		"caption": "The standing stone after the server discovery: the rune glows bright and the examine prompt is still shown.",
+		"players": [{"name": "Ash", "x": 7, "y": 7}],
+		"you": Vector2i(7, 7),
+		"distance": 6.0,
+		"pitch": 12.0,
+		"yaw": 12.0,
+		"look_height": 2.0,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+		"server_actions": [{"action": "use_interactive", "payload": {"id": "PLACEHOLDER shore standing stone"}}],
+	},
+	{
+		"name": "3d-shore-back-to-town",
+		"caption": "The view back toward town from the shore path, with the town exit arch and its plain label in view.",
+		"players": [{"name": "Ash", "x": 10, "y": 10}],
+		"you": Vector2i(10, 10),
+		"distance": 12.0,
+		"pitch": 22.0,
+		"yaw": -146.0,
+		"look_height": 1.5,
+		"look": "day",
+		"map": SHORE_MAP,
+		"shore_setup": true,
+	},
 ]
 
 var shots := 0
@@ -323,7 +417,7 @@ func _take_shot(world, shot: Dictionary) -> void:
 	}
 	if shot.has("map"):
 		view["map"] = shot["map"]
-	if shot.has("town_actions"):
+	if shot.has("town_actions") and not shot.has("shore_setup"):
 		view["town_actions"] = town_actions_reader.view_actions(String(shot["town_actions"]))
 		view["town_action_radius"] = town_actions_reader.radius
 	var rules_for_shot = null
@@ -353,6 +447,11 @@ func _take_shot(world, shot: Dictionary) -> void:
 			var panel_training: Dictionary = (server_view.get("training", {}) as Dictionary).duplicate(true)
 			panel_training["combat_log"] = []
 			view["training"] = panel_training
+	if shot.has("shore_setup"):
+		server_view = _build_shore_view(shot)
+		if server_view.is_empty():
+			return
+		view = server_view
 	world.apply_server_view(view)
 	var panel: Control = null
 	if shot.has("panel") and String(shot.get("panel", "")) == "skills" and not server_view.is_empty():
@@ -393,6 +492,39 @@ func _take_shot(world, shot: Dictionary) -> void:
 	if panel != null and is_instance_valid(panel):
 		panel.queue_free()
 		await process_frame
+
+
+## Builds a real server view on the shore: the server travels Ash from town
+## through the town exit to the shore arrival tile, places him at the shot
+## tile, runs any shot server action through the normal server handler and
+## returns the view. The 3D world draws only what this view says.
+func _build_shore_view(shot: Dictionary) -> Dictionary:
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		_fail("shore rules did not start for " + String(shot["name"]) + ": " + str(rules.errors))
+		return {}
+	rules.join("Ash", 1)
+	var town_exit: Dictionary = {}
+	for raw: Variant in rules.areas.exits_of("town"):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("to", "")) == SHORE_MAP:
+			town_exit = raw
+			break
+	if town_exit.is_empty() or not rules._travel_exit("Ash", "town", town_exit):
+		_fail("shore travel from town did not work for " + String(shot["name"]))
+		return {}
+	var you_tile: Vector2i = shot["you"]
+	rules.players["Ash"]["x"] = you_tile.x
+	rules.players["Ash"]["y"] = you_tile.y
+	var seq := 0
+	for raw_action: Variant in shot.get("server_actions", []):
+		if typeof(raw_action) != TYPE_DICTIONARY:
+			continue
+		var action: Dictionary = raw_action
+		seq += 1
+		rules.handle(
+			"Ash", String(action.get("action", "")), action.get("payload", {}), seq
+		)
+	return rules.view("Ash")
 
 
 ## Prepares real server training state for a shot. The yard shot starts fresh,

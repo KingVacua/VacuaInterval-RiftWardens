@@ -52,6 +52,7 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_world_runs_with_no_art(root, tree, controls_path, settings_path, fail)
 	await _test_connected_client_spawns_in_3d(root, tree, controls_path, settings_path, fail)
 	await _test_town_actions_and_interior(root, tree, controls_path, settings_path, fail)
+	await _test_shore_3d_from_server_data(root, tree, controls_path, settings_path, fail)
 	await _test_settings_and_manual_in_world(root, tree, fail)
 	_test_main_scene_opens_the_3d_world(fail)
 	_test_manual_lists_the_3d_setup(fail)
@@ -829,6 +830,328 @@ static func _test_town_actions_and_interior(
 		fail.call("town_leave has no plain street answer line: " + String(street_view.get("line", "")))
 
 
+## Reads the shore from the real server view and checks that the 3D side draws
+## only what the server data says: the shore map tiles and water edge, the
+## landmark from interactives.json, its discovery prompt and found state, the
+## gate and lever open and closed states, the rest tiles, the exit arches and
+## the trip back to town. Every id, label and tile comes from the data files,
+## so a rename on the server side changes the check inputs.
+static func _test_shore_3d_from_server_data(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var areas_data := _json_file("res://world/areas.json")
+	var interactive_data := _json_file("res://world/interactives.json")
+	var town_exit := _exit_to(areas_data, "town", "shore")
+	var shore_exits := _exits_for(areas_data, "shore")
+	var stone := _interactive_of(interactive_data, "shore", "landmark")
+	var gate := _interactive_of(interactive_data, "shore", "gate")
+	var lever := _interactive_of(interactive_data, "shore", "lever")
+	if town_exit.is_empty() or shore_exits.is_empty() or stone.is_empty() or gate.is_empty() or lever.is_empty():
+		fail.call("the server data has no shore exit, stone, gate or lever for the 3D check")
+		return
+	var expected_shore = MapLoader.new()
+	if not expected_shore.load_file("res://world/maps/shore.txt"):
+		fail.call("the shore map data did not load: " + str(expected_shore.errors))
+		return
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		fail.call("the world rules did not start for the shore 3D check: " + str(rules.errors))
+		return
+	rules.join("Ash", 1)
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	var town_map = MapLoader.new()
+	town_map.load_file(TOWN_MAP)
+	if world.town.rest_tile != town_map.rest or world.town.rest_marker == null:
+		fail.call("the town rest marker does not follow the town map rest tile")
+	if world.town.theme_ground_colour != Town3D.TOWN_GROUND_COLOUR:
+		fail.call("the town ground colour drifted from the plain town ground")
+	var town_exit_built := false
+	for raw: Variant in world.town.exit_nodes:
+		var built: Dictionary = raw
+		if int((built["tile"] as Vector2i).x) == int(town_exit["x"]) and int((built["tile"] as Vector2i).y) == int(town_exit["y"]) and String(built["to"]) == "shore":
+			town_exit_built = true
+	if not town_exit_built:
+		fail.call("the 3D town has no exit arch on the town exit to the shore")
+	if not rules._travel_exit("Ash", "town", town_exit):
+		fail.call("the server did not travel from town to the shore")
+		world.queue_free()
+		await tree.process_frame
+		return
+	var shore_view: Dictionary = rules.view("Ash")
+	if String(shore_view.get("map", "")) != "shore":
+		fail.call("the server view did not move to the shore: " + str(shore_view.get("map", "")))
+	world.apply_server_view(shore_view)
+	await tree.process_frame
+	if world.current_map != "shore" or world.town.map_id != "shore" or String(world.town.map.name) != "shore":
+		fail.call("the 3D world did not build the shore map: " + world.current_map)
+	for tile_name: String in ["water", "grass", "ground"]:
+		if world.town.map.count(tile_name) != expected_shore.count(tile_name):
+			fail.call("the 3D shore tile count drifted for " + tile_name)
+	if world.town.get_node_or_null("GroundTiles/Tiles_water") == null:
+		fail.call("the 3D shore has no water tile batch")
+	if world.town.get_node_or_null("GroundTiles/Tiles_sand") == null:
+		fail.call("the 3D shore has no sand tile batch along the water")
+	if world.town.get_node_or_null("ShoreRocks") == null or world.town.shore_rock_count <= 0:
+		fail.call("the 3D shore has no rock outcrops at the water edge")
+	if world.town.theme_ground_colour == Town3D.TOWN_GROUND_COLOUR:
+		fail.call("the 3D shore ground colour is the same as the town ground")
+	if world.ground_mesh.get_active_material(0) is StandardMaterial3D:
+		var ground_mat := world.ground_mesh.get_active_material(0) as StandardMaterial3D
+		if ground_mat.albedo_color == Town3D.TOWN_GROUND_COLOUR:
+			fail.call("the 3D ground plane kept the town green on the shore")
+	else:
+		fail.call("the 3D ground plane has no material on the shore")
+	var stone_id := String(stone.get("id", ""))
+	var stone_tile := Vector2i(int(stone.get("x", -1)), int(stone.get("y", -1)))
+	var gate_id := String(gate.get("id", ""))
+	var gate_tile := Vector2i(int(gate.get("x", -1)), int(gate.get("y", -1)))
+	var lever_id := String(lever.get("id", ""))
+	var lever_tile := Vector2i(int(lever.get("x", -1)), int(lever.get("y", -1)))
+	if not world.town.interactive_nodes.has(stone_id):
+		fail.call("the 3D shore did not build the landmark from interactives.json: " + stone_id)
+	else:
+		var stone_node: Node3D = world.town.interactive_nodes[stone_id]
+		var monolith := stone_node.get_node_or_null("Stone/Monolith") as MeshInstance3D
+		if monolith == null or not monolith.mesh is CylinderMesh:
+			fail.call("the standing stone has no tall monolith mesh")
+		elif (monolith.mesh as CylinderMesh).height < 2.5:
+			fail.call("the standing stone is too short to read: " + str((monolith.mesh as CylinderMesh).height))
+		if String(stone_node.get_meta("label", "")) != String(stone.get("label", "")):
+			fail.call("the standing stone label does not follow interactives.json")
+		var expected_pos: Vector3 = world.tile_to_world(stone_tile)
+		expected_pos.y = 0.0
+		if stone_node.position.distance_to(expected_pos) > 0.05:
+			fail.call("the standing stone is not on its server tile: " + str(stone_node.position))
+	# Stand next to the stone and use the existing prompt and server action.
+	var near_stone := _walkable_near_only(expected_shore, stone_tile, [lever_tile, gate_tile])
+	if near_stone.x < 0:
+		fail.call("no walkable tile beside the standing stone")
+	rules.players["Ash"]["x"] = near_stone.x
+	rules.players["Ash"]["y"] = near_stone.y
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	var stone_plain := String(stone.get("label", "")).trim_prefix("PLACEHOLDER:").strip_edges()
+	if not world.prompt_visible():
+		fail.call("the standing stone has no action prompt in reach")
+	elif world.prompt_line().find("E: Examine the " + stone_plain) < 0:
+		fail.call("the standing stone prompt is wrong: " + world.prompt_line())
+	var stone_choice: Dictionary = world.current_interaction()
+	if String(stone_choice.get("action", "")) != "use_interactive" or String((stone_choice.get("payload", {}) as Dictionary).get("id", "")) != stone_id:
+		fail.call("the standing stone prompt does not send the server interactive action: " + str(stone_choice))
+	var effect: Dictionary = stone.get("effect", {}) if typeof(stone.get("effect")) == TYPE_DICTIONARY else {}
+	var discovery_id := String(effect.get("discovery", ""))
+	var before_energy: float = world.town.landmark_rune_energy(stone_id)
+	var used: Dictionary = rules.handle(
+		"Ash", String(stone_choice.get("action", "")), stone_choice.get("payload", {}), 1
+	)
+	if String(used.get("ignored", "")) != "" or not bool(used.get("changed", false)):
+		fail.call("the server did not accept the standing stone action from the 3D prompt: " + str(used.get("ignored", "")))
+	var found_view: Dictionary = used.get("view", {})
+	if String(found_view.get("line", "")) != String(stone.get("description", "")):
+		fail.call("the stone answer line is not the discovery description: " + String(found_view.get("line", "")))
+	world.apply_server_view(found_view)
+	await tree.process_frame
+	if float(world.town.landmark_rune_energy(stone_id)) <= before_energy:
+		fail.call("the standing stone rune did not glow after the discovery")
+	if world.town.interactive_nodes.has(stone_id) and not bool((world.town.interactive_nodes[stone_id] as Node3D).get_meta("found", false)):
+		fail.call("the standing stone node did not record its found state")
+	var repeated: Dictionary = rules.handle(
+		"Ash", String(stone_choice.get("action", "")), stone_choice.get("payload", {}), 2
+	)
+	if bool(repeated.get("changed", false)):
+		fail.call("the second look at the standing stone changed state again")
+	if String(repeated.get("ignored", "")) != "" and String(repeated.get("ignored", "")) != String(stone.get("description", "")):
+		fail.call("the second look gave an unexpected line: " + str(repeated.get("ignored", "")))
+	var rows_raw: Variant = (repeated.get("view", {}) as Dictionary).get("discoveries", {})
+	var seen_rows := 0
+	if typeof(rows_raw) == TYPE_DICTIONARY:
+		var rows: Variant = (rows_raw as Dictionary).get("rows", [])
+		if typeof(rows) == TYPE_ARRAY:
+			for raw_row: Variant in rows:
+				if typeof(raw_row) == TYPE_DICTIONARY and String((raw_row as Dictionary).get("kind", "")) == discovery_id:
+					seen_rows += 1
+	if seen_rows != 1:
+		fail.call("the discoveries view does not hold one stone row: " + str(seen_rows))
+	# Far from the stone: the prompt hides and the action is not offered.
+	var far_tile := _walkable_near(expected_shore, Vector2i(1, 1))
+	rules.players["Ash"]["x"] = far_tile.x
+	rules.players["Ash"]["y"] = far_tile.y
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	if String(world.current_interaction().get("id", "")) == stone_id:
+		fail.call("the standing stone is still offered far away")
+	elif world.prompt_line().find(stone_plain) >= 0:
+		fail.call("the standing stone prompt is still shown far away: " + world.prompt_line())
+	# Gate and lever open and closed states follow the server view.
+	if not world.town.interactive_nodes.has(gate_id) or not world.town.interactive_nodes.has(lever_id):
+		fail.call("the 3D shore did not build the gate or lever from interactives.json")
+	else:
+		var gate_bars := (world.town.interactive_nodes[gate_id] as Node3D).get_node_or_null("Bars") as Node3D
+		var lever_handle := (world.town.interactive_nodes[lever_id] as Node3D).get_node_or_null("Handle") as Node3D
+		if gate_bars == null or lever_handle == null:
+			fail.call("the gate or lever has no moving part")
+		else:
+			var near_gate := _walkable_near_only(expected_shore, gate_tile, [stone_tile, lever_tile])
+			rules.players["Ash"]["x"] = near_gate.x
+			rules.players["Ash"]["y"] = near_gate.y
+			world.apply_server_view(rules.view("Ash"))
+			await tree.process_frame
+			if world.town.interactive_is_open(gate_id):
+				fail.call("the shore gate starts open in the 3D view")
+			if absf(gate_bars.rotation_degrees.y) > 0.1:
+				fail.call("the closed gate bars are not in the closed position")
+			if world.prompt_line().find(String(gate.get("label", "")).trim_prefix("PLACEHOLDER:").strip_edges()) < 0:
+				fail.call("the gate prompt does not name the gate from the data: " + world.prompt_line())
+			var opened: Dictionary = rules.handle("Ash", "use_interactive", {"id": gate_id}, 3)
+			world.apply_server_view(opened.get("view", {}))
+			await tree.process_frame
+			if not world.town.interactive_is_open(gate_id) or absf(gate_bars.rotation_degrees.y) < 10.0:
+				fail.call("the open gate state did not reach the 3D gate")
+			var closed: Dictionary = rules.handle("Ash", "use_interactive", {"id": gate_id}, 4)
+			world.apply_server_view(closed.get("view", {}))
+			await tree.process_frame
+			if world.town.interactive_is_open(gate_id) or absf(gate_bars.rotation_degrees.y) > 0.1:
+				fail.call("the closed gate state did not return to the 3D gate")
+			var near_lever := _walkable_near_only(expected_shore, lever_tile, [stone_tile])
+			rules.players["Ash"]["x"] = near_lever.x
+			rules.players["Ash"]["y"] = near_lever.y
+			world.apply_server_view(rules.view("Ash"))
+			await tree.process_frame
+			var lever_start := bool((lever.get("effect", {}) as Dictionary).get("starts_open", false)) if typeof(lever.get("effect")) == TYPE_DICTIONARY else false
+			if world.town.interactive_is_open(lever_id) != lever_start:
+				fail.call("the lever state did not follow interactives.json starts_open")
+			var lever_used: Dictionary = rules.handle("Ash", "use_interactive", {"id": lever_id}, 5)
+			world.apply_server_view(lever_used.get("view", {}))
+			await tree.process_frame
+			if world.town.interactive_is_open(lever_id) == lever_start:
+				fail.call("using the lever did not change the 3D lever state")
+			if world.town.interactive_is_open(lever_id) and lever_handle.rotation_degrees.z < 0.0:
+				fail.call("the open lever handle is not tilted open")
+			if not world.town.interactive_is_open(lever_id) and lever_handle.rotation_degrees.z > 0.0:
+				fail.call("the closed lever handle is not tilted closed")
+	# Rest spot, exits and the route back to town come from the map and areas data.
+	if world.town.rest_tile != expected_shore.rest or world.town.rest_marker == null:
+		fail.call("the shore rest marker does not follow the map rest tile")
+	elif String(world.town.rest_marker.name) != "RestMarker_%d_%d" % [expected_shore.rest.x, expected_shore.rest.y]:
+		fail.call("the shore rest marker is on the wrong tile: " + String(world.town.rest_marker.name))
+	if world.town.rest_marker != null and world.town.rest_marker.get_node_or_null("Pillow") == null:
+		fail.call("the shore rest marker has no bed parts")
+	if world.town.exit_nodes.size() != shore_exits.size():
+		fail.call("the shore exit arches do not match areas.json: " + str(world.town.exit_nodes.size()))
+	for raw: Variant in shore_exits:
+		var exit: Dictionary = raw
+		var exit_tile := Vector2i(int(exit.get("x", -1)), int(exit.get("y", -1)))
+		var to_id := String(exit.get("to", ""))
+		var found_exit := false
+		for raw_built: Variant in world.town.exit_nodes:
+			var built: Dictionary = raw_built
+			if built["tile"] == exit_tile and String(built["to"]) == to_id:
+				found_exit = true
+				var exit_label := (built["node"] as Node3D).get_node_or_null("ExitLabel") as Label3D
+				if exit_label == null or exit_label.text != "To " + _area_name(areas_data, to_id):
+					fail.call("the exit arch label does not follow areas.json for " + to_id)
+		if not found_exit:
+			fail.call("the 3D shore has no exit arch for " + to_id + " at " + str(exit_tile))
+	var back_exit := _exit_to(areas_data, "shore", "town")
+	if back_exit.is_empty() or not rules._travel_exit("Ash", "shore", back_exit):
+		fail.call("the server did not travel from the shore back to town")
+	else:
+		world.apply_server_view(rules.view("Ash"))
+		await tree.process_frame
+		if world.current_map != "town" or String(world.town.map.name) != "town":
+			fail.call("the 3D world did not return to the town map from the shore")
+		if world.town.theme_ground_colour != Town3D.TOWN_GROUND_COLOUR:
+			fail.call("the 3D ground colour did not return to the town ground")
+	world.queue_free()
+	await tree.process_frame
+
+
+static func _json_file(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK:
+		return {}
+	if typeof(json.data) != TYPE_DICTIONARY:
+		return {}
+	return json.data as Dictionary
+
+
+static func _exits_for(areas_data: Dictionary, map_id: String) -> Array:
+	var raw_areas: Variant = areas_data.get("areas", [])
+	if typeof(raw_areas) != TYPE_ARRAY:
+		return []
+	for raw: Variant in raw_areas:
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == map_id:
+			var raw_exits: Variant = (raw as Dictionary).get("exits", [])
+			if typeof(raw_exits) == TYPE_ARRAY:
+				return raw_exits
+	return []
+
+
+static func _exit_to(areas_data: Dictionary, from_id: String, to_id: String) -> Dictionary:
+	for raw: Variant in _exits_for(areas_data, from_id):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("to", "")) == to_id:
+			return raw
+	return {}
+
+
+static func _area_name(areas_data: Dictionary, map_id: String) -> String:
+	var raw_areas: Variant = areas_data.get("areas", [])
+	if typeof(raw_areas) == TYPE_ARRAY:
+		for raw: Variant in raw_areas:
+			if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == map_id:
+				return String((raw as Dictionary).get("name", map_id)).trim_prefix("PLACEHOLDER:").strip_edges()
+	return map_id
+
+
+static func _interactive_of(data: Dictionary, map_id: String, kind: String) -> Dictionary:
+	var raw_entries: Variant = data.get("interactives", [])
+	if typeof(raw_entries) != TYPE_ARRAY:
+		return {}
+	for raw: Variant in raw_entries:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		if String(entry.get("map", "")) == map_id and String(entry.get("kind", "")) == kind:
+			return entry
+	return {}
+
+
+## The first walkable neighbour of a tile in a fixed order, or (-1, -1).
+static func _walkable_near(map, tile: Vector2i) -> Vector2i:
+	for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var next := tile + step
+		if map.walkable(next.x, next.y):
+			return next
+	return Vector2i(-1, -1)
+
+
+## The first walkable neighbour that is the nearest object to the prompt: no
+## other interactive tile is as close or closer. Keeps the prompt check about
+## the target object even when two objects stand side by side.
+static func _walkable_near_only(map, tile: Vector2i, others: Array) -> Vector2i:
+	for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var next := tile + step
+		if not map.walkable(next.x, next.y):
+			continue
+		var clear := true
+		for raw: Variant in others:
+			var other: Vector2i = raw
+			if absi(other.x - next.x) + absi(other.y - next.y) <= 1:
+				clear = false
+				break
+		if clear:
+			return next
+	return Vector2i(-1, -1)
+
+
 ## Opens the Settings screen and the manual inside the real 3D world, through
 ## the Open settings and Open manual actions and the Manual button, and finds
 ## their controls. It also proves the Display and Quality settings change only
@@ -985,9 +1308,16 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-settings-controls.png",
 		"3d-settings-display.png",
 		"3d-manual.png",
+		"3d-shore-arrival.png",
+		"3d-shore-stone-close.png",
+		"3d-shore-rest.png",
+		"3d-shore-gate-closed.png",
+		"3d-shore-gate-open.png",
+		"3d-shore-stone-found.png",
+		"3d-shore-back-to-town.png",
 		"Town lighting",
 		"night option",
-		"eighteen shots",
+		"twenty-five shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",
@@ -1035,6 +1365,13 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-town-training-yard.png",
 		"3d-town-training-combat-log.png",
 		"3d-town-skills-panel.png",
+		"3d-shore-arrival.png",
+		"3d-shore-stone-close.png",
+		"3d-shore-rest.png",
+		"3d-shore-gate-closed.png",
+		"3d-shore-gate-open.png",
+		"3d-shore-stone-found.png",
+		"3d-shore-back-to-town.png",
 		"Town lighting",
 		"night option",
 		"render3d.yml",
