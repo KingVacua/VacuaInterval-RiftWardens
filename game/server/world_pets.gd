@@ -1115,7 +1115,6 @@ func build_view(
 		"lines": alive_lines,
 		"text": "\n".join(text_lines),
 		"refusal": capture_refusal if not capture_targets.is_empty() else "",
-		"now": now,
 	}
 
 
