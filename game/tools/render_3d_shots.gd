@@ -14,7 +14,7 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 33" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 38" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const MapLoader := preload("res://world/map.gd")
@@ -22,6 +22,7 @@ const WorldTownActions := preload("res://server/world_town_actions.gd")
 const WorldRules := preload("res://server/world_rules.gd")
 const SkillsPanelScene := preload("res://rpg/skills_panel.tscn")
 const WeaponPanelScene := preload("res://rpg/weapon_panel.tscn")
+const PetPanelScene := preload("res://rpg/pet_panel.tscn")
 const WorldMethod := preload("res://rpg/method.gd")
 const WEAPONS_CONFIG := "res://world/weapons.json"
 const CHAPTER := "res://chapters/chapter_01.json"
@@ -461,6 +462,75 @@ const SHOTS := [
 		"forge_setup": "gun",
 		"forge_panel": "gun",
 	},
+	{
+		"name": "3d-pet-house",
+		"caption": "The pet house outside town on the wild map: cabin, door, fenced pen with beds and two visible pets as palette shapes, with the visit prompt.",
+		"players": [{"name": "Ash", "x": 12, "y": 3}],
+		"you": Vector2i(12, 3),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 38.0,
+		"look_height": 1.0,
+		"look": "day",
+		"map": "wild",
+		"pet_setup": "house",
+	},
+	{
+		"name": "3d-pet-panel",
+		"caption": "The pet panel open on My Pets: the pet house, the pet's name and intelligence rank, loyalty and bond in plain words, state and stray timer.",
+		"players": [{"name": "Ash", "x": 14, "y": 2}],
+		"you": Vector2i(14, 2),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 38.0,
+		"look_height": 1.0,
+		"look": "day",
+		"map": "wild",
+		"pet_setup": "panel",
+		"pet_panel": "pets",
+	},
+	{
+		"name": "3d-pet-tame",
+		"caption": "The pet panel on the Tame tab: a chosen creature, its intelligence rank, tame difficulty, steps needed, tame progress and approach.",
+		"players": [{"name": "Ash", "x": 14, "y": 2}],
+		"you": Vector2i(14, 2),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 38.0,
+		"look_height": 1.0,
+		"look": "day",
+		"map": "wild",
+		"pet_setup": "tame",
+		"pet_panel": "tame",
+	},
+	{
+		"name": "3d-pet-capture",
+		"caption": "The pet panel on the Capture tab: a wild creature with its capture difficulty, the right capture approach and the separate capture button.",
+		"players": [{"name": "Ash", "x": 14, "y": 2}],
+		"you": Vector2i(14, 2),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 38.0,
+		"look_height": 1.0,
+		"look": "day",
+		"map": "wild",
+		"pet_setup": "panel",
+		"pet_panel": "capture",
+	},
+	{
+		"name": "3d-pet-capture-refusal",
+		"caption": "The pet panel on the Catch Stray tab: another player's strayed pet shown with its owner away and a plain refusal line saying the viewer is too far to catch it.",
+		"players": [{"name": "Birch", "x": 14, "y": 2}],
+		"you": Vector2i(14, 2),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 38.0,
+		"look_height": 1.0,
+		"look": "day",
+		"map": "wild",
+		"pet_setup": "refusal",
+		"pet_panel": "strays",
+	},
 ]
 
 var shots := 0
@@ -570,6 +640,11 @@ func _take_shot(world, shot: Dictionary) -> void:
 		if server_view.is_empty():
 			return
 		view = server_view
+	if shot.has("pet_setup"):
+		server_view = _build_pet_view(shot)
+		if server_view.is_empty():
+			return
+		view = server_view
 	world.apply_server_view(view)
 	var panel: Control = null
 	if shot.has("panel") and String(shot.get("panel", "")) == "skills" and not server_view.is_empty():
@@ -594,6 +669,16 @@ func _take_shot(world, shot: Dictionary) -> void:
 		_prepare_forge_panel(forge_panel, shot, server_view)
 		forge_panel.visible = true
 		forge_panel.refresh()
+	var pet_panel: Control = null
+	if shot.has("pet_panel") and not server_view.is_empty():
+		world.set_prompt_suppressed(true)
+		pet_panel = PetPanelScene.instantiate()
+		root.add_child(pet_panel)
+		pet_panel.setup(world.controls)
+		pet_panel.show_pets(server_view.get("pets", {}), "")
+		_prepare_pet_panel(pet_panel, shot)
+		pet_panel.visible = true
+		pet_panel.refresh()
 	world.set_camera_distance(float(shot["distance"]))
 	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))
 	if shot.has("settings_tab"):
@@ -624,6 +709,10 @@ func _take_shot(world, shot: Dictionary) -> void:
 		await process_frame
 	if forge_panel != null and is_instance_valid(forge_panel):
 		forge_panel.queue_free()
+		world.set_prompt_suppressed(false)
+		await process_frame
+	if pet_panel != null and is_instance_valid(pet_panel):
+		pet_panel.queue_free()
 		world.set_prompt_suppressed(false)
 		await process_frame
 
@@ -682,6 +771,89 @@ func _build_forge_view(shot: Dictionary) -> Dictionary:
 	if mode in ["weapon", "enhance", "harden"]:
 		_make_weapon_for_shot(rules, mode == "harden")
 	return rules.view("Ash")
+
+
+## Builds a real server view for a pet shot: the server joins the players,
+## places them at the shot tile and runs the normal handlers to create the
+## pets, tame progress or strayed pet the shot needs. The panel and the 3D
+## world draw only what this view and pets.json say.
+func _build_pet_view(shot: Dictionary) -> Dictionary:
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		_fail("pet rules did not start for " + String(shot["name"]) + ": " + str(rules.errors))
+		return {}
+	rules.join("Ash", 1)
+	var you_tile: Vector2i = shot["you"]
+	var mode := String(shot.get("pet_setup", "house"))
+	rules.set_pet_seed(17)
+	rules.now_time = 1000.0
+	rules.players["Ash"]["map"] = rules.pets.house_map
+	rules.players["Ash"]["x"] = rules.pets.house_tile.x
+	rules.players["Ash"]["y"] = rules.pets.house_tile.y
+	rules.players["Ash"]["path"] = []
+	var ash_char = WorldMethod.character(rules.party, String(rules.players["Ash"].get("role", "")))
+	_give_pet_for_shot(rules, "Ash", ash_char, "hearth_hound", "calm", 19)
+	if mode == "house":
+		rules.set_pet_seed(23)
+		_give_pet_for_shot(rules, "Ash", ash_char, "bramble_cat", "calm", 41)
+		rules.players["Ash"]["x"] = you_tile.x
+		rules.players["Ash"]["y"] = you_tile.y
+		return rules.view("Ash")
+	if mode == "tame":
+		rules.set_pet_seed(7)
+		for attempt in 10:
+			var seq := int(rules.players["Ash"].get("seq", 0)) + 1
+			var ans: Dictionary = rules.handle("Ash", "pet_tame", {"species": "hearth_hound", "approach": "lure"}, seq)
+			rules.now_time += 10.0
+			if bool(ans.get("ok", false)):
+				break
+		rules.now_time += 2.0
+		return rules.view("Ash")
+	if mode == "refusal":
+		rules.join("Birch", 2)
+		ash_char = WorldMethod.character(rules.party, String(rules.players["Ash"].get("role", "")))
+		var ash_record: Dictionary = (rules.pets.ensure_state(ash_char).get("list", []) as Array)[0]
+		ash_record["state"] = "strayed"
+		ash_record["x"] = rules.pets.stray_tile.x
+		ash_record["y"] = rules.pets.stray_tile.y
+		ash_record["away_seconds"] = 240.0
+		rules.players["Ash"]["online"] = false
+		rules.players["Birch"]["map"] = "wild"
+		rules.players["Birch"]["x"] = you_tile.x
+		rules.players["Birch"]["y"] = you_tile.y
+		rules.players["Birch"]["path"] = []
+		return rules.view("Birch")
+	return rules.view("Ash")
+
+
+func _give_pet_for_shot(rules, who: String, character, species_id: String, approach: String, seed: int) -> void:
+	rules.set_pet_seed(seed)
+	for attempt in 60:
+		var seq := int(rules.players[who].get("seq", 0)) + 1
+		rules.handle(who, "pet_capture", {"species": species_id, "approach": approach}, seq)
+		if not (rules.pets.ensure_state(character).get("list", []) as Array).is_empty():
+			return
+
+
+func _prepare_pet_panel(panel, shot: Dictionary) -> void:
+	var mode := String(shot.get("pet_panel", "pets"))
+	match mode:
+		"pets":
+			var pets_view: Dictionary = panel._pets_view
+			var rows: Array = pets_view.get("pets", [])
+			if not rows.is_empty():
+				panel.select_pet(String((rows[0] as Dictionary).get("id", "")))
+			panel.set_tab("pets")
+		"tame":
+			panel.select_species("hearth_hound")
+			panel.set_approach("lure")
+			panel.set_tab("tame")
+		"capture":
+			panel.select_species("hearth_hound")
+			panel.set_approach("calm")
+			panel.set_tab("capture")
+		"strays":
+			panel.set_tab("strays")
 
 
 func _config_data() -> Dictionary:

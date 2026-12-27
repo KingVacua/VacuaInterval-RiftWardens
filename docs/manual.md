@@ -83,6 +83,28 @@ Close it with Escape, `B`, or the Close button.
 - A full health bar or an empty waterskin refuses the use with a plain line.
   Fill the waterskin again at the well.
 
+## Pets outside town
+
+- Pets live in a pet house outside town on the wild map. The house has a pen
+  and a door. Walk to it and press Use / interact to open the pet panel.
+- Time spent with a pet raises its loyalty and bond to its owner. The pet panel
+  shows both in plain words, such as wary or loyal and distant or close.
+- A pet that strays too far from home can be caught and captured by another
+  player. Its stray timer grows while its owner is away, and it first wanders
+  near the house and then strays far.
+- Catching, capturing and taming are separate actions, not one button. Taming
+  needs the right approach for that creature. Capturing a wild creature needs
+  it worn down or calm. Catching a stray needs you to be close and quiet, its
+  owner away, and the pet strayed.
+- Creatures split by intelligence: normal creatures, monsters, cryptids, fabled
+  creatures, ancient beasts and created hybrid animals. Higher intelligence
+  means harder taming, longer loyalty to build and richer behaviour.
+- Every pet roll, timer and record comes from the server. A capture that cannot
+  work answers with a plain refusal line in the panel, such as too far from the
+  stray.
+- Call a strayed pet back from the pet panel to bring it home. Catching another
+  player's stray changes its owner and tells the old owner in the journal.
+
 ## Settings and this manual
 
 - Open Settings (O, or the Start button on a gamepad) from the title screen or

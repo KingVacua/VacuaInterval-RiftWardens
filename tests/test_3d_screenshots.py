@@ -53,6 +53,11 @@ SHOT_NAMES = [
     "3d-forge-enhance.png",
     "3d-forge-harden.png",
     "3d-forge-law-refusal.png",
+    "3d-pet-house.png",
+    "3d-pet-panel.png",
+    "3d-pet-tame.png",
+    "3d-pet-capture.png",
+    "3d-pet-capture-refusal.png",
 ]
 PNG = b"\x89PNG\r\n\x1a\n"
 

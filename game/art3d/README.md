@@ -38,9 +38,15 @@ The night option is the Town lighting setting in Options under Graphics: it pick
 Day (the warm default), Dusk or Night (dark blue ambient, warm lamp pools and
 long shadows).
 
+Pets outside town live in the pet house on the wild map, built from the same
+palette shapes: a cabin with a door and a fenced pen. Pets stand in the world
+as palette shapes from the server pets view and show their stray timer in plain
+words. The pet house data is in
+game/world/pets.json.
+
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md lists each shot, its camera numbers and what the
-numbers mean. The thirty-three shots are:
+numbers mean. The thirty-eight shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres.
@@ -83,6 +89,16 @@ numbers mean. The thirty-three shots are:
 - 3d-forge-enhance.png: the enhance step with its cost and risk.
 - 3d-forge-harden.png: the harden step with its cost and risk.
 - 3d-forge-law-refusal.png: a gun item with its plain law refusal.
+- 3d-pet-house.png: the pet house outside town on the wild map, with its pen,
+  door, visible pets as palette shapes and the visit prompt.
+- 3d-pet-panel.png: the pet panel on My Pets, with loyalty and bond in plain
+  words.
+- 3d-pet-tame.png: the pet panel on the Tame tab with the creature's rank and
+  tame progress.
+- 3d-pet-capture.png: the pet panel on the Capture tab with the creature's
+  capture difficulty and approach.
+- 3d-pet-capture-refusal.png: the pet panel on the Catch Stray tab with a
+  plain refusal line.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,

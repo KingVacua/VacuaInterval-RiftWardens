@@ -33,6 +33,8 @@ rm -f "$out/3d-shore-back-to-town.png"
 rm -f "$out/3d-forge-in-town.png" "$out/3d-forge-close.png" "$out/3d-forge-view-parts.png"
 rm -f "$out/3d-forge-weapon-panel.png" "$out/3d-forge-traits.png" "$out/3d-forge-enhance.png"
 rm -f "$out/3d-forge-harden.png" "$out/3d-forge-law-refusal.png"
+rm -f "$out/3d-pet-house.png" "$out/3d-pet-panel.png" "$out/3d-pet-tame.png"
+rm -f "$out/3d-pet-capture.png" "$out/3d-pet-capture-refusal.png"
 
 # No GPU here: draw with Mesa's software renderer through the normal OpenGL
 # renderer inside a virtual display.

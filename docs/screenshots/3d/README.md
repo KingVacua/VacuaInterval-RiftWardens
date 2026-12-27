@@ -497,6 +497,77 @@ from the server gun rule, and the open-carry line.
 - Look height: 1.3 m above the ground
 - Camera height: about 4.4 m above the ground
 
+### The pet house on the wild map
+
+![The pet house outside town with its pen and visible pets](3d-pet-house.png)
+
+The pet house outside town on the wild map: cabin, door, fenced pen with beds
+and two visible pets as palette shapes, with the visit prompt.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 38 degrees
+- Look height: 1.0 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### The pet panel on My Pets
+
+![The pet panel on My Pets with loyalty and bond in plain words](3d-pet-panel.png)
+
+The pet panel open on My Pets: the pet house, the pet's name and intelligence
+rank, loyalty and bond in plain words, state and stray timer.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 38 degrees
+- Look height: 1.0 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### The pet panel on the Tame tab
+
+![The pet panel on the Tame tab with tame progress](3d-pet-tame.png)
+
+The pet panel on the Tame tab: a chosen creature, its intelligence rank, tame
+difficulty, steps needed, tame progress and approach.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 38 degrees
+- Look height: 1.0 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### The pet panel on the Capture tab
+
+![The pet panel on the Capture tab with capture difficulty and approach](3d-pet-capture.png)
+
+The pet panel on the Capture tab: a wild creature with its capture difficulty,
+the right capture approach and the separate capture button.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 38 degrees
+- Look height: 1.0 m above the ground
+- Camera height: about 4.2 m above the ground
+
+### The Catch Stray tab with a plain refusal
+
+![The pet panel on Catch Stray with a plain refusal line](3d-pet-capture-refusal.png)
+
+The pet panel on the Catch Stray tab: another player's strayed pet shown with
+its owner away and a plain refusal line saying the viewer is too far to catch
+it.
+
+- Town lighting: Day
+- Camera distance: 9 m
+- Camera pitch: 20 degrees down
+- Camera yaw: 38 degrees
+- Look height: 1.0 m above the ground
+- Camera height: about 4.2 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.

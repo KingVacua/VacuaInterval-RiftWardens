@@ -54,7 +54,7 @@ has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The thirty-three shots are:
+what the numbers mean. The thirty-eight shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -123,6 +123,19 @@ what the numbers mean. The thirty-three shots are:
   trade-off risk shown before the harden button.
 - 3d-forge-law-refusal.png: a gun item in the weapon panel with the guard and
   law refusal in plain words from the server gun rule.
+- 3d-pet-house.png: the pet house outside town on the wild map, with its
+  cabin, door, fenced pen, two visible pets as palette shapes and the visit
+  prompt.
+- 3d-pet-panel.png: the pet panel on My Pets, with the pet house, the pet's
+  name and intelligence rank, loyalty and bond in plain words, state and stray
+  timer.
+- 3d-pet-tame.png: the pet panel on the Tame tab, with the chosen creature,
+  intelligence rank, tame difficulty, steps needed and tame progress.
+- 3d-pet-capture.png: the pet panel on the Capture tab, with a wild creature,
+  its capture difficulty and the right capture approach.
+- 3d-pet-capture-refusal.png: the pet panel on the Catch Stray tab, with
+  another player's strayed pet and the plain refusal line that the viewer is
+  too far to catch it.
 
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark
@@ -136,6 +149,39 @@ The render3d.yml workflow renders these shots on every push to main inside a
 virtual display, with no editor and no screen needed, and saves them as the
 workflow artifact 3d-world-screenshots. Put your own models in
 game/art3d/models/ and textures in game/art3d/textures/; the next render shows them in the pictures.
+
+## Pets outside town
+
+Pets live in a pet house outside town on the wild map, with a pen and a door.
+Walk within three tiles of the pet house and the prompt names it. Press Use /
+interact to open the pet panel, built in the same style as the forge panel.
+
+The panel has four tabs: My Pets, Tame, Capture and Catch Stray. My Pets shows
+each pet, its intelligence rank, loyalty and bond in plain words, its state and
+its stray timer. Time spent with a pet raises both loyalty and bond, faster for
+low intelligence creatures and slower for high intelligence ones. The server
+skill Notice rises by use.
+
+The pet house data, species, six intelligence ranks (normal creatures,
+monsters, cryptids, fabled creatures, ancient beasts and created hybrid
+animals), strategies and tuning live in game/world/pets.json. Higher
+intelligence means harder taming, longer loyalty to build and richer
+behaviour.
+
+- Taming needs the right approach for that creature. A tame takes several
+  timed steps and trust can fall on a failed step.
+- Capturing a wild creature needs it worn down or calm, with the approach its
+  intelligence rank calls for.
+- A pet that strays too far can be caught and captured by another player.
+  Catching a stray needs you to be close and quiet, the stray to be far from
+  home, and its owner away. Success changes the pet's owner and tells the old
+  owner in the journal.
+- A pet that cannot be captured answers with a plain refusal line in the
+  panel, such as too far from the stray or the owner is here and calls the pet
+  back.
+
+The server owns every pet roll, timer and record. Pet state saves with the
+character and comes back on reconnect. There are no cars anywhere in this world.
 
 ## Acting in the town
 
