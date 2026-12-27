@@ -14,13 +14,16 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 25" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 33" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const MapLoader := preload("res://world/map.gd")
 const WorldTownActions := preload("res://server/world_town_actions.gd")
 const WorldRules := preload("res://server/world_rules.gd")
 const SkillsPanelScene := preload("res://rpg/skills_panel.tscn")
+const WeaponPanelScene := preload("res://rpg/weapon_panel.tscn")
+const WorldMethod := preload("res://rpg/method.gd")
+const WEAPONS_CONFIG := "res://world/weapons.json"
 const CHAPTER := "res://chapters/chapter_01.json"
 const TOWN_MAP_PATH := "res://world/maps/town.txt"
 const SHORE_MAP := "shore"
@@ -348,6 +351,116 @@ const SHOTS := [
 		"map": SHORE_MAP,
 		"shore_setup": true,
 	},
+	{
+		"name": "3d-forge-in-town",
+		"caption": "The forge station on the town street from the road to the south-west: stone hearth with fire, dark anvil and quench barrel beside the pavement.",
+		"players": [{"name": "Ash", "x": 21, "y": 13}],
+		"you": Vector2i(21, 13),
+		"distance": 6.0,
+		"pitch": 16.0,
+		"yaw": -68.0,
+		"look_height": 1.15,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "plain",
+	},
+	{
+		"name": "3d-forge-close",
+		"caption": "The forge station up close near the forge tile: hearth, flame, anvil, quench barrel and the use prompt.",
+		"players": [{"name": "Ash", "x": 23, "y": 12}],
+		"you": Vector2i(23, 12),
+		"distance": 5.5,
+		"pitch": 16.0,
+		"yaw": -35.0,
+		"look_height": 1.0,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "plain",
+	},
+	{
+		"name": "3d-forge-view-parts",
+		"caption": "The forge view open with a design, head, guard, grip, a material for each part, heat and quench chosen, and the make button ready.",
+		"players": [{"name": "Ash", "x": 22, "y": 13}],
+		"you": Vector2i(22, 13),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "plain",
+		"forge_panel": "forge",
+	},
+	{
+		"name": "3d-forge-weapon-panel",
+		"caption": "A finished weapon in the weapon panel: weight, reach, speed, damage, poise, wear, repair need and traits in plain words.",
+		"players": [{"name": "Ash", "x": 22, "y": 13}],
+		"you": Vector2i(22, 13),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "weapon",
+		"forge_panel": "weapons",
+	},
+	{
+		"name": "3d-forge-traits",
+		"caption": "The trait list in the weapon panel, read from the server trait rows, with one plain line per trait.",
+		"players": [{"name": "Ash", "x": 22, "y": 13}],
+		"you": Vector2i(22, 13),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "plain",
+		"forge_panel": "traits",
+	},
+	{
+		"name": "3d-forge-enhance",
+		"caption": "The enhance step in the weapon panel with its material cost and failure risk shown before the enhance button.",
+		"players": [{"name": "Ash", "x": 22, "y": 13}],
+		"you": Vector2i(22, 13),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "enhance",
+		"forge_panel": "enhance",
+	},
+	{
+		"name": "3d-forge-harden",
+		"caption": "The harden step in the weapon panel with its step number, cost and trade-off risk shown before the harden button.",
+		"players": [{"name": "Ash", "x": 22, "y": 13}],
+		"you": Vector2i(22, 13),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "harden",
+		"forge_panel": "harden",
+	},
+	{
+		"name": "3d-forge-law-refusal",
+		"caption": "A gun item in the weapon panel with the guard and law refusal in plain words from the server gun rule.",
+		"players": [{"name": "Ash", "x": 22, "y": 13}],
+		"you": Vector2i(22, 13),
+		"distance": 9.0,
+		"pitch": 20.0,
+		"yaw": 20.0,
+		"look_height": 1.3,
+		"look": "day",
+		"map": "town",
+		"forge_setup": "gun",
+		"forge_panel": "gun",
+	},
 ]
 
 var shots := 0
@@ -452,6 +565,11 @@ func _take_shot(world, shot: Dictionary) -> void:
 		if server_view.is_empty():
 			return
 		view = server_view
+	if shot.has("forge_setup"):
+		server_view = _build_forge_view(shot)
+		if server_view.is_empty():
+			return
+		view = server_view
 	world.apply_server_view(view)
 	var panel: Control = null
 	if shot.has("panel") and String(shot.get("panel", "")) == "skills" and not server_view.is_empty():
@@ -466,6 +584,16 @@ func _take_shot(world, shot: Dictionary) -> void:
 		panel.show_training(server_view.get("training", {}))
 		panel.visible = true
 		panel.refresh()
+	var forge_panel: Control = null
+	if shot.has("forge_panel") and not server_view.is_empty():
+		world.set_prompt_suppressed(true)
+		forge_panel = WeaponPanelScene.instantiate()
+		root.add_child(forge_panel)
+		forge_panel.setup(world.controls)
+		forge_panel.show_weapons(server_view.get("weapons", {}), "")
+		_prepare_forge_panel(forge_panel, shot, server_view)
+		forge_panel.visible = true
+		forge_panel.refresh()
 	world.set_camera_distance(float(shot["distance"]))
 	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))
 	if shot.has("settings_tab"):
@@ -474,6 +602,8 @@ func _take_shot(world, shot: Dictionary) -> void:
 		world.open_manual()
 	for i in SETTLE_FRAMES:
 		await process_frame
+		if i == 3 and forge_panel != null and String(shot.get("forge_panel", "")) == "traits":
+			forge_panel.scroll_to_section("traits")
 	await RenderingServer.frame_post_draw
 	var image: Image = root.get_texture().get_image()
 	if image == null or image.is_empty():
@@ -491,6 +621,10 @@ func _take_shot(world, shot: Dictionary) -> void:
 		await process_frame
 	if panel != null and is_instance_valid(panel):
 		panel.queue_free()
+		await process_frame
+	if forge_panel != null and is_instance_valid(forge_panel):
+		forge_panel.queue_free()
+		world.set_prompt_suppressed(false)
 		await process_frame
 
 
@@ -525,6 +659,190 @@ func _build_shore_view(shot: Dictionary) -> Dictionary:
 			"Ash", String(action.get("action", "")), action.get("payload", {}), seq
 		)
 	return rules.view("Ash")
+
+
+## Builds a real server view for a forge shot: the server joins Ash, places him
+## at the shot tile and runs the normal handlers to make or grant the weapon
+## the shot needs. The panel draws only what this view and weapons.json say.
+func _build_forge_view(shot: Dictionary) -> Dictionary:
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		_fail("forge rules did not start for " + String(shot["name"]) + ": " + str(rules.errors))
+		return {}
+	rules.join("Ash", 1)
+	var you_tile: Vector2i = shot["you"]
+	rules.players["Ash"]["x"] = you_tile.x
+	rules.players["Ash"]["y"] = you_tile.y
+	rules.players["Ash"]["path"] = []
+	rules.players["Ash"]["map"] = WorldRules.TOWN_MAP
+	var mode := String(shot.get("forge_setup", "plain"))
+	if mode == "gun":
+		_grant_gun_for_shot(rules)
+		return rules.view("Ash")
+	if mode in ["weapon", "enhance", "harden"]:
+		_make_weapon_for_shot(rules, mode == "harden")
+	return rules.view("Ash")
+
+
+func _config_data() -> Dictionary:
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(WEAPONS_CONFIG)) != OK:
+		return {}
+	return json.data as Dictionary if typeof(json.data) == TYPE_DICTIONARY else {}
+
+
+func _forge_make_payload(rules) -> Dictionary:
+	var cfg := _config_data()
+	var design_id := ""
+	for raw: Variant in cfg.get("designs", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("requires_discovery", "")).is_empty():
+			design_id = String((raw as Dictionary).get("id", ""))
+			break
+	var parts: Dictionary = {}
+	for slot: String in ["head", "guard", "grip"]:
+		var raw_rows: Variant = (cfg.get("parts", {}) as Dictionary).get(slot, [])
+		var rows: Array = raw_rows if typeof(raw_rows) == TYPE_ARRAY else []
+		parts[slot] = String((rows[0] as Dictionary).get("id", "")) if not rows.is_empty() else ""
+	var materials: Dictionary = {}
+	var material_id := ""
+	var mat_rows: Array = cfg.get("materials", []) if typeof(cfg.get("materials", [])) == TYPE_ARRAY else []
+	if not mat_rows.is_empty():
+		material_id = String((mat_rows[mat_rows.size() - 1] as Dictionary).get("id", ""))
+	for slot: String in ["head", "guard", "grip"]:
+		materials[slot] = material_id
+	var heats: Array = cfg.get("heats", []) if typeof(cfg.get("heats", [])) == TYPE_ARRAY else []
+	var quenches: Array = cfg.get("quenches", []) if typeof(cfg.get("quenches", [])) == TYPE_ARRAY else []
+	return {
+		"design": design_id,
+		"parts": parts,
+		"materials": materials,
+		"heat": String((heats[0] as Dictionary).get("id", "")) if not heats.is_empty() else "",
+		"quench": String((quenches[0] as Dictionary).get("id", "")) if not quenches.is_empty() else "",
+	}
+
+
+func _make_weapon_for_shot(rules, harden_once: bool) -> void:
+	var role := String(rules.players["Ash"].get("role", ""))
+	var character: Dictionary = WorldMethod.character(rules.party, role)
+	var counts: Dictionary = {}
+	for mid: String in rules.weapons.material_order:
+		counts[mid] = 30
+	rules.weapons.add_materials(character, counts)
+	var payload := _forge_make_payload(rules)
+	var seed_value := _find_forge_make_seed(rules, payload)
+	rules.weapons.set_seed(seed_value)
+	var seq := int(rules.players["Ash"].get("seq", 0)) + 1
+	rules.handle("Ash", "weapon_make", payload, seq)
+	var view: Dictionary = rules.view("Ash")
+	var records: Array = (view.get("weapons", {}) as Dictionary).get("weapons", [])
+	if harden_once and not records.is_empty():
+		var weapon_id := String((records[records.size() - 1] as Dictionary).get("id", ""))
+		seq = int(rules.players["Ash"].get("seq", 0)) + 1
+		rules.handle("Ash", "weapon_harden", {"weapon": weapon_id}, seq)
+
+
+func _find_forge_make_seed(rules, payload: Dictionary) -> int:
+	for seed_value in range(1, 400):
+		var scratch: Dictionary = WorldMethod.new_character()
+		var counts: Dictionary = {}
+		for mid: String in rules.weapons.material_order:
+			counts[mid] = 30
+		rules.weapons.add_materials(scratch, counts)
+		rules.weapons.set_seed(seed_value)
+		var res: Dictionary = rules.weapons.make_weapon(scratch, payload, 0.0)
+		if bool(res.get("ok", false)) and String(res.get("outcome", "")) == "good":
+			return seed_value
+	return 1
+
+
+func _grant_gun_for_shot(rules) -> void:
+	if rules.weapons.gun_design_order.is_empty():
+		_fail("the forge gun shot found no gun design")
+		return
+	var gun_id := String(rules.weapons.gun_design_order[0])
+	var found_seed := -1
+	for seed_value in range(1, 400):
+		var scratch := {}
+		rules.weapons.set_seed(seed_value)
+		var res: Dictionary = rules.weapons.grant_gun(
+			scratch, gun_id, "elite", {"kind": "elite", "rank": 2}, 0.0
+		)
+		if bool(res.get("ok", false)):
+			found_seed = seed_value
+			break
+	if found_seed < 0:
+		_fail("the forge gun shot found no rare gun seed")
+		return
+	rules.weapons.set_seed(found_seed)
+	var granted: Dictionary = rules.grant_gun(
+		"Ash", gun_id, "elite", {"kind": "elite", "rank": 2}
+	)
+	var weapon_id := String((granted.get("weapon", {}) as Dictionary).get("id", ""))
+	if weapon_id.is_empty():
+		_fail("the forge gun shot could not grant a gun")
+		return
+	var seq := int(rules.players["Ash"].get("seq", 0)) + 1
+	rules.handle("Ash", "weapon_carry", {"weapon": weapon_id, "concealed": false}, seq)
+
+
+func _prepare_forge_panel(panel, shot: Dictionary, server_view: Dictionary) -> void:
+	var weapons_view: Dictionary = server_view.get("weapons", {})
+	var records: Array = weapons_view.get("weapons", [])
+	var weapon_id := String((records[0] as Dictionary).get("id", "")) if not records.is_empty() else ""
+	var mode := String(shot.get("forge_panel", ""))
+	match mode:
+		"forge":
+			var cfg := _config_data()
+			var design_id := ""
+			for raw: Variant in cfg.get("designs", []):
+				if (
+					typeof(raw) == TYPE_DICTIONARY
+					and String((raw as Dictionary).get("requires_discovery", "")).is_empty()
+				):
+					design_id = String((raw as Dictionary).get("id", ""))
+					break
+			panel.select_option("design", design_id)
+			var part_pick := {"head": 1, "guard": 0, "grip": 1}
+			for slot: String in ["head", "guard", "grip"]:
+				var part_rows: Array = (cfg.get("parts", {}) as Dictionary).get(slot, [])
+				if not part_rows.is_empty():
+					var pick: int = mini(int(part_pick[slot]), part_rows.size() - 1)
+					panel.select_option(slot, String((part_rows[pick] as Dictionary).get("id", "")))
+			var mat_rows: Array = cfg.get("materials", [])
+			var mat_pick := {"head": 1, "guard": 0, "grip": 3}
+			for slot: String in ["head", "guard", "grip"]:
+				if not mat_rows.is_empty():
+					var pick: int = mini(int(mat_pick[slot]), mat_rows.size() - 1)
+					panel.select_option(
+						slot + "_material",
+						String((mat_rows[pick] as Dictionary).get("id", ""))
+					)
+			var heats: Array = cfg.get("heats", [])
+			var quenches: Array = cfg.get("quenches", [])
+			if not heats.is_empty():
+				panel.select_option("heat", String((heats[heats.size() - 1] as Dictionary).get("id", "")))
+			if not quenches.is_empty():
+				panel.select_option("quench", String((quenches[0] as Dictionary).get("id", "")))
+			panel.set_tab("forge")
+		"weapons", "traits":
+			panel.select_weapon(weapon_id)
+			panel.set_tab("weapons")
+			if mode == "traits":
+				panel.scroll_to_section("traits")
+		"enhance":
+			panel.select_weapon(weapon_id)
+			panel.set_enhance_mode("stat")
+			var raw_cfg: Variant = _config_data().get("enhance", {})
+			var enh: Dictionary = raw_cfg if typeof(raw_cfg) == TYPE_DICTIONARY else {}
+			var stats: Array = enh.get("stat_choices", [])
+			if not stats.is_empty():
+				panel.set_enhance_stat(String(stats[0]))
+			panel.set_tab("enhance")
+		"harden":
+			panel.set_harden_weapon(weapon_id)
+			panel.set_tab("harden")
+		"gun":
+			panel.set_tab("weapons")
 
 
 ## Prepares real server training state for a shot. The yard shot starts fresh,

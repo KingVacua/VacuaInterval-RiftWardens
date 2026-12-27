@@ -30,6 +30,9 @@ rm -f "$out/3d-settings-controls.png" "$out/3d-settings-display.png" "$out/3d-ma
 rm -f "$out/3d-shore-arrival.png" "$out/3d-shore-stone-close.png" "$out/3d-shore-rest.png"
 rm -f "$out/3d-shore-gate-closed.png" "$out/3d-shore-gate-open.png" "$out/3d-shore-stone-found.png"
 rm -f "$out/3d-shore-back-to-town.png"
+rm -f "$out/3d-forge-in-town.png" "$out/3d-forge-close.png" "$out/3d-forge-view-parts.png"
+rm -f "$out/3d-forge-weapon-panel.png" "$out/3d-forge-traits.png" "$out/3d-forge-enhance.png"
+rm -f "$out/3d-forge-harden.png" "$out/3d-forge-law-refusal.png"
 
 # No GPU here: draw with Mesa's software renderer through the normal OpenGL
 # renderer inside a virtual display.

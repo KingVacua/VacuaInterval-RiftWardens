@@ -31,6 +31,7 @@ const GROUND_TILES := ["ground", "road", "pavement", "grass", "water"]
 const SHORE_MAP := "shore"
 const AREAS_PATH := "res://world/areas.json"
 const INTERACTIVES_PATH := "res://world/interactives.json"
+const WEAPONS_PATH := "res://world/weapons.json"
 const INTERACTIVE_PROP_KINDS := ["landmark", "gate", "lever", "campfire"]
 const TOWN_GROUND_COLOUR := Color(0.23, 0.32, 0.18, 1.0)
 const SHORE_GROUND_SHADE := 0.46
@@ -60,6 +61,13 @@ var interactive_states: Dictionary = {}
 ## The rest tile from the map rest header, or (-1, -1).
 var rest_tile := Vector2i(-1, -1)
 var rest_marker: Node3D = null
+## The forge station from game/world/weapons.json, and the tile it stands on.
+var forge_station: Node3D = null
+var forge_tile := Vector2i(-1, -1)
+var forge_station_tile := Vector2i(-1, -1)
+var forge_name := ""
+var forge_radius := 0
+var forge_fire_light: OmniLight3D = null
 ## Number of rock instances placed in the shore shallows.
 var shore_rock_count := 0
 ## The ground plane colour this map theme uses.
@@ -106,6 +114,7 @@ func build(map_path: String, models_dir: String, area_id := "town") -> bool:
 	_build_interactives()
 	_build_exits()
 	_build_rest_marker()
+	_build_forge()
 	_build_prop_lights()
 	_build_collision()
 	return ok
@@ -122,7 +131,23 @@ func _load_world_data() -> void:
 	interactive_states = {}
 	_rune_materials = {}
 	_area_names = {}
+	forge_station = null
+	forge_tile = Vector2i(-1, -1)
+	forge_station_tile = Vector2i(-1, -1)
+	forge_name = ""
+	forge_radius = 0
+	forge_fire_light = null
 	theme_ground_colour = TOWN_GROUND_COLOUR
+	var weapons_data := _read_json(WEAPONS_PATH)
+	var raw_forge: Variant = weapons_data.get("forge", null)
+	if typeof(raw_forge) == TYPE_DICTIONARY:
+		var forge_data: Dictionary = raw_forge
+		if String(forge_data.get("map", "")) == map_id:
+			forge_tile = Vector2i(
+				int(forge_data.get("x", -1)), int(forge_data.get("y", -1))
+			)
+			forge_name = _plain_display_name(String(forge_data.get("name", "")))
+			forge_radius = int(forge_data.get("radius", 0))
 	if map_id == SHORE_MAP and palette != null:
 		theme_ground_colour = palette.color("sand").darkened(SHORE_GROUND_SHADE)
 	var areas_data := _read_json(AREAS_PATH)
@@ -887,6 +912,99 @@ func landmark_rune_energy(entry_id: String) -> float:
 	if not _rune_materials.has(entry_id):
 		return 0.0
 	return (_rune_materials[entry_id] as StandardMaterial3D).emission_energy_multiplier
+
+
+## Builds the town forge station from game/world/weapons.json: a stone hearth
+## with a fire, a dark anvil and a quench barrel, all from the town palette.
+## The station stands beside the server forge tile so the player can stand on
+## the tile and still see the whole station in front of them.
+func _build_forge() -> void:
+	if forge_tile.x < 0 or forge_tile.y < 0 or forge_name.is_empty():
+		return
+	if not map.walkable(forge_tile.x, forge_tile.y):
+		return
+	var station_tile := forge_tile
+	for step: Vector2i in [Vector2i(0, -1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1)]:
+		var candidate := forge_tile + step
+		if (
+			candidate.x < 0
+			or candidate.y < 0
+			or candidate.x >= map.width
+			or candidate.y >= map.height
+		):
+			continue
+		if map.walkable(candidate.x, candidate.y) and map.tile_at(candidate.x, candidate.y) != "road":
+			station_tile = candidate
+			break
+	forge_station_tile = station_tile
+	var root := Node3D.new()
+	root.name = "ForgeStation"
+	root.position = _tile_center(station_tile.x, station_tile.y)
+	root.set_meta("forge_tile", forge_tile)
+	root.set_meta("station_tile", station_tile)
+	root.set_meta("name", forge_name)
+	root.set_meta("radius", forge_radius)
+	add_child(root)
+	var stone := _material("rock")
+	var pavement := _material("pavement")
+	var dark := _material("outline")
+	var wall := _material("wall")
+	var wood := _material("bench")
+	var metal := _material("curb")
+	_add_box(root, Vector3(0.0, 0.07, 0.0), Vector3(1.34, 0.14, 1.04), stone, "ForgeBase")
+	_add_box(root, Vector3(-0.36, 0.14, -0.22), Vector3(0.72, 0.12, 0.62), pavement, "HearthSlab")
+	_add_box(root, Vector3(-0.36, 0.48, -0.22), Vector3(0.58, 0.62, 0.5), wall, "HearthBody")
+	_add_box(root, Vector3(-0.36, 0.82, -0.22), Vector3(0.72, 0.1, 0.64), dark, "HearthTop")
+	_add_box(root, Vector3(-0.36, 1.38, -0.38), Vector3(0.4, 1.02, 0.32), wall, "Chimney")
+	_add_box(root, Vector3(-0.36, 1.92, -0.38), Vector3(0.5, 0.1, 0.42), stone, "ChimneyCap")
+	_add_box(root, Vector3(-0.36, 0.88, -0.22), Vector3(0.42, 0.06, 0.38), dark, "CoalBed")
+	var fire_mat := _fire_colour_material(Color(1.0, 0.36, 0.06, 1.0), 2.2)
+	var flame := _add_box(root, Vector3(-0.36, 1.04, -0.18), Vector3(0.38, 0.34, 0.28), fire_mat, "Fire")
+	flame.set_meta("kind", "forge_fire")
+	_add_box(root, Vector3(-0.36, 1.27, -0.24), Vector3(0.2, 0.24, 0.18), _fire_colour_material(Color(1.0, 0.78, 0.22, 1.0), 2.6), "FireTip")
+	_add_box(root, Vector3(0.34, 0.24, 0.2), Vector3(0.38, 0.36, 0.34), wood, "AnvilStand")
+	_add_box(root, Vector3(0.34, 0.47, 0.2), Vector3(0.52, 0.16, 0.3), dark, "AnvilBody")
+	_add_box(root, Vector3(0.34, 0.56, 0.2), Vector3(0.42, 0.05, 0.24), metal, "AnvilFace")
+	_add_box(root, Vector3(0.65, 0.47, 0.2), Vector3(0.18, 0.12, 0.16), dark, "AnvilHorn")
+	_add_cylinder(root, Vector3(0.42, 0.4, -0.28), 0.23, 0.64, wood, "QuenchBarrel")
+	_add_cylinder(root, Vector3(0.42, 0.2, -0.28), 0.245, 0.08, dark, "BarrelHoopLow")
+	_add_cylinder(root, Vector3(0.42, 0.62, -0.28), 0.245, 0.08, dark, "BarrelHoopHigh")
+	_add_cylinder(root, Vector3(0.42, 0.73, -0.28), 0.19, 0.04, _material("water"), "QuenchWater")
+	var glow := OmniLight3D.new()
+	glow.name = "ForgeGlow"
+	glow.light_color = palette.color("lamp_light")
+	glow.omni_range = 4.2
+	glow.omni_attenuation = 1.3
+	glow.light_energy = 1.1
+	glow.shadow_enabled = false
+	glow.position = Vector3(-0.2, 1.15, 0.4)
+	root.add_child(glow)
+	forge_fire_light = glow
+	var label := Label3D.new()
+	label.name = "ForgeLabel"
+	label.text = forge_name
+	label.position = Vector3(0.0, 2.26, 0.0)
+	label.font_size = 34
+	label.pixel_size = 0.01
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.outline_size = 8
+	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
+	root.add_child(label)
+	forge_station = root
+
+
+func _fire_material(colour_name: String, energy: float) -> StandardMaterial3D:
+	return _fire_colour_material(palette.color(colour_name), energy)
+
+
+func _fire_colour_material(colour: Color, energy: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colour
+	material.roughness = 0.8
+	material.emission_enabled = true
+	material.emission = colour
+	material.emission_energy_multiplier = energy
+	return material
 
 
 func _build_prop_lights() -> void:

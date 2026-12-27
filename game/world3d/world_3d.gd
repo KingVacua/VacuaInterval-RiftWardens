@@ -149,6 +149,8 @@ var town_actions: Array = []
 var town_action_radius := 0
 ## The near interactive objects from the server view for the current map.
 var near_interactives: Array = []
+## The server weapon view for the current player, including the forge tile.
+var weapon_view: Dictionary = {}
 ## Area id -> map file path read from areas.json.
 var _area_map_paths: Dictionary = {}
 ## The training targets the server sent for the current map, and their reach.
@@ -162,6 +164,8 @@ var combat_log_label: Label = null
 var active_action: Dictionary = {}
 var prompt_layer: CanvasLayer = null
 var prompt_label: Label = null
+## True while a panel covers the world; the prompt stays hidden until it closes.
+var prompt_suppressed := false
 var town_actors: Node3D = null
 var _server_tile := Vector2i(-1, -1)
 var town_placeholder_lines: Array = []
@@ -435,6 +439,8 @@ func apply_server_view(view: Dictionary) -> void:
 	if typeof(view) != TYPE_DICTIONARY:
 		return
 	server_controlled = true
+	var raw_weapons: Variant = view.get("weapons", null)
+	weapon_view = raw_weapons if typeof(raw_weapons) == TYPE_DICTIONARY else {}
 	var map_value := String(view.get("map", ""))
 	if not map_value.is_empty() and map_value != current_map and _is_known_map(map_value):
 		current_map = map_value
@@ -758,6 +764,17 @@ func combat_log_text() -> String:
 	return combat_log_label.text
 
 
+## Plain forge name from the server view for prompts, with the placeholder
+## marker removed like the other town labels.
+static func town_forge_display_name(raw: String) -> String:
+	var text := raw.strip_edges()
+	if text.begins_with("PLACEHOLDER:"):
+		text = text.substr("PLACEHOLDER:".length()).strip_edges()
+	if text.is_empty():
+		return "the forge"
+	return text
+
+
 func combat_log_visible() -> bool:
 	return combat_log_layer != null and combat_log_layer.visible and combat_log_label != null and not combat_log_label.text.is_empty()
 
@@ -818,6 +835,9 @@ func attack_key_label() -> String:
 
 ## The full prompt line, for example "E: Talk to Townsperson 1".
 func prompt_text_for(entry: Dictionary) -> String:
+	if String(entry.get("kind", "")) == "forge":
+		var forge_name := String(entry.get("name", ""))
+		return interact_key_label() + ": Use " + forge_name
 	if String(entry.get("kind", "")) == "interactive":
 		return (
 			interact_key_label()
@@ -877,6 +897,9 @@ func current_interaction() -> Dictionary:
 		"training":
 			action = "training_strike"
 			payload = {"beat": "light", "target": String(active_action.get("id", ""))}
+		"forge":
+			action = "weapons"
+			payload = {}
 		"interactive":
 			action = "use_interactive"
 			payload = {"id": String(active_action.get("id", ""))}
@@ -891,9 +914,20 @@ func current_interaction() -> Dictionary:
 	}
 
 
+## Hides the world action prompt while a panel is open over the world.
+func set_prompt_suppressed(suppressed: bool) -> void:
+	prompt_suppressed = suppressed
+	_update_prompt()
+
+
 ## Shows the nearest server action inside the reach, or hides the prompt.
 func _update_prompt() -> void:
 	if prompt_label == null:
+		return
+	if prompt_suppressed:
+		active_action = {}
+		prompt_label.visible = false
+		prompt_label.text = ""
 		return
 	if not server_controlled or _server_tile.x < 0:
 		active_action = {}
@@ -902,6 +936,26 @@ func _update_prompt() -> void:
 		return
 	var best: Dictionary = {}
 	var best_gap := 9999
+	var raw_forge: Variant = weapon_view.get("forge", null)
+	if typeof(raw_forge) == TYPE_DICTIONARY:
+		var forge: Dictionary = raw_forge
+		var forge_tile := Vector2i(int(forge.get("x", -1)), int(forge.get("y", -1)))
+		var forge_radius := maxi(0, int(forge.get("radius", 0)))
+		if (
+			bool(forge.get("here", false))
+			and forge_tile.x >= 0
+			and forge_tile.y >= 0
+			and absi(forge_tile.x - _server_tile.x) + absi(forge_tile.y - _server_tile.y) <= forge_radius
+		):
+			var forge_gap := absi(forge_tile.x - _server_tile.x) + absi(forge_tile.y - _server_tile.y)
+			best = {
+				"id": "forge",
+				"kind": "forge",
+				"name": town_forge_display_name(String(forge.get("name", ""))),
+				"x": forge_tile.x,
+				"y": forge_tile.y,
+			}
+			best_gap = forge_gap
 	if not town_actions.is_empty() and town_action_radius > 0:
 		for raw: Variant in town_actions:
 			var entry: Dictionary = raw

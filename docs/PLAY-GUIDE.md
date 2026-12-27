@@ -54,7 +54,7 @@ has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The twenty-five shots are:
+what the numbers mean. The thirty-three shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -106,6 +106,23 @@ what the numbers mean. The twenty-five shots are:
   with the rune glowing bright and the examine prompt still shown.
 - 3d-shore-back-to-town.png: the view back toward town from the shore path,
   with the town exit arch and its plain label.
+- 3d-forge-in-town.png: the forge station on the town street from a few tiles
+  west, with the stone hearth and fire, the dark anvil and the quench barrel.
+- 3d-forge-close.png: the forge station up close from the forge tile, with the
+  fire, anvil, quench barrel and the use prompt on screen.
+- 3d-forge-view-parts.png: the forge view open with a design, head, guard,
+  grip, a material for each part, heat and quench chosen, and the make button.
+- 3d-forge-weapon-panel.png: a finished weapon in the weapon panel, with
+  weight, reach, speed, damage, poise, wear, repair need and traits in plain
+  words.
+- 3d-forge-traits.png: the trait list in the weapon panel, read from the
+  server trait rows, with one plain line per trait.
+- 3d-forge-enhance.png: the enhance step with its material cost and failure
+  risk shown before the enhance button.
+- 3d-forge-harden.png: the harden step with its step number, cost and
+  trade-off risk shown before the harden button.
+- 3d-forge-law-refusal.png: a gun item in the weapon panel with the guard and
+  law refusal in plain words from the server gun rule.
 
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark
@@ -476,6 +493,27 @@ It has walls, a roof and trees that use the map height fields.
 The server clock starts at day 1, 6:40 and moves one game minute per real
 second. Event names, hours, effects and join results are placeholder data in
 `game/world/events.json` and can change without code edits.
+
+## Forging and weapons
+
+The forge station stands on the town pavement just east of the crossing, in
+front of the open ground on the north side of Main Street. Walk within two
+tiles and press E (or the controller button shown in the prompt) to open the
+forge view. Pick a design, a head, guard and grip, a material for each part, a
+heat and a quench, then press Make the weapon. Parts and materials come from
+the character's own stock; a material with none in stock is marked plainly,
+and a design not yet discovered shows a plain not discovered line. Weapon
+Smithing rises by one use on each forge, enhance or harden action.
+
+The same panel has a Weapons tab that lists each weapon with weight, reach,
+speed, damage band, poise, wear, repair need and traits in plain words. The
+trait list is read from the server view. The Enhance and Harden tabs show the
+cost and the risk before the button: enhance spends folded steel and time with
+a failure risk, and harden changes the weapon step by step up to the data
+limit. A gun item in the Weapons tab shows the guard and law refusal in plain
+words; a gun never appears in the forge design list or in a shop list. The
+weapon data lives in game/world/weapons.json, and the server view feeds every
+name, count and trait the panel shows.
 
 ## Townsperson lines for Jermont to replace
 

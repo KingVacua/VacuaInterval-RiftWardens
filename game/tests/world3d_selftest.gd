@@ -52,6 +52,7 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_world_runs_with_no_art(root, tree, controls_path, settings_path, fail)
 	await _test_connected_client_spawns_in_3d(root, tree, controls_path, settings_path, fail)
 	await _test_town_actions_and_interior(root, tree, controls_path, settings_path, fail)
+	await _test_forge_station_and_panel(root, tree, controls_path, settings_path, fail)
 	await _test_shore_3d_from_server_data(root, tree, controls_path, settings_path, fail)
 	await _test_settings_and_manual_in_world(root, tree, fail)
 	_test_main_scene_opens_the_3d_world(fail)
@@ -563,6 +564,107 @@ static func _test_connected_client_spawns_in_3d(
 	client.queue_free()
 	await tree.process_frame
 
+
+
+static func _test_forge_station_and_panel(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	if world.town == null or world.town.forge_station == null:
+		fail.call("the 3D town has no forge station")
+		world.queue_free()
+		return
+	var weapons_data := _json_file("res://world/weapons.json")
+	var raw_forge: Variant = weapons_data.get("forge", {})
+	var forge_data: Dictionary = raw_forge if typeof(raw_forge) == TYPE_DICTIONARY else {}
+	var forge_tile := Vector2i(int(forge_data.get("x", -1)), int(forge_data.get("y", -1)))
+	if world.town.forge_tile != forge_tile:
+		fail.call("the 3D forge tile does not follow weapons.json: " + str(world.town.forge_tile))
+	if not world.town.map.walkable(forge_tile.x, forge_tile.y):
+		fail.call("the weapons.json forge tile is not walkable town ground: " + str(forge_tile))
+	var station: Node3D = world.town.forge_station
+	if station.get_node_or_null("Fire") == null:
+		fail.call("the 3D forge station has no fire")
+	if station.get_node_or_null("AnvilBody") == null:
+		fail.call("the 3D forge station has no anvil")
+	if station.get_node_or_null("QuenchBarrel") == null:
+		fail.call("the 3D forge station has no quench barrel")
+	if world.town.forge_fire_light == null or world.town.forge_fire_light.light_energy <= 0.0:
+		fail.call("the 3D forge station has no warm fire light")
+	var label := station.get_node_or_null("ForgeLabel") as Label3D
+	var forge_name := String(forge_data.get("name", "")).trim_prefix("PLACEHOLDER:").strip_edges()
+	if label == null or label.text != forge_name:
+		fail.call("the 3D forge station label does not use the forge name from weapons.json")
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		fail.call("the forge 3D check rules did not start: " + str(rules.errors))
+		world.queue_free()
+		return
+	rules.join("Ash", 1)
+	rules.players["Ash"]["x"] = forge_tile.x
+	rules.players["Ash"]["y"] = forge_tile.y
+	rules.players["Ash"]["path"] = []
+	rules.players["Ash"]["map"] = WorldRules.TOWN_MAP
+	var view: Dictionary = rules.view("Ash")
+	world.apply_server_view(view)
+	await tree.process_frame
+	if not world.prompt_visible() or world.prompt_line().find(forge_name) < 0:
+		fail.call("standing at the forge gives no prompt naming the forge: " + world.prompt_line())
+	var interaction: Dictionary = world.current_interaction()
+	if String(interaction.get("kind", "")) != "forge" or String(interaction.get("action", "")) != "weapons":
+		fail.call("the forge prompt does not ask the server weapons view: " + str(interaction))
+	rules.players["Ash"]["x"] = 1
+	rules.players["Ash"]["y"] = 1
+	world.apply_server_view(rules.view("Ash"))
+	await tree.process_frame
+	if String(world.current_interaction().get("kind", "")) == "forge":
+		fail.call("the forge prompt still shows far from the forge")
+	world.queue_free()
+	await tree.process_frame
+	# The connected client opens the panel from the forge action and asks the
+	# server for the weapons view.
+	rules.players["Ash"]["x"] = forge_tile.x
+	rules.players["Ash"]["y"] = forge_tile.y
+	var client = ClientScene.instantiate()
+	client.address = ""
+	client.controls_path = controls_path
+	client.settings_path = settings_path
+	root.add_child(client)
+	await tree.process_frame
+	var actions: Array = []
+	client.link = func(message: Dictionary) -> void: actions.append(message.duplicate(true))
+	client.receive_view(rules.view("Ash"))
+	await tree.process_frame
+	await tree.process_frame
+	client._handle_town_action("interact", InputEventAction.new())
+	await tree.process_frame
+	var panel = client.weapon_panel()
+	if panel == null or not panel.is_open():
+		fail.call("the forge action did not open the weapon panel in the connected client")
+	elif panel.active_tab() != "forge":
+		fail.call("the forge action opened the weapon panel on the wrong tab: " + panel.active_tab())
+	var sent_weapons := false
+	for raw: Variant in actions:
+		if String((raw as Dictionary).get("action", "")) == "weapons":
+			sent_weapons = true
+	if not sent_weapons:
+		fail.call("the forge action did not ask the server for the weapons view")
+	if panel != null:
+		var panel_lines: String = panel.panel_text()
+		var design_name := ""
+		for raw: Variant in (rules.view("Ash").get("weapons", {}) as Dictionary).get("designs", []):
+			var row: Dictionary = raw
+			if bool(row.get("available", false)):
+				design_name = String(row.get("name", "")).trim_prefix("PLACEHOLDER:").strip_edges()
+				break
+		if not design_name.is_empty() and panel_lines.find(design_name) < 0:
+			fail.call("the opened forge panel does not show the server design: " + design_name)
+	client.queue_free()
+	await tree.process_frame
 
 
 static func _town_view_tile(view: Dictionary) -> Vector2i:
@@ -1325,9 +1427,17 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-shore-gate-open.png",
 		"3d-shore-stone-found.png",
 		"3d-shore-back-to-town.png",
+		"3d-forge-in-town.png",
+		"3d-forge-close.png",
+		"3d-forge-view-parts.png",
+		"3d-forge-weapon-panel.png",
+		"3d-forge-traits.png",
+		"3d-forge-enhance.png",
+		"3d-forge-harden.png",
+		"3d-forge-law-refusal.png",
 		"Town lighting",
 		"night option",
-		"twenty-five shots",
+		"thirty-three shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",
@@ -1382,6 +1492,14 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-shore-gate-open.png",
 		"3d-shore-stone-found.png",
 		"3d-shore-back-to-town.png",
+		"3d-forge-in-town.png",
+		"3d-forge-close.png",
+		"3d-forge-view-parts.png",
+		"3d-forge-weapon-panel.png",
+		"3d-forge-traits.png",
+		"3d-forge-enhance.png",
+		"3d-forge-harden.png",
+		"3d-forge-law-refusal.png",
 		"Town lighting",
 		"night option",
 		"render3d.yml",

@@ -40,7 +40,7 @@ long shadows).
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md lists each shot, its camera numbers and what the
-numbers mean. The twenty-five shots are:
+numbers mean. The thirty-three shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres.
@@ -74,6 +74,15 @@ numbers mean. The twenty-five shots are:
 - 3d-shore-gate-open.png: the shore gate opened by the server.
 - 3d-shore-stone-found.png: the standing stone after the server discovery.
 - 3d-shore-back-to-town.png: the view back toward town with the exit arch.
+- 3d-forge-in-town.png: the forge station from the town street, with its fire,
+  anvil and quench barrel.
+- 3d-forge-close.png: the forge station up close with the use prompt.
+- 3d-forge-view-parts.png: the forge view with every choice picked and ready.
+- 3d-forge-weapon-panel.png: a finished weapon with its plain stats and traits.
+- 3d-forge-traits.png: the trait list in the weapon panel.
+- 3d-forge-enhance.png: the enhance step with its cost and risk.
+- 3d-forge-harden.png: the harden step with its cost and risk.
+- 3d-forge-law-refusal.png: a gun item with its plain law refusal.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,
