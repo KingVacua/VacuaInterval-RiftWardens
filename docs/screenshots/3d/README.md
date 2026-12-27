@@ -568,6 +568,81 @@ it.
 - Look height: 1.0 m above the ground
 - Camera height: about 4.2 m above the ground
 
+### The hidden mark on the shore
+
+![The hidden mark on the shore at dusk](3d-magic-hidden-mark.png)
+
+The hidden mark at the far shore edge from a close 6 metre third-person camera
+at dusk: a low stone cairn with a faint rune, no shop sign and the examine
+prompt.
+
+- Town lighting: Dusk
+- Camera distance: 6 m
+- Camera pitch: 16 degrees down
+- Camera yaw: -28 degrees
+- Look height: 1.0 m above the ground
+- Camera height: about 2.7 m above the ground
+
+### The wood teacher
+
+![The wood teacher at the far wood edge](3d-magic-teacher.png)
+
+The wood teacher waiting at the far wood edge from a 12 metre third-person
+camera in daylight: a plain cloaked figure with a staff, the visit prompt and
+the opened way in.
+
+- Town lighting: Day
+- Camera distance: 12 m
+- Camera pitch: 20 degrees down
+- Camera yaw: -35 degrees
+- Look height: 1.2 m above the ground
+- Camera height: about 5.3 m above the ground
+
+### The old text in the wild
+
+![The old text on its stone lectern at dusk](3d-magic-old-text.png)
+
+The old text on its stone lectern at the far wild edge from a 20 metre
+third-person camera at dusk, with the read prompt and the opened way in.
+
+- Town lighting: Dusk
+- Camera distance: 20 m
+- Camera pitch: 30 degrees down
+- Camera yaw: -30 degrees
+- Look height: 1.2 m above the ground
+- Camera height: about 11.2 m above the ground
+
+### The light spell on the shore
+
+![The light spell cast on the shore](3d-magic-light.png)
+
+The light spell cast on the shore from a 9 metre third-person camera: a warm
+orb and its light at the player's tile after a real server cast, with its item
+price paid and its 40 second limit showing.
+
+- Town lighting: Dusk
+- Camera distance: 9 m
+- Camera pitch: 18 degrees down
+- Camera yaw: -22 degrees
+- Look height: 1.1 m above the ground
+- Camera height: about 3.9 m above the ground
+
+### The magic panel on the Study tab
+
+![The magic panel open on the Study tab](3d-magic-panel.png)
+
+The magic panel open on the Study tab at the hidden mark from an 8 metre
+third-person camera: the hidden way, the small practice step and progress, the
+rank proof gate, study time, learning price and spell limit from the real
+server view.
+
+- Town lighting: Dusk
+- Camera distance: 8 m
+- Camera pitch: 18 degrees down
+- Camera yaw: -22 degrees
+- Look height: 1.1 m above the ground
+- Camera height: about 3.6 m above the ground
+
 ## Use your own models
 
 Put 3D models in `game/art3d/models/` and textures in `game/art3d/textures/`.

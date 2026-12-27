@@ -72,6 +72,21 @@ const SECTIONS := [
 		],
 	},
 	{
+		"heading": "Magic",
+		"lines": [
+			"Magic is the hardest knowledge in the game. No starting character knows any magic, there is no trainer in town and no magic menu.",
+			"Ways in are few and hidden: a discovery in a hard-to-reach place, a teacher who agrees to take a student, or an old text. Walk near one and a prompt names it. Press Use / interact to open the magic panel.",
+			"A way in needs a fitting hour and sometimes a price such as a favour or an item. Each opened way is a place of learning.",
+			"Learning costs time, study and a price. Each lesson makes a server roll: success raises progress, and a failed lesson burns effort, costs health and can take the price.",
+			"Every small practice raises progress by a small percentage, like a skill piece. The Study tab shows progress, the proof gate, study time, the learning price and the limit.",
+			"Each rank gate needs proof you understand, shown in play. The first spell is rare, the second comes much later, and an earlier spell used in play can be needed for the next proof.",
+			"A spell bends a world rule for a moment: a lock opens and closes again, a light glows and fades, a wound closes once a day, a sound rings and fades. Every spell has a real price, a cooldown and a limit.",
+			"The server owns every way, roll, cost, cooldown, limit and effect. The magic panel and the magic view show only what the server says.",
+			"Use the mouse wheel or ] and [ to change the third-person camera distance in 3D, the same as in the rest of the world.",
+			"All magic names, lines, costs, hours and numbers are PLACEHOLDER: data for the designer to rename and tune in game/world/magic.json.",
+		],
+	},
+	{
 		"heading": "Settings and this manual",
 		"lines": [
 			"Open Settings (O, or the Start button on a gamepad) from the title screen or while you play.",

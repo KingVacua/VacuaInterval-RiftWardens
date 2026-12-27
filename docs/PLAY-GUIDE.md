@@ -54,7 +54,7 @@ has no model.
 
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md gives the camera numbers for each shot and says
-what the numbers mean. The thirty-eight shots are:
+what the numbers mean. The forty-three shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres, with the town street, low sun and a long shadow.
@@ -137,6 +137,18 @@ what the numbers mean. The thirty-eight shots are:
   another player's strayed pet and the plain refusal line that the viewer is
   too far to catch it.
 
+- 3d-magic-hidden-mark.png: the hidden mark at the far shore edge from a close
+  6 metre third-person camera at dusk, with the examine prompt.
+- 3d-magic-teacher.png: the wood teacher at the far wood edge from a 12 metre
+  third-person camera, with the visit prompt.
+- 3d-magic-old-text.png: the old text on its stone lectern at the far wild
+  edge from a 20 metre third-person camera at dusk, with the read prompt.
+- 3d-magic-light.png: the light spell cast on the shore from a 9 metre
+  third-person camera, with the warm orb and its light at the player's tile.
+- 3d-magic-panel.png: the magic panel open on the Study tab at the hidden mark
+  from an 8 metre third-person camera, with the small practice step and rank
+  proof gate from the real server view.
+
 The night option is the Town lighting setting in Options under Graphics: Day is
 the warm, bright default, Dusk adds orange low light, and Night adds the dark
 blue ambient look with warm lamp pools and long shadows. The numbers in each
@@ -182,6 +194,53 @@ behaviour.
 
 The server owns every pet roll, timer and record. Pet state saves with the
 character and comes back on reconnect. There are no cars anywhere in this world.
+
+## Magic
+
+Magic is the hardest knowledge in the game. No starting character knows any
+magic. There is no trainer in town and no menu: ways in are few and hidden. A
+discovery in a hard-to-reach place (the hidden mark at the far edge of the
+shore), a teacher who agrees to take a student (the wood teacher, for a
+favour) and an old text (at the far edge of the wilds, for an item) are the
+three ways in.
+
+Walk within one tile of a hidden way and a prompt names it. Press Use /
+interact to open the magic panel, built in the same style as the forge and pet
+panels. The panel has three tabs:
+
+- Ways shows the hidden way at hand and any way already opened. A way needs its
+  fitting hour and its price before it opens as a place of learning.
+- Study shows the next spell, the small practice step and progress, the rank
+  proof gate, the earlier spell and casts needed, study time, the learning
+  price and the spell limit. Study, Practice, Show you understand and Learn
+  each go to the server as their own action.
+- Spells shows every rank with its known state, effect, price and limit, the
+  active spell and the cast button.
+
+Learning costs time, study and a price. A lesson makes a server roll; success
+raises progress, and a failed lesson burns effort, costs health and can take
+the price. Every small practice raises progress by a small percentage, like a
+skill piece. Each rank gate needs proof you understand, shown in play: the
+first spell is rare, the second comes much later, and an earlier spell cast in
+play can be needed for the next proof.
+
+A spell bends a world rule for a moment with a real price and a real limit:
+
+- The lock spell opens the nearest closed door, gate or lever in range for a
+  moment, then it closes again when the moment ends.
+- The light spell puts a warm light at your tile for a moment, then it fades.
+- The wound spell closes a wound for a real health price, once per day.
+- The sound spell rings at a place in range for a moment, then it fades.
+
+Every way, roll, cost, cooldown, limit and effect is owned by the server. All
+magic names, lines, costs, hours and numbers are placeholder data in
+`game/world/magic.json` for Jermont to rename and tune. The headless check
+`game/tests/magic_playthrough_check.gd` walks one player through all three
+ways, all four ranks and every spell with its price and limit, and prints the
+magic playthrough OK line. The 3D magic shots use the normal third-person
+camera at different distances from 6 to 20 metres; the player changes the
+camera distance in play with `]` and `[`, the mouse wheel, the right stick or
+Camera distance in Settings.
 
 ## Acting in the town
 

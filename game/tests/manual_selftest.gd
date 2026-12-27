@@ -61,6 +61,13 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"stray",
 		"Tame",
 		"capture",
+		"no trainer in town",
+		"way in",
+		"rank gate",
+		"proof",
+		"failed lesson",
+		"practice",
+		"camera distance",
 	]:
 		if plain.find(phrase) < 0:
 			fail.call("the in-game manual does not cover the topic: " + phrase)
@@ -85,6 +92,9 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"pet house",
 		"loyalty",
 		"stray",
+		"no trainer in town",
+		"rank gate",
+		"failed lesson",
 	]:
 		if doc.find(phrase) < 0:
 			fail.call("docs/manual.md is missing the manual phrase: " + phrase)

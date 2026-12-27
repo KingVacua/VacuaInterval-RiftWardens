@@ -55,6 +55,7 @@ static func run(root: Node, fail: Callable) -> void:
 	await _test_town_actions_and_interior(root, tree, controls_path, settings_path, fail)
 	await _test_forge_station_and_panel(root, tree, controls_path, settings_path, fail)
 	await _test_pet_house_and_panel(root, tree, controls_path, settings_path, fail)
+	await _test_magic_sites_and_effects(root, tree, controls_path, settings_path, fail)
 	await _test_shore_3d_from_server_data(root, tree, controls_path, settings_path, fail)
 	await _test_settings_and_manual_in_world(root, tree, fail)
 	_test_main_scene_opens_the_3d_world(fail)
@@ -802,6 +803,138 @@ static func _test_pet_house_and_panel(
 		if panel.panel_text().find(pet_name) < 0:
 			fail.call("the opened pet panel does not show the server pet: " + pet_name)
 	client.queue_free()
+	await tree.process_frame
+
+
+static func _test_magic_sites_and_effects(
+	root: Node, tree: SceneTree, controls_path: String, settings_path: String, fail: Callable
+) -> void:
+	var magic_data := _json_file("res://world/magic.json")
+	var ways: Array = magic_data.get("ways", []) if typeof(magic_data.get("ways", [])) == TYPE_ARRAY else []
+	if ways.size() < 3:
+		fail.call("magic.json does not list the three hidden ways for the 3D check")
+		return
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		fail.call("the magic 3D check rules did not start: " + str(rules.errors))
+		return
+	rules.now_time = 1000.0
+	rules.join("Ash", 1)
+	var world = World3DScene.instantiate()
+	world.controls_path = controls_path
+	world.settings_path = settings_path
+	root.add_child(world)
+	await tree.process_frame
+	# The hidden mark on the shore has its own shape, prompt and action.
+	rules.env.set_time(1, 20 * 60)
+	rules.players["Ash"]["map"] = "shore"
+	rules.players["Ash"]["x"] = 23
+	rules.players["Ash"]["y"] = 2
+	rules.players["Ash"]["path"] = []
+	var shore_view: Dictionary = rules.view("Ash")
+	world.apply_server_view(shore_view)
+	await tree.process_frame
+	if not world.town.magic_site_nodes.has("hidden_mark"):
+		fail.call("the 3D shore has no hidden mark site")
+	else:
+		var mark: Node3D = world.town.magic_site_nodes["hidden_mark"]
+		if mark.get_node_or_null("MagicMarkStone") == null or mark.get_node_or_null("MagicMarkRune") == null:
+			fail.call("the hidden mark shape has no stone or rune")
+	var prompt: String = world.prompt_line()
+	if not world.prompt_visible() or prompt.find("Hidden Mark") < 0:
+		fail.call("standing at the hidden mark gives no prompt naming it: " + prompt)
+	var interaction: Dictionary = world.current_interaction()
+	if (
+		String(interaction.get("kind", "")) != "magic_site"
+		or String(interaction.get("action", "")) != "magic_way"
+		or String((interaction.get("payload", {}) as Dictionary).get("way", "")) != "hidden_mark"
+	):
+		fail.call("the hidden mark prompt does not ask the server magic way: " + str(interaction))
+	# The teacher in the wood and the old text in the wild are built too.
+	for pair: Array in [
+		["wood", Vector2i(2, 16), 12 * 60, "wood_teacher", "Wood Teacher", "MagicTeacherStaff"],
+		["wild", Vector2i(2, 16), 22 * 60, "wild_old_text", "Old Text", "MagicTextPages"],
+	]:
+		rules.env.set_time(1, int(pair[2]))
+		rules.players["Ash"]["map"] = String(pair[0])
+		rules.players["Ash"]["x"] = (pair[1] as Vector2i).x
+		rules.players["Ash"]["y"] = (pair[1] as Vector2i).y
+		world.apply_server_view(rules.view("Ash"))
+		await tree.process_frame
+		var way_id := String(pair[3])
+		if not world.town.magic_site_nodes.has(way_id):
+			fail.call("the 3D " + String(pair[0]) + " has no magic site " + way_id)
+		else:
+			var site: Node3D = world.town.magic_site_nodes[way_id]
+			if site.get_node_or_null(String(pair[5])) == null:
+				fail.call("the 3D " + way_id + " site has no shape " + String(pair[5]))
+		var site_prompt: String = world.prompt_line()
+		if not world.prompt_visible() or site_prompt.find(String(pair[4])) < 0:
+			fail.call("standing at " + way_id + " gives no prompt naming it: " + site_prompt)
+	# The client opens the magic panel from the hidden mark action and asks for
+	# the magic view.
+	rules.env.set_time(1, 20 * 60)
+	rules.players["Ash"]["map"] = "shore"
+	rules.players["Ash"]["x"] = 23
+	rules.players["Ash"]["y"] = 2
+	var client = ClientScene.instantiate()
+	client.address = ""
+	client.controls_path = controls_path
+	client.settings_path = settings_path
+	root.add_child(client)
+	await tree.process_frame
+	var actions: Array = []
+	client.link = func(message: Dictionary) -> void: actions.append(message.duplicate(true))
+	client.receive_view(rules.view("Ash"))
+	await tree.process_frame
+	await tree.process_frame
+	client._handle_town_action("interact", InputEventAction.new())
+	await tree.process_frame
+	var panel = client.magic_panel()
+	if panel == null or not panel.is_open():
+		fail.call("the hidden mark action did not open the magic panel in the connected client")
+	elif panel.active_tab() != "ways":
+		fail.call("the hidden mark action opened the magic panel on the wrong tab: " + panel.active_tab())
+	var sent_magic := false
+	for raw: Variant in actions:
+		if String((raw as Dictionary).get("action", "")) == "magic":
+			sent_magic = true
+	if not sent_magic:
+		fail.call("the hidden mark action did not ask the server for the magic view")
+	client.queue_free()
+	await tree.process_frame
+	# A real server cast of the light spell draws its orb and light in 3D, and
+	# they leave when the server spell limit ends.
+	var seq := int(rules.players["Ash"].get("seq", 0)) + 1
+	rules.handle("Ash", "magic_way", {"way": "hidden_mark"}, seq)
+	var role := String(rules.players["Ash"].get("role", ""))
+	var character = RpgMethod.character(rules.party, role)
+	var state: Dictionary = rules.magic.ensure_state(character)
+	var known: Array = state.get("known", [])
+	if not known.has("bend_light"):
+		known.append("bend_light")
+	state["known"] = known
+	state["progress"] = {"bend_light": 100}
+	state["study_time"] = 1000.0
+	rules.trade.add_items("Ash", ["item-wits"])
+	seq += 1
+	var cast: Dictionary = rules.handle("Ash", "magic_cast", {"spell": "bend_light"}, seq)
+	if String(cast.get("ignored", "")) != "":
+		fail.call("the 3D magic check could not cast the light spell: " + String(cast.get("ignored", "")))
+	else:
+		world.apply_server_view(rules.view("Ash"))
+		await tree.process_frame
+		if world.magic_effect_count() < 1:
+			fail.call("the 3D world draws no active magic effect")
+		elif world.magic_nodes.get_child(0).get_node_or_null("LightOrb") == null or world.magic_nodes.get_child(0).get_node_or_null("MagicLight") == null:
+			fail.call("the light spell draws no orb or light")
+		rules.now_time += 41.0
+		rules.advance_world(0.0)
+		world.apply_server_view(rules.view("Ash"))
+		await tree.process_frame
+		if world.magic_effect_count() != 0:
+			fail.call("the light effect stayed drawn after the server limit")
+	world.queue_free()
 	await tree.process_frame
 
 
@@ -1578,12 +1711,20 @@ static func _test_manual_lists_the_3d_setup(fail: Callable) -> void:
 		"3d-pet-tame.png",
 		"3d-pet-capture.png",
 		"3d-pet-capture-refusal.png",
+		"3d-magic-hidden-mark.png",
+		"3d-magic-teacher.png",
+		"3d-magic-old-text.png",
+		"3d-magic-light.png",
+		"3d-magic-panel.png",
 		"Pets outside town",
+		"Magic",
+		"no trainer in town",
+		"rank gate",
 		"loyalty",
 		"stray timer",
 		"Town lighting",
 		"night option",
-		"thirty-eight shots",
+		"forty-three shots",
 		"render3d.yml",
 		"next render shows them",
 		"Acting in the town",

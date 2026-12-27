@@ -173,6 +173,7 @@ var _keep_alive_time := 0.0
 @onready var _options = $Options
 @onready var _weapon_panel = $WeaponPanel
 @onready var _pet_panel = $PetPanel
+@onready var _magic_panel = $MagicPanel
 
 
 func _ready() -> void:
@@ -180,6 +181,8 @@ func _ready() -> void:
 		_weapon_panel.visibility_changed.connect(_on_weapon_panel_visibility_changed)
 	if _pet_panel != null:
 		_pet_panel.visibility_changed.connect(_on_pet_panel_visibility_changed)
+	if _magic_panel != null:
+		_magic_panel.visibility_changed.connect(_on_magic_panel_visibility_changed)
 	roles = Rules.load_roles()
 	items = Rules.load_items()
 	traits = Method.load_traits()
@@ -1547,6 +1550,9 @@ func _handle_town_action(action: String, event: InputEvent) -> bool:
 					if String(interaction.get("kind", "")) == "pet_house":
 						_open_pet_panel("pets")
 						return true
+					if String(interaction.get("kind", "")) == "magic_site":
+						_open_magic_panel("ways")
+						return true
 					send(
 						String(interaction.get("action", "")),
 						interaction.get("payload", {})
@@ -1637,7 +1643,11 @@ func _open_weapon_panel(tab_name := "forge") -> void:
 func _on_weapon_panel_visibility_changed() -> void:
 	if _world3d == null or not is_instance_valid(_world3d):
 		return
-	_world3d.set_prompt_suppressed(_weapon_panel != null and _weapon_panel.visible)
+	_world3d.set_prompt_suppressed(
+		(_weapon_panel != null and _weapon_panel.visible)
+		or (_pet_panel != null and _pet_panel.visible)
+		or (_magic_panel != null and _magic_panel.visible)
+	)
 
 
 func weapon_panel():
@@ -1658,11 +1668,40 @@ func _open_pet_panel(tab_name := "pets") -> void:
 func _on_pet_panel_visibility_changed() -> void:
 	if _world3d == null or not is_instance_valid(_world3d):
 		return
-	_world3d.set_prompt_suppressed((_pet_panel != null and _pet_panel.visible) or (_weapon_panel != null and _weapon_panel.visible))
+	_world3d.set_prompt_suppressed(
+		(_pet_panel != null and _pet_panel.visible)
+		or (_weapon_panel != null and _weapon_panel.visible)
+		or (_magic_panel != null and _magic_panel.visible)
+	)
 
 
 func pet_panel():
 	return _pet_panel
+
+
+## Opens the magic panel on the requested tab and asks the server for the
+## magic view. The panel reads every line from that view.
+func _open_magic_panel(tab_name := "ways") -> void:
+	if _magic_panel == null:
+		return
+	_magic_panel.open(tab_name)
+	if _world3d != null and is_instance_valid(_world3d):
+		_world3d.set_prompt_suppressed(true)
+	send("magic", {})
+
+
+func _on_magic_panel_visibility_changed() -> void:
+	if _world3d == null or not is_instance_valid(_world3d):
+		return
+	_world3d.set_prompt_suppressed(
+		(_magic_panel != null and _magic_panel.visible)
+		or (_pet_panel != null and _pet_panel.visible)
+		or (_weapon_panel != null and _weapon_panel.visible)
+	)
+
+
+func magic_panel():
+	return _magic_panel
 
 
 func _handle_menu_action(action: String) -> bool:

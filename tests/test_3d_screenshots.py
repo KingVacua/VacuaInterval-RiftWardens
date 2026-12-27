@@ -58,6 +58,11 @@ SHOT_NAMES = [
     "3d-pet-tame.png",
     "3d-pet-capture.png",
     "3d-pet-capture-refusal.png",
+    "3d-magic-hidden-mark.png",
+    "3d-magic-teacher.png",
+    "3d-magic-old-text.png",
+    "3d-magic-light.png",
+    "3d-magic-panel.png",
 ]
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -150,6 +155,11 @@ class TestCaptionsAndDocs:
             "Camera pitch: 16 degrees",
             "Town lighting: Night",
             "Town lighting: Day",
+            "Town lighting: Dusk",
+            "Camera pitch: 30 degrees",
+            "Camera yaw: -28 degrees",
+            "Camera yaw: -35 degrees",
+            "Camera yaw: -22 degrees",
             "75 degrees",
             "60 by 60 metre",
         ]:

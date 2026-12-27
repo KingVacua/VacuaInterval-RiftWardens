@@ -14,7 +14,7 @@ extends SceneTree
 ##
 ##   GODOT=/path/to/godot-4.4 sh game/tools/render_3d_shots.sh
 ##
-## Prints "3D SHOTS OK 38" and exits 0, or one error line and exits 1.
+## Prints "3D SHOTS OK 43" and exits 0, or one error line and exits 1.
 
 const World3DScene := preload("res://world3d/world_3d.tscn")
 const MapLoader := preload("res://world/map.gd")
@@ -23,6 +23,7 @@ const WorldRules := preload("res://server/world_rules.gd")
 const SkillsPanelScene := preload("res://rpg/skills_panel.tscn")
 const WeaponPanelScene := preload("res://rpg/weapon_panel.tscn")
 const PetPanelScene := preload("res://rpg/pet_panel.tscn")
+const MagicPanelScene := preload("res://rpg/magic_panel.tscn")
 const WorldMethod := preload("res://rpg/method.gd")
 const WEAPONS_CONFIG := "res://world/weapons.json"
 const CHAPTER := "res://chapters/chapter_01.json"
@@ -531,6 +532,82 @@ const SHOTS := [
 		"pet_setup": "refusal",
 		"pet_panel": "strays",
 	},
+	{
+		"name": "3d-magic-hidden-mark",
+		"caption": "The hidden mark at the far shore edge from a close 6 metre third-person camera at dusk: a low stone cairn with a faint rune, no shop sign and the examine prompt.",
+		"players": [{"name": "Ash", "x": 23, "y": 2}],
+		"you": Vector2i(23, 2),
+		"distance": 6.0,
+		"pitch": 16.0,
+		"yaw": -28.0,
+		"look_height": 1.0,
+		"look": "dusk",
+		"map": "shore",
+		"magic_setup": "mark",
+		"magic_way": "hidden_mark",
+		"magic_minute": 1200,
+	},
+	{
+		"name": "3d-magic-teacher",
+		"caption": "The wood teacher waiting at the far wood edge from a 12 metre third-person camera in daylight: a plain cloaked figure with a staff, the visit prompt and the opened way in.",
+		"players": [{"name": "Ash", "x": 2, "y": 16}],
+		"you": Vector2i(2, 16),
+		"distance": 12.0,
+		"pitch": 20.0,
+		"yaw": -35.0,
+		"look_height": 1.2,
+		"look": "day",
+		"map": "wood",
+		"magic_setup": "teacher",
+		"magic_way": "wood_teacher",
+		"magic_minute": 720,
+	},
+	{
+		"name": "3d-magic-old-text",
+		"caption": "The old text on its stone lectern at the far wild edge from a 20 metre third-person camera at dusk, with the read prompt and the opened way in.",
+		"players": [{"name": "Ash", "x": 2, "y": 16}],
+		"you": Vector2i(2, 16),
+		"distance": 20.0,
+		"pitch": 30.0,
+		"yaw": -30.0,
+		"look_height": 1.2,
+		"look": "dusk",
+		"map": "wild",
+		"magic_setup": "old_text",
+		"magic_way": "wild_old_text",
+		"magic_minute": 1200,
+	},
+	{
+		"name": "3d-magic-light",
+		"caption": "The light spell cast on the shore from a 9 metre third-person camera: a warm orb and its light at the player's tile after a real server cast, with its item price paid and its 40 second limit showing.",
+		"players": [{"name": "Ash", "x": 23, "y": 2}],
+		"you": Vector2i(23, 2),
+		"distance": 9.0,
+		"pitch": 18.0,
+		"yaw": -22.0,
+		"look_height": 1.1,
+		"look": "dusk",
+		"map": "shore",
+		"magic_setup": "light",
+		"magic_way": "hidden_mark",
+		"magic_minute": 1200,
+	},
+	{
+		"name": "3d-magic-panel",
+		"caption": "The magic panel open on the Study tab at the hidden mark from an 8 metre third-person camera: the hidden way, the small practice step and progress, the rank proof gate, study time, learning price and spell limit from the real server view.",
+		"players": [{"name": "Ash", "x": 23, "y": 2}],
+		"you": Vector2i(23, 2),
+		"distance": 8.0,
+		"pitch": 18.0,
+		"yaw": -22.0,
+		"look_height": 1.1,
+		"look": "dusk",
+		"map": "shore",
+		"magic_setup": "panel",
+		"magic_way": "hidden_mark",
+		"magic_minute": 1200,
+		"magic_panel": "study",
+	},
 ]
 
 var shots := 0
@@ -645,6 +722,11 @@ func _take_shot(world, shot: Dictionary) -> void:
 		if server_view.is_empty():
 			return
 		view = server_view
+	if shot.has("magic_setup"):
+		server_view = _build_magic_view(shot)
+		if server_view.is_empty():
+			return
+		view = server_view
 	world.apply_server_view(view)
 	var panel: Control = null
 	if shot.has("panel") and String(shot.get("panel", "")) == "skills" and not server_view.is_empty():
@@ -679,6 +761,16 @@ func _take_shot(world, shot: Dictionary) -> void:
 		_prepare_pet_panel(pet_panel, shot)
 		pet_panel.visible = true
 		pet_panel.refresh()
+	var magic_panel: Control = null
+	if shot.has("magic_panel") and not server_view.is_empty():
+		world.set_prompt_suppressed(true)
+		magic_panel = MagicPanelScene.instantiate()
+		root.add_child(magic_panel)
+		magic_panel.setup(world.controls)
+		magic_panel.show_magic(server_view.get("magic", {}), "")
+		_prepare_magic_panel(magic_panel, shot, server_view)
+		magic_panel.visible = true
+		magic_panel.refresh()
 	world.set_camera_distance(float(shot["distance"]))
 	_place_camera(world, float(shot["distance"]), float(shot["pitch"]), float(shot["yaw"]), float(shot["look_height"]))
 	if shot.has("settings_tab"):
@@ -713,6 +805,10 @@ func _take_shot(world, shot: Dictionary) -> void:
 		await process_frame
 	if pet_panel != null and is_instance_valid(pet_panel):
 		pet_panel.queue_free()
+		world.set_prompt_suppressed(false)
+		await process_frame
+	if magic_panel != null and is_instance_valid(magic_panel):
+		magic_panel.queue_free()
 		world.set_prompt_suppressed(false)
 		await process_frame
 
@@ -854,6 +950,67 @@ func _prepare_pet_panel(panel, shot: Dictionary) -> void:
 			panel.set_tab("capture")
 		"strays":
 			panel.set_tab("strays")
+
+
+## Builds a real server view for a magic shot: the server joins Ash, places
+## him at the shot tile and hour, uses the hidden way through the normal
+## handler, and for the light and panel shots calls the normal practice, learn
+## state and cast handlers. The world and panel draw only what this view says.
+func _build_magic_view(shot: Dictionary) -> Dictionary:
+	var rules = WorldRules.new()
+	if not rules.start(CHAPTER):
+		_fail("magic rules did not start for " + String(shot["name"]) + ": " + str(rules.errors))
+		return {}
+	rules.now_time = 1000.0
+	rules.join("Ash", 1)
+	var you_tile: Vector2i = shot["you"]
+	rules.players["Ash"]["map"] = String(shot.get("map", "shore"))
+	rules.players["Ash"]["x"] = you_tile.x
+	rules.players["Ash"]["y"] = you_tile.y
+	rules.players["Ash"]["path"] = []
+	rules.env.set_time(1, int(shot.get("magic_minute", 1200)))
+	var mode := String(shot.get("magic_setup", "mark"))
+	var way_id := String(shot.get("magic_way", "hidden_mark"))
+	var seq := 0
+	if mode in ["teacher", "light", "panel"]:
+		rules.trade.add_items("Ash", ["item-wits"])
+	elif mode == "old_text":
+		rules.trade.add_items("Ash", ["item-rest"])
+	seq += 1
+	var opened: Dictionary = rules.handle("Ash", "magic_way", {"way": way_id}, seq)
+	if String(opened.get("ignored", "")) != "":
+		_fail("magic way did not open for " + String(shot["name"]) + ": " + String(opened.get("ignored", "")))
+		return {}
+	if mode == "light":
+		var role := String(rules.players["Ash"].get("role", ""))
+		var character: Dictionary = WorldMethod.character(rules.party, role)
+		var state: Dictionary = rules.magic.ensure_state(character)
+		var known: Array = state.get("known", [])
+		for spell_id: String in ["bend_lock", "bend_light"]:
+			if not known.has(spell_id):
+				known.append(spell_id)
+		state["known"] = known
+		state["progress"] = {"bend_lock": 100, "bend_light": 100}
+		state["study_time"] = 1000.0
+		rules.trade.add_items("Ash", ["item-wits"])
+		seq += 1
+		var cast: Dictionary = rules.handle("Ash", "magic_cast", {"spell": "bend_light"}, seq)
+		if String(cast.get("ignored", "")) != "":
+			_fail("magic light cast did not work for " + String(shot["name"]) + ": " + String(cast.get("ignored", "")))
+			return {}
+	elif mode == "panel":
+		for _i in 10:
+			rules.now_time += 25.0
+			seq += 1
+			rules.handle("Ash", "magic_practice", {"spell": "bend_lock", "way": way_id}, seq)
+	return rules.view("Ash")
+
+
+func _prepare_magic_panel(panel, shot: Dictionary, _server_view: Dictionary) -> void:
+	var mode := String(shot.get("magic_panel", "ways"))
+	panel.select_way("hidden_mark")
+	panel.select_spell("bend_lock")
+	panel.set_tab(mode)
 
 
 func _config_data() -> Dictionary:
