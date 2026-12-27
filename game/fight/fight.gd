@@ -45,6 +45,8 @@ const TRAINER_PATH := "res://fight/trainer.json"
 const CREATURES_PATH := "res://world/creatures.json"
 const READING_PATH := "res://fight/reading.json"
 const PROGRESS_PATH := "res://progress/skills.json"
+const Awareness := preload("res://fight/awareness.gd")
+const AWARENESS_PATH := "res://fight/awareness.json"
 
 const MODES := ["npc", "pvp"]
 const PVP_REFUSED := "two players cannot fight yet"
@@ -207,6 +209,8 @@ var npc_data: Dictionary = {}
 var trainer_data: Dictionary = {}
 var creatures_data: Dictionary = {}
 var reading_data: Dictionary = {}
+var awareness_data: Dictionary = {}
+var awareness_rng := RandomNumberGenerator.new()
 var progress_data: Dictionary = {}
 var tiers_data: Dictionary = {}
 var categories_data: Dictionary = {}
@@ -792,6 +796,8 @@ func creature_play(fid: String, move_id: String, owner := "") -> Dictionary:
 func _begin_common() -> void:
 	_rng = RandomNumberGenerator.new()
 	_rng.seed = seed_value
+	awareness_rng = RandomNumberGenerator.new()
+	awareness_rng.seed = seed_value * 15485863 + 977
 	journal = []
 	_replaying = false
 	clock = 0
@@ -858,6 +864,7 @@ func _load_data() -> void:
 	trainer_data = _read(TRAINER_PATH)
 	creatures_data = _read(CREATURES_PATH)
 	reading_data = _read(READING_PATH)
+	awareness_data = _read(AWARENESS_PATH)
 	progress_data = Progress.load_config(PROGRESS_PATH)
 	tiers_data = Tiers.load_config()
 	categories_data = _read(CATEGORIES_PATH)
@@ -876,6 +883,7 @@ func _load_data() -> void:
 		TRAINER_PATH,
 		CREATURES_PATH,
 		READING_PATH,
+		AWARENESS_PATH,
 		PROGRESS_PATH,
 		CATEGORIES_PATH,
 		ENV_PATH,
@@ -2831,6 +2839,163 @@ func _enemy_damage(fid: String) -> int:
 	return maxi(0, int(f.get("strong_damage_bonus", 0)))
 
 
+## The best fight skill a body carries, capped to the five tier steps.
+func _awareness_combat_level(f: Dictionary) -> int:
+	var best := 1
+	var raw: Variant = f.get("skills", {})
+	if typeof(raw) == TYPE_DICTIONARY:
+		for sid: Variant in (raw as Dictionary):
+			best = maxi(best, int((raw as Dictionary).get(sid, 1)))
+	return clampi(best, 1, 5)
+
+
+## The server's awareness read for one incoming attack. `roll_override` lets a
+## headless check name the chance roll; the fight itself draws from its own
+## seeded stream, apart from the hit and damage stream.
+func awareness_read(
+	defender_id: String,
+	attacker_id: String,
+	move: Dictionary = {},
+	roll_override := -1
+) -> Dictionary:
+	if not fighters.has(defender_id) or not fighters.has(attacker_id):
+		return {}
+	var cfg: Dictionary = awareness_data if not awareness_data.is_empty() else Awareness.load_config()
+	if cfg.is_empty():
+		return {}
+	var defender: Dictionary = fighters[defender_id]
+	var attacker: Dictionary = fighters[attacker_id]
+	var attack_skill := String(move.get("skill", ""))
+	if attack_skill.is_empty():
+		var action_id := String(attacker.get("action_id", ""))
+		if not action_id.is_empty():
+			attack_skill = String(_action_info(attacker_id, action_id).get("skill", STRIKE_SKILL))
+	if attack_skill.is_empty():
+		attack_skill = STRIKE_SKILL
+	var defend_skill := Awareness.defending_skill(attack_skill, cfg)
+	var tiers_cfg: Dictionary = tiers_data if not tiers_data.is_empty() else Tiers.load_config()
+	var notice_skill := String(cfg.get("skill_ids", {}).get("notice", "notice"))
+	var defender_state := {
+		"balance": int(defender.get("balance", 0)),
+		"wits": int(defender.get("stats", {}).get("wits", 0)),
+		"combat_level": _awareness_combat_level(defender),
+		"defend_level": clampi(
+			Progress.level_of(defender, defend_skill, progress_data), 1, 5
+		),
+		"defend_tier": Tiers.tier_of(defender, defend_skill, tiers_cfg),
+		"notice_tier": Tiers.tier_of(defender, notice_skill, tiers_cfg),
+	}
+	var attacker_state := {
+		"skill_level": _skill_level(attacker_id, attack_skill),
+		"tier_strength": int(attacker.get("tier_strength", 1)),
+	}
+	var cover_raw: Variant = env.get("cover", [])
+	var cover_count := 0
+	if typeof(cover_raw) == TYPE_ARRAY:
+		cover_count = (cover_raw as Array).size()
+	elif typeof(cover_raw) == TYPE_INT or typeof(cover_raw) == TYPE_FLOAT:
+		cover_count = int(cover_raw)
+	var env_state := {
+		"weather": String(env.get("weather", "clear")),
+		"light": String(env.get("light", "day")),
+		"footing": String(env.get("ground", {}).get("condition", "dry")),
+		"space": String(env.get("space", "open_road")),
+		"cover": cover_count,
+		"walls": maxi(0, int(env.get("walls", 0))),
+		"distance": band(),
+		"timing": String(attacker.get("phase", "idle")),
+	}
+	var roll := roll_override
+	if roll <= 0:
+		roll = awareness_rng.randi_range(1, 100)
+	return Awareness.read(defender_state, attacker_state, env_state, roll, cfg)
+
+
+## One awareness answer to a landed blow that no legacy guard stopped. Slip and
+## catch stop the hit; half-catch cuts the harm; take lands full. Every read
+## says its result and reasons in plain words for the log.
+func _awareness_defend(
+	attacker_id: String,
+	defender_id: String,
+	move: Dictionary,
+	label: String
+) -> Dictionary:
+	var reading := awareness_read(defender_id, attacker_id, move)
+	if reading.is_empty():
+		return {
+			"outcome": "take",
+			"handled": false,
+			"note": "",
+			"damage_percent": 100,
+			"poise_percent": 100,
+			"min_damage": 0,
+			"min_poise": 0,
+		}
+	var cfg: Dictionary = awareness_data if not awareness_data.is_empty() else Awareness.load_config()
+	var attacker: Dictionary = fighters[attacker_id]
+	var defender: Dictionary = fighters[defender_id]
+	var outcome := String(reading.get("outcome", "take"))
+	var is_you := not bool(defender.get("npc", false))
+	var line := Awareness.outcome_line(
+		cfg,
+		outcome,
+		is_you,
+		String(defender.get("name", defender_id)),
+		String(attacker.get("name", attacker_id)),
+		label,
+		String(reading.get("reason_line", ""))
+	)
+	var handled := outcome == "slip" or outcome == "catch"
+	if handled:
+		if outcome == "slip":
+			attacker["open"] = true
+			_widen_recovery(attacker, 2)
+		log.append(_event(attacker, "awareness read", line))
+		_award_awareness_use(defender_id, attacker_id)
+		return {
+			"outcome": outcome,
+			"handled": true,
+			"note": "",
+			"damage_percent": 0,
+			"poise_percent": 0,
+			"min_damage": 0,
+			"min_poise": 0,
+		}
+	log.append(_event(attacker, "awareness read", line))
+	if outcome == "half":
+		_award_awareness_use(defender_id, attacker_id)
+	return {
+		"outcome": outcome,
+		"handled": false,
+		"note": line,
+		"damage_percent": int(reading.get("damage_percent", 100)),
+		"poise_percent": int(reading.get("poise_percent", 100)),
+		"min_damage": int(reading.get("min_damage", 0)),
+		"min_poise": int(reading.get("min_poise", 0)),
+	}
+
+
+## A successful read raises the skills that shape awareness, like every other
+## skill. The skills and proof event come from fight/awareness.json.
+func _award_awareness_use(defender_id: String, attacker_id: String) -> void:
+	if not fighters.has(defender_id):
+		return
+	var cfg: Dictionary = awareness_data if not awareness_data.is_empty() else Awareness.load_config()
+	var practice: Variant = cfg.get("practice", {})
+	if typeof(practice) != TYPE_DICTIONARY:
+		return
+	var skills: Variant = (practice as Dictionary).get("skills", [])
+	if typeof(skills) == TYPE_ARRAY:
+		for raw: Variant in skills:
+			var sid := String(raw)
+			if not sid.is_empty():
+				_award_skill(defender_id, sid)
+	var proof_event := String((practice as Dictionary).get("proof_event", ""))
+	if not proof_event.is_empty():
+		var defend_skill := String(cfg.get("skill_ids", {}).get("defending", "guarding"))
+		_note_fight_proof(defender_id, defend_skill, proof_event, attacker_id)
+
+
 ## One proof event from an accepted fight action. The server names the act.
 func _note_fight_proof(fid: String, sid: String, event: String, other_id: String) -> void:
 	if not fighters.has(fid):
@@ -4551,13 +4716,28 @@ func _resolve_table_active(fid: String) -> void:
 	if special != "punish_guard":
 		if _blocked_by_guard(fid, opponent_of(fid), label, chance_text):
 			return
+	var awareness := _awareness_defend(fid, opponent_of(fid), move, label)
+	if bool(awareness.get("handled", false)):
+		return
 	var dmg_min := maxi(1, int(move.get("damage_min", move.get("damage", 1))))
 	var dmg_max := maxi(dmg_min, int(move.get("damage_max", move.get("damage", 1))))
 	var damage := dmg_min
 	if dmg_max > dmg_min:
 		damage = _rng.randi_range(dmg_min, dmg_max)
 	damage += _tier_damage(fid) + _enemy_damage(fid)
+	var damage_pct := int(awareness.get("damage_percent", 100))
+	if damage_pct < 100:
+		damage = maxi(
+			int(awareness.get("min_damage", 0)),
+			int(floor(float(damage) * float(damage_pct) / 100.0))
+		)
 	var poise_loss := maxi(0, int(move.get("poise", 1)))
+	var poise_pct := int(awareness.get("poise_percent", 100))
+	if poise_pct < 100:
+		poise_loss = maxi(
+			int(awareness.get("min_poise", 0)),
+			int(floor(float(poise_loss) * float(poise_pct) / 100.0))
+		)
 	if special == "punish_guard":
 		other["stance"] = "normal"
 		other["guard_defence"] = 0
@@ -4739,6 +4919,9 @@ func _resolve_active(fid: String) -> void:
 		return
 	if info.get("kind") == "guard":
 		return
+	var awareness := _awareness_defend(fid, opponent_of(fid), move, label)
+	if bool(awareness.get("handled", false)):
+		return
 	var parts: Dictionary = move.get("parts", {})
 	var weight_key := String(parts.get("weight", "normal"))
 	var tier := int(WEIGHT_TIER.get(weight_key, 1))
@@ -4747,8 +4930,20 @@ func _resolve_active(fid: String) -> void:
 	if weight_key == "heavy":
 		damage += 1
 	damage += _tier_damage(fid) + _enemy_damage(fid)
+	var damage_pct := int(awareness.get("damage_percent", 100))
+	if damage_pct < 100:
+		damage = maxi(
+			int(awareness.get("min_damage", 0)),
+			int(floor(float(damage) * float(damage_pct) / 100.0))
+		)
 	var base_poise := maxi(1, int(info.get("poise", 1)))
 	var poise_loss := base_poise + (1 if tier >= 2 else 0)
+	var poise_pct := int(awareness.get("poise_percent", 100))
+	if poise_pct < 100:
+		poise_loss = maxi(
+			int(awareness.get("min_poise", 0)),
+			int(floor(float(poise_loss) * float(poise_pct) / 100.0))
+		)
 	other["health"] = clampi(int(other["health"]) - damage, 0, int(other["health_max"]))
 	other["poise"] = int(other["poise"]) - poise_loss
 	var staggered := false

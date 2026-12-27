@@ -75,3 +75,9 @@ them from returning.
 | ID | Cause | Prevention rule | Check |
 | --- | --- | --- | --- |
 | P130-1 | The `godot` headless job on PR #130 run 52086351647 failed at `Server check` with `a bad line changed another player`. The pets view included the raw server clock as `"now": now`, so `world.rules.view("B")` changed between snapshots after refused bad lines even though no game state changed. | Server views must carry only deterministic record state, never a raw clock field. Any countdown or timer is sent as a rounded remaining value computed from the record, and refused lines must leave the full view snapshot byte-identical. | `game/tests/server_check.gd` `_test_bad_lines_are_refused_without_hurting_others`, `game/server/world_pets.gd` `build_view` |
+
+## Awareness defense log lines
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| AW-1 | The awareness defense note was appended to the attacker's hit detail in the same fight log line. The creature percent check looks for a line with `: PLACEHOLDER: Wild Creature 1 ` and `Chance: hit ` and reads it as the creature's own attack line, so on a take or half-catch the check compared the attacker's hit percent with the creature's locked percent and failed 20 seed cases in `fight_check.gd`. | A defensive awareness result is its own plain log line, separate from the attacker's detail line and placed before it. Never embed a defender phrase such as a creature name in an attacker's hit detail line. | `game/tests/fight_check.gd` `_test_wild_creature_tells_and_shared_path`, `game/tests/awareness_check.gd` |
