@@ -70,6 +70,28 @@ Close it with Escape, `B`, or the Close button.
   wisp from the dummy or a splinter from the post. It goes into your bag. Use
   drop to let it go.
 
+## Skill tiers and proof
+
+- Every skill has five tiers: Basic Usage, Intermediate, Adept, Expert and
+  Mastery. All tier names, lines and numbers are placeholder data for the
+  designer to tune in `game/rpg/skill_tiers.json`.
+- The gaps between tiers are large. Every small practice adds a small
+  percentage toward the next tier, and repeated use inside one tier slowly
+  raises fluidity, speed, accuracy, difficulty and uniqueness.
+- Practice falls off when the action is easy for you. Stretching the skill
+  moves the bar faster.
+- A tier changes what you can do: new moves, better reads, new recipes and new
+  spells. A tier rises only when the progress gap is full and the server has
+  recorded proof in play.
+- The Skills panel shows every skill with its tier by name and the percent
+  toward the next tier. A full bar that still needs proof says proof needed.
+- Low attacks start barely effective and become devastating even to a strong
+  enemy at Mastery. Reads still matter: a wrong read costs, and Mastery narrows
+  the margin of error but never removes it. A basic user can lose to a strong
+  enemy, a Mastery user can win with good reads, and a careless Mastery user
+  can still lose.
+- Magic stays the hardest knowledge, with the longest gaps and the most proof.
+
 ## Health, the well and the waterskin
 
 - Your health drops in real fights and comes back when you rest at the rest

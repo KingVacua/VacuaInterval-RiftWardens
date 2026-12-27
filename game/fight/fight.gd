@@ -27,6 +27,7 @@ extends RefCounted
 const Rules := preload("res://rpg/rules.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
+const Tiers := preload("res://rpg/skill_tiers.gd")
 const Caps := preload("res://server/skill_caps.gd")
 const Odds := preload("res://fight/odds.gd")
 const FightClock := preload("res://fight/fight_clock.gd")
@@ -207,6 +208,7 @@ var trainer_data: Dictionary = {}
 var creatures_data: Dictionary = {}
 var reading_data: Dictionary = {}
 var progress_data: Dictionary = {}
+var tiers_data: Dictionary = {}
 var categories_data: Dictionary = {}
 var env_data: Dictionary = {}
 var moves_data: Dictionary = {}
@@ -857,6 +859,7 @@ func _load_data() -> void:
 	creatures_data = _read(CREATURES_PATH)
 	reading_data = _read(READING_PATH)
 	progress_data = Progress.load_config(PROGRESS_PATH)
+	tiers_data = Tiers.load_config()
 	categories_data = _read(CATEGORIES_PATH)
 	env_data = _read(ENV_PATH)
 	moves_data = _read(MOVES_PATH)
@@ -1107,8 +1110,11 @@ func _player_fighter(
 	var progress := Progress.skills_of(character, progress_data)
 	fighter["progress_skills"] = progress
 	fighter["skill_cap"] = Caps.state_of(character)
+	fighter["skill_tiers"] = Tiers.state_of(character, tiers_data)
+	_refresh_tier_growth("left", fighter)
 	var endurance := Progress.bonus_in(progress, "enduring", progress_data)
-	fighter["health_max"] = Rules.HEALTH_MAX + endurance
+	var tier_health := int(fighter.get("tier_growth", {}).get("health_bonus", 0))
+	fighter["health_max"] = Rules.HEALTH_MAX + endurance + tier_health
 	# The fight starts from the health saved with the character. A defeated
 	# character starts the next fight at 1 so the fight can still run; the
 	# saved health is written back when the fight is recorded.
@@ -1153,6 +1159,39 @@ func _npc_fighter(
 		conditions,
 		style_in
 	)
+
+
+## Applies the strong enemy balance profile from skill_tiers.json to the
+## opponent of the current fight. Used by the balance checks and by any story
+## fight that calls for a strong foe.
+func make_strong_enemy(profile := {}) -> void:
+	if not fighters.has("right"):
+		return
+	var cfg: Dictionary = (
+		profile
+		if typeof(profile) == TYPE_DICTIONARY and not (profile as Dictionary).is_empty()
+		else Tiers.strong_enemy(tiers_data)
+	)
+	var right: Dictionary = fighters["right"]
+	right["name"] = String(cfg.get("name", right.get("name", "PLACEHOLDER: Strong Enemy")))
+	var health := maxi(1, int(cfg.get("health", right.get("health", 8))))
+	right["health"] = health
+	right["health_max"] = health
+	var stats_raw: Variant = cfg.get("stats", {})
+	if typeof(stats_raw) == TYPE_DICTIONARY:
+		var stats: Dictionary = right.get("stats", {})
+		for stat: String in STATS:
+			stats[stat] = int((stats_raw as Dictionary).get(stat, stats.get(stat, 0)))
+		right["stats"] = stats
+		right["notice"] = int(stats.get("wits", right.get("notice", 0)))
+	var skills_raw: Variant = right.get("skills", {})
+	if typeof(skills_raw) != TYPE_DICTIONARY:
+		skills_raw = {}
+	(skills_raw as Dictionary)[STRIKE_SKILL] = int(cfg.get("skill_level", 5))
+	right["skills"] = skills_raw
+	right["tier_strength"] = clampi(int(cfg.get("tier_strength", 5)), 1, Tiers.MAX_TIER)
+	right["strong_damage_bonus"] = maxi(0, int(cfg.get("damage_bonus", 0)))
+	right["tell_hide_ticks"] = maxi(0, int(cfg.get("tell_hide_ticks", 0)))
 
 
 func _trainer_steps() -> Array:
@@ -1474,6 +1513,12 @@ func _fighter_base(
 		"table_resolved": false,
 		"progress_skills": {},
 		"progress_earned": 0,
+		"skill_tiers": {},
+		"tier_growth": {},
+		"tier_earned": 0,
+		"tier_strength": 1,
+		"strong_damage_bonus": 0,
+		"tell_hide_ticks": 0,
 		"skill_cap": {"times": []},
 	}
 
@@ -2223,7 +2268,8 @@ func _public_tell(fid: String) -> String:
 		return ""
 	if String(f.get("phase", "idle")) != "windup":
 		return ""
-	if clock - int(f.get("phase_start", 0)) >= _signal_ticks():
+	var signal_ticks := maxi(1, _signal_ticks() - int(f.get("tell_hide_ticks", 0)))
+	if clock - int(f.get("phase_start", 0)) >= signal_ticks:
 		return ""
 	return String(f.get("tell", ""))
 
@@ -2763,32 +2809,98 @@ func _progress_bonus(fid: String, sid: String) -> int:
 ## One real fight action gives experience to one skill. A level up prints one
 ## short line in the fight log and nothing else. Earned experience stays on the
 ## fight copy until the server records a finished fight.
+func _refresh_tier_growth(fid: String, f: Dictionary) -> void:
+	if f.is_empty() or bool(f.get("npc", false)):
+		f["tier_growth"] = {}
+		return
+	f["tier_growth"] = Tiers.combat_growth(f, tiers_data)
+
+
+func _tier_growth(fid: String) -> Dictionary:
+	var f: Dictionary = fighters.get(fid, {})
+	var growth: Variant = f.get("tier_growth", {})
+	return growth if typeof(growth) == TYPE_DICTIONARY else {}
+
+
+func _tier_damage(fid: String) -> int:
+	return maxi(0, int(_tier_growth(fid).get("damage_bonus", 0)))
+
+
+func _enemy_damage(fid: String) -> int:
+	var f: Dictionary = fighters.get(fid, {})
+	return maxi(0, int(f.get("strong_damage_bonus", 0)))
+
+
+## One proof event from an accepted fight action. The server names the act.
+func _note_fight_proof(fid: String, sid: String, event: String, other_id: String) -> void:
+	if not fighters.has(fid):
+		return
+	var f: Dictionary = fighters[fid]
+	if bool(f.get("npc", false)):
+		return
+	var other: Dictionary = fighters.get(other_id, {})
+	var action_tier := clampi(int(other.get("tier_strength", 1)), 1, Tiers.MAX_TIER)
+	var result: Dictionary = Tiers.note_proof(
+		f, sid, event, {"action_tier": action_tier}, tiers_data
+	)
+	if not bool(result.get("changed", false)):
+		return
+	f["tier_earned"] = int(f.get("tier_earned", 0)) + 1
+	_refresh_tier_growth(fid, f)
+	if bool(result.get("rose", false)):
+		var line := String(result.get("line", ""))
+		if not line.is_empty():
+			log.append(_event(f, "tier up", line))
+
+
 func _award_skill(fid: String, sid: String, amount := 1) -> void:
 	if not fighters.has(fid):
 		return
 	var f: Dictionary = fighters[fid]
 	if bool(f.get("npc", false)):
 		return
-	if Progress.level_of(f, sid, progress_data) >= Progress.max_level(progress_data):
-		return
 	var cap := Caps.normalize(f.get("skill_cap", {}))
 	if server_now >= 0.0 and Caps.at_cap(cap, server_now):
 		f["skill_cap"] = cap
 		log.append(_event(f, "skill cap", Caps.CAP_LINE))
 		return
-	var result: Dictionary = Progress.award(f, sid, amount, progress_data)
-	if not bool(result.get("changed", false)):
+	var result := {"changed": false, "rose": false, "lines": []}
+	var can_progress := Progress.level_of(f, sid, progress_data) < Progress.max_level(progress_data)
+	if can_progress:
+		result = Progress.award(f, sid, amount, progress_data)
+		if bool(result.get("changed", false)):
+			if server_now >= 0.0:
+				Caps.record(cap, server_now)
+				f["skill_cap"] = cap
+			f["progress_earned"] = int(f.get("progress_earned", 0)) + amount
+			for raw_line: Variant in result.get("lines", []):
+				log.append(_event(f, "level up", String(raw_line)))
+			if bool(result.get("rose", false)) and sid == "enduring":
+				var gained := int(result.get("level", 1)) - int(result.get("before_level", 1))
+				if gained > 0:
+					f["health_max"] = int(f["health_max"]) + gained
+	# Tiers also rise by practice, with a smaller gain when the act is easy.
+	if Tiers.skill_def(sid, tiers_data).is_empty():
 		return
-	if server_now >= 0.0:
-		Caps.record(cap, server_now)
-		f["skill_cap"] = cap
-	f["progress_earned"] = int(f.get("progress_earned", 0)) + amount
-	for raw_line: Variant in result.get("lines", []):
-		log.append(_event(f, "level up", String(raw_line)))
-	if bool(result.get("rose", false)) and sid == "enduring":
-		var gained := int(result.get("level", 1)) - int(result.get("before_level", 1))
-		if gained > 0:
-			f["health_max"] = int(f["health_max"]) + gained
+	var other: Dictionary = fighters.get(opponent_of(fid), {})
+	var action_tier := clampi(int(other.get("tier_strength", 1)), 1, Tiers.MAX_TIER)
+	var before_health_max := int(f.get("health_max", Rules.HEALTH_MAX))
+	var practiced: Dictionary = Tiers.practice(
+		f, sid, {"action_tier": action_tier}, tiers_data
+	)
+	if bool(practiced.get("changed", false)):
+		f["tier_earned"] = int(f.get("tier_earned", 0)) + 1
+		_refresh_tier_growth(fid, f)
+		if bool(practiced.get("rose", false)) and sid == "enduring":
+			var new_health := Rules.HEALTH_MAX + Progress.bonus_in(
+				f.get("progress_skills", {}), "enduring", progress_data
+			) + int(_tier_growth(fid).get("health_bonus", 0))
+			var extra := maxi(0, new_health - before_health_max)
+			if extra > 0:
+				f["health_max"] = new_health
+		var tier_line := String(practiced.get("line", ""))
+		if bool(practiced.get("rose", false)) and not tier_line.is_empty():
+			log.append(_event(f, "tier up", tier_line))
 
 
 # gdlint: disable=max-returns
@@ -3109,9 +3221,13 @@ func _percent_core(
 	if creature_mode and fid == "left":
 		reading_bonus = int(f.get("creature_read_bonus", 0))
 	var clock_factors := odds_clock_factors(fid, other)
+	var growth: Dictionary = f.get("tier_growth", {})
 	var state := {
 		"band": band(),
 		"distance": distance_int(),
+		"tier_hit": int(growth.get("hit_bonus", 0)),
+		"tier_guard": int(growth.get("guard_bonus", 0)),
+		"unique_relief": int(growth.get("repeat_relief", 0)),
 		"env": env_sum(fid),
 		"env_tags": env_tags(fid),
 		"progress_striking": _progress_bonus(fid, "striking"),
@@ -3334,7 +3450,8 @@ func read_percent(fid: String) -> int:
 	var skill := int(f.get("skills", {}).get(STRIKE_SKILL, 0))
 	var wits := int(f.get("stats", {}).get("wits", 0))
 	var crowd_penalty := int(CROWD_READ.get(_crowd_key(), 0))
-	var chance := clampi(35 + skill * 18 + wits * 4 - crowd_penalty, 10, 90)
+	var tier_read := int(f.get("tier_growth", {}).get("read_chance_bonus", 0))
+	var chance := clampi(35 + skill * 18 + wits * 4 - crowd_penalty + tier_read, 10, 95)
 	if trainer_mode and fid == "right":
 		chance = mini(chance, _trainer_read_limit())
 	return chance
@@ -3343,7 +3460,8 @@ func read_percent(fid: String) -> int:
 func _read_value(fid: String) -> int:
 	var f: Dictionary = fighters.get(fid, {})
 	var skill := int(f.get("skills", {}).get(STRIKE_SKILL, 0))
-	return 15 + skill * 3
+	var tier_edge := int(f.get("tier_growth", {}).get("read_edge_bonus", 0))
+	return 15 + skill * 3 + tier_edge
 
 
 func _tell_for(move: Dictionary) -> String:
@@ -3373,6 +3491,7 @@ func _attempt_read(reader_id: String, target_id: String, move: Dictionary) -> bo
 			]
 		)
 		log.append(_event(reader, "reads the tell", detail))
+		_note_fight_proof(reader_id, "guarding", "guard_act", target_id)
 		return true
 	log.append(
 		_event(
@@ -3869,8 +3988,10 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 	var move: Dictionary = info.get("move", {})
 	if move.is_empty():
 		return {"ok": false, "line": "unknown action"}
-	f["stamina"] = maxi(0, int(f["stamina"]) - int(info.get("stamina", 0)))
-	var poise_cost := int(move.get("poise_cost", 0))
+	var growth := _tier_growth(fid)
+	var stamina_cost := maxi(0, int(info.get("stamina", 0)) - int(growth.get("stamina_cut", 0)))
+	f["stamina"] = maxi(0, int(f["stamina"]) - stamina_cost)
+	var poise_cost := maxi(0, int(move.get("poise_cost", 0)) - int(growth.get("poise_cut", 0)))
 	if poise_cost > 0:
 		f["poise"] = maxi(0, int(f["poise"]) - poise_cost)
 	f["move_started"] = clock
@@ -3880,10 +4001,15 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 		var used_id := action_id.trim_prefix("item:")
 		if not f["used_items"].has(used_id):
 			f["used_items"].append(used_id)
+	var windup_effective := maxi(1, int(move.get("windup", 1)) - int(growth.get("windup_cut", 0)))
+	var recovery_effective := maxi(1, int(move.get("recovery", 1)) - int(growth.get("recovery_cut", 0)))
 	f["phase"] = "windup"
 	f["phase_start"] = clock
-	f["phase_end"] = clock + int(move.get("windup", 1))
+	f["phase_end"] = clock + windup_effective
 	f["move"] = move.duplicate(true)
+	f["move"]["windup"] = windup_effective
+	f["move"]["recovery"] = recovery_effective
+	f["move"]["stamina"] = stamina_cost
 	f["move"]["action_id"] = action_id
 	f["move"]["label"] = String(info.get("label", action_id))
 	f["action_id"] = action_id
@@ -3896,9 +4022,9 @@ func _start_windup(fid: String, action_id: String, info: Dictionary) -> Dictiona
 	var start_detail := (
 		"Wind-up %d, active %d, recovery %d. Stamina is %d. Tell: %s."
 		% [
-			int(move.get("windup", 0)),
+			windup_effective,
 			int(move.get("active", 0)),
-			int(move.get("recovery", 0)),
+			recovery_effective,
 			int(f["stamina"]),
 			String(f["tell"]),
 		]
@@ -4333,6 +4459,7 @@ func _blocked_by_guard(
 		)
 	)
 	_award_skill(defender_id, "guarding")
+	_note_fight_proof(defender_id, "guarding", "guard_act", fid)
 	return true
 
 
@@ -4383,6 +4510,7 @@ func _resolve_table_active(fid: String) -> void:
 			)
 		)
 		_award_skill(fid, "guarding")
+		_note_fight_proof(fid, "guarding", "guard_act", opponent_of(fid))
 		return
 	if distance_int() > int(move.get("reach", 0)):
 		_widen_recovery(f, 2)
@@ -4428,6 +4556,7 @@ func _resolve_table_active(fid: String) -> void:
 	var damage := dmg_min
 	if dmg_max > dmg_min:
 		damage = _rng.randi_range(dmg_min, dmg_max)
+	damage += _tier_damage(fid) + _enemy_damage(fid)
 	var poise_loss := maxi(0, int(move.get("poise", 1)))
 	if special == "punish_guard":
 		other["stance"] = "normal"
@@ -4482,8 +4611,10 @@ func _resolve_table_active(fid: String) -> void:
 		detail += " %s wins." % String(f["name"])
 	log.append(_event(f, label, detail))
 	_award_skill(fid, "striking")
+	_note_fight_proof(fid, "striking", "land_hit", opponent_of(fid))
 	if int(other["health"]) > 0 and not bool(other.get("down", false)):
 		_award_skill(opponent_of(fid), "enduring")
+		_note_fight_proof(opponent_of(fid), "enduring", "survive_hit", fid)
 	_maybe_move_spot(fid, staggered, fell, "normal", false)
 	_check_health_end()
 
@@ -4510,6 +4641,7 @@ func _resolve_active(fid: String) -> void:
 		f["guard_defence"] = maxi(2, int(info.get("mods", {}).get("block", 8)) / 4)
 		log.append(_event(f, label, "Guard is up. Block and parry rise until the next move."))
 		_award_skill(fid, "guarding")
+		_note_fight_proof(fid, "guarding", "guard_act", opponent_of(fid))
 		return
 	if effect == "mend":
 		var before_h := int(f["health"])
@@ -4614,6 +4746,7 @@ func _resolve_active(fid: String) -> void:
 	var damage := maxi(1, int(info.get("damage", 1)))
 	if weight_key == "heavy":
 		damage += 1
+	damage += _tier_damage(fid) + _enemy_damage(fid)
 	var base_poise := maxi(1, int(info.get("poise", 1)))
 	var poise_loss := base_poise + (1 if tier >= 2 else 0)
 	other["health"] = clampi(int(other["health"]) - damage, 0, int(other["health_max"]))
@@ -4680,8 +4813,10 @@ func _resolve_active(fid: String) -> void:
 	log.append(_event(f, label, detail))
 	if effect == "strike":
 		_award_skill(fid, "striking")
+		_note_fight_proof(fid, "striking", "land_hit", opponent_of(fid))
 	if int(other["health"]) > 0 and not bool(other.get("down", false)):
 		_award_skill(opponent_of(fid), "enduring")
+		_note_fight_proof(opponent_of(fid), "enduring", "survive_hit", fid)
 	var pushed_edge := push_steps > 0 and distance_int() >= MAX_DISTANCE
 	if weight_key == "heavy" or fell or pushed_edge:
 		_crowd_on_heavy(fid, fell, pushed_edge)
@@ -4690,6 +4825,9 @@ func _resolve_active(fid: String) -> void:
 
 
 func _widen_recovery(f: Dictionary, ticks: int) -> void:
+	if ticks > 0:
+		var cut := int(_tier_growth(String(f.get("id", ""))).get("miss_cut", 0))
+		ticks = maxi(1, ticks - cut)
 	var phase := String(f["phase"])
 	if phase == "active":
 		f["recovery_extra"] = int(f.get("recovery_extra", 0)) + ticks

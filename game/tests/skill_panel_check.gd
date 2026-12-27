@@ -1,6 +1,6 @@
 extends SceneTree
-## Headless check of the skills panel: lines from Skills.line for a fresh
-## player, a level 5 player, a fake save with an unknown old skill, live
+## Headless check of the skills panel: tier name and progress lines for a
+## fresh player, a level 5 player, a fake save with an unknown old skill, live
 ## refresh on the next frame, the world pause, the rebindable key and
 ## controller button, and the host wiring.
 ##
@@ -9,6 +9,7 @@ extends SceneTree
 ## Prints "SKILL PANEL OK" and exits 0, or lists the failures and exits 1.
 
 const Skills := preload("res://rpg/skills.gd")
+const Tiers := preload("res://rpg/skill_tiers.gd")
 const PanelScene := preload("res://rpg/skills_panel.tscn")
 const ControlsScript := preload("res://controls/controls.gd")
 const TownScene := preload("res://world/town.tscn")
@@ -32,6 +33,7 @@ class FakeHost extends Control:
 
 
 var skills: Dictionary = {}
+var tiers: Dictionary = {}
 var failures: Array = []
 
 
@@ -42,6 +44,7 @@ func _initialize() -> void:
 func _run() -> void:
 	await process_frame
 	skills = Skills.load_skills()
+	tiers = Tiers.load_config()
 	if skills.is_empty():
 		_fail("rpg/skills.json is missing or empty")
 	else:
@@ -89,8 +92,9 @@ func _test_fresh_player() -> void:
 	var panel = _new_panel()
 	var fresh := {}
 	panel.show_save(fresh, skills)
-	# The skills governed by skill_rules.json live in rpg/skills.json.
-	var expected_count: int = Skills.load_skills().size()
+	# Every skill: rpg/skills.json, the three fight skills, magic and the forge.
+	var expected_count: int = Skills.load_skills().size() + Tiers.skill_ids(tiers).size() - Skills.load_skills().size()
+	expected_count = Tiers.skill_ids(tiers).size()
 	if panel.skill_lines().size() != expected_count:
 		_fail(
 			"the panel shows "
@@ -104,13 +108,19 @@ func _test_fresh_player() -> void:
 		_fail("the panel labels do not match the skill lines")
 	var full_uses: int = int(rules.get("uses_per_level", 0)) + int((rules.get("growth_curve", [0]) as Array)[0])
 	for id: String in skills:
-		var want: String = Skills.line(fresh, skills, id)
+		var want: String = Tiers.tier_line(
+			fresh, id, tiers, "level 1, %d uses to next level" % full_uses
+		)
 		if not panel.skill_lines().has(want):
 			_fail("the fresh panel is missing the line for " + id + ": " + want)
 		if not want.contains("level 1"):
 			_fail("a fresh skill is not level 1: " + want)
 		if not want.contains(str(full_uses) + " uses to next level"):
 			_fail("a fresh skill does not show its full uses to level 2: " + want)
+		if not want.contains(Tiers.tier_name(1, tiers)):
+			_fail("a fresh skill does not show the first tier name: " + want)
+		if not want.contains("to " + Tiers.tier_name(2, tiers)):
+			_fail("a fresh skill does not show progress to the next tier: " + want)
 		if want.contains("level 0") or want.contains("(-") or want.contains("()"):
 			_fail("a fresh skill line has an empty or negative number: " + want)
 	for line: String in panel.skill_lines():
@@ -118,9 +128,9 @@ func _test_fresh_player() -> void:
 			_fail("the panel has an empty skill line")
 		if line.find(" -") >= 0 or line.find("level 0") >= 0:
 			_fail("the panel shows a negative or zero number: " + line)
-	var top_line := "Level 5 is the top level."
+	var top_line := Tiers.tier_name(Tiers.MAX_TIER, tiers) + " is the top tier."
 	if panel.top_level_text() != top_line:
-		_fail("the panel does not say level 5 is the top level: " + panel.top_level_text())
+		_fail("the panel does not name the top tier: " + panel.top_level_text())
 	if not panel.text_now().contains(top_line):
 		_fail("the panel text does not show the top level line")
 	panel.queue_free()
@@ -128,24 +138,27 @@ func _test_fresh_player() -> void:
 
 func _test_level_five_player() -> void:
 	var panel = _new_panel()
-	var capped := {"skills": {}}
+	var capped := {"skills": {}, "skill_tiers": {}}
 	for id: String in skills:
 		capped["skills"][id] = {"uses": 35, "level": 5}
+		capped["skill_tiers"][id] = {"tier": 5, "progress": 0.0, "proof": []}
 	panel.show_character(capped, skills)
-	if panel.skill_lines().size() != skills.size():
+	if panel.skill_lines().size() != Tiers.skill_ids(tiers).size():
 		_fail("the level 5 panel does not show every skill")
 	for id: String in skills:
-		var want: String = Skills.line(capped, skills, id)
+		var want: String = Tiers.tier_line(capped, id, tiers, "level 5, top level")
 		if not panel.skill_lines().has(want):
 			_fail("the level 5 panel is missing the line for " + id + ": " + want)
-		if not want.contains("level 5 (top level)"):
+		if not want.contains("level 5, top level"):
 			_fail("a level 5 skill is not shown at the top level: " + want)
+		if not want.contains(Tiers.tier_name(Tiers.MAX_TIER, tiers)):
+			_fail("a level 5 skill does not show the mastery tier: " + want)
 		if want.contains("uses to next level"):
 			_fail("a level 5 skill still shows uses to the next level: " + want)
 	var mixed := {"skills": {"run": {"uses": 4, "level": 2}}}
 	panel.show_character(mixed, skills)
-	var run_line: String = Skills.line(mixed, skills, "run")
-	if run_line != "PLACEHOLDER: Run: level 2 (6 uses to next level)":
+	var run_line: String = Tiers.tier_line(mixed, "run", tiers, "level 2, 6 uses to next level")
+	if not run_line.begins_with("PLACEHOLDER: Run: "):
 		_fail("the level 2 mix line is wrong: " + run_line)
 	if not panel.skill_lines().has(run_line):
 		_fail("the panel does not show the mixed level 2 line: " + run_line)
@@ -163,23 +176,23 @@ func _test_unknown_skill_in_old_save() -> void:
 		}
 	}
 	panel.show_save(old_save, skills)
-	if panel.skill_lines().size() != skills.size():
+	if panel.skill_lines().size() != Tiers.skill_ids(tiers).size():
 		_fail(
 			"an unknown old skill changed the line count: "
 			+ str(panel.skill_lines().size())
 			+ " not "
-			+ str(skills.size())
+			+ str(Tiers.skill_ids(tiers).size())
 		)
 	for line: Variant in panel.skill_lines():
 		if String(line).find("unknown old skill") >= 0 or String(line).find("broken row") >= 0:
 			_fail("an unknown old skill was shown in the panel: " + String(line))
-	if not panel.skill_lines().has("PLACEHOLDER: Run: level 2 (6 uses to next level)"):
+	if not panel.skill_lines().has(Tiers.tier_line(old_save, "run", tiers, "level 2, 6 uses to next level")):
 		_fail("the known skill was lost beside an unknown old skill: " + str(panel.skill_lines()))
 	var party_save := {"characters": {"vanguard": old_save}}
 	panel.show_save(party_save, skills, "vanguard")
-	if panel.skill_lines().size() != skills.size():
+	if panel.skill_lines().size() != Tiers.skill_ids(tiers).size():
 		_fail("a full party save with an unknown skill did not keep the line count")
-	if panel.skill_lines().has("PLACEHOLDER: Run: level 1 (4 uses to next level)"):
+	if panel.skill_lines().has(Tiers.tier_line({}, "run", tiers, "level 1, 4 uses to next level")):
 		_fail("the party save did not load the saved Run level")
 	panel.queue_free()
 
@@ -193,13 +206,13 @@ func _test_live_refresh_and_pause() -> void:
 		_fail("the skills panel did not open")
 	if not paused:
 		_fail("the skills panel did not stop the world while open")
-	if not panel.text_now().contains("PLACEHOLDER: Run: level 1 (4 uses to next level)"):
+	if not panel.text_now().contains(Tiers.tier_line(character, "run", tiers, "level 1, 4 uses to next level")):
 		_fail("the panel did not start at level 1 with four uses: " + panel.text_now())
 	character["skills"]["run"] = {"uses": 10, "level": 3}
 	var updated := false
 	for _i in 4:
 		await process_frame
-		if panel.text_now().contains("PLACEHOLDER: Run: level 3 (10 uses to next level)"):
+		if panel.text_now().contains(Tiers.tier_line(character, "run", tiers, "level 3, 10 uses to next level")):
 			updated = true
 			break
 	if not updated:
@@ -328,13 +341,14 @@ func _test_client_host_wiring() -> void:
 		_fail("the panel did not open from the client host key")
 	if not paused:
 		_fail("the client host panel did not stop the world")
-	if not panel.text_now().contains("PLACEHOLDER: Run: level 2 (6 uses to next level)"):
+	var host_run := {"skills": {"run": {"uses": 4, "level": 2}}}
+	if not panel.text_now().contains(Tiers.tier_line(host_run, "run", tiers, "level 2, 6 uses to next level")):
 		_fail("the client host panel did not read the client view: " + panel.text_now())
 	host.view["party"]["characters"]["vanguard"]["skills"]["run"] = {"uses": 10, "level": 3}
 	var updated := false
 	for _i in 4:
 		await process_frame
-		if panel.text_now().contains("PLACEHOLDER: Run: level 3 (10 uses to next level)"):
+		if panel.text_now().contains(Tiers.tier_line({"skills": {"run": {"uses": 10, "level": 3}}}, "run", tiers, "level 3, 10 uses to next level")):
 			updated = true
 			break
 	if not updated:

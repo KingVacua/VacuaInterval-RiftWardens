@@ -230,6 +230,28 @@ jobs:
             exit 1
           fi
           echo "The skills panel shows every skill, refreshes on the next frame, stops the world, and uses a rebindable key and button."
+      - name: Skill tiers check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/skill_tiers_check.gd > skill_tiers.log 2>&1
+          code=$?
+          set -e
+          cat skill_tiers.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Skill tiers check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "SKILL_TIERS OK" skill_tiers.log; then
+            echo "::error title=Skill tiers check failed::the log has no SKILL_TIERS OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" skill_tiers.log; then
+            echo "::error title=Skill tiers check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Five tiers with proof in play, small practice with falloff, server-owned tiers, and a basic user loses, a mastery reader wins, a careless mastery user loses."
       - name: Character sheet check (blocking)
         shell: bash
         run: |
