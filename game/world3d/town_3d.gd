@@ -33,6 +33,7 @@ const AREAS_PATH := "res://world/areas.json"
 const INTERACTIVES_PATH := "res://world/interactives.json"
 const WEAPONS_PATH := "res://world/weapons.json"
 const PETS_PATH := "res://world/pets.json"
+const MAGIC_PATH := "res://world/magic.json"
 const INTERACTIVE_PROP_KINDS := ["landmark", "gate", "lever", "campfire"]
 const TOWN_GROUND_COLOUR := Color(0.23, 0.32, 0.18, 1.0)
 const SHORE_GROUND_SHADE := 0.46
@@ -76,6 +77,11 @@ var pet_door_tile := Vector2i(-1, -1)
 var pet_house_name := ""
 var pet_house_radius := 0
 var pet_pen_tiles: Array = []
+## Hidden magic ways on this map read from game/world/magic.json.
+## Each entry: {id, name, kind, verb, tile, radius}.
+var magic_sites: Array = []
+## Magic way id -> built site node.
+var magic_site_nodes: Dictionary = {}
 ## Number of rock instances placed in the shore shallows.
 var shore_rock_count := 0
 ## The ground plane colour this map theme uses.
@@ -124,6 +130,7 @@ func build(map_path: String, models_dir: String, area_id := "town") -> bool:
 	_build_rest_marker()
 	_build_forge()
 	_build_pet_house()
+	_build_magic_sites()
 	_build_prop_lights()
 	_build_collision()
 	return ok
@@ -152,6 +159,8 @@ func _load_world_data() -> void:
 	pet_house_name = ""
 	pet_house_radius = 0
 	pet_pen_tiles = []
+	magic_sites = []
+	magic_site_nodes = {}
 	theme_ground_colour = TOWN_GROUND_COLOUR
 	var weapons_data := _read_json(WEAPONS_PATH)
 	var raw_forge: Variant = weapons_data.get("forge", null)
@@ -186,6 +195,28 @@ func _load_world_data() -> void:
 								int((raw_tile as Dictionary).get("y", -1))
 							)
 						)
+	var magic_data := _read_json(MAGIC_PATH)
+	var raw_ways: Variant = magic_data.get("ways", null)
+	if typeof(raw_ways) == TYPE_ARRAY:
+		for raw_way: Variant in raw_ways:
+			if typeof(raw_way) != TYPE_DICTIONARY:
+				continue
+			var way: Dictionary = raw_way
+			if String(way.get("map", "")) != map_id:
+				continue
+			var site_tile := Vector2i(int(way.get("x", -1)), int(way.get("y", -1)))
+			if site_tile.x < 0 or site_tile.y < 0:
+				continue
+			magic_sites.append(
+				{
+					"id": String(way.get("id", "")),
+					"name": _plain_display_name(String(way.get("name", ""))),
+					"kind": String(way.get("kind", "")),
+					"verb": _plain_display_name(String(way.get("verb", ""))),
+					"tile": site_tile,
+					"radius": maxi(1, int(way.get("radius", 1))),
+				}
+			)
 	if map_id == SHORE_MAP and palette != null:
 		theme_ground_colour = palette.color("sand").darkened(SHORE_GROUND_SHADE)
 	var areas_data := _read_json(AREAS_PATH)
@@ -1103,6 +1134,89 @@ func _build_pet_house() -> void:
 	label.outline_modulate = Color(0.08, 0.09, 0.12, 0.9)
 	root.add_child(label)
 	pet_house_node = root
+
+
+## Builds each hidden way into magic on this map from game/world/magic.json:
+## a stone mark on the shore, a waiting teacher in the wood or an old text in
+## the wild. Every site is a plain palette shape with no car and no shop sign.
+func _build_magic_sites() -> void:
+	for raw: Variant in magic_sites:
+		var site: Dictionary = raw
+		var site_tile: Vector2i = site.get("tile", Vector2i(-1, -1))
+		if site_tile.x < 0 or site_tile.y < 0:
+			continue
+		if not map.walkable(site_tile.x, site_tile.y):
+			continue
+		var site_id := String(site.get("id", ""))
+		var root := Node3D.new()
+		root.name = "MagicSite_" + site_id.validate_node_name()
+		root.position = _tile_center(site_tile.x, site_tile.y)
+		root.set_meta("magic_site_id", site_id)
+		root.set_meta("magic_kind", String(site.get("kind", "")))
+		root.set_meta("magic_tile", site_tile)
+		root.set_meta("name", String(site.get("name", "")))
+		root.set_meta("radius", int(site.get("radius", 1)))
+		add_child(root)
+		var stone := _material("rock")
+		var wall := _material("wall")
+		var wall_top := _material("wall_top")
+		var wood := _material("bench")
+		var grass := _material("grass")
+		var kind := String(site.get("kind", ""))
+		match kind:
+			"discovery":
+				# A low stone cairn with a faint rune mark, easy to pass by.
+				_add_cylinder(root, Vector3(0.0, 0.09, 0.0), 0.5, 0.18, grass, "MagicMarkBase")
+				_add_cylinder(root, Vector3(0.0, 0.34, 0.0), 0.26, 0.5, stone, "MagicMarkStone")
+				_add_box(root, Vector3(0.24, 0.27, 0.06), Vector3(0.34, 0.32, 0.28), stone, "MagicMarkStone2")
+				_add_box(root, Vector3(-0.2, 0.22, -0.14), Vector3(0.28, 0.22, 0.22), stone, "MagicMarkStone3")
+				_add_cylinder(
+					root,
+					Vector3(0.0, 0.62, 0.0),
+					0.12,
+					0.04,
+					_fire_colour_material(Color(0.52, 0.42, 0.95, 1.0), 1.2),
+					"MagicMarkRune"
+				)
+			"teacher":
+				# A waiting figure with a staff under the trees; no sign, no shop.
+				_add_box(root, Vector3(0.0, 0.04, 0.0), Vector3(1.0, 0.08, 1.0), grass, "MagicTeacherGround")
+				_add_cylinder(root, Vector3(0.0, 0.54, 0.0), 0.23, 0.95, wall, "MagicTeacherCloak")
+				_add_cylinder(root, Vector3(0.0, 1.12, 0.0), 0.15, 0.25, wall_top, "MagicTeacherHead")
+				_add_box(root, Vector3(0.42, 0.72, 0.0), Vector3(0.06, 1.42, 0.06), wood, "MagicTeacherStaff")
+				_add_box(root, Vector3(0.0, 1.28, 0.0), Vector3(0.72, 0.1, 0.36), wall_top, "MagicTeacherHood")
+				_add_box(
+					root,
+					Vector3(0.42, 1.44, 0.0),
+					Vector3(0.14, 0.14, 0.14),
+					_fire_colour_material(Color(0.72, 0.86, 0.55, 1.0), 1.0),
+					"MagicTeacherStaffTip"
+				)
+			_:
+				# An old text on a stone lectern under the wild sky.
+				_add_cylinder(root, Vector3(0.0, 0.07, 0.0), 0.48, 0.14, stone, "MagicTextBase")
+				_add_box(root, Vector3(0.0, 0.44, 0.0), Vector3(0.18, 0.74, 0.18), stone, "MagicTextStand")
+				_add_box(root, Vector3(0.0, 0.84, 0.0), Vector3(0.72, 0.1, 0.5), stone, "MagicTextDesk")
+				_add_box(
+					root,
+					Vector3(0.0, 0.94, 0.0),
+					Vector3(0.56, 0.06, 0.4),
+					_fire_colour_material(Color(0.94, 0.77, 0.4, 1.0), 1.1),
+					"MagicTextPages"
+				)
+				_add_box(root, Vector3(0.0, 1.08, -0.16), Vector3(0.56, 0.26, 0.05), wood, "MagicTextCover")
+		var label := Label3D.new()
+		label.name = "MagicSiteLabel"
+		label.text = String(site.get("name", ""))
+		label.position = Vector3(0.0, 2.05, 0.0)
+		label.font_size = 26
+		label.pixel_size = 0.01
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.outline_size = 8
+		label.outline_modulate = Color(0.08, 0.09, 0.12, 0.85)
+		label.modulate = Color(0.82, 0.8, 0.95, 0.9)
+		root.add_child(label)
+		magic_site_nodes[site_id] = root
 
 
 func _fire_material(colour_name: String, energy: float) -> StandardMaterial3D:

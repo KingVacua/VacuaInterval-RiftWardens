@@ -474,6 +474,28 @@ jobs:
             exit 1
           fi
           echo "The shore is reachable from town, the standing stone pays once and shows in the journal, the shore rest tile heals, the way back is clear, and the shore place survives reconnect and restart."
+      - name: Magic playthrough check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/magic_playthrough_check.gd > magic.log 2>&1
+          code=$?
+          set -e
+          cat magic.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Magic playthrough check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "MAGIC PLAYTHROUGH OK" magic.log; then
+            echo "::error title=Magic playthrough check failed::the log has no MAGIC PLAYTHROUGH OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" magic.log; then
+            echo "::error title=Magic playthrough check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Magic starts unknown, opens only through the three hidden ways, costs time, study, price and risk, gates each rank on proof shown in play, bends lock, light, wound and sound with real limits, and survives reconnect and restart."
       - name: Art check (blocking)
         shell: bash
         run: |

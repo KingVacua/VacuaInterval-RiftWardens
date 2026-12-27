@@ -44,9 +44,16 @@ as palette shapes from the server pets view and show their stray timer in plain
 words. The pet house data is in
 game/world/pets.json.
 
+Hidden ways into magic stand on the shore, wood and wild maps from
+`game/world/magic.json` as plain palette shapes: a low stone mark with a faint
+rune on the shore, a waiting teacher figure with a staff in the wood and an old
+text on a stone lectern in the wild. Active spells draw as palette shapes from
+the server magic view: a warm orb and light for the light spell, rings for the
+sound spell and a rune beam at an opened lock. No car is part of any site.
+
 Pictures of the real 3D world are in docs/screenshots/3d/. The caption file
 docs/screenshots/3d/README.md lists each shot, its camera numbers and what the
-numbers mean. The thirty-eight shots are:
+numbers mean. The forty-three shots are:
 
 - 3d-world-default.png: the default third-person view of one player at 12
   metres.
@@ -99,6 +106,16 @@ numbers mean. The thirty-eight shots are:
   capture difficulty and approach.
 - 3d-pet-capture-refusal.png: the pet panel on the Catch Stray tab with a
   plain refusal line.
+
+- 3d-magic-hidden-mark.png: the hidden mark on the shore at 6 metres with the
+  examine prompt.
+- 3d-magic-teacher.png: the wood teacher at 12 metres with the visit prompt.
+- 3d-magic-old-text.png: the old text in the wild at 20 metres at dusk with
+  the read prompt.
+- 3d-magic-light.png: the light spell cast on the shore at 9 metres with the
+  warm orb and light.
+- 3d-magic-panel.png: the magic panel open on the Study tab at 8 metres from
+  the hidden mark.
 
 The workflow `.github/workflows/render3d.yml` renders these shots on every
 push to main inside a virtual display, with no editor and no screen needed,

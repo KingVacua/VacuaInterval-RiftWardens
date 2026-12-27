@@ -58,6 +58,11 @@ SHOT_NAMES = [
     "3d-pet-tame.png",
     "3d-pet-capture.png",
     "3d-pet-capture-refusal.png",
+    "3d-magic-hidden-mark.png",
+    "3d-magic-teacher.png",
+    "3d-magic-old-text.png",
+    "3d-magic-light.png",
+    "3d-magic-panel.png",
 ]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_BYTES = 4096

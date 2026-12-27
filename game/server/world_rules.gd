@@ -47,6 +47,7 @@ const WorldTownActions := preload("res://server/world_town_actions.gd")
 const WorldTraining := preload("res://server/world_training.gd")
 const WorldWeapons := preload("res://server/world_weapons.gd")
 const WorldPets := preload("res://server/world_pets.gd")
+const WorldMagic := preload("res://server/world_magic.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -455,6 +456,11 @@ var weapons_path := WorldWeapons.CONFIG_PATH
 var pets
 ## The pets data path; tests can point it at a temporary file.
 var pets_path := WorldPets.CONFIG_PATH
+## Server-owned magic ways, study, proofs, ranks, prices and effects from
+## game/world/magic.json.
+var magic
+## The magic data path; tests can point it at a temporary file.
+var magic_path := WorldMagic.CONFIG_PATH
 var _interactive_state_loaded := false
 var _routine_state_loaded := false
 var _event_announcements: Array = []
@@ -618,6 +624,9 @@ func start(path: String, save_path := "") -> bool:
 	pets = WorldPets.new()
 	if not pets.setup(maps.get(WILD_MAP, map), pets_path):
 		return _config_failure("pets.json", pets_path, pets.errors)
+	magic = WorldMagic.new()
+	if not magic.setup(areas, maps, interactives, trade, items, magic_path):
+		return _config_failure("magic.json", magic_path, magic.errors)
 	maps[WorldTownActions.INTERIOR_MAP_ID] = town_actions.interior_map
 	rest_config = WorldRest.load_config()
 	if rest_config.is_empty():
@@ -715,6 +724,7 @@ func _abort_start() -> void:
 	training = null
 	weapons = null
 	pets = null
+	magic = null
 	env = null
 	_routine_state_loaded = false
 	players = {}
@@ -866,6 +876,18 @@ func view(name: String) -> Dictionary:
 			now_time,
 			_online_roles()
 		)
+	var magic_facts: Dictionary = {}
+	if magic != null:
+		var minute_now: int = int(env.total_minutes()) % 1440 if env != null else 0
+		magic_facts = magic.build_view(
+			party,
+			character,
+			role,
+			player_map,
+			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
+			now_time,
+			minute_now
+		)
 	return {
 		"name": name,
 		"role": role,
@@ -881,6 +903,7 @@ func view(name: String) -> Dictionary:
 		"training": training_facts,
 		"weapons": weapon_facts,
 		"pets": pet_facts,
+		"magic": magic_facts,
 		"combat_log": training_facts.get("combat_log", []),
 		"training_targets": training_facts.get("targets", []),
 		"training_radius": int(training_facts.get("radius", 0)),
@@ -989,6 +1012,9 @@ func advance_world(delta: float) -> bool:
 	if creatures != null and creatures.advance(delta):
 		changed = true
 	if pets != null and pets.advance_pets(party, _online_roles(), delta, now_time):
+		changed = true
+		save_all()
+	if magic != null and magic.advance_magic(party, now_time):
 		changed = true
 		save_all()
 	if world_events != null:
@@ -1483,6 +1509,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	}
 	_restore_weapon_state(doc, String(players[name].get("role", "")))
 	_restore_pet_state(doc, String(players[name].get("role", "")))
+	_restore_magic_state(doc, String(players[name].get("role", "")))
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
@@ -1538,6 +1565,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	_add_role(role)
 	_restore_weapon_state(doc, role)
 	_restore_pet_state(doc, role)
+	_restore_magic_state(doc, role)
 	if beat_id.is_empty() and not finished:
 		_enter(String(chapter["start"]))
 	_note_start_grant(name, "join")
@@ -1576,6 +1604,9 @@ func _save_one(name: String) -> void:
 	var pet_state: Dictionary = {}
 	if pets != null and not character_role.is_empty():
 		pet_state = pets.ensure_state(Method.character(party, character_role)).duplicate(true)
+	var magic_state: Dictionary = {}
+	if magic != null and not character_role.is_empty():
+		magic_state = magic.ensure_state(Method.character(party, character_role)).duplicate(true)
 	var doc := {
 		"id": id,
 		"account": String(owned.get("account", "")),
@@ -1595,6 +1626,7 @@ func _save_one(name: String) -> void:
 		"party": party,
 		"weapons": weapon_state,
 		"pets": pet_state,
+		"magic": magic_state,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
 		"wallet": shop.wallet_of(name) if shop != null else 0,
@@ -1945,6 +1977,20 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _pet_action(name, payload, "call")
 		"pet_spend_time", "pet_time", "spend_time_pet":
 			answer = _pet_action(name, payload, "time")
+		"magic", "magic_view", "magic_list":
+			answer = _magic(name)
+		"magic_way", "magic_discover", "magic_ask_teacher", "magic_read_text":
+			answer = _magic_action(name, payload, "way")
+		"magic_study", "magic_lesson":
+			answer = _magic_action(name, payload, "study")
+		"magic_practice", "magic_practise":
+			answer = _magic_action(name, payload, "practice")
+		"magic_prove":
+			answer = _magic_action(name, payload, "prove")
+		"magic_learn":
+			answer = _magic_action(name, payload, "learn")
+		"magic_cast", "cast_spell":
+			answer = _magic_action(name, payload, "cast")
 	return answer
 
 
@@ -6036,6 +6082,102 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 		result["ignored"] = ""
 	if changed and kind == "catch" and bool(result.get("ok", false)):
 		_write_grant(name, ["pet " + String(result.get("pet_id", "")) + " caught"], "pet catch")
+	return result
+
+
+func set_magic_seed(value: int) -> void:
+	if magic != null:
+		magic.set_seed(value)
+
+
+## Puts saved magic state back on the seated character, like pets and weapons.
+func _restore_magic_state(doc: Dictionary, role: String) -> void:
+	if magic == null or role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var saved: Variant = doc.get("magic", null)
+	if typeof(saved) == TYPE_DICTIONARY and not (saved as Dictionary).is_empty():
+		var current: Variant = character.get(WorldMagic.STATE_FIELD, null)
+		if typeof(current) != TYPE_DICTIONARY or (current as Dictionary).is_empty():
+			character[WorldMagic.STATE_FIELD] = (saved as Dictionary).duplicate(true)
+	elif typeof(character.get(WorldMagic.STATE_FIELD, null)) != TYPE_DICTIONARY:
+		var saved_party: Variant = doc.get("party", {})
+		if typeof(saved_party) == TYPE_DICTIONARY:
+			var chars: Variant = (saved_party as Dictionary).get("characters", {})
+			if typeof(chars) == TYPE_DICTIONARY:
+				var saved_role := String(doc.get("role", role))
+				var saved_char: Variant = (chars as Dictionary).get(saved_role, {})
+				if typeof(saved_char) == TYPE_DICTIONARY:
+					var raw_magic: Variant = (saved_char as Dictionary).get(WorldMagic.STATE_FIELD, null)
+					if typeof(raw_magic) == TYPE_DICTIONARY:
+						character[WorldMagic.STATE_FIELD] = (raw_magic as Dictionary).duplicate(true)
+	magic.ensure_state(character)
+
+
+## The magic view as the player's plain answer line. No roll happens here.
+func _magic(name: String) -> Dictionary:
+	if magic == null:
+		return _no_change(name, "the server owns magic")
+	var out := view(name)
+	var facts: Dictionary = out.get("magic", {})
+	var text := String(facts.get("text", ""))
+	players[name]["line"] = text
+	out["line"] = text
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## One server entrance for every magic action: use a hidden way, study, practise,
+## prove understanding, learn a rank and cast a learned spell.
+func _magic_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
+	if magic == null:
+		return _no_change(name, "the server owns magic")
+	if _in_fight(name):
+		return _no_change(name, "the fight is open")
+	var p: Dictionary = players[name]
+	var role := String(p.get("role", ""))
+	var character := Method.character(party, role)
+	var map_id := _map_of_player(name)
+	var tile := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
+	var minute_now: int = int(env.total_minutes()) % 1440 if env != null else 0
+	var health := _health_of(name)
+	var health_max := _full_health(name)
+	var result: Dictionary = {}
+	match kind:
+		"way":
+			result = magic.use_way(character, name, map_id, tile, payload, now_time, minute_now, health)
+		"study":
+			result = magic.study(character, name, map_id, tile, payload, now_time, minute_now, health)
+		"practice":
+			result = magic.practice(character, map_id, tile, payload, now_time, minute_now)
+		"prove":
+			result = magic.prove(character, name, map_id, tile, payload, now_time, minute_now, health)
+		"learn":
+			result = magic.learn(character, name, map_id, tile, payload, now_time, minute_now, health)
+		"cast":
+			result = magic.cast(party, character, role, name, map_id, tile, payload, now_time, health, health_max)
+		_:
+			return _no_change(name, "no such magic action")
+	if result.has("health"):
+		var health_table: Dictionary = party.get("health", {})
+		health_table[role] = clampi(int(result.get("health", health)), 1, health_max)
+		party["health"] = health_table
+	var line := String(result.get("line", ""))
+	var changed := bool(result.get("changed", false))
+	if changed and magic != null and not magic.skill_id.is_empty():
+		Skills.use_one(character, skills, magic.skill_id)
+	p["line"] = line
+	if bool(result.get("ok", false)) or changed:
+		Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	result["view"] = out
+	result["changed"] = changed
+	if not changed:
+		result["ignored"] = line if bool(result.get("refused", false)) or not bool(result.get("ok", false)) else ""
+	else:
+		result["ignored"] = ""
+	if changed and kind == "learn" and bool(result.get("ok", false)):
+		_write_grant(name, ["spell " + String(result.get("spell", "")) + " learned"], "magic lesson")
 	return result
 
 

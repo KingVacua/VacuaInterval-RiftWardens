@@ -42,6 +42,10 @@ const PROMPT_FONT_SIZE := 30
 ## The last pets view from the server: pet house, pets and their plain words.
 var pet_view: Dictionary = {}
 var pet_nodes: Node3D = null
+## The server magic view for the hidden ways, rank gates and active effects.
+var magic_view: Dictionary = {}
+## Node holding the drawn shapes for active magic effects on this map.
+var magic_nodes: Node3D = null
 ## Model file stems that fill a named town art slot instead of loading as a
 ## free drop-in model under the Models node.
 const RESERVED_SLOT_STEMS := ["building", "lamp", "car", "bench", "bin", "fence", "sign", "tree", "square"]
@@ -446,6 +450,8 @@ func apply_server_view(view: Dictionary) -> void:
 	weapon_view = raw_weapons if typeof(raw_weapons) == TYPE_DICTIONARY else {}
 	var raw_pets: Variant = view.get("pets", null)
 	pet_view = raw_pets if typeof(raw_pets) == TYPE_DICTIONARY else {}
+	var raw_magic: Variant = view.get("magic", null)
+	magic_view = raw_magic if typeof(raw_magic) == TYPE_DICTIONARY else {}
 	var map_value := String(view.get("map", ""))
 	if not map_value.is_empty() and map_value != current_map and _is_known_map(map_value):
 		current_map = map_value
@@ -472,6 +478,7 @@ func apply_server_view(view: Dictionary) -> void:
 			_place_player_at_tile(tile)
 	_apply_other_players(view.get("players_at", null))
 	_rebuild_pets()
+	_rebuild_magic()
 	_update_prompt()
 	_place_camera()
 
@@ -846,6 +853,14 @@ func prompt_text_for(entry: Dictionary) -> String:
 		return interact_key_label() + ": Use " + forge_name
 	if String(entry.get("kind", "")) == "pet_house":
 		return interact_key_label() + ": Visit " + String(entry.get("name", ""))
+	if String(entry.get("kind", "")) == "magic_site":
+		return (
+			interact_key_label()
+			+ ": "
+			+ String(entry.get("verb", "Use"))
+			+ " "
+			+ String(entry.get("name", ""))
+		)
 	if String(entry.get("kind", "")) == "interactive":
 		return (
 			interact_key_label()
@@ -911,6 +926,9 @@ func current_interaction() -> Dictionary:
 		"pet_house":
 			action = "pets"
 			payload = {}
+		"magic_site":
+			action = "magic_way"
+			payload = {"way": String(active_action.get("id", ""))}
 		"interactive":
 			action = "use_interactive"
 			payload = {"id": String(active_action.get("id", ""))}
@@ -967,6 +985,27 @@ func _update_prompt() -> void:
 				"y": house_tile.y,
 			}
 			best_gap = house_gap
+	var raw_magic_near: Variant = magic_view.get("near", null)
+	if typeof(raw_magic_near) == TYPE_ARRAY:
+		for raw_site: Variant in raw_magic_near:
+			if typeof(raw_site) != TYPE_DICTIONARY:
+				continue
+			var site: Dictionary = raw_site
+			var site_tile := Vector2i(int(site.get("x", -1)), int(site.get("y", -1)))
+			var site_radius := maxi(1, int(site.get("radius", 1)))
+			if site_tile.x < 0 or site_tile.y < 0:
+				continue
+			var site_gap := absi(site_tile.x - _server_tile.x) + absi(site_tile.y - _server_tile.y)
+			if site_gap <= site_radius and site_gap < best_gap:
+				best = {
+					"id": String(site.get("id", "")),
+					"kind": "magic_site",
+					"name": String(site.get("name", "")),
+					"verb": String(site.get("verb", "Use")),
+					"x": site_tile.x,
+					"y": site_tile.y,
+				}
+				best_gap = site_gap
 	var raw_forge: Variant = weapon_view.get("forge", null)
 	if typeof(raw_forge) == TYPE_DICTIONARY:
 		var forge: Dictionary = raw_forge
@@ -1355,6 +1394,107 @@ func pet_count() -> int:
 	if pet_nodes == null or not is_instance_valid(pet_nodes):
 		return 0
 	return pet_nodes.get_child_count()
+
+
+## Rebuilds the drawn shapes for active magic effects on the current map from
+## the server magic view. A light glows and lights its tile, a sound shows
+## rings at its target, and an unlock shows a rune beam at the opened lock.
+func _rebuild_magic() -> void:
+	if magic_nodes != null and is_instance_valid(magic_nodes):
+		if magic_nodes.get_parent() != null:
+			magic_nodes.get_parent().remove_child(magic_nodes)
+		magic_nodes.queue_free()
+	magic_nodes = null
+	var holder: Node3D = town_holder if town_holder != null else self
+	magic_nodes = Node3D.new()
+	magic_nodes.name = "MagicEffects"
+	holder.add_child(magic_nodes)
+	var raw_list: Variant = magic_view.get("active", [])
+	if typeof(raw_list) != TYPE_ARRAY:
+		return
+	for raw: Variant in raw_list:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = raw
+		if String(row.get("map", "")) != current_map:
+			continue
+		var tile := Vector2i(int(row.get("x", -1)), int(row.get("y", -1)))
+		if tile.x < 0 or tile.y < 0:
+			continue
+		var effect := String(row.get("effect", ""))
+		var root := Node3D.new()
+		root.name = "MagicEffect_" + effect.validate_node_name()
+		root.position = tile_to_world(tile) - Vector3(0.0, PLAYER_STAND_HEIGHT, 0.0)
+		root.set_meta("effect", effect)
+		root.set_meta("spell", String(row.get("spell", "")))
+		root.set_meta("tile", tile)
+		magic_nodes.add_child(root)
+		match effect:
+			"light":
+				var sphere := SphereMesh.new()
+				sphere.radius = 0.22
+				sphere.height = 0.44
+				var orb := MeshInstance3D.new()
+				orb.name = "LightOrb"
+				orb.mesh = sphere
+				orb.position = Vector3(0.85, 1.35, 0.0)
+				orb.set_surface_override_material(0, _magic_material(Color(1.0, 0.86, 0.48, 1.0), 2.8))
+				root.add_child(orb)
+				var light := OmniLight3D.new()
+				light.name = "MagicLight"
+				light.position = Vector3(0.85, 1.35, 0.0)
+				light.light_color = Color(1.0, 0.86, 0.5, 1.0)
+				light.light_energy = 2.4
+				light.omni_range = 7.5
+				light.shadow_enabled = false
+				root.add_child(light)
+			"sound":
+				for index in 3:
+					var ring := CylinderMesh.new()
+					ring.top_radius = 0.42 + float(index) * 0.34
+					ring.bottom_radius = 0.42 + float(index) * 0.34
+					ring.height = 0.035
+					var mesh := MeshInstance3D.new()
+					mesh.name = "SoundRing_" + str(index)
+					mesh.mesh = ring
+					mesh.position = Vector3(0.0, 0.08 + float(index) * 0.14, 0.0)
+					mesh.set_surface_override_material(0, _magic_material(Color(0.45, 0.78, 0.95, 1.0), 2.2))
+					root.add_child(mesh)
+			"unlock":
+				var beam := CylinderMesh.new()
+				beam.top_radius = 0.1
+				beam.bottom_radius = 0.22
+				beam.height = 1.7
+				var beam_mesh := MeshInstance3D.new()
+				beam_mesh.name = "UnlockBeam"
+				beam_mesh.mesh = beam
+				beam_mesh.position = Vector3(0.0, 0.85, 0.0)
+				beam_mesh.set_surface_override_material(0, _magic_material(Color(0.72, 0.5, 0.96, 1.0), 2.4))
+				root.add_child(beam_mesh)
+				var gate_light := OmniLight3D.new()
+				gate_light.name = "UnlockLight"
+				gate_light.position = Vector3(0.0, 0.9, 0.0)
+				gate_light.light_color = Color(0.72, 0.5, 0.96, 1.0)
+				gate_light.light_energy = 1.5
+				gate_light.omni_range = 5.0
+				gate_light.shadow_enabled = false
+				root.add_child(gate_light)
+
+
+func _magic_material(colour: Color, energy: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colour
+	material.roughness = 0.4
+	material.emission_enabled = true
+	material.emission = colour
+	material.emission_energy_multiplier = energy
+	return material
+
+
+func magic_effect_count() -> int:
+	if magic_nodes == null or not is_instance_valid(magic_nodes):
+		return 0
+	return magic_nodes.get_child_count()
 
 
 ## Tints the ground plane and horizon for the current map. The town keeps the
