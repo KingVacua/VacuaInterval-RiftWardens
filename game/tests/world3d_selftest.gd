@@ -928,6 +928,11 @@ static func _test_shore_3d_from_server_data(
 		expected_pos.y = 0.0
 		if stone_node.position.distance_to(expected_pos) > 0.05:
 			fail.call("the standing stone is not on its server tile: " + str(stone_node.position))
+		var glow_before := stone_node.get_node_or_null("Stone/RuneGlow") as OmniLight3D
+		if glow_before == null:
+			fail.call("the standing stone has no rune glow light")
+		elif glow_before.light_energy > 0.01:
+			fail.call("the standing stone rune glow starts lit before the discovery")
 	# Stand next to the stone and use the existing prompt and server action.
 	var near_stone := _walkable_near_only(expected_shore, stone_tile, [lever_tile, gate_tile])
 	if near_stone.x < 0:
@@ -959,8 +964,13 @@ static func _test_shore_3d_from_server_data(
 	await tree.process_frame
 	if float(world.town.landmark_rune_energy(stone_id)) <= before_energy:
 		fail.call("the standing stone rune did not glow after the discovery")
-	if world.town.interactive_nodes.has(stone_id) and not bool((world.town.interactive_nodes[stone_id] as Node3D).get_meta("found", false)):
-		fail.call("the standing stone node did not record its found state")
+	if world.town.interactive_nodes.has(stone_id):
+		var stone_after: Node3D = world.town.interactive_nodes[stone_id]
+		var glow_after := stone_after.get_node_or_null("Stone/RuneGlow") as OmniLight3D
+		if glow_after == null or glow_after.light_energy <= 0.01:
+			fail.call("the standing stone rune light did not turn on after the discovery")
+		if not bool(stone_after.get_meta("found", false)):
+			fail.call("the standing stone node did not record its found state")
 	var repeated: Dictionary = rules.handle(
 		"Ash", String(stone_choice.get("action", "")), stone_choice.get("payload", {}), 2
 	)

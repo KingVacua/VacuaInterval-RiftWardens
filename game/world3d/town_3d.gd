@@ -676,6 +676,14 @@ func _make_landmark(entry: Dictionary) -> Node3D:
 	arm.rotation_degrees = Vector3(0.0, 0.0, -34.0)
 	var foot := _add_box(stone, Vector3(-0.09, 0.06, 0.41), Vector3(0.32, 0.1, 0.06), rune, "RuneFoot")
 	foot.rotation_degrees = Vector3(0.0, 0.0, 24.0)
+	var glow := OmniLight3D.new()
+	glow.name = "RuneGlow"
+	glow.light_color = palette.color("water_hi")
+	glow.omni_range = 4.5
+	glow.omni_attenuation = 1.4
+	glow.light_energy = 0.0
+	glow.position = Vector3(0.0, 0.4, 0.85)
+	stone.add_child(glow)
 	var effect: Dictionary = entry.get("effect", {}) if typeof(entry.get("effect")) == TYPE_DICTIONARY else {}
 	root.set_meta("discovery", String(effect.get("discovery", "")))
 	root.set_meta("found", false)
@@ -870,6 +878,9 @@ func set_discovery_found(discovery_id: String, found: bool) -> void:
 			var node: Node3D = interactive_nodes[entry_id]
 			if node != null and is_instance_valid(node):
 				node.set_meta("found", found)
+				var glow := node.get_node_or_null("Stone/RuneGlow") as OmniLight3D
+				if glow != null:
+					glow.light_energy = 2.2 if found else 0.0
 
 
 func landmark_rune_energy(entry_id: String) -> float:

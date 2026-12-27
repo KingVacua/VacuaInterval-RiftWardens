@@ -310,7 +310,7 @@ interactive data.
 - Town lighting: Day
 - Camera distance: 6 m
 - Camera pitch: 12 degrees down
-- Camera yaw: 12 degrees
+- Camera yaw: -20 degrees
 - Look height: 2 m above the ground
 - Camera height: about 4.2 m above the ground
 
@@ -324,7 +324,7 @@ and pillow, the same mark as the town rest spot, beside the shore campfire.
 - Town lighting: Day
 - Camera distance: 8 m
 - Camera pitch: 24 degrees down
-- Camera yaw: 8 degrees
+- Camera yaw: 0 degrees
 - Look height: 1.2 m above the ground
 - Camera height: about 5.5 m above the ground
 
@@ -337,10 +337,10 @@ between the posts and the use prompt names the gate.
 
 - Town lighting: Day
 - Camera distance: 8 m
-- Camera pitch: 20 degrees down
-- Camera yaw: 175 degrees
+- Camera pitch: 16 degrees down
+- Camera yaw: -30 degrees
 - Look height: 1.2 m above the ground
-- Camera height: about 4.9 m above the ground
+- Camera height: about 4.4 m above the ground
 
 ### Shore gate open
 
@@ -351,10 +351,10 @@ opening is clear.
 
 - Town lighting: Day
 - Camera distance: 8 m
-- Camera pitch: 20 degrees down
-- Camera yaw: 175 degrees
+- Camera pitch: 16 degrees down
+- Camera yaw: -30 degrees
 - Look height: 1.2 m above the ground
-- Camera height: about 4.9 m above the ground
+- Camera height: about 4.4 m above the ground
 
 ### Standing stone after the discovery
 
@@ -366,7 +366,7 @@ examine prompt is still shown. The server answer line names the discovery.
 - Town lighting: Day
 - Camera distance: 6 m
 - Camera pitch: 12 degrees down
-- Camera yaw: 12 degrees
+- Camera yaw: -20 degrees
 - Look height: 2 m above the ground
 - Camera height: about 4.2 m above the ground
 
@@ -375,12 +375,12 @@ examine prompt is still shown. The server answer line names the discovery.
 ![The view back toward town from the shore path](3d-shore-back-to-town.png)
 
 The view back toward town from the shore path: the ground path, the town exit
-arch and its plain label, with the water and shore edge beside the path.
+arch and its plain label, with the shore edge beside the path.
 
 - Town lighting: Day
 - Camera distance: 12 m
 - Camera pitch: 22 degrees down
-- Camera yaw: -146 degrees
+- Camera yaw: 170 degrees
 - Look height: 1.5 m above the ground
 - Camera height: about 7.0 m above the ground
 
