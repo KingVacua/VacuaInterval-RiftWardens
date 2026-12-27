@@ -1,14 +1,17 @@
 extends PanelContainer
-## The skills panel: every skill from rpg/skills.json with its level and the
-## uses left to the next level. Every line comes from Skills.line, the same
-## reader the sheet and the log use, and all numbers come from
-## rpg/skill_rules.json. The panel pauses the world while it is open and
-## refreshes on every frame, so a skill rise shows without a reopen.
+## The skills panel: every skill from rpg/skills.json, the three fight skills,
+## magic knowledge and the forge skill. Each line shows the tier by name, the
+## percent toward the next tier and the legacy level detail. All tier names and
+## numbers come from rpg/skill_tiers.json. The panel pauses the world while it
+## is open and refreshes on every frame, so a rise shows without a reopen.
 
 const Skills := preload("res://rpg/skills.gd")
+const Progress := preload("res://progress/skills.gd")
+const Tiers := preload("res://rpg/skill_tiers.gd")
 const TOP_FALLBACK := 5
 
 var skill_table: Dictionary = {}
+var _tiers_config: Dictionary = {}
 var _controls
 var _save: Dictionary = {}
 var _source: Dictionary = {}
@@ -37,6 +40,8 @@ func _ready() -> void:
 		_top_level.text = top_level_text()
 	if skill_table.is_empty():
 		skill_table = Skills.load_skills()
+	if _tiers_config.is_empty():
+		_tiers_config = Tiers.load_config()
 	refresh()
 
 
@@ -175,9 +180,12 @@ func _character_from(save: Dictionary, role: String) -> Dictionary:
 ## A clean copy holding only known skills with whole, non-negative uses and a
 ## level of at least 1. Unknown and malformed rows never reach Skills.line.
 func _safe_character() -> Dictionary:
-	var out := {"skills": {}}
+	var out: Dictionary = {"skills": {}}
 	if typeof(_source) != TYPE_DICTIONARY:
 		return out
+	# Keep tier state and magic state, but never trust the raw skill rows.
+	out = _source.duplicate(true)
+	out["skills"] = {}
 	var raw_skills: Variant = _source.get("skills", null)
 	if typeof(raw_skills) != TYPE_DICTIONARY:
 		return out
@@ -204,13 +212,43 @@ func refresh() -> void:
 	if not is_node_ready():
 		return
 	var table: Dictionary = skill_table if not skill_table.is_empty() else Skills.load_skills()
+	if _tiers_config.is_empty():
+		_tiers_config = Tiers.load_config()
 	var clean := _safe_character()
 	var out: Array = []
 	for raw_id: Variant in table:
 		var id := String(raw_id)
-		if id.is_empty():
+		if id.is_empty() or Tiers.skill_def(id, _tiers_config).is_empty():
 			continue
-		out.append(Skills.line(clean, table, id))
+		var level := Skills.level_of(clean, id, table)
+		var left := Skills.to_next(clean, id, table)
+		var tail := "top level" if left <= 0 else str(left) + " uses to next level"
+		out.append(
+			Tiers.tier_line(clean, id, _tiers_config, "level %d, %s" % [level, tail])
+		)
+	var progress_config := Progress.load_config()
+	for entry: Dictionary in Progress.entries(progress_config):
+		var fid := String(entry.get("id", ""))
+		if fid.is_empty() or Tiers.skill_def(fid, _tiers_config).is_empty():
+			continue
+		var flevel := Progress.level_of(clean, fid, progress_config)
+		var fleft := Progress.to_next(clean, fid, progress_config)
+		var ftail := "top level" if fleft <= 0 else str(fleft) + " experience to next level"
+		out.append(
+			Tiers.tier_line(clean, fid, _tiers_config, "level %d, %s" % [flevel, ftail])
+		)
+	if Tiers.skill_def("magic", _tiers_config).size() > 0:
+		var magic_raw: Variant = clean.get("magic", {})
+		var known := 0
+		if typeof(magic_raw) == TYPE_DICTIONARY:
+			var known_raw: Variant = (magic_raw as Dictionary).get("known", [])
+			if typeof(known_raw) == TYPE_ARRAY:
+				known = (known_raw as Array).size()
+		out.append(
+			Tiers.tier_line(clean, "magic", _tiers_config, "%d spells" % known)
+		)
+	if Tiers.skill_def("weapon_smithing", _tiers_config).size() > 0:
+		out.append(Tiers.tier_line(clean, "weapon_smithing", _tiers_config, "forge"))
 	out.append_array(_training_lines)
 	if _built and out == _lines:
 		return
@@ -239,12 +277,15 @@ func _rebuild_labels() -> void:
 
 
 func top_level_text() -> String:
-	return "Level %d is the top level." % int(Skills.level_and_bonus(0).get("cap", TOP_FALLBACK))
+	var names := Tiers.tier_names(_tiers_config)
+	var top := "PLACEHOLDER: Mastery"
+	if not names.is_empty():
+		top = String(names[names.size() - 1])
+	return "%s is the top tier." % top
 
 
 func _hint_text() -> String:
-	var low := int(Skills.level_and_bonus(0).get("level", 1))
-	return "Every skill starts at level %d. Each use adds one." % low
+	return "Every skill has five tiers. Each use adds a small percent; a tier needs proof in play."
 
 
 func skill_lines() -> Array:

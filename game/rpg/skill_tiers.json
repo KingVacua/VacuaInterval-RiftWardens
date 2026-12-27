@@ -1,0 +1,664 @@
+{
+  "note": "PLACEHOLDER: Skill tiers for Jermont to tune. Every skill has five tiers with the same names and a large gap between each. Every number here is placeholder data. A tier needs both practice progress and proof in play recorded by the server. Each small practice adds a small percent; the gain falls off when the action is easy for the player. Magic is the hardest knowledge and has the longest gaps. The strong_enemy block is the balance profile for the headless fight checks.",
+  "tier_names": [
+    "PLACEHOLDER: Basic Usage",
+    "PLACEHOLDER: Intermediate",
+    "PLACEHOLDER: Adept",
+    "PLACEHOLDER: Expert",
+    "PLACEHOLDER: Mastery"
+  ],
+  "tracks": {
+    "chapter": {
+      "name": "PLACEHOLDER: Everyday Skill",
+      "tier_gap_percent": [
+        100.0,
+        250.0,
+        500.0,
+        900.0
+      ],
+      "base_gain_percent": 0.5,
+      "below_tier_decay": 0.5,
+      "above_tier_bonus": 1.25,
+      "min_gain_percent": 0.05,
+      "check_bonus_by_tier": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "within_check_every_percent": 25.0
+    },
+    "fight": {
+      "name": "PLACEHOLDER: Fight Skill",
+      "tier_gap_percent": [
+        140.0,
+        350.0,
+        700.0,
+        1200.0
+      ],
+      "base_gain_percent": 0.75,
+      "below_tier_decay": 0.5,
+      "above_tier_bonus": 1.25,
+      "min_gain_percent": 0.05,
+      "check_bonus_by_tier": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "within_check_every_percent": 25.0
+    },
+    "forge": {
+      "name": "PLACEHOLDER: Forge Skill",
+      "tier_gap_percent": [
+        160.0,
+        400.0,
+        800.0,
+        1400.0
+      ],
+      "base_gain_percent": 0.4,
+      "below_tier_decay": 0.5,
+      "above_tier_bonus": 1.25,
+      "min_gain_percent": 0.05,
+      "check_bonus_by_tier": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "within_check_every_percent": 25.0
+    },
+    "magic": {
+      "name": "PLACEHOLDER: Magic Knowledge",
+      "tier_gap_percent": [
+        500.0,
+        1500.0,
+        4000.0,
+        9000.0
+      ],
+      "base_gain_percent": 0.25,
+      "below_tier_decay": 0.5,
+      "above_tier_bonus": 1.25,
+      "min_gain_percent": 0.02,
+      "check_bonus_by_tier": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "within_check_every_percent": 25.0
+    }
+  },
+  "combat": {
+    "damage_bonus_by_tier": [
+      0,
+      1,
+      2,
+      3,
+      5
+    ],
+    "hit_by_tier": [
+      0,
+      2,
+      4,
+      6,
+      8
+    ],
+    "guard_by_tier": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "health_by_tier": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "windup_cut_by_tier": [
+      0,
+      0,
+      1,
+      1,
+      2
+    ],
+    "recovery_cut_by_tier": [
+      0,
+      0,
+      1,
+      1,
+      2
+    ],
+    "miss_cut_by_tier": [
+      0,
+      0,
+      1,
+      1,
+      2
+    ],
+    "stamina_cut_by_tier": [
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "poise_cut_by_tier": [
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "repeat_relief_by_tier": [
+      0,
+      10,
+      20,
+      35,
+      50
+    ],
+    "read_chance_by_tier": [
+      0,
+      5,
+      10,
+      15,
+      20
+    ],
+    "read_edge_by_tier": [
+      0,
+      2,
+      4,
+      6,
+      8
+    ],
+    "within_step_percent": 25.0,
+    "within_max_steps": 3,
+    "within_hit_per_step": 1,
+    "within_guard_per_step": 1,
+    "within_damage_every_steps": 3,
+    "within_repeat_relief_per_step": 5,
+    "within_read_chance_per_step": 1,
+    "within_read_edge_per_step": 1
+  },
+  "strong_enemy": {
+    "name": "PLACEHOLDER: Strong Enemy",
+    "health": 40,
+    "stats": {
+      "might": 6,
+      "wits": 6,
+      "nerve": 6
+    },
+    "skill_level": 5,
+    "damage_bonus": 2,
+    "tell_hide_ticks": 1,
+    "tier_strength": 5
+  },
+  "proof": {
+    "chapter": [
+      {
+        "events": [
+          "pass_check"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Show the skill in a real check."
+      },
+      {
+        "events": [
+          "pass_check"
+        ],
+        "min_action_tier": 1,
+        "count": 2,
+        "line": "PLACEHOLDER: Show the skill in two real checks."
+      },
+      {
+        "events": [
+          "pass_check"
+        ],
+        "min_action_tier": 1,
+        "count": 3,
+        "line": "PLACEHOLDER: Show the skill in three real checks."
+      },
+      {
+        "events": [
+          "pass_check"
+        ],
+        "min_action_tier": 1,
+        "count": 4,
+        "line": "PLACEHOLDER: Show the skill in four real checks."
+      }
+    ],
+    "striking": [
+      {
+        "events": [
+          "land_hit"
+        ],
+        "min_action_tier": 2,
+        "count": 1,
+        "line": "PLACEHOLDER: Land a strike on a strong foe."
+      },
+      {
+        "events": [
+          "land_hit"
+        ],
+        "min_action_tier": 3,
+        "count": 1,
+        "line": "PLACEHOLDER: Land a strike on a sharper foe."
+      },
+      {
+        "events": [
+          "land_hit"
+        ],
+        "min_action_tier": 4,
+        "count": 1,
+        "line": "PLACEHOLDER: Land a strike on a dangerous foe."
+      },
+      {
+        "events": [
+          "land_hit"
+        ],
+        "min_action_tier": 5,
+        "count": 1,
+        "line": "PLACEHOLDER: Land a strike on a truly strong foe."
+      }
+    ],
+    "guarding": [
+      {
+        "events": [
+          "guard_act"
+        ],
+        "min_action_tier": 2,
+        "count": 1,
+        "line": "PLACEHOLDER: Guard or block a strong blow."
+      },
+      {
+        "events": [
+          "guard_act"
+        ],
+        "min_action_tier": 3,
+        "count": 1,
+        "line": "PLACEHOLDER: Guard or block a sharper blow."
+      },
+      {
+        "events": [
+          "guard_act"
+        ],
+        "min_action_tier": 4,
+        "count": 1,
+        "line": "PLACEHOLDER: Guard or block a dangerous blow."
+      },
+      {
+        "events": [
+          "guard_act"
+        ],
+        "min_action_tier": 5,
+        "count": 1,
+        "line": "PLACEHOLDER: Guard or block a truly strong blow."
+      }
+    ],
+    "enduring": [
+      {
+        "events": [
+          "survive_hit"
+        ],
+        "min_action_tier": 2,
+        "count": 1,
+        "line": "PLACEHOLDER: Stand after a strong hit."
+      },
+      {
+        "events": [
+          "survive_hit"
+        ],
+        "min_action_tier": 3,
+        "count": 1,
+        "line": "PLACEHOLDER: Stand after a sharper hit."
+      },
+      {
+        "events": [
+          "survive_hit"
+        ],
+        "min_action_tier": 4,
+        "count": 1,
+        "line": "PLACEHOLDER: Stand after a dangerous hit."
+      },
+      {
+        "events": [
+          "survive_hit"
+        ],
+        "min_action_tier": 5,
+        "count": 1,
+        "line": "PLACEHOLDER: Stand after a truly strong hit."
+      }
+    ],
+    "repair": [
+      {
+        "events": [
+          "pass_check",
+          "work_done"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Repair something in real play."
+      },
+      {
+        "events": [
+          "pass_check",
+          "work_done"
+        ],
+        "min_action_tier": 1,
+        "count": 2,
+        "line": "PLACEHOLDER: Repair two things in real play."
+      },
+      {
+        "events": [
+          "pass_check",
+          "work_done"
+        ],
+        "min_action_tier": 1,
+        "count": 3,
+        "line": "PLACEHOLDER: Repair three things in real play."
+      },
+      {
+        "events": [
+          "pass_check",
+          "work_done"
+        ],
+        "min_action_tier": 1,
+        "count": 4,
+        "line": "PLACEHOLDER: Repair four things in real play."
+      }
+    ],
+    "notice": [
+      {
+        "events": [
+          "pass_check",
+          "pet_act"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Notice something or handle a pet in real play."
+      },
+      {
+        "events": [
+          "pass_check",
+          "pet_act"
+        ],
+        "min_action_tier": 1,
+        "count": 2,
+        "line": "PLACEHOLDER: Notice and handle pets in real play twice."
+      },
+      {
+        "events": [
+          "pass_check",
+          "pet_act"
+        ],
+        "min_action_tier": 1,
+        "count": 3,
+        "line": "PLACEHOLDER: Notice and handle pets in real play three times."
+      },
+      {
+        "events": [
+          "pass_check",
+          "pet_act"
+        ],
+        "min_action_tier": 1,
+        "count": 4,
+        "line": "PLACEHOLDER: Notice and handle pets in real play four times."
+      }
+    ],
+    "magic": [
+      {
+        "events": [
+          "learn"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Learn a spell from a hidden way."
+      },
+      {
+        "events": [
+          "prove"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Prove understanding before a rank."
+      },
+      {
+        "events": [
+          "cast"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Cast a learned spell in the world."
+      },
+      {
+        "events": [
+          "cast"
+        ],
+        "min_action_tier": 2,
+        "count": 1,
+        "line": "PLACEHOLDER: Cast a higher rank spell in the world."
+      }
+    ],
+    "weapon_smithing": [
+      {
+        "events": [
+          "forge_made"
+        ],
+        "min_action_tier": 1,
+        "count": 1,
+        "line": "PLACEHOLDER: Make a weapon at the forge."
+      },
+      {
+        "events": [
+          "forge_made"
+        ],
+        "min_action_tier": 1,
+        "count": 2,
+        "line": "PLACEHOLDER: Make two weapons at the forge."
+      },
+      {
+        "events": [
+          "forge_made"
+        ],
+        "min_action_tier": 1,
+        "count": 3,
+        "line": "PLACEHOLDER: Make three weapons at the forge."
+      },
+      {
+        "events": [
+          "forge_made"
+        ],
+        "min_action_tier": 1,
+        "count": 4,
+        "line": "PLACEHOLDER: Make four weapons at the forge."
+      }
+    ]
+  },
+  "skills": {
+    "run": {
+      "name": "PLACEHOLDER: Run",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: steadier stride",
+        "PLACEHOLDER: quick turn",
+        "PLACEHOLDER: long sprint",
+        "PLACEHOLDER: tireless pace"
+      ]
+    },
+    "climb": {
+      "name": "PLACEHOLDER: Climb",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: sure grip",
+        "PLACEHOLDER: quick pull",
+        "PLACEHOLDER: high reach",
+        "PLACEHOLDER: fearless wall"
+      ]
+    },
+    "carry": {
+      "name": "PLACEHOLDER: Carry",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: balanced load",
+        "PLACEHOLDER: long haul",
+        "PLACEHOLDER: heavy pack",
+        "PLACEHOLDER: unbroken back"
+      ]
+    },
+    "fight hand to hand": {
+      "name": "PLACEHOLDER: Fight Hand to Hand",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: clean guard",
+        "PLACEHOLDER: sharper counter",
+        "PLACEHOLDER: firm footing",
+        "PLACEHOLDER: calm under a blow"
+      ]
+    },
+    "shoot": {
+      "name": "PLACEHOLDER: Shoot",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: steady aim",
+        "PLACEHOLDER: quick draw",
+        "PLACEHOLDER: long shot",
+        "PLACEHOLDER: one clean line"
+      ]
+    },
+    "drive": {
+      "name": "PLACEHOLDER: Drive",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: soft reins",
+        "PLACEHOLDER: quick turn",
+        "PLACEHOLDER: hard road",
+        "PLACEHOLDER: sure hand"
+      ]
+    },
+    "repair": {
+      "name": "PLACEHOLDER: Repair",
+      "track": "chapter",
+      "proof": "repair",
+      "unlocks": [
+        "PLACEHOLDER: neat patch",
+        "PLACEHOLDER: spare part",
+        "PLACEHOLDER: strong join",
+        "PLACEHOLDER: lasting fix"
+      ]
+    },
+    "first aid": {
+      "name": "PLACEHOLDER: First Aid",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: clean binding",
+        "PLACEHOLDER: steady hands",
+        "PLACEHOLDER: stop the bleed",
+        "PLACEHOLDER: save a life"
+      ]
+    },
+    "study": {
+      "name": "PLACEHOLDER: Study",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: keep the page",
+        "PLACEHOLDER: trace the idea",
+        "PLACEHOLDER: hold the whole",
+        "PLACEHOLDER: teach it back"
+      ]
+    },
+    "notice": {
+      "name": "PLACEHOLDER: Notice",
+      "track": "chapter",
+      "proof": "notice",
+      "unlocks": [
+        "PLACEHOLDER: see the small clue",
+        "PLACEHOLDER: read a track",
+        "PLACEHOLDER: spot the ambush",
+        "PLACEHOLDER: read the room"
+      ]
+    },
+    "talk": {
+      "name": "PLACEHOLDER: Talk",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: plain word",
+        "PLACEHOLDER: kind ear",
+        "PLACEHOLDER: hard question",
+        "PLACEHOLDER: trusted voice"
+      ]
+    },
+    "trade": {
+      "name": "PLACEHOLDER: Trade",
+      "track": "chapter",
+      "unlocks": [
+        "PLACEHOLDER: fair price",
+        "PLACEHOLDER: sharp bargain",
+        "PLACEHOLDER: read the want",
+        "PLACEHOLDER: set the terms"
+      ]
+    },
+    "striking": {
+      "name": "PLACEHOLDER: Striking",
+      "track": "fight",
+      "unlocks": [
+        "PLACEHOLDER: harder blow",
+        "PLACEHOLDER: better read of a tell",
+        "PLACEHOLDER: heavier answer",
+        "PLACEHOLDER: strike that breaks a strong foe"
+      ]
+    },
+    "guarding": {
+      "name": "PLACEHOLDER: Guarding",
+      "track": "fight",
+      "unlocks": [
+        "PLACEHOLDER: steady block",
+        "PLACEHOLDER: quick parry",
+        "PLACEHOLDER: turn a heavy blow",
+        "PLACEHOLDER: hold against any foe"
+      ]
+    },
+    "enduring": {
+      "name": "PLACEHOLDER: Enduring",
+      "track": "fight",
+      "unlocks": [
+        "PLACEHOLDER: take a hit",
+        "PLACEHOLDER: stay standing",
+        "PLACEHOLDER: fight while hurt",
+        "PLACEHOLDER: outlast a strong foe"
+      ]
+    },
+    "magic": {
+      "name": "PLACEHOLDER: Magic Knowledge",
+      "track": "magic",
+      "unlocks": [
+        "PLACEHOLDER: learn a first spell",
+        "PLACEHOLDER: learn a second spell",
+        "PLACEHOLDER: learn a third spell",
+        "PLACEHOLDER: learn the fourth spell"
+      ]
+    },
+    "weapon_smithing": {
+      "name": "PLACEHOLDER: Weapon Smithing",
+      "track": "forge",
+      "unlocks": [
+        "PLACEHOLDER: make a plain weapon",
+        "PLACEHOLDER: make a better edge",
+        "PLACEHOLDER: make a hard weapon",
+        "PLACEHOLDER: make a master work"
+      ]
+    }
+  },
+  "lines": {
+    "tier_up": "PLACEHOLDER: %s: %s is now %s (tier %d).",
+    "tier_ready": "PLACEHOLDER: %s is ready for %s, but still needs proof in play.",
+    "practice": "PLACEHOLDER: %s gains %s%% toward %s."
+  }
+}

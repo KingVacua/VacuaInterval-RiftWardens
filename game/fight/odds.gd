@@ -34,6 +34,9 @@ static func preview(
 	var clock_value := int(state.get("clock", 0))
 	var creature_mode := bool(state.get("creature_mode", false))
 	var reading_bonus := int(state.get("reading_bonus", 0))
+	var tier_hit := int(state.get("tier_hit", 0))
+	var tier_guard := int(state.get("tier_guard", 0))
+	var unique_relief := clampi(int(state.get("unique_relief", 0)), 0, 80)
 	var progress_striking := int(state.get("progress_striking", 0))
 	var progress_guarding := int(state.get("progress_guarding", 0))
 	var rules := _dict_or_empty(state.get("rules", {}))
@@ -88,6 +91,7 @@ static func preview(
 	block += int(mods.get("block", 0))
 	parry += int(mods.get("parry", 0))
 	block += progress_guarding
+	block += tier_guard
 	block += reading_bonus
 	if String(attacker.get("stance", "normal")) == "brace" or int(attacker.get("guard_defence", 0)) > 0:
 		block += 8
@@ -99,6 +103,8 @@ static func preview(
 	block += int(table_mods.get("block_mod", 0))
 	var hit := 0
 	var lines: Array = []
+	if tier_guard != 0:
+		lines.append("tier guard %s" % _signed(tier_guard))
 	if move_kind == "attack" or move_kind == "talk":
 		hit = 50
 		lines.append("base 50")
@@ -108,6 +114,9 @@ static func preview(
 		var skill_hit := skill_bonus * 4
 		hit += skill_hit
 		lines.append("skill %s" % _signed(skill_hit))
+		if tier_hit != 0:
+			hit += tier_hit
+			lines.append("tier hit %s" % _signed(tier_hit))
 		if progress_striking != 0:
 			hit += progress_striking
 			lines.append("striking %s" % _signed(progress_striking))
@@ -134,7 +143,7 @@ static func preview(
 			lines.append("carried items %s" % _signed(item_adj))
 		hit += int(env_s["hit"])
 		lines.append("environment %s" % _signed(int(env_s["hit"])))
-		var link := link_delta(attacker, move_dict)
+		var link := link_delta(attacker, move_dict, unique_relief)
 		hit += int(link["hit"])
 		lines.append(String(link["text"]))
 		var tmod := timing_mod(move_dict, String(opponent.get("phase", "idle")), creature_mode)
@@ -232,7 +241,7 @@ static func _scaled(value: int, factor: float, low: int, high: int) -> int:
 
 
 ## How much the previous move changes this one. Pure and no dice.
-static func link_delta(attacker: Dictionary, move: Dictionary) -> Dictionary:
+static func link_delta(attacker: Dictionary, move: Dictionary, relief := 0) -> Dictionary:
 	var prev := _dict_or_empty(attacker.get("last_move", {}))
 	if prev.is_empty() or move.is_empty():
 		return {"hit": 0, "text": "first move +0"}
@@ -240,12 +249,15 @@ static func link_delta(attacker: Dictionary, move: Dictionary) -> Dictionary:
 	var parts := _dict_or_empty(move.get("parts", {}))
 	var delta := 0
 	var bits: Array = []
+	var kept := 100 - clampi(relief, 0, 80)
 	if String(parts.get("line", "")) == String(prev_parts.get("line", "")):
-		delta -= 10
-		bits.append("repeated line -10")
+		var line_cost := -int(round(10.0 * float(kept) / 100.0))
+		delta += line_cost
+		bits.append("repeated line " + _signed(line_cost))
 	if String(parts.get("when", "")) == String(prev_parts.get("when", "")):
-		delta -= 8
-		bits.append("same beat -8")
+		var beat_cost := -int(round(8.0 * float(kept) / 100.0))
+		delta += beat_cost
+		bits.append("same beat " + _signed(beat_cost))
 	var follows := String(parts.get("link", "")) == "follow"
 	var good_link := (
 		follows

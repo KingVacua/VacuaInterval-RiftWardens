@@ -20,6 +20,7 @@ const RareLimits := preload("res://rpg/rare_limits.gd")
 const Method := preload("res://rpg/method.gd")
 const Skills := preload("res://rpg/skills.gd")
 const Progress := preload("res://progress/skills.gd")
+const Tiers := preload("res://rpg/skill_tiers.gd")
 const Discoveries := preload("res://progress/discoveries.gd")
 const Caps := preload("res://server/skill_caps.gd")
 const ChapterLoader := preload("res://chapters/chapter_loader.gd")
@@ -1721,6 +1722,11 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			"reset_skill_cap",
 			"set_skill",
 			"set_progress_skills",
+			"set_skill_tiers",
+			"skill_tiers",
+			"clear_skill_tiers",
+			"set_tier",
+			"tier_result",
 			"set_discoveries",
 			"set_discovery",
 			"add_discovery",
@@ -3467,7 +3473,10 @@ func _commit_fight_skills(fight) -> void:
 		var fighter: Dictionary = raw_fighter
 		if bool(fighter.get("npc", false)):
 			continue
-		if int(fighter.get("progress_earned", 0)) <= 0:
+		if (
+			int(fighter.get("progress_earned", 0)) <= 0
+			and int(fighter.get("tier_earned", 0)) <= 0
+		):
 			continue
 		var owner := String(fighter.get("owner", ""))
 		if owner.is_empty() or not players.has(owner) or seen.has(owner):
@@ -3478,6 +3487,7 @@ func _commit_fight_skills(fight) -> void:
 			continue
 		var character: Dictionary = Method.character(party, role)
 		Progress.commit(character, fighter.get("progress_skills", {}), config)
+		Tiers.commit(character, fighter.get("skill_tiers", {}), Tiers.load_config())
 		Caps.commit(character, fighter.get("skill_cap", {}))
 
 
@@ -5477,6 +5487,16 @@ func _work(name: String) -> Dictionary:
 					+ "."
 				)
 			)
+		var worked_tier: Dictionary = Tiers.practice(
+			character, WorldWork.SKILL_ID, {"action_tier": 1}
+		)
+		var worked_proof: Dictionary = Tiers.note_proof(
+			character, WorldWork.SKILL_ID, "work_done", {"action_tier": 1}
+		)
+		for tier_result: Dictionary in [worked_tier, worked_proof]:
+			var tier_line := String(tier_result.get("line", ""))
+			if not tier_line.is_empty():
+				Rules.add_log(party, tier_line)
 		line = WorldWork.work_line(skill_name)
 	p["work"] = WorldWork.with_last(now_time)
 	p["line"] = line
@@ -6069,6 +6089,16 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 	if changed and pets != null and not pets.skill_id.is_empty():
 		if Skills.use_one(character, skills, pets.skill_id):
 			line = String(result.get("line", ""))
+		var pet_tier: Dictionary = Tiers.practice(
+			character, pets.skill_id, {"action_tier": 1}
+		)
+		var pet_proof: Dictionary = Tiers.note_proof(
+			character, pets.skill_id, "pet_act", {"action_tier": 1}
+		)
+		for pet_result: Dictionary in [pet_tier, pet_proof]:
+			var pet_line := String(pet_result.get("line", ""))
+			if not pet_line.is_empty():
+				Rules.add_log(party, pet_line)
 	p["line"] = line
 	if bool(result.get("ok", false)) or changed:
 		Rules.add_log(party, line)
@@ -6165,6 +6195,33 @@ func _magic_action(name: String, payload: Dictionary, kind: String) -> Dictionar
 	var changed := bool(result.get("changed", false))
 	if changed and magic != null and not magic.skill_id.is_empty():
 		Skills.use_one(character, skills, magic.skill_id)
+	var magic_known_raw: Variant = character.get("magic", {})
+	var magic_known := 0
+	if typeof(magic_known_raw) == TYPE_DICTIONARY:
+		var known_raw: Variant = (magic_known_raw as Dictionary).get("known", [])
+		if typeof(known_raw) == TYPE_ARRAY:
+			magic_known = (known_raw as Array).size()
+	if changed or bool(result.get("ok", false)):
+		var magic_tier: Dictionary = Tiers.practice(
+			character,
+			"magic",
+			{"action_tier": clampi(1 + magic_known, 1, Tiers.MAX_TIER)}
+		)
+		var proof_event := ""
+		if kind == "learn" or kind == "prove" or kind == "cast":
+			proof_event = kind
+		var magic_proof: Dictionary = {}
+		if not proof_event.is_empty():
+			magic_proof = Tiers.note_proof(
+				character,
+				"magic",
+				proof_event,
+				{"action_tier": clampi(1 + magic_known, 1, Tiers.MAX_TIER)}
+			)
+		for magic_result: Dictionary in [magic_tier, magic_proof]:
+			var magic_tier_line := String(magic_result.get("line", ""))
+			if not magic_tier_line.is_empty():
+				Rules.add_log(party, magic_tier_line)
 	p["line"] = line
 	if bool(result.get("ok", false)) or changed:
 		Rules.add_log(party, line)
@@ -6203,6 +6260,16 @@ func _weapon_make(name: String, payload: Dictionary) -> Dictionary:
 	p["line"] = line
 	Rules.add_log(party, line)
 	var record: Dictionary = result.get("weapon", {})
+	var forge_tier: Dictionary = Tiers.practice(
+		character, "weapon_smithing", {"action_tier": 1}
+	)
+	var forge_proof: Dictionary = Tiers.note_proof(
+		character, "weapon_smithing", "forge_made", {"action_tier": 1}
+	)
+	for forge_result: Dictionary in [forge_tier, forge_proof]:
+		var forge_line := String(forge_result.get("line", ""))
+		if not forge_line.is_empty():
+			Rules.add_log(party, forge_line)
 	_write_grant(name, ["weapon " + String(record.get("id", "")) + " forged"], "weapon forge")
 	var out := view(name)
 	out["line"] = line
@@ -7309,7 +7376,7 @@ static func resolve_check(
 	if not skill_id.is_empty():
 		var character := Method.character(party, role_id)
 		var level := Skills.level_of(character, skill_id, skills)
-		skill_bonus = level - 1
+		skill_bonus = level - 1 + Tiers.check_bonus(character, skill_id)
 		if level < int(check.get("skill_level", 1)):
 			penalty = Skills.PENALTY
 	return Rules.roll_check(party, role_id, check, die, skill_bonus, penalty)
@@ -7329,6 +7396,16 @@ static func apply_check(
 	var result := resolve_check(party, role_id, check, skills, die)
 	if result.has("error"):
 		return result
+	var proof_skill := String(check.get("skill", ""))
+	if bool(result.get("pass", false)) and not proof_skill.is_empty():
+		var proof_character := Method.character(party, role_id)
+		var proof_tier := maxi(1, int(check.get("skill_level", 1)))
+		var proof_result: Dictionary = Tiers.note_proof(
+			proof_character, proof_skill, "pass_check", {"action_tier": proof_tier}
+		)
+		var proof_line := String(proof_result.get("line", ""))
+		if not proof_line.is_empty():
+			Rules.add_log(party, proof_line)
 	party["check_bonus"] = {}
 	party["used_roles"].append(role_id)
 	var ids: Array = party["roles"]
@@ -7374,16 +7451,21 @@ static func note_tag(
 			Rules.add_log(party, Caps.CAP_LINE)
 			return false
 		character[Caps.FIELD] = cap
-	for id: String in Skills.use(character, skills, tag):
-		Rules.add_log(
-			party,
-			(
-				String(skills[id].get("name", id))
-				+ " is now level "
-				+ str(Skills.level_of(character, id, skills))
-				+ "."
+	for id: String in Skills.for_tag(skills, tag):
+		if Skills.use_one(character, skills, id):
+			Rules.add_log(
+				party,
+				(
+					String(skills[id].get("name", id))
+					+ " is now level "
+					+ str(Skills.level_of(character, id, skills))
+					+ "."
+				)
 			)
-		)
+		var tier_result: Dictionary = Tiers.practice(character, id, {"action_tier": 1})
+		var tier_line := String(tier_result.get("line", ""))
+		if not tier_line.is_empty():
+			Rules.add_log(party, tier_line)
 	return true
 
 
