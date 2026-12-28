@@ -1,4 +1,4 @@
-# gdlint: disable=max-returns, max-line-length
+# gdlint: disable=max-returns, max-line-length, max-file-lines
 extends RefCounted
 ## Server-owned pet pairing and created hybrid animals for the pet house.
 ##
@@ -22,10 +22,16 @@ extends RefCounted
 ## maker's method: for the maker the server gives a chance bonus and lower step
 ## count, and for anyone else it uses the normal creator hybrid path.
 ##
+## Every inherited trait and the one new trait also change real server-owned
+## behaviour in play: speed, strength, upkeep, appetite, hardiness, focus and
+## the new trait effect. The play numbers and effect lines live in the
+## placeholder play block in game/world/hybrids.json.
+##
 ## Every name, line and number lives in game/world/hybrids.json and is
 ## placeholder data for Jermont to tune later.
 
 const CONFIG_PATH := "res://world/hybrids.json"
+const Awareness := preload("res://fight/awareness.gd")
 const MAX_FILE_BYTES := 131072
 const HYBRID_STATE_FIELD := "hybrids"
 const TUNING_KEYS := [
@@ -39,6 +45,28 @@ const TUNING_KEYS := [
 	"maker_tame_chance_bonus",
 	"maker_tame_step_reduction",
 ]
+const PLAY_NUMBER_KEYS := [
+	"speed_step_seconds_saved_per_point",
+	"speed_step_seconds_floor",
+	"strength_catch_chance_per_point",
+	"strength_catch_chance_floor",
+	"upkeep_call_cost_saved_per_point",
+	"appetite_baseline",
+	"appetite_feed_loyalty_bonus_per_point",
+	"appetite_feed_bond_bonus_every_points",
+	"hardiness_hit_reduction_percent_per_point",
+	"hardiness_hit_reduction_max_percent",
+	"focus_notice_chance_at",
+	"focus_awareness_middle_at",
+	"focus_awareness_high_at",
+	"focus_notice_seconds_base",
+	"focus_notice_seconds_saved_per_point",
+	"focus_notice_seconds_floor",
+	"stitched_coat_feed_bond_bonus",
+	"night_eyes_focus_bonus",
+]
+const PLAY_EFFECT_KEYS := ["speed", "strength", "upkeep", "appetite", "hardiness", "focus"]
+const PLAY_NEW_EFFECT_KEYS := ["maker_ear", "stitched_coat", "night_eyes"]
 
 var config: Dictionary = {}
 var errors: Array = []
@@ -52,6 +80,7 @@ var new_traits: Array = []
 var new_trait_by_id: Dictionary = {}
 var species_traits: Dictionary = {}
 var words: Dictionary = {}
+var play: Dictionary = {}
 var name_pattern := "%s x %s"
 
 
@@ -105,6 +134,7 @@ func _reset() -> void:
 	new_trait_by_id = {}
 	species_traits = {}
 	words = {}
+	play = {}
 	name_pattern = "%s x %s"
 
 
@@ -219,6 +249,44 @@ func _read_config() -> void:
 		for tid2: String in trait_by_id:
 			if typeof((row3 as Dictionary).get(tid2, null)) != TYPE_INT and typeof((row3 as Dictionary).get(tid2, null)) != TYPE_FLOAT:
 				errors.append("hybrid traits for " + sid + " are missing " + tid2)
+	var raw_play: Variant = config.get("play", null)
+	if typeof(raw_play) != TYPE_DICTIONARY:
+		errors.append("hybrid data needs a play object")
+		return
+	play = raw_play
+	var play_note := String(play.get("note", ""))
+	if not play_note.begins_with("PLACEHOLDER:") or not play_note.contains("untuned") or not play_note.contains("Jermont"):
+		errors.append("hybrid play note is not untuned placeholder data naming Jermont")
+	for key: String in PLAY_NUMBER_KEYS:
+		if not play.has(key):
+			errors.append("hybrid play is missing " + key)
+			continue
+		if typeof(play[key]) != TYPE_INT and typeof(play[key]) != TYPE_FLOAT:
+			errors.append("hybrid play number is not a number: " + key)
+			continue
+		if float(play[key]) < 0.0:
+			errors.append("hybrid play number is negative: " + key)
+	for key: String in ["focus_low_action", "focus_middle_action", "focus_high_action"]:
+		if not ["ignore", "flee", "fight"].has(String(play.get(key, ""))):
+			errors.append("hybrid play focus action is bad: " + key)
+	var play_lines: Variant = play.get("effect_lines", null)
+	if typeof(play_lines) != TYPE_DICTIONARY:
+		errors.append("hybrid play needs effect_lines")
+	else:
+		for key: String in PLAY_EFFECT_KEYS:
+			var text := String((play_lines as Dictionary).get(key, ""))
+			if not text.begins_with("PLACEHOLDER:"):
+				errors.append("hybrid play effect line is not placeholder text: " + key)
+	var new_play_lines: Variant = play.get("new_trait_effects", null)
+	if typeof(new_play_lines) != TYPE_DICTIONARY:
+		errors.append("hybrid play needs new_trait_effects")
+	else:
+		for key: String in PLAY_NEW_EFFECT_KEYS:
+			var text2 := String((new_play_lines as Dictionary).get(key, ""))
+			if not text2.begins_with("PLACEHOLDER:"):
+				errors.append("hybrid play new trait effect line is not placeholder text: " + key)
+	if not String(play.get("threat_line", "")).begins_with("PLACEHOLDER:"):
+		errors.append("hybrid play threat_line is not placeholder text")
 	var raw_words: Variant = config.get("lines", {})
 	if typeof(raw_words) == TYPE_DICTIONARY:
 		words = raw_words
@@ -341,6 +409,377 @@ func _refuse(line: String) -> Dictionary:
 		"ignored": line,
 	}
 
+
+func _play_num(key: String, fallback: float = 0.0) -> float:
+	return float(play.get(key, fallback))
+
+
+func _play_int(key: String, fallback: int = 0) -> int:
+	return int(round(_play_num(key, float(fallback))))
+
+
+func _num_text(value: float) -> String:
+	return str(snappedf(value, 0.1))
+
+
+func _play_text(group: String, key: String, fallback := "") -> String:
+	var table: Variant = play.get(group, {})
+	if typeof(table) == TYPE_DICTIONARY:
+		return plain(String((table as Dictionary).get(key, fallback)))
+	return plain(fallback)
+
+
+## True for a saved created hybrid pet. Plain pets do not use the play effects.
+func is_hybrid_record(record: Dictionary) -> bool:
+	return _is_hybrid(record)
+
+
+func _trait_value(record: Dictionary, trait_id: String) -> int:
+	var raw_rows: Variant = record.get("traits", [])
+	if typeof(raw_rows) != TYPE_ARRAY:
+		return 0
+	for raw: Variant in raw_rows:
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("trait", "")) == trait_id:
+			return int((raw as Dictionary).get("value", 0))
+	return 0
+
+
+func _new_trait_id(record: Dictionary) -> String:
+	var raw: Variant = record.get("new_trait", {})
+	if typeof(raw) == TYPE_DICTIONARY:
+		return String((raw as Dictionary).get("trait", ""))
+	return ""
+
+
+func _base_time_step() -> float:
+	if pets == null:
+		return 30.0
+	return float(pets._tuning("time_together").get("seconds_per_step", 30.0))
+
+
+func _base_call_cost() -> int:
+	if pets == null:
+		return 5
+	return maxi(0, int(pets._tuning("loyalty").get("call_loyalty_cost", 5)))
+
+
+func _base_feed_gains() -> Dictionary:
+	if pets == null:
+		return {"loyalty": 8, "bond": 3}
+	var feed_cfg: Dictionary = pets._tuning("feed")
+	var intel: Dictionary = _intel_of(created_species_id)
+	return {
+		"loyalty": maxi(1, int(round(float(feed_cfg.get("loyalty_gain", 8)) * float(intel.get("loyalty_step_percent", 100)) / 100.0))),
+		"bond": maxi(1, int(round(float(feed_cfg.get("bond_gain", 3)) * float(intel.get("bond_step_percent", 100)) / 100.0))),
+	}
+
+
+func _base_hit_losses() -> Dictionary:
+	if pets == null:
+		return {"loyalty": 10, "bond": 6}
+	var loyalty_cfg: Dictionary = pets._tuning("loyalty")
+	return {
+		"loyalty": maxi(1, int(loyalty_cfg.get("hit_loyalty_loss", 10))),
+		"bond": maxi(0, int(loyalty_cfg.get("hit_bond_loss", 6))),
+	}
+
+
+## Speed changes the time-together timing. A faster hybrid settles in fewer
+## seconds per step than the base pet rule, down to its placeholder floor.
+func speed_step_seconds(record: Dictionary, base_seconds: float) -> float:
+	if not _is_hybrid(record):
+		return base_seconds
+	var value := maxi(0, _trait_value(record, "speed"))
+	var saved := float(value) * _play_num("speed_step_seconds_saved_per_point", 1.0)
+	return maxf(_play_num("speed_step_seconds_floor", 5.0), base_seconds - saved)
+
+
+## Strength makes a stray hybrid fight back, lowering another player's catch
+## chance after the base chance is clamped.
+func strength_catch_chance(record: Dictionary, base_chance: int) -> int:
+	if not _is_hybrid(record):
+		return base_chance
+	var value := maxi(0, _trait_value(record, "strength"))
+	var penalty := value * _play_int("strength_catch_chance_per_point", 2)
+	return maxi(_play_int("strength_catch_chance_floor", 5), base_chance - penalty)
+
+
+func strength_catch_penalty(record: Dictionary) -> int:
+	if not _is_hybrid(record):
+		return 0
+	return maxi(0, _trait_value(record, "strength")) * _play_int("strength_catch_chance_per_point", 2)
+
+
+## Upkeep lowers the loyalty cost of calling a pet back.
+func upkeep_call_cost(record: Dictionary, base_cost: int) -> int:
+	if not _is_hybrid(record):
+		return base_cost
+	var value := maxi(0, _trait_value(record, "upkeep"))
+	var saved := value * _play_int("upkeep_call_cost_saved_per_point", 1)
+	return maxi(0, base_cost - saved)
+
+
+## Appetite raises the feed gains when the appetite value is lower.
+func appetite_feed_gains(record: Dictionary, base_loyalty: int, base_bond: int) -> Dictionary:
+	var out := {"loyalty": base_loyalty, "bond": base_bond}
+	if not _is_hybrid(record):
+		return out
+	var value := maxi(0, _trait_value(record, "appetite"))
+	var missing := maxi(0, _play_int("appetite_baseline", 8) - value)
+	out["loyalty"] = base_loyalty + missing * _play_int("appetite_feed_loyalty_bonus_per_point", 1)
+	var every := maxi(1, _play_int("appetite_feed_bond_bonus_every_points", 2))
+	out["bond"] = base_bond + missing / every
+	return out
+
+
+## Hardiness lowers the loyalty and bond lost when a pet is hit.
+func hardiness_hit_losses(record: Dictionary, base_loyalty: int, base_bond: int) -> Dictionary:
+	var out := {"loyalty": base_loyalty, "bond": base_bond}
+	if not _is_hybrid(record):
+		return out
+	var value := maxi(0, _trait_value(record, "hardiness"))
+	var percent := mini(
+		_play_int("hardiness_hit_reduction_max_percent", 60),
+		value * _play_int("hardiness_hit_reduction_percent_per_point", 5)
+	)
+	if percent <= 0:
+		return out
+	out["loyalty"] = maxi(1, int(round(float(base_loyalty) * float(100 - percent) / 100.0))) if base_loyalty > 0 else 0
+	out["bond"] = maxi(0, int(round(float(base_bond) * float(100 - percent) / 100.0)))
+	return out
+
+
+func new_trait_feed_bond_bonus(record: Dictionary) -> int:
+	if not _is_hybrid(record) or _new_trait_id(record) != "stitched_coat":
+		return 0
+	return _play_int("stitched_coat_feed_bond_bonus", 1)
+
+
+## Upkeep plus the maker's ear new trait decide the call loyalty cost.
+func call_loyalty_cost(record: Dictionary, actor_role: String, base_cost: int) -> int:
+	var cost := upkeep_call_cost(record, base_cost)
+	if (
+		_is_hybrid(record)
+		and _new_trait_id(record) == "maker_ear"
+		and not actor_role.is_empty()
+		and String(record.get("maker_role", "")) == actor_role
+	):
+		return 0
+	return cost
+
+
+func _focus_env(env_state: Variant) -> Dictionary:
+	var env := {
+		"weather": "clear",
+		"light": "day",
+		"footing": "dry",
+		"space": "open_road",
+		"cover": 0,
+		"walls": 0,
+		"distance": "near",
+		"timing": "idle",
+	}
+	if typeof(env_state) == TYPE_DICTIONARY:
+		var source: Dictionary = env_state
+		for key: String in env.keys():
+			if source.has(key):
+				env[key] = source[key]
+	return env
+
+
+func _focus_state(focus: int) -> Dictionary:
+	return {
+		"balance": 4,
+		"wits": maxi(0, focus),
+		"combat_level": 1,
+		"defend_level": 1,
+		"defend_tier": 1,
+		"notice_tier": clampi(int(ceil(float(focus) / 2.0)), 1, 5),
+	}
+
+
+## Focus is awareness in play. The server reads the hybrid's own awareness
+## through the shared awareness rule. It decides when the pet notices a threat
+## while its owner is away and whether it ignores, flees or fights.
+func focus_threat_choice(record: Dictionary, env_state: Variant = {}, roll := 50) -> Dictionary:
+	if not _is_hybrid(record):
+		return {}
+	var base_focus := maxi(0, _trait_value(record, "focus"))
+	var env := _focus_env(env_state)
+	var bonus := 0
+	if _new_trait_id(record) == "night_eyes":
+		var light := String(env.get("light", "day"))
+		if ["dusk", "night", "shadow"].has(light):
+			bonus = _play_int("night_eyes_focus_bonus", 3)
+	var focus := base_focus + bonus
+	if focus <= 0:
+		return {}
+	var read: Dictionary = Awareness.read(
+		_focus_state(focus),
+		{"skill_level": 1, "tier_strength": 1},
+		env,
+		roll,
+		Awareness.load_config()
+	)
+	if read.is_empty():
+		return {}
+	var chance := int(read.get("chance", 0))
+	var noticed := chance >= _play_int("focus_notice_chance_at", 20)
+	var band := "low"
+	if chance >= _play_int("focus_awareness_high_at", 45):
+		band = "high"
+	elif chance >= _play_int("focus_awareness_middle_at", 32):
+		band = "middle"
+	var action := String(play.get("focus_" + band + "_action", "ignore"))
+	if not noticed:
+		action = String(play.get("focus_low_action", "ignore"))
+	var notice_seconds := maxf(
+		_play_num("focus_notice_seconds_floor", 5.0),
+		_play_num("focus_notice_seconds_base", 60.0) - float(focus) * _play_num("focus_notice_seconds_saved_per_point", 2.0)
+	)
+	return {
+		"ok": true,
+		"focus": base_focus,
+		"focus_bonus": bonus,
+		"effective_focus": focus,
+		"chance": chance,
+		"noticed": noticed,
+		"band": band,
+		"action": action,
+		"notice_seconds": notice_seconds,
+		"outcome": String(read.get("outcome", "")),
+		"reason_line": String(read.get("reason_line", "")),
+		"env": env,
+	}
+
+
+func threat_line(threat: Dictionary) -> String:
+	var raw := String(play.get("threat_line", ""))
+	if raw.is_empty() or threat.is_empty():
+		return ""
+	return plain(raw % [
+		int(threat.get("effective_focus", 0)),
+		int(threat.get("chance", 0)),
+		String(threat.get("band", "")),
+		String(threat.get("action", "")),
+	])
+
+
+## Returns the plain effect rows for every trait and the new trait of one
+## hybrid. The panel and the save record read the same server rows.
+func play_details(record: Dictionary) -> Dictionary:
+	var trait_rows: Array = []
+	var effect_lines: Array = []
+	var raw_traits: Variant = record.get("traits", [])
+	if typeof(raw_traits) == TYPE_ARRAY:
+		for raw: Variant in raw_traits:
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var row: Dictionary = raw
+			var tid := String(row.get("trait", ""))
+			var value := int(row.get("value", 0))
+			var line := ""
+			var effect_value: Variant = value
+			var effect_base: Variant = null
+			match tid:
+				"speed":
+					var base_step := _base_time_step()
+					var actual_step := speed_step_seconds(record, base_step)
+					line = _play_text("effect_lines", "speed", "") % [_num_text(actual_step), _num_text(base_step)]
+					effect_value = actual_step
+					effect_base = base_step
+				"strength":
+					var penalty := strength_catch_penalty(record)
+					var floor_value := _play_int("strength_catch_chance_floor", 5)
+					line = _play_text("effect_lines", "strength", "") % [penalty, floor_value]
+					effect_value = penalty
+					effect_base = floor_value
+				"upkeep":
+					var base_cost := _base_call_cost()
+					var actual_cost := upkeep_call_cost(record, base_cost)
+					line = _play_text("effect_lines", "upkeep", "") % [actual_cost, base_cost]
+					effect_value = actual_cost
+					effect_base = base_cost
+				"appetite":
+					var base_gains := _base_feed_gains()
+					var gains := appetite_feed_gains(record, int(base_gains.get("loyalty", 0)), int(base_gains.get("bond", 0)))
+					line = _play_text("effect_lines", "appetite", "") % [
+						int(gains.get("loyalty", 0)), int(gains.get("bond", 0)),
+						int(base_gains.get("loyalty", 0)), int(base_gains.get("bond", 0)),
+					]
+					effect_value = gains
+					effect_base = base_gains
+				"hardiness":
+					var base_losses := _base_hit_losses()
+					var losses := hardiness_hit_losses(record, int(base_losses.get("loyalty", 0)), int(base_losses.get("bond", 0)))
+					line = _play_text("effect_lines", "hardiness", "") % [
+						int(losses.get("loyalty", 0)), int(losses.get("bond", 0)),
+						int(base_losses.get("loyalty", 0)), int(base_losses.get("bond", 0)),
+					]
+					effect_value = losses
+					effect_base = base_losses
+				"focus":
+					var threat := focus_threat_choice(record, {"light": "day"}, 50)
+					if not threat.is_empty():
+						line = _play_text("effect_lines", "focus", "") % [
+							int(threat.get("effective_focus", value)),
+							_num_text(float(threat.get("notice_seconds", 0.0))),
+							int(threat.get("chance", 0)),
+							String(threat.get("action", "")),
+						]
+						effect_value = float(threat.get("notice_seconds", 0.0))
+						effect_base = int(threat.get("chance", 0))
+			if line.is_empty():
+				continue
+			var effect_row := row.duplicate(true)
+			effect_row["effect_line"] = line
+			effect_row["effect_value"] = effect_value
+			effect_row["effect_base"] = effect_base
+			trait_rows.append(effect_row)
+			effect_lines.append(line)
+	var new_row: Dictionary = {}
+	var raw_new: Variant = record.get("new_trait", {})
+	if typeof(raw_new) == TYPE_DICTIONARY:
+		new_row = (raw_new as Dictionary).duplicate(true)
+	var new_line := ""
+	var new_value: Variant = 0
+	match String(new_row.get("trait", "")):
+		"maker_ear":
+			new_line = _play_text("new_trait_effects", "maker_ear", "") % [_base_call_cost()]
+			new_value = 0
+		"stitched_coat":
+			new_value = _play_int("stitched_coat_feed_bond_bonus", 1)
+			new_line = _play_text("new_trait_effects", "stitched_coat", "") % [int(new_value)]
+		"night_eyes":
+			new_value = _play_int("night_eyes_focus_bonus", 3)
+			new_line = _play_text("new_trait_effects", "night_eyes", "") % [int(new_value)]
+	if not new_line.is_empty():
+		new_row["effect_line"] = new_line
+		new_row["effect_value"] = new_value
+	return {
+		"trait_effects": trait_rows,
+		"trait_effect_lines": effect_lines,
+		"new_trait": new_row,
+		"new_trait_effect_line": new_line,
+	}
+
+
+func _attach_play_fields(record: Dictionary) -> void:
+	var details := play_details(record)
+	record["traits"] = (details.get("trait_effects", []) as Array).duplicate(true)
+	record["trait_effects"] = (details.get("trait_effects", []) as Array).duplicate(true)
+	record["trait_effect_lines"] = (details.get("trait_effect_lines", []) as Array).duplicate()
+	record["new_trait"] = (details.get("new_trait", {}) as Dictionary).duplicate(true)
+	record["new_trait_effect_line"] = String(details.get("new_trait_effect_line", ""))
+	var lines: Array = (record.get("parent_lines", []) as Array).duplicate()
+	lines.append_array(record.get("trait_lines", []))
+	var new_trait_line := String(record.get("new_trait_line", ""))
+	if not new_trait_line.is_empty():
+		lines.append(new_trait_line)
+	lines.append_array(record.get("trait_effect_lines", []))
+	if not String(record.get("new_trait_effect_line", "")).is_empty():
+		lines.append(String(record.get("new_trait_effect_line", "")))
+	record["hybrid_lines"] = lines
 
 ## Pairs two pets owned by the character and kept at home at the pet house.
 ## Returns the action result and makes exactly one created hybrid pet on
@@ -539,6 +978,7 @@ func _make_hybrid(
 	record["lines"] = lines
 	record["trait_lines"] = trait_lines
 	record["hybrid_lines"] = parent_lines + trait_lines + [new_trait_line]
+	_attach_play_fields(record)
 	return record
 
 
@@ -617,11 +1057,28 @@ func attach_view(
 			row["maker"] = String(record.get("maker", ""))
 			row["parents"] = (record.get("parents", []) as Array).duplicate(true)
 			row["parent_lines"] = (record.get("parent_lines", []) as Array).duplicate()
-			row["traits"] = (record.get("traits", []) as Array).duplicate(true)
-			row["new_trait"] = (record.get("new_trait", {}) as Dictionary).duplicate(true)
+			var play_rows := play_details(record)
+			row["traits"] = (play_rows.get("trait_effects", []) as Array).duplicate(true)
+			row["trait_effects"] = (play_rows.get("trait_effects", []) as Array).duplicate(true)
+			row["new_trait"] = (play_rows.get("new_trait", {}) as Dictionary).duplicate(true)
 			row["trait_lines"] = (record.get("trait_lines", []) as Array).duplicate()
+			row["trait_effect_lines"] = (play_rows.get("trait_effect_lines", []) as Array).duplicate()
 			row["new_trait_line"] = String(record.get("new_trait_line", ""))
-			row["hybrid_lines"] = (record.get("hybrid_lines", []) as Array).duplicate()
+			row["new_trait_effect_line"] = String(play_rows.get("new_trait_effect_line", ""))
+			var row_lines: Array = (record.get("parent_lines", []) as Array).duplicate()
+			row_lines.append_array(record.get("trait_lines", []))
+			if not String(record.get("new_trait_line", "")).is_empty():
+				row_lines.append(String(record.get("new_trait_line", "")))
+			row_lines.append_array(row.get("trait_effect_lines", []))
+			if not String(row.get("new_trait_effect_line", "")).is_empty():
+				row_lines.append(String(row.get("new_trait_effect_line", "")))
+			row["hybrid_lines"] = row_lines
+			row["hybrid_play"] = {
+				"trait_effects": (play_rows.get("trait_effects", []) as Array).duplicate(true),
+				"new_trait": (play_rows.get("new_trait", {}) as Dictionary).duplicate(true),
+				"effect_lines": (play_rows.get("trait_effect_lines", []) as Array).duplicate(),
+				"new_trait_effect_line": String(play_rows.get("new_trait_effect_line", "")),
+			}
 			row["parent_names"] = _parent_names(record)
 	var own_lines: Array = []
 	for raw_row2: Variant in rows_raw if typeof(rows_raw) == TYPE_ARRAY else []:

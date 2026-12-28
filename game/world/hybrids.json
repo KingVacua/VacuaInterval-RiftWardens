@@ -13,6 +13,44 @@
     "maker_tame_chance_bonus": 30,
     "maker_tame_step_reduction": 2
   },
+  "play": {
+    "note": "PLACEHOLDER: This play block is untuned placeholder data for Jermont to tune later. Every number here is a placeholder number. Server-owned hybrid trait effects use the same inherited trait values and higher or lower rule from pairing. Plain pets do not use these effects.",
+    "effect_lines": {
+      "speed": "PLACEHOLDER: Speed: time together counts a step every %s seconds instead of %s.",
+      "strength": "PLACEHOLDER: Strength: another player's chance to catch it as a stray is %d lower, down to a floor of %d.",
+      "upkeep": "PLACEHOLDER: Upkeep: calling it back costs %d loyalty instead of %d.",
+      "appetite": "PLACEHOLDER: Appetite: each feed gives %d loyalty and %d bond instead of %d and %d.",
+      "hardiness": "PLACEHOLDER: Hardiness: a blow costs %d loyalty and %d bond instead of %d and %d.",
+      "focus": "PLACEHOLDER: Focus: at focus %d it notices a threat after %s seconds (awareness chance %d) and then chooses to %s."
+    },
+    "new_trait_effects": {
+      "maker_ear": "PLACEHOLDER: Maker's ear: for its maker, calling it back costs 0 loyalty instead of %d.",
+      "stitched_coat": "PLACEHOLDER: Stitched coat: each feed gives %d extra bond.",
+      "night_eyes": "PLACEHOLDER: Night eyes: in dusk or dark its focus counts %d higher for threats."
+    },
+    "threat_line": "PLACEHOLDER: Threat read: focus %d, awareness chance %d, band %s, action %s.",
+    "speed_step_seconds_saved_per_point": 1.0,
+    "speed_step_seconds_floor": 5.0,
+    "strength_catch_chance_per_point": 2,
+    "strength_catch_chance_floor": 5,
+    "upkeep_call_cost_saved_per_point": 1,
+    "appetite_baseline": 8,
+    "appetite_feed_loyalty_bonus_per_point": 1,
+    "appetite_feed_bond_bonus_every_points": 2,
+    "hardiness_hit_reduction_percent_per_point": 5,
+    "hardiness_hit_reduction_max_percent": 60,
+    "focus_notice_chance_at": 20,
+    "focus_awareness_middle_at": 32,
+    "focus_awareness_high_at": 45,
+    "focus_notice_seconds_base": 60.0,
+    "focus_notice_seconds_saved_per_point": 2.0,
+    "focus_notice_seconds_floor": 5.0,
+    "focus_low_action": "ignore",
+    "focus_middle_action": "flee",
+    "focus_high_action": "fight",
+    "stitched_coat_feed_bond_bonus": 1,
+    "night_eyes_focus_bonus": 3
+  },
   "created_species": {
     "id": "created_hybrid",
     "name": "PLACEHOLDER: Created hybrid animal",

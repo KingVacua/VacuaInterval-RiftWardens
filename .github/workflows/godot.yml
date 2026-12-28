@@ -644,6 +644,32 @@ jobs:
             exit 1
           fi
           echo "Pet pairing makes exactly one created hybrid with stated inheritance, every refusal reason fires, cost must be paid, both cooldowns hold, the maker tames easier, and a broken expected value fails then restores."
+      - name: Hybrid play check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/hybrid_play_check.gd > hybrid_play.log 2>&1
+          code=$?
+          set -e
+          cat hybrid_play.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Hybrid play check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "HYBRID PLAY CHECK OK" hybrid_play.log; then
+            echo "::error title=Hybrid play check failed::the log has no HYBRID PLAY CHECK OK"
+            exit 1
+          fi
+          if grep -q "HYBRID PLAY CHECK CASE .*: FAIL" hybrid_play.log; then
+            echo "::error title=Hybrid play check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" hybrid_play.log; then
+            echo "::error title=Hybrid play check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Each inherited hybrid trait changes real server behaviour against a plain pet and its lower-trait parent, each new trait effect fires, the panel shows effect rows matching server values, and a broken expected value fails then restores."
       - name: Session playthrough check (blocking)
         shell: bash
         run: |
