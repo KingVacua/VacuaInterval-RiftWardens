@@ -32,6 +32,9 @@ var wander_tile := Vector2i(-1, -1)
 var skill_id := ""
 var skill_name := ""
 var wild_map
+## Server-owned hybrid trait play rules. The world sets this as a WeakRef after
+## hybrids load so pets and hybrids do not hold each other forever.
+var hybrids = null
 var intelligence_by_id: Dictionary = {}
 var intelligence_order: Array = []
 var species_by_id: Dictionary = {}
@@ -40,6 +43,12 @@ var strategies_by_id: Dictionary = {}
 var strategy_order: Array = []
 var words: Dictionary = {}
 var _lines: Dictionary = {}
+
+
+func _hybrid_rules():
+	if hybrids == null:
+		return null
+	return hybrids.get_ref()
 
 
 func setup(map_for_house, path := CONFIG_PATH) -> bool:
@@ -506,7 +515,8 @@ func advance_pets(
 	online_roles: Dictionary,
 	delta: float,
 	now := 0.0,
-	owner_places: Dictionary = {}
+	owner_places: Dictionary = {},
+	env_state: Dictionary = {}
 ) -> bool:
 	if delta <= 0.0 or typeof(party) != TYPE_DICTIONARY:
 		return false
@@ -522,6 +532,7 @@ func advance_pets(
 	var max_b_hour := maxi(0, int(tt.get("max_bond_per_hour", 2)))
 	var near_tiles := maxi(0, int(tt.get("near_tiles", 3)))
 	var hour_index := int(floor(now / 3600.0))
+	var hybrid_rules = _hybrid_rules()
 	for raw_role: Variant in chars:
 		var role := String(raw_role)
 		var raw_char: Variant = (chars as Dictionary)[raw_role]
@@ -540,7 +551,13 @@ func advance_pets(
 			if not species_by_id.has(species_id):
 				continue
 			var intel := _intel_of(species_id)
+			var pet_step_seconds := step_seconds
+			if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+				pet_step_seconds = maxf(1.0, hybrid_rules.speed_step_seconds(record, step_seconds))
 			if owner_online:
+				if bool(record.get("threat_noticed", false)) or not String(record.get("threat_action", "")).is_empty():
+					_clear_threat(record)
+					changed = true
 				var pet_state := String(record.get("state", "home"))
 				if pet_state == "strayed":
 					continue
@@ -572,8 +589,8 @@ func advance_pets(
 					record["time_hour_loyalty"] = 0
 					record["time_hour_bond"] = 0
 				record["time_acc"] = float(record.get("time_acc", 0.0)) + delta
-				while float(record.get("time_acc", 0.0)) >= step_seconds:
-					record["time_acc"] = float(record.get("time_acc", 0.0)) - step_seconds
+				while float(record.get("time_acc", 0.0)) >= pet_step_seconds:
+					record["time_acc"] = float(record.get("time_acc", 0.0)) - pet_step_seconds
 					var l_gain := maxi(1, int(round(float(loyalty_step) * float(intel.get("loyalty_step_percent", 100)) / 100.0)))
 					var b_gain := maxi(1, int(round(float(bond_step) * float(intel.get("bond_step_percent", 100)) / 100.0)))
 					var room_l := maxi(0, max_l_hour - int(record.get("time_hour_loyalty", 0)))
@@ -606,14 +623,38 @@ func advance_pets(
 					record["loyalty"] = maxi(0, before_away_l - away_loss)
 					if int(record["loyalty"]) != before_away_l:
 						changed = true
+				if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+					var threat: Dictionary = hybrid_rules.focus_threat_choice(record, env_state)
+					if (
+						not threat.is_empty()
+						and not bool(record.get("threat_noticed", false))
+						and float(record["away_seconds"]) >= float(threat.get("notice_seconds", 0.0))
+					):
+						record["threat_noticed"] = true
+						record["threat_band"] = String(threat.get("band", "low"))
+						record["threat_action"] = String(threat.get("action", "ignore"))
+						record["threat_chance"] = int(threat.get("chance", 0))
+						record["threat_notice_seconds"] = float(threat.get("notice_seconds", 0.0))
+						record["threat_line"] = hybrid_rules.threat_line(threat)
+						changed = true
+						if String(record["threat_action"]) == "flee" and String(record.get("state", "home")) == "home":
+							record["state"] = "wandering"
+							var flee_tile := wander_tile if _tile_ok(wander_tile) else _clamp_tile(house_tile + Vector2i(2, 3))
+							record["x"] = flee_tile.x
+							record["y"] = flee_tile.y
 				var current := String(record.get("state", "home"))
-				if current == "home" and float(record["away_seconds"]) >= _wander_after(record):
+				var fighting: bool = (
+					hybrid_rules != null
+					and hybrid_rules.is_hybrid_record(record)
+					and String(record.get("threat_action", "")) == "fight"
+				)
+				if current == "home" and float(record["away_seconds"]) >= _wander_after(record) and not fighting:
 					record["state"] = "wandering"
 					var somewhere := wander_tile if _tile_ok(wander_tile) else _clamp_tile(house_tile + Vector2i(2, 3))
 					record["x"] = somewhere.x
 					record["y"] = somewhere.y
 					changed = true
-				if current != "strayed" and float(record["away_seconds"]) >= _stray_after():
+				if current != "strayed" and float(record["away_seconds"]) >= _stray_after() and not fighting:
 					record["state"] = "strayed"
 					var far := stray_tile if _tile_ok(stray_tile) else _clamp_tile(house_tile + Vector2i(5, 5))
 					record["x"] = far.x
@@ -624,6 +665,11 @@ func advance_pets(
 
 ## Feeds one of your own pets at the pet house. Loyalty and bond grow from the
 ## feed data. A strayed pet must be caught before it can be fed again.
+func _clear_threat(record: Dictionary) -> void:
+	for key: String in ["threat_noticed", "threat_band", "threat_action", "threat_chance", "threat_notice_seconds", "threat_line"]:
+		record.erase(key)
+
+
 func feed_pet(character: Dictionary, pet_id: String, map_id: String, tile: Vector2i, now: float) -> Dictionary:
 	var state := ensure_state(character)
 	if String(pet_id).is_empty():
@@ -647,6 +693,11 @@ func feed_pet(character: Dictionary, pet_id: String, map_id: String, tile: Vecto
 	var intel := _intel_of(species_id)
 	var l_gain := maxi(1, int(round(float(cfg.get("loyalty_gain", 8)) * float(intel.get("loyalty_step_percent", 100)) / 100.0)))
 	var b_gain := maxi(1, int(round(float(cfg.get("bond_gain", 3)) * float(intel.get("bond_step_percent", 100)) / 100.0)))
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		var gains: Dictionary = hybrid_rules.appetite_feed_gains(record, l_gain, b_gain)
+		l_gain = int(gains.get("loyalty", l_gain))
+		b_gain = int(gains.get("bond", b_gain)) + hybrid_rules.new_trait_feed_bond_bonus(record)
 	record["loyalty"] = mini(_max_loyalty(), int(record.get("loyalty", 0)) + l_gain)
 	record["bond"] = mini(_max_bond(), int(record.get("bond", 0)) + b_gain)
 	var line := _line("feed_line", "You feed your pet. Its loyalty grows.")
@@ -674,6 +725,11 @@ func hit_pet(character: Dictionary, pet_id: String, now := 0.0, hits := 1) -> Di
 	var cfg: Dictionary = _tuning("loyalty")
 	var l_loss := maxi(1, int(cfg.get("hit_loyalty_loss", 10)) * count)
 	var b_loss := maxi(0, int(cfg.get("hit_bond_loss", 6)) * count)
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		var losses: Dictionary = hybrid_rules.hardiness_hit_losses(record, l_loss, b_loss)
+		l_loss = int(losses.get("loyalty", l_loss))
+		b_loss = int(losses.get("bond", b_loss))
 	var old_l := int(record.get("loyalty", 0))
 	var old_b := int(record.get("bond", 0))
 	record["loyalty"] = maxi(0, old_l - l_loss)
@@ -730,7 +786,7 @@ func spend_time(character: Dictionary, pet_id: String, map_id: String, tile: Vec
 
 
 ## Calls one of your own pets back to the pet house from wandering or strayed.
-func call_pet(character: Dictionary, pet_id: String, now: float) -> Dictionary:
+func call_pet(character: Dictionary, pet_id: String, now: float, actor_role := "") -> Dictionary:
 	var state := ensure_state(character)
 	if String(pet_id).is_empty():
 		for raw: Variant in state.get("list", []):
@@ -745,6 +801,9 @@ func call_pet(character: Dictionary, pet_id: String, now: float) -> Dictionary:
 	if String(record.get("state", "home")) == "home":
 		return _refuse(_line("already_home_line", "Your pet is already at the pet house."))
 	var cost := maxi(0, int(_tuning("loyalty").get("call_loyalty_cost", 5)))
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		cost = hybrid_rules.call_loyalty_cost(record, actor_role, cost)
 	record["loyalty"] = maxi(0, int(record.get("loyalty", 0)) - cost)
 	record["state"] = "home"
 	record["away_seconds"] = 0.0
@@ -758,6 +817,7 @@ func call_pet(character: Dictionary, pet_id: String, now: float) -> Dictionary:
 		"changed": true,
 		"line": _line("call_line", "You call your pet back. It returns to the pet house.") + " " + String(record.get("name", "")),
 		"pet_id": pet_id,
+		"loyalty_cost": cost,
 	}
 
 
@@ -1010,6 +1070,9 @@ func catch_stray(
 		int(cfg.get("chance_min", 15)),
 		int(cfg.get("chance_max", 90))
 	)
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		chance = hybrid_rules.strength_catch_chance(record, chance)
 	if not _roll(chance):
 		return {
 			"ok": false,
@@ -1320,6 +1383,9 @@ func _pet_row(
 		"time_gain_loyalty": gain_l,
 		"time_gain_bond": gain_b,
 		"time_together_line": time_together_line,
+		"threat_line": String(record.get("threat_line", "")),
+		"threat_action": String(record.get("threat_action", "")),
+		"threat_band": String(record.get("threat_band", "")),
 		"can_catch": false,
 		"catch_refusal": "",
 	}

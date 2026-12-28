@@ -884,9 +884,17 @@ func _build_pets_tab() -> void:
 			_add_line(_plain(String(raw_parent)), 14, "HybridParentLine")
 		for raw_trait: Variant in chosen.get("trait_lines", []):
 			_add_line(_plain(String(raw_trait)), 14, "HybridTraitLine")
+		for raw_effect: Variant in chosen.get("trait_effect_lines", []):
+			_add_line(_plain(String(raw_effect)), 14, "HybridTraitEffectLine")
 		var new_line := _plain(String(chosen.get("new_trait_line", "")))
 		if not new_line.is_empty():
 			_add_line(new_line, 14, "HybridNewTraitLine")
+		var new_effect := _plain(String(chosen.get("new_trait_effect_line", "")))
+		if not new_effect.is_empty():
+			_add_line(new_effect, 14, "HybridNewTraitEffectLine")
+		var threat_line := _plain(String(chosen.get("threat_line", "")))
+		if not threat_line.is_empty():
+			_add_line(threat_line, 14, "HybridThreatLine")
 	var busy := not _pending_action.is_empty()
 	var confirming := _confirm_action == "pet_hit"
 	_add_action_button("pet_feed", "Feed this pet", busy or confirming, _on_feed_pressed)

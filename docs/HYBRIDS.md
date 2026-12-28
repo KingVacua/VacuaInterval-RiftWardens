@@ -7,18 +7,25 @@ created hybrid animals in Unacceptable Online.
 
 - `game/world/hybrids.json`: every hybrid name, line, trait, new trait,
   parent species trait value, cooldown, cost, trait weight, trait count,
-  bloodline limit and maker taming bonus. Every number is a placeholder number
-  for Jermont to tune later. The comment line at the top says so.
+  bloodline limit, maker taming bonus and trait play effect. Every number in
+  the `tuning` and `play` blocks is an untuned placeholder number for Jermont
+  to tune later. The comment line at the top and the `play.note` line say so.
 - `game/server/world_hybrids.gd`: the server-owned pairing rule, the inherited
-  result, the created hybrid record, the view fields and the maker taming rule.
+  result, the created hybrid record, the view fields, the maker taming rule
+  and every server-owned trait effect used in play.
 - `game/server/world_rules.gd`: one server entrance (`pet_pair`) and the pets
   view with pairing and hybrid data added.
 - `game/server/world_pets.gd`: registers the created hybrid species outside the
-  wild species list, keeps created hybrids in saved pet state, and applies the
-  maker taming bonus and step reduction when taming a created hybrid.
+  wild species list, keeps created hybrids in saved pet state, applies the
+  maker taming bonus and step reduction when taming a created hybrid, and
+  applies hybrid trait effects to time together, feeding, a blow, calling back
+  and catching a stray.
 - `game/rpg/pet_panel.gd`: the Pair Pets tab. It picks two owned pets and sends
-  `pet_pair` with `pet_a` and `pet_b`; it only shows the server answer.
-- `game/tests/hybrid_check.gd`: the blocking headless check.
+  `pet_pair` with `pet_a` and `pet_b`; it only shows the server answer. The My
+  Pets tab shows each parent line, each trait line with its plain effect line,
+  the new trait effect line and any current threat read.
+- `game/tests/hybrid_check.gd` and `game/tests/hybrid_play_check.gd`: the
+  blocking headless checks for pairing and for trait effects in play.
 - `docs/manual.md` and `game/controls/manual_text.gd`: the player manual.
 - `.github/workflows/godot.yml`: the blocking Hybrid check step.
 
@@ -66,25 +73,81 @@ hybrid's maker role, the server adds `maker_tame_chance_bonus` to the tame
 chance and lowers the steps needed by `maker_tame_step_reduction`, never below
 one step. Anyone else uses the normal created hybrid rank path.
 
+## Trait effects in play
+
+Every trait effect is server-owned. It reads the trait value already stored on
+the hybrid by the pairing rule, and it uses the numbers in the `play` block of
+`game/world/hybrids.json`. Every number in that block is an untuned placeholder
+for Jermont to tune later. Plain pets do not use these effects.
+
+- **Speed** changes time-together timing. The server lowers the seconds per
+time-together step by `speed * speed_step_seconds_saved_per_point`, down to
+`speed_step_seconds_floor`. With the placeholder numbers, speed 9 counts a step
+every 21 seconds instead of 30.
+- **Strength** makes a stray hybrid fight back. Another player's chance to
+catch it is lowered by `strength * strength_catch_chance_per_point`, down to
+`strength_catch_chance_floor`, after the base catch chance is clamped.
+- **Upkeep** lowers the loyalty cost of calling the pet back by
+`upkeep * upkeep_call_cost_saved_per_point`, never below zero.
+- **Appetite** gives more from each feed when it is lower. The missing points
+below `appetite_baseline` add `appetite_feed_loyalty_bonus_per_point` loyalty
+and one bond for every `appetite_feed_bond_bonus_every_points` points, after the
+hybrid rank feed gain is applied.
+- **Hardiness** lowers the loyalty and bond lost from a blow by
+`hardiness * hardiness_hit_reduction_percent_per_point` percent, capped at
+`hardiness_hit_reduction_max_percent`.
+- **Focus** is awareness in play. The server calls the shared awareness rule in
+`game/fight/awareness.gd` with the hybrid's focus as its awareness. It decides
+when the pet notices a threat while its owner is away and whether it ignores,
+flees or fights. A threat is noticed at `focus_notice_chance_at` or higher. The
+band is low, middle or high at `focus_awareness_middle_at` and
+`focus_awareness_high_at`. The low, middle and high actions are `ignore`, `flee`
+and `fight`. Notice time is `focus_notice_seconds_base - focus *
+focus_notice_seconds_saved_per_point` seconds, never below
+`focus_notice_seconds_floor`.
+A fleeing hybrid leaves for wandering early. A fighting hybrid stays home
+while its owner is away.
+- **Maker's ear** (new trait) makes the maker's call back cost 0 loyalty
+instead of the base call cost. Any other role pays the normal upkeep cost.
+- **Stitched coat** (new trait) adds `stitched_coat_feed_bond_bonus` extra bond
+to each feed.
+- **Night eyes** (new trait) adds `night_eyes_focus_bonus` to focus for threats
+in dusk or dark, so the pet notices earlier and reads the threat better.
+
+The placeholder `trait_count` is 4, so a hybrid made now inherits speed,
+strength, upkeep and appetite. Hardiness and focus are also wired into play
+and join the inherited list when `trait_count` is raised to 5 or 6. The pet
+panel shows every inherited trait and the new trait with the exact effect line
+and server numbers, so the player sees the same math the server uses.
+
 ## View and saving
 
 Hybrid pairing records live in the character's saved pet state under
 `hybrids` (`paired_at` by pet id and `made_at` by pair key). Created hybrid pets
 save in the pet list and load again on reconnect and restart. The view carries
-static pairing numbers and hybrid parent, trait and new trait lines. It carries
-no raw clock field, so a refused line leaves the view unchanged.
+static pairing numbers and hybrid parent, trait, new trait and trait effect
+lines. Threat response fields are saved on the pet record and cleared when the
+owner is online again. The view carries no raw clock field, so a refused line
+leaves the view unchanged.
 
-## Check
+## Checks
 
 Run:
 
 ```
 godot --headless --path game --script res://tests/hybrid_check.gd
+godot --headless --path game --script res://tests/hybrid_play_check.gd
 ```
 
-The check proves one valid pair makes exactly one hybrid with the stated
-inheritance, every refusal reason fires, no hybrid is made when the cost is not
-paid, the same pair inside either cooldown is refused, the maker tames a
-created hybrid more easily than anyone else, and a deliberately wrong expected
-value fails while the restored check passes. It prints `HYBRID CHECK OK` with
-the case and refusal counts.
+The pairing check proves one valid pair makes exactly one hybrid with the
+stated inheritance, every refusal reason fires, no hybrid is made when the
+cost is not paid, the same pair inside either cooldown is refused, the maker
+tames a created hybrid more easily than anyone else, and a deliberately wrong
+expected value fails while the restored check passes. It prints
+`HYBRID CHECK OK` with the case and refusal counts.
+
+The play check proves each inherited trait changes real server behaviour
+compared with a plain pet and its lower-trait parent in the same setup, each
+new trait effect fires, the panel rows match the server values, and a
+deliberately wrong expected value fails while the restored check passes. It
+prints `HYBRID PLAY CHECK OK` with the case and effect counts.

@@ -642,6 +642,7 @@ func start(path: String, save_path := "") -> bool:
 	hybrids = WorldHybrids.new()
 	if not hybrids.setup(pets, hybrids_path):
 		return _config_failure("hybrids.json", hybrids_path, hybrids.errors)
+	pets.hybrids = weakref(hybrids)
 	magic = WorldMagic.new()
 	if not magic.setup(areas, maps, interactives, trade, items, magic_path):
 		return _config_failure("magic.json", magic_path, magic.errors)
@@ -1055,9 +1056,13 @@ func advance_world(delta: float) -> bool:
 		if creatures.advance_encounters(party, players, encounter_env, delta, now_time, progress_config):
 			changed = true
 			save_all()
-	if pets != null and pets.advance_pets(party, _online_roles(), delta, now_time, _pet_owner_places()):
-		changed = true
-		save_all()
+	if pets != null:
+		var pet_env: Dictionary = {}
+		if env != null and creatures != null:
+			pet_env = creatures.env_state_for(env.minute, env.weather, pets.house_map)
+		if pets.advance_pets(party, _online_roles(), delta, now_time, _pet_owner_places(), pet_env):
+			changed = true
+			save_all()
 	if magic != null and magic.advance_magic(party, now_time):
 		changed = true
 		save_all()
@@ -6273,7 +6278,7 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 				party, character, role, name, map_id, tile, pet_id, approach, now_time, _online_roles()
 			)
 		"call":
-			result = pets.call_pet(character, pet_id, now_time)
+			result = pets.call_pet(character, pet_id, now_time, role)
 		"time":
 			result = pets.spend_time(character, pet_id, map_id, tile, now_time)
 		"feed":

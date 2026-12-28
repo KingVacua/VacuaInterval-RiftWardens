@@ -185,6 +185,25 @@ Close it with Escape, `B`, or the Close button.
   where a higher value helps, such as speed and strength, and the lower parent
   value is taken where a lower value helps, such as upkeep and appetite. One
   new trait that neither parent has is added.
+- Each inherited trait changes real play on the server. Speed: time together
+  counts a step in fewer seconds. Strength: another player's chance to catch
+  the stray hybrid is lower. Upkeep: calling it back costs less loyalty.
+  Appetite: a smaller appetite gives more loyalty and bond from each feed.
+  Hardiness: a blow costs less loyalty and bond. Focus: the hybrid reads a threat
+  with the same awareness rule as fights. A high focus notices a threat sooner
+  and fights, a middle focus flees early, and a low focus ignores it while its
+  owner is away.
+- A new trait adds one small effect of its own. Maker's ear makes calling the
+  hybrid back free for its maker. Stitched coat gives one extra bond each feed.
+  Night eyes raises its focus for threats in dusk or dark.
+- The pet panel shows the parent lines, each trait with its effect in plain
+  words and the exact server numbers, and the new trait's effect. There is no
+  hidden math.
+- With the current placeholder trait count of 4, a hybrid inherits speed,
+  strength, upkeep and appetite. Hardiness and focus are also wired into play
+  and join the inherited list when the trait count is raised in
+  game/world/hybrids.json. All trait effects and numbers in the play block are
+  untuned placeholder data for Jermont to tune in game/world/hybrids.json.
 - A created hybrid is in the created hybrid animal intelligence rank. It
   trusts its maker first: taming it uses the maker's method, and it is easier
   for the maker with a higher chance and fewer steps. Anyone else tames it by
