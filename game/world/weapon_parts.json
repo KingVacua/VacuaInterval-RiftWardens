@@ -1,0 +1,699 @@
+{
+  "note": "PLACEHOLDER: Weapon parts and making data for Jermont to rename and tune. Every name, material, finish, message and every number in this file is placeholder data. One set of rules builds every weapon from these seven part slots. Magic is the hardest knowledge to gain, so no making, enhancing or hardening step needs magic. Guns and cars have no part, trait, heat or quench here.",
+  "slot_order": [
+    "head",
+    "shaft",
+    "guard",
+    "grip",
+    "pommel",
+    "binding",
+    "treatment"
+  ],
+  "slots": {
+    "head": {
+      "name": "PLACEHOLDER: Head",
+      "options": [
+        {
+          "id": "straight_head",
+          "name": "PLACEHOLDER: Straight Head",
+          "material": "PLACEHOLDER: Bog Iron",
+          "mass": 1.2,
+          "hardness": 62,
+          "flexibility": 30,
+          "length": 55,
+          "balance_point": 0.82,
+          "finish": "PLACEHOLDER: Polished Edge",
+          "quality": 5
+        },
+        {
+          "id": "curved_head",
+          "name": "PLACEHOLDER: Curved Head",
+          "material": "PLACEHOLDER: Folded Steel",
+          "mass": 1.0,
+          "hardness": 58,
+          "flexibility": 38,
+          "length": 48,
+          "balance_point": 0.76,
+          "finish": "PLACEHOLDER: Brushed Edge",
+          "quality": 5
+        },
+        {
+          "id": "broad_head",
+          "name": "PLACEHOLDER: Broad Head",
+          "material": "PLACEHOLDER: Cast Iron",
+          "mass": 1.8,
+          "hardness": 55,
+          "flexibility": 26,
+          "length": 42,
+          "balance_point": 0.88,
+          "finish": "PLACEHOLDER: Burnished Face",
+          "quality": 4
+        },
+        {
+          "id": "hooked_head",
+          "name": "PLACEHOLDER: Hooked Head",
+          "material": "PLACEHOLDER: Old Bronze",
+          "mass": 1.35,
+          "hardness": 60,
+          "flexibility": 34,
+          "length": 50,
+          "balance_point": 0.84,
+          "finish": "PLACEHOLDER: Dark Oiled",
+          "quality": 5
+        },
+        {
+          "id": "needle_head",
+          "name": "PLACEHOLDER: Needle Head",
+          "material": "PLACEHOLDER: Spring Steel",
+          "mass": 0.75,
+          "hardness": 68,
+          "flexibility": 42,
+          "length": 40,
+          "balance_point": 0.72,
+          "finish": "PLACEHOLDER: Mirror Finish",
+          "quality": 6
+        }
+      ]
+    },
+    "shaft": {
+      "name": "PLACEHOLDER: Shaft",
+      "options": [
+        {
+          "id": "ash_shaft",
+          "name": "PLACEHOLDER: Ash Shaft",
+          "material": "PLACEHOLDER: Oiled Ash",
+          "mass": 1.1,
+          "hardness": 30,
+          "flexibility": 70,
+          "length": 90,
+          "balance_point": 0.35,
+          "finish": "PLACEHOLDER: Sanded Grain",
+          "quality": 5
+        },
+        {
+          "id": "oak_shaft",
+          "name": "PLACEHOLDER: Oak Shaft",
+          "material": "PLACEHOLDER: Rough Oak",
+          "mass": 1.5,
+          "hardness": 38,
+          "flexibility": 55,
+          "length": 95,
+          "balance_point": 0.32,
+          "finish": "PLACEHOLDER: Rough Hewn",
+          "quality": 4
+        },
+        {
+          "id": "spring_shaft",
+          "name": "PLACEHOLDER: Spring Shaft",
+          "material": "PLACEHOLDER: Spring Steel",
+          "mass": 0.9,
+          "hardness": 35,
+          "flexibility": 82,
+          "length": 85,
+          "balance_point": 0.38,
+          "finish": "PLACEHOLDER: Blue Temper",
+          "quality": 6
+        },
+        {
+          "id": "iron_shaft",
+          "name": "PLACEHOLDER: Iron Shaft",
+          "material": "PLACEHOLDER: Black Iron",
+          "mass": 2.0,
+          "hardness": 66,
+          "flexibility": 28,
+          "length": 80,
+          "balance_point": 0.3,
+          "finish": "PLACEHOLDER: Black Scale",
+          "quality": 5
+        },
+        {
+          "id": "reed_shaft",
+          "name": "PLACEHOLDER: Reed Shaft",
+          "material": "PLACEHOLDER: Bound Reed",
+          "mass": 0.55,
+          "hardness": 22,
+          "flexibility": 88,
+          "length": 100,
+          "balance_point": 0.42,
+          "finish": "PLACEHOLDER: Wrapped Reed",
+          "quality": 5
+        }
+      ]
+    },
+    "guard": {
+      "name": "PLACEHOLDER: Guard",
+      "options": [
+        {
+          "id": "cross_guard",
+          "name": "PLACEHOLDER: Cross Guard",
+          "material": "PLACEHOLDER: Plain Steel",
+          "mass": 0.45,
+          "hardness": 55,
+          "flexibility": 30,
+          "length": 18,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Plain Cross",
+          "quality": 5
+        },
+        {
+          "id": "ring_guard",
+          "name": "PLACEHOLDER: Ring Guard",
+          "material": "PLACEHOLDER: Ring Steel",
+          "mass": 0.3,
+          "hardness": 48,
+          "flexibility": 42,
+          "length": 12,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Ringed Polish",
+          "quality": 5
+        },
+        {
+          "id": "shell_guard",
+          "name": "PLACEHOLDER: Shell Guard",
+          "material": "PLACEHOLDER: Fluted Steel",
+          "mass": 0.7,
+          "hardness": 52,
+          "flexibility": 36,
+          "length": 16,
+          "balance_point": 0.55,
+          "finish": "PLACEHOLDER: Fluted Shell",
+          "quality": 4
+        },
+        {
+          "id": "short_guard",
+          "name": "PLACEHOLDER: Short Guard",
+          "material": "PLACEHOLDER: Soft Iron",
+          "mass": 0.2,
+          "hardness": 42,
+          "flexibility": 50,
+          "length": 8,
+          "balance_point": 0.45,
+          "finish": "PLACEHOLDER: Dark Collar",
+          "quality": 6
+        },
+        {
+          "id": "swept_guard",
+          "name": "PLACEHOLDER: Swept Guard",
+          "material": "PLACEHOLDER: Swept Steel",
+          "mass": 0.55,
+          "hardness": 58,
+          "flexibility": 32,
+          "length": 20,
+          "balance_point": 0.58,
+          "finish": "PLACEHOLDER: Bright Swept",
+          "quality": 5
+        }
+      ]
+    },
+    "grip": {
+      "name": "PLACEHOLDER: Grip",
+      "options": [
+        {
+          "id": "leather_grip",
+          "name": "PLACEHOLDER: Leather Grip",
+          "material": "PLACEHOLDER: Stitched Leather",
+          "mass": 0.25,
+          "hardness": 18,
+          "flexibility": 75,
+          "length": 22,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Stitched Hide",
+          "quality": 5
+        },
+        {
+          "id": "cord_grip",
+          "name": "PLACEHOLDER: Cord Grip",
+          "material": "PLACEHOLDER: Waxed Cord",
+          "mass": 0.18,
+          "hardness": 20,
+          "flexibility": 82,
+          "length": 20,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Waxed Cord",
+          "quality": 6
+        },
+        {
+          "id": "wood_grip",
+          "name": "PLACEHOLDER: Wood Grip",
+          "material": "PLACEHOLDER: Smooth Wood",
+          "mass": 0.35,
+          "hardness": 32,
+          "flexibility": 58,
+          "length": 25,
+          "balance_point": 0.48,
+          "finish": "PLACEHOLDER: Smooth Polish",
+          "quality": 5
+        },
+        {
+          "id": "bone_grip",
+          "name": "PLACEHOLDER: Bone Grip",
+          "material": "PLACEHOLDER: Carved Bone",
+          "mass": 0.3,
+          "hardness": 38,
+          "flexibility": 48,
+          "length": 21,
+          "balance_point": 0.52,
+          "finish": "PLACEHOLDER: Carved Bone",
+          "quality": 5
+        },
+        {
+          "id": "wire_grip",
+          "name": "PLACEHOLDER: Wire Grip",
+          "material": "PLACEHOLDER: Tight Wire",
+          "mass": 0.28,
+          "hardness": 50,
+          "flexibility": 40,
+          "length": 19,
+          "balance_point": 0.55,
+          "finish": "PLACEHOLDER: Wire Binding",
+          "quality": 4
+        }
+      ]
+    },
+    "pommel": {
+      "name": "PLACEHOLDER: Pommel",
+      "options": [
+        {
+          "id": "round_pommel",
+          "name": "PLACEHOLDER: Round Pommel",
+          "material": "PLACEHOLDER: Round Steel",
+          "mass": 0.4,
+          "hardness": 52,
+          "flexibility": 28,
+          "length": 7,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Round Polish",
+          "quality": 5
+        },
+        {
+          "id": "stone_pommel",
+          "name": "PLACEHOLDER: Stone Pommel",
+          "material": "PLACEHOLDER: Rough Stone",
+          "mass": 0.8,
+          "hardness": 45,
+          "flexibility": 22,
+          "length": 9,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Rough Stone",
+          "quality": 4
+        },
+        {
+          "id": "hollow_pommel",
+          "name": "PLACEHOLDER: Hollow Pommel",
+          "material": "PLACEHOLDER: Hollow Cap",
+          "mass": 0.15,
+          "hardness": 34,
+          "flexibility": 50,
+          "length": 6,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Hollow Cap",
+          "quality": 6
+        },
+        {
+          "id": "hook_pommel",
+          "name": "PLACEHOLDER: Hook Pommel",
+          "material": "PLACEHOLDER: Hooked Steel",
+          "mass": 0.35,
+          "hardness": 50,
+          "flexibility": 35,
+          "length": 10,
+          "balance_point": 0.62,
+          "finish": "PLACEHOLDER: Hooked Cap",
+          "quality": 5
+        },
+        {
+          "id": "ring_pommel",
+          "name": "PLACEHOLDER: Ring Pommel",
+          "material": "PLACEHOLDER: Loose Ring",
+          "mass": 0.22,
+          "hardness": 42,
+          "flexibility": 62,
+          "length": 8,
+          "balance_point": 0.58,
+          "finish": "PLACEHOLDER: Loose Ring",
+          "quality": 5
+        }
+      ]
+    },
+    "binding": {
+      "name": "PLACEHOLDER: Binding",
+      "options": [
+        {
+          "id": "wire_binding",
+          "name": "PLACEHOLDER: Wire Binding",
+          "material": "PLACEHOLDER: Tight Wire",
+          "mass": 0.12,
+          "hardness": 45,
+          "flexibility": 40,
+          "length": 14,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Tight Wire",
+          "quality": 5
+        },
+        {
+          "id": "cord_binding",
+          "name": "PLACEHOLDER: Cord Binding",
+          "material": "PLACEHOLDER: Tarred Cord",
+          "mass": 0.08,
+          "hardness": 20,
+          "flexibility": 82,
+          "length": 16,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Tarred Cord",
+          "quality": 6
+        },
+        {
+          "id": "leather_binding",
+          "name": "PLACEHOLDER: Leather Binding",
+          "material": "PLACEHOLDER: Damp Leather",
+          "mass": 0.14,
+          "hardness": 25,
+          "flexibility": 70,
+          "length": 18,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Damp Hide",
+          "quality": 5
+        },
+        {
+          "id": "resin_binding",
+          "name": "PLACEHOLDER: Resin Binding",
+          "material": "PLACEHOLDER: Amber Resin",
+          "mass": 0.1,
+          "hardness": 60,
+          "flexibility": 25,
+          "length": 12,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Amber Resin",
+          "quality": 4
+        },
+        {
+          "id": "cloth_binding",
+          "name": "PLACEHOLDER: Cloth Binding",
+          "material": "PLACEHOLDER: Plain Cloth",
+          "mass": 0.05,
+          "hardness": 15,
+          "flexibility": 90,
+          "length": 20,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Plain Cloth",
+          "quality": 5
+        }
+      ]
+    },
+    "treatment": {
+      "name": "PLACEHOLDER: Treatment",
+      "options": [
+        {
+          "id": "oil_quench",
+          "name": "PLACEHOLDER: Oil Quench",
+          "material": "PLACEHOLDER: Quench Oil",
+          "mass": 0.05,
+          "hardness": 58,
+          "flexibility": 42,
+          "length": 0,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Dark Oil Sheen",
+          "quality": 5
+        },
+        {
+          "id": "water_quench",
+          "name": "PLACEHOLDER: Water Quench",
+          "material": "PLACEHOLDER: Clean Water",
+          "mass": 0.06,
+          "hardness": 66,
+          "flexibility": 30,
+          "length": 0,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Bright Water Finish",
+          "quality": 5
+        },
+        {
+          "id": "sand_cool",
+          "name": "PLACEHOLDER: Sand Cool",
+          "material": "PLACEHOLDER: Dry Sand",
+          "mass": 0.04,
+          "hardness": 40,
+          "flexibility": 60,
+          "length": 0,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Matte Sand Finish",
+          "quality": 5
+        },
+        {
+          "id": "wax_seal",
+          "name": "PLACEHOLDER: Wax Seal",
+          "material": "PLACEHOLDER: Pale Wax",
+          "mass": 0.07,
+          "hardness": 30,
+          "flexibility": 72,
+          "length": 0,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Pale Wax Coat",
+          "quality": 6
+        },
+        {
+          "id": "ash_rub",
+          "name": "PLACEHOLDER: Ash Rub",
+          "material": "PLACEHOLDER: Fine Ash",
+          "mass": 0.03,
+          "hardness": 50,
+          "flexibility": 50,
+          "length": 0,
+          "balance_point": 0.5,
+          "finish": "PLACEHOLDER: Grey Ash Finish",
+          "quality": 5
+        }
+      ]
+    }
+  },
+  "derivation": {
+    "note": "PLACEHOLDER: Tune these numbers to change how parts turn into reach, weight, balance, damage, armour piercing, durability, swing speed, recovery and control difficulty.",
+    "grams_per_kg": 1000,
+    "balance_scale": 200,
+    "max_balance": 100,
+    "quality_baseline": 5,
+    "quality_per_point": 0.04,
+    "reach_base": 8,
+    "reach_head": 1.0,
+    "reach_shaft": 1.0,
+    "reach_guard": 0.5,
+    "reach_grip": 0.25,
+    "reach_pommel": 0.1,
+    "cut_base": 2,
+    "cut_hardness": 0.18,
+    "cut_mass": 2.0,
+    "cut_length": 0.15,
+    "cut_binding": 0.05,
+    "bash_base": 1,
+    "bash_mass": 2.2,
+    "bash_head_mass": 1.8,
+    "bash_pommel_mass": 2.5,
+    "pierce_base": 2,
+    "pierce_hardness": 0.14,
+    "pierce_length": 0.18,
+    "pierce_binding_flex": 0.04,
+    "armour_base": 1,
+    "armour_head_hardness": 0.16,
+    "armour_head_length": 0.12,
+    "armour_treatment_hardness": 0.1,
+    "armour_flex": 0.05,
+    "durability_base": 30,
+    "durability_hardness": 0.45,
+    "durability_mass": 5.0,
+    "durability_binding_flex": 0.25,
+    "durability_weight": 3.0,
+    "swing_base": 105,
+    "swing_length": 0.18,
+    "swing_mass": 2.0,
+    "swing_balance": 0.12,
+    "swing_grip_flex": 0.12,
+    "recovery_base": 105,
+    "recovery_mass": 1.6,
+    "recovery_balance": 0.2,
+    "recovery_length": 0.12,
+    "recovery_grip_flex": 0.18,
+    "control_base": 8,
+    "control_mass": 1.5,
+    "control_length": 0.1,
+    "control_balance": 0.22,
+    "control_grip_len": 0.12,
+    "control_grip_flex": 0.1,
+    "control_hardness": 0.04,
+    "chip_risk_per_point": 4,
+    "bend_risk_per_point": 4,
+    "min_stat": 1,
+    "min_damage": 1
+  },
+  "enhance": {
+    "note": "PLACEHOLDER: Tune the enhance chance, quality costs and trait bonuses here.",
+    "chance_base": 70,
+    "skill_per_level": 5,
+    "quality_per_point": 2,
+    "chance_min": 15,
+    "chance_max": 95,
+    "success_quality_cost": 1,
+    "failure_quality_cost": 2,
+    "traits": [
+      {
+        "id": "sharper_edge",
+        "name": "PLACEHOLDER: Sharper Edge",
+        "description": "PLACEHOLDER: The edge takes a keener line.",
+        "target": "head",
+        "stat_mods": {
+          "cut": 4,
+          "armour_piercing": 2
+        }
+      },
+      {
+        "id": "heavier_head",
+        "name": "PLACEHOLDER: Heavier Head",
+        "description": "PLACEHOLDER: More weight sits forward and hits harder.",
+        "target": "head",
+        "stat_mods": {
+          "bash": 5,
+          "cut": 2,
+          "swing_speed": -4,
+          "balance": 4
+        }
+      },
+      {
+        "id": "longer_reach",
+        "name": "PLACEHOLDER: Longer Reach",
+        "description": "PLACEHOLDER: The haft or shaft is drawn longer.",
+        "target": "shaft",
+        "stat_mods": {
+          "reach": 4,
+          "recovery": -2,
+          "weight": 20
+        }
+      },
+      {
+        "id": "better_grip",
+        "name": "PLACEHOLDER: Better Grip",
+        "description": "PLACEHOLDER: The grip sits better in the hand.",
+        "target": "grip",
+        "stat_mods": {
+          "control": -4,
+          "recovery": 3,
+          "swing_speed": 2
+        }
+      },
+      {
+        "id": "hardened_spine",
+        "name": "PLACEHOLDER: Hardened Spine",
+        "description": "PLACEHOLDER: The spine is stiffened against a bend.",
+        "target": "shaft",
+        "stat_mods": {
+          "hardness": 4,
+          "durability": 4,
+          "armour_piercing": 1,
+          "flexibility": -2
+        }
+      }
+    ]
+  },
+  "hardening": {
+    "note": "PLACEHOLDER: Tune the hardening steps, heat and quench trade-offs, and chip/bend thresholds here.",
+    "max_steps": 4,
+    "quality_cost": 1,
+    "chip_at": 78,
+    "bend_at": 78,
+    "heats": [
+      {
+        "id": "low_heat",
+        "name": "PLACEHOLDER: Low Heat",
+        "hardness_delta": -4,
+        "flexibility_delta": 5,
+        "quality_cost": 0
+      },
+      {
+        "id": "even_heat",
+        "name": "PLACEHOLDER: Even Heat",
+        "hardness_delta": 4,
+        "flexibility_delta": -4,
+        "quality_cost": 0
+      },
+      {
+        "id": "fierce_heat",
+        "name": "PLACEHOLDER: Fierce Heat",
+        "hardness_delta": 8,
+        "flexibility_delta": -8,
+        "quality_cost": 0
+      },
+      {
+        "id": "banked_heat",
+        "name": "PLACEHOLDER: Banked Heat",
+        "hardness_delta": -6,
+        "flexibility_delta": 7,
+        "quality_cost": 0
+      },
+      {
+        "id": "salt_heat",
+        "name": "PLACEHOLDER: Salt Heat",
+        "hardness_delta": 6,
+        "flexibility_delta": -6,
+        "quality_cost": 0
+      }
+    ],
+    "quenches": [
+      {
+        "id": "oil_quench",
+        "name": "PLACEHOLDER: Oil Quench",
+        "hardness_delta": 6,
+        "flexibility_delta": -6,
+        "quality_cost": 0
+      },
+      {
+        "id": "water_quench",
+        "name": "PLACEHOLDER: Water Quench",
+        "hardness_delta": 10,
+        "flexibility_delta": -10,
+        "quality_cost": 0
+      },
+      {
+        "id": "sand_cool",
+        "name": "PLACEHOLDER: Sand Cool",
+        "hardness_delta": -6,
+        "flexibility_delta": 8,
+        "quality_cost": 0
+      },
+      {
+        "id": "brine_quench",
+        "name": "PLACEHOLDER: Brine Quench",
+        "hardness_delta": 8,
+        "flexibility_delta": -8,
+        "quality_cost": 0
+      },
+      {
+        "id": "air_cool",
+        "name": "PLACEHOLDER: Air Cool",
+        "hardness_delta": -3,
+        "flexibility_delta": 4,
+        "quality_cost": 0
+      }
+    ],
+    "chip_message": "PLACEHOLDER: The blade is too hard and chips along the edge.",
+    "bend_message": "PLACEHOLDER: The blade is too soft and bends out of true.",
+    "stable_message": "PLACEHOLDER: The blade holds its shape."
+  },
+  "lines": {
+    "made": "PLACEHOLDER: The parts make %s.",
+    "same": "PLACEHOLDER: The same parts make the same weapon again.",
+    "enhance_success": "PLACEHOLDER: The enhancement succeeds: %s gains %s.",
+    "enhance_fail": "PLACEHOLDER: The enhancement fails: the base weapon stays usable and %s loses quality.",
+    "harden": "PLACEHOLDER: You heat and quench %s. Hardness %d, flexibility %d. %s",
+    "max_harden": "PLACEHOLDER: This weapon cannot be hardened further.",
+    "no_weapon": "PLACEHOLDER: No such made weapon.",
+    "bad_parts": "PLACEHOLDER: Choose one part for every slot.",
+    "bad_slot": "PLACEHOLDER: That is not a weapon part slot.",
+    "no_parts": "PLACEHOLDER: No such weapon part.",
+    "bad_trait": "PLACEHOLDER: Choose one of the five enhancement traits.",
+    "has_trait": "PLACEHOLDER: This weapon already has that trait.",
+    "bad_heat": "PLACEHOLDER: No such heat.",
+    "bad_quench": "PLACEHOLDER: No such quench.",
+    "no_quality": "PLACEHOLDER: That part has no quality left to work.",
+    "server_owns": "PLACEHOLDER: The server owns every weapon roll.",
+    "gun_refused": "PLACEHOLDER: Guns are never made or improved here.",
+    "not_at_forge": "PLACEHOLDER: The forge is not here."
+  }
+}

@@ -47,6 +47,7 @@ const WorldInteractives := preload("res://server/world_interactives.gd")
 const WorldTownActions := preload("res://server/world_town_actions.gd")
 const WorldTraining := preload("res://server/world_training.gd")
 const WorldWeapons := preload("res://server/world_weapons.gd")
+const WorldWeaponParts := preload("res://server/world_weapon_parts.gd")
 const WorldPets := preload("res://server/world_pets.gd")
 const WorldMagic := preload("res://server/world_magic.gd")
 
@@ -452,6 +453,11 @@ var town_actions_path := WorldTownActions.CONFIG_PATH
 var weapons
 ## The weapons data path; tests can point it at a temporary file.
 var weapons_path := WorldWeapons.CONFIG_PATH
+## Server-owned part-based weapon making, enhancing and hardening from
+## game/world/weapon_parts.json.
+var part_weapons
+## The weapon parts data path; tests can point it at a temporary file.
+var part_weapons_path := WorldWeaponParts.CONFIG_PATH
 ## Server-owned pet house, pets, loyalty, bond, stray timers, taming and
 ## capturing from game/world/pets.json.
 var pets
@@ -622,6 +628,9 @@ func start(path: String, save_path := "") -> bool:
 	weapons = WorldWeapons.new()
 	if not weapons.setup(map, weapons_path, _weapon_known_discoveries()):
 		return _config_failure("weapons.json", weapons_path, weapons.errors)
+	part_weapons = WorldWeaponParts.new()
+	if not part_weapons.setup(part_weapons_path):
+		return _config_failure("weapon_parts.json", part_weapons_path, part_weapons.errors)
 	pets = WorldPets.new()
 	if not pets.setup(maps.get(WILD_MAP, map), pets_path):
 		return _config_failure("pets.json", pets_path, pets.errors)
@@ -724,6 +733,7 @@ func _abort_start() -> void:
 	town_actions = null
 	training = null
 	weapons = null
+	part_weapons = null
 	pets = null
 	magic = null
 	env = null
@@ -866,6 +876,9 @@ func view(name: String) -> Dictionary:
 			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
 			now_time
 		)
+	var part_weapon_facts: Dictionary = {}
+	if part_weapons != null:
+		part_weapon_facts = part_weapons.build_view(character)
 	var pet_facts: Dictionary = {}
 	if pets != null:
 		pet_facts = pets.build_view(
@@ -906,6 +919,7 @@ func view(name: String) -> Dictionary:
 		"town_action_radius": town_actions.radius if town_actions != null else 0,
 		"training": training_facts,
 		"weapons": weapon_facts,
+		"part_weapons": part_weapon_facts,
 		"pets": pet_facts,
 		"magic": magic_facts,
 		"combat_log": training_facts.get("combat_log", []),
@@ -1521,6 +1535,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 		"last_fight": doc.get("last_fight", {}).duplicate(true),
 	}
 	_restore_weapon_state(doc, String(players[name].get("role", "")))
+	_restore_part_weapon_state(doc, String(players[name].get("role", "")))
 	_restore_pet_state(doc, String(players[name].get("role", "")))
 	_restore_magic_state(doc, String(players[name].get("role", "")))
 	_restore_encounter_state(doc, String(players[name].get("role", "")))
@@ -1578,6 +1593,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	order.append(name)
 	_add_role(role)
 	_restore_weapon_state(doc, role)
+	_restore_part_weapon_state(doc, role)
 	_restore_pet_state(doc, role)
 	_restore_magic_state(doc, role)
 	_restore_encounter_state(doc, role)
@@ -1616,6 +1632,9 @@ func _save_one(name: String) -> void:
 	var weapon_state: Dictionary = {}
 	if weapons != null and not character_role.is_empty():
 		weapon_state = weapons.ensure_state(Method.character(party, character_role)).duplicate(true)
+	var part_weapon_state: Dictionary = {}
+	if part_weapons != null and not character_role.is_empty():
+		part_weapon_state = part_weapons.ensure_state(Method.character(party, character_role)).duplicate(true)
 	var pet_state: Dictionary = {}
 	if pets != null and not character_role.is_empty():
 		pet_state = pets.ensure_state(Method.character(party, character_role)).duplicate(true)
@@ -1643,6 +1662,7 @@ func _save_one(name: String) -> void:
 		"y": int(p.get("y", 0)),
 		"party": party,
 		"weapons": weapon_state,
+		"part_weapons": part_weapon_state,
 		"pets": pet_state,
 		"magic": magic_state,
 		"creature_encounters": encounter_state,
@@ -1832,7 +1852,7 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 	if (
 		_in_fight(name)
 		and action
-		in ["weapon_make", "forge_weapon", "make_weapon", "weapon_forge", "weapon_enhance", "enhance_weapon", "weapon_harden", "harden_weapon"]
+		in ["weapon_make", "forge_weapon", "make_weapon", "weapon_forge", "weapon_enhance", "enhance_weapon", "weapon_harden", "harden_weapon", "part_weapon_make", "weapon_parts_make", "make_part_weapon", "part_weapon_enhance", "weapon_parts_enhance", "enhance_part_weapon", "part_weapon_harden", "weapon_parts_harden", "harden_part_weapon"]
 	):
 		return _no_change(name, "the fight is open")
 	if (
@@ -1987,6 +2007,14 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _weapon_harden(name, payload)
 		"weapon_carry", "carry_weapon":
 			answer = _weapon_carry(name, payload)
+		"part_weapons", "weapon_parts_view":
+			answer = _part_weapons(name)
+		"part_weapon_make", "weapon_parts_make", "make_part_weapon":
+			answer = _part_weapon_action(name, payload, "make")
+		"part_weapon_enhance", "weapon_parts_enhance", "enhance_part_weapon":
+			answer = _part_weapon_action(name, payload, "enhance")
+		"part_weapon_harden", "weapon_parts_harden", "harden_part_weapon":
+			answer = _part_weapon_action(name, payload, "harden")
 		"law_check", "guard_check", "weapon_law_check":
 			answer = _weapon_law_check(name, payload)
 		"pets", "pet_list", "pet_view":
@@ -5996,6 +6024,79 @@ func _restore_weapon_state(doc: Dictionary, role: String) -> void:
 	weapons.ensure_state(character)
 
 
+## Puts saved part-weapon state back on the seated character, like the older
+## weapon state.
+func _restore_part_weapon_state(doc: Dictionary, role: String) -> void:
+	if part_weapons == null or role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var saved: Variant = doc.get("part_weapons", null)
+	if typeof(saved) == TYPE_DICTIONARY and not (saved as Dictionary).is_empty():
+		var current: Variant = character.get(WorldWeaponParts.STATE_FIELD, null)
+		if typeof(current) != TYPE_DICTIONARY or (current as Dictionary).is_empty():
+			character[WorldWeaponParts.STATE_FIELD] = (saved as Dictionary).duplicate(true)
+	elif typeof(character.get(WorldWeaponParts.STATE_FIELD, null)) != TYPE_DICTIONARY:
+		var saved_party: Variant = doc.get("party", {})
+		if typeof(saved_party) == TYPE_DICTIONARY:
+			var chars: Variant = (saved_party as Dictionary).get("characters", {})
+			if typeof(chars) == TYPE_DICTIONARY:
+				var saved_role := String(doc.get("role", role))
+				var saved_char: Variant = (chars as Dictionary).get(saved_role, {})
+				if typeof(saved_char) == TYPE_DICTIONARY:
+					var raw_parts: Variant = (saved_char as Dictionary).get(WorldWeaponParts.STATE_FIELD, null)
+					if typeof(raw_parts) == TYPE_DICTIONARY:
+						character[WorldWeaponParts.STATE_FIELD] = (raw_parts as Dictionary).duplicate(true)
+	part_weapons.ensure_state(character)
+
+
+## The part-weapon view for one player, like the older weapon view.
+func _part_weapons(name: String) -> Dictionary:
+	var out := view(name)
+	var facts: Dictionary = out.get("part_weapons", {})
+	var text := String(facts.get("text", ""))
+	players[name]["line"] = text
+	out["line"] = text
+	return {"view": out, "changed": false, "ignored": ""}
+
+
+## One server entrance for part weapon make, enhance and harden. The forge
+## rules refuse work away from the forge, in a fight or while busy.
+func _part_weapon_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
+	if part_weapons == null:
+		return _no_change(name, "the server owns the weapon rolls")
+	var refusal := _weapon_forge_refusal(name)
+	if not refusal.is_empty():
+		return _no_change(name, refusal)
+	var role := String(players[name].get("role", ""))
+	var character := Method.character(party, role)
+	var result: Dictionary = {}
+	match kind:
+		"make":
+			result = part_weapons.make_weapon(character, payload, now_time)
+		"enhance":
+			result = part_weapons.enhance_weapon(character, payload, now_time)
+		"harden":
+			result = part_weapons.harden_weapon(character, payload, now_time)
+		_:
+			return _no_change(name, "no such weapon action")
+	var line := String(result.get("line", ""))
+	var changed := bool(result.get("changed", false))
+	players[name]["line"] = line
+	if bool(result.get("ok", false)) or changed:
+		Rules.add_log(party, line)
+	var out := view(name)
+	out["line"] = line
+	result["view"] = out
+	result["changed"] = changed
+	if not changed:
+		result["ignored"] = line if bool(result.get("refused", false)) or not bool(result.get("ok", false)) else ""
+	else:
+		result["ignored"] = ""
+	if changed and bool(result.get("ok", false)):
+		_write_grant(name, ["part weapon " + String(result.get("id", "")) + " " + kind], "part weapon " + kind)
+	return result
+
+
 ## The refusal line for forge work: the right map, forge reach and no busy
 ## state. Empty means the forge may be used.
 func _weapon_forge_refusal(name: String) -> String:
@@ -6019,6 +6120,13 @@ func _weapon_forge_refusal(name: String) -> String:
 func set_weapon_seed(value: int) -> void:
 	if weapons != null:
 		weapons.set_seed(value)
+	if part_weapons != null:
+		part_weapons.set_seed(value)
+
+
+func set_part_weapon_seed(value: int) -> void:
+	if part_weapons != null:
+		part_weapons.set_seed(value)
 
 
 ## Roles with at least one online player right now.
@@ -6794,6 +6902,12 @@ func _grant_reason(action: String) -> String:
 			return "weapon enhance"
 		"weapon_harden", "harden_weapon":
 			return "weapon harden"
+		"part_weapon_make", "weapon_parts_make", "make_part_weapon":
+			return "part weapon make"
+		"part_weapon_enhance", "weapon_parts_enhance", "enhance_part_weapon":
+			return "part weapon enhance"
+		"part_weapon_harden", "weapon_parts_harden", "harden_part_weapon":
+			return "part weapon harden"
 		"weapon_carry", "carry_weapon":
 			return "weapon carry"
 		"walk":
