@@ -149,6 +149,10 @@ Close it with Escape, `B`, or the Close button.
   stray.
 - Call a strayed pet back from the pet panel to bring it home. Catching another
   player's stray changes its owner and tells the old owner in the journal.
+- Time with your pet raises its loyalty and bond slowly. This works while you
+  and the pet are on the same map and near each other, and while the pet is
+  home or wandering. A pet that strays or is captured gains nothing. The server
+  keeps an hourly cap for each pet, so sitting still cannot max it out.
 - At the pet house, the pet panel shows the pet name, trust, loyalty and bond
   with clear labels. Press Feed this pet to call the server feed action. The
   panel shows the server line and the trust, loyalty and bond change, and the

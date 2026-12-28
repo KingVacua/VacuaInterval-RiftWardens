@@ -205,7 +205,7 @@ func _read_config() -> void:
 				errors.append("species " + sid + " has out-of-range tame steps")
 			species_by_id[sid] = entry
 			species_order.append(sid)
-	for key: String in ["words", "loyalty", "taming", "capture", "tune", "stray", "feed"]:
+	for key: String in ["words", "loyalty", "taming", "capture", "tune", "stray", "feed", "time_together"]:
 		var raw: Variant = config.get(key, {})
 		if typeof(raw) == TYPE_DICTIONARY and key == "words":
 			words = raw
@@ -256,7 +256,7 @@ func _roll(chance: int) -> bool:
 
 
 func _line(key: String, fallback := "") -> String:
-	for group: String in ["taming", "loyalty", "stray", "feed"]:
+	for group: String in ["taming", "loyalty", "stray", "feed", "time_together"]:
 		var table: Variant = _lines.get(group, {})
 		if typeof(table) == TYPE_DICTIONARY and (table as Dictionary).has(key):
 			return String((table as Dictionary).get(key, fallback))
@@ -300,6 +300,11 @@ func ensure_state(character: Dictionary) -> Dictionary:
 			rec["away_loss_acc"] = maxf(0.0, float(rec.get("away_loss_acc", 0.0)))
 			rec["time_with"] = maxf(0.0, float(rec.get("time_with", 0.0)))
 			rec["time_acc"] = maxf(0.0, float(rec.get("time_acc", 0.0)))
+			rec["time_hour"] = int(rec.get("time_hour", -1))
+			rec["time_hour_loyalty"] = maxi(0, int(rec.get("time_hour_loyalty", 0)))
+			rec["time_hour_bond"] = maxi(0, int(rec.get("time_hour_bond", 0)))
+			rec["time_gain_loyalty"] = maxi(0, int(rec.get("time_gain_loyalty", 0)))
+			rec["time_gain_bond"] = maxi(0, int(rec.get("time_gain_bond", 0)))
 			rec["state"] = String(rec.get("state", "home"))
 			if not ["home", "wandering", "strayed"].has(String(rec["state"])):
 				rec["state"] = "home"
@@ -439,6 +444,11 @@ func _new_pet(state: Dictionary, species_id: String, owner: String, owner_role: 
 		"away_seconds": 0.0,
 		"time_with": 0.0,
 		"time_acc": 0.0,
+		"time_hour": -1,
+		"time_hour_loyalty": 0,
+		"time_hour_bond": 0,
+		"time_gain_loyalty": 0,
+		"time_gain_bond": 0,
 		"created_at": now,
 	}
 	var list: Array = state.get("list", [])
@@ -477,19 +487,32 @@ func _stray_after() -> float:
 
 
 ## Advances every pet in the party. While the owner is away the stray timer
-## grows and the pet goes from home to wandering to strayed. While the owner is
-## online, time with a pet raises loyalty and bond at the creature's own pace.
-## Returns true when any record changed.
-func advance_pets(party: Dictionary, online_roles: Dictionary, delta: float, now := 0.0) -> bool:
+## grows and the pet goes from home to wandering to strayed. While the owner
+## is online and near the pet on the same map, a pet at home or wandering
+## gains a small amount of loyalty and bond from the server clock, up to the
+## hourly cap for that pet. A strayed pet or a pet on another map gains
+## nothing. Returns true when any record changed.
+func advance_pets(
+	party: Dictionary,
+	online_roles: Dictionary,
+	delta: float,
+	now := 0.0,
+	owner_places: Dictionary = {}
+) -> bool:
 	if delta <= 0.0 or typeof(party) != TYPE_DICTIONARY:
 		return false
 	var changed := false
 	var chars: Variant = party.get("characters", {})
 	if typeof(chars) != TYPE_DICTIONARY:
 		return false
-	var step_seconds := maxf(1.0, float(_tuning("loyalty").get("time_seconds_per_step", 30.0)))
-	var loyalty_step := maxi(1, int(_tuning("loyalty").get("loyalty_per_step", 2)))
-	var bond_step := maxi(1, int(_tuning("loyalty").get("bond_per_step", 1)))
+	var tt := _tuning("time_together")
+	var step_seconds := maxf(1.0, float(tt.get("seconds_per_step", 30.0)))
+	var loyalty_step := maxi(1, int(tt.get("loyalty_per_step", 1)))
+	var bond_step := maxi(1, int(tt.get("bond_per_step", 1)))
+	var max_l_hour := maxi(0, int(tt.get("max_loyalty_per_hour", 4)))
+	var max_b_hour := maxi(0, int(tt.get("max_bond_per_hour", 2)))
+	var near_tiles := maxi(0, int(tt.get("near_tiles", 3)))
+	var hour_index := int(floor(now / 3600.0))
 	for raw_role: Variant in chars:
 		var role := String(raw_role)
 		var raw_char: Variant = (chars as Dictionary)[raw_role]
@@ -509,32 +532,58 @@ func advance_pets(party: Dictionary, online_roles: Dictionary, delta: float, now
 				continue
 			var intel := _intel_of(species_id)
 			if owner_online:
-				if String(record.get("state", "")) == "strayed":
+				var pet_state := String(record.get("state", "home"))
+				if pet_state == "strayed":
 					continue
-				if String(record.get("state", "")) == "wandering":
+				if pet_state == "wandering":
 					record["state"] = "home"
 					var tile := _house_tile_for(species_id)
 					record["x"] = tile.x
 					record["y"] = tile.y
 					record["away_seconds"] = 0.0
+					pet_state = "home"
 					changed = true
 				elif float(record.get("away_seconds", 0.0)) > 0.0:
 					record["away_seconds"] = 0.0
 					record["away_loss_acc"] = 0.0
 					changed = true
+				var raw_place: Variant = owner_places.get(role, {}) if typeof(owner_places) == TYPE_DICTIONARY else {}
+				var place: Dictionary = raw_place if typeof(raw_place) == TYPE_DICTIONARY else {}
+				var owner_map := String(place.get("map", house_map))
+				var owner_x := int(place.get("x", house_tile.x))
+				var owner_y := int(place.get("y", house_tile.y))
+				var pet_map := String(record.get("map", house_map))
+				var gap := absi(owner_x - int(record.get("x", house_tile.x))) + absi(owner_y - int(record.get("y", house_tile.y)))
+				var together := owner_map == pet_map and gap <= near_tiles and (pet_state == "home" or pet_state == "wandering")
+				if not together:
+					continue
 				record["time_with"] = float(record.get("time_with", 0.0)) + delta
+				if int(record.get("time_hour", -1)) != hour_index:
+					record["time_hour"] = hour_index
+					record["time_hour_loyalty"] = 0
+					record["time_hour_bond"] = 0
 				record["time_acc"] = float(record.get("time_acc", 0.0)) + delta
 				while float(record.get("time_acc", 0.0)) >= step_seconds:
 					record["time_acc"] = float(record.get("time_acc", 0.0)) - step_seconds
 					var l_gain := maxi(1, int(round(float(loyalty_step) * float(intel.get("loyalty_step_percent", 100)) / 100.0)))
 					var b_gain := maxi(1, int(round(float(bond_step) * float(intel.get("bond_step_percent", 100)) / 100.0)))
+					var room_l := maxi(0, max_l_hour - int(record.get("time_hour_loyalty", 0)))
+					var room_b := maxi(0, max_b_hour - int(record.get("time_hour_bond", 0)))
 					var old_l := int(record.get("loyalty", 0))
 					var old_b := int(record.get("bond", 0))
-					record["loyalty"] = mini(_max_loyalty(), old_l + l_gain)
-					record["bond"] = mini(_max_bond(), old_b + b_gain)
-					if int(record["loyalty"]) != old_l or int(record["bond"]) != old_b:
+					record["loyalty"] = mini(_max_loyalty(), old_l + mini(l_gain, room_l))
+					record["bond"] = mini(_max_bond(), old_b + mini(b_gain, room_b))
+					var got_l := int(record["loyalty"]) - old_l
+					var got_b := int(record["bond"]) - old_b
+					record["time_hour_loyalty"] = int(record.get("time_hour_loyalty", 0)) + got_l
+					record["time_hour_bond"] = int(record.get("time_hour_bond", 0)) + got_b
+					if got_l > 0 or got_b > 0:
+						record["time_gain_loyalty"] = got_l
+						record["time_gain_bond"] = got_b
 						changed = true
-					if int(record["loyalty"]) >= _max_loyalty() and int(record["bond"]) >= _max_bond():
+					var no_more_l := int(record["loyalty"]) >= _max_loyalty() or room_l <= 0
+					var no_more_b := int(record["bond"]) >= _max_bond() or room_b <= 0
+					if no_more_l and no_more_b:
 						record["time_acc"] = 0.0
 						break
 			else:
@@ -1212,6 +1261,15 @@ func _pet_row(
 	var mine := owner_role == actor_role
 	var owner_online := bool(online_roles.get(owner_role, false))
 	var gap_house := absi(int(record.get("x", 0)) - house_tile.x) + absi(int(record.get("y", 0)) - house_tile.y)
+	var gain_l := int(record.get("time_gain_loyalty", 0))
+	var gain_b := int(record.get("time_gain_bond", 0))
+	var time_together_line := ""
+	if gain_l > 0 or gain_b > 0:
+		var raw_gain_line := _line("time_together_line", "PLACEHOLDER: Time together: loyalty up %d, bond up %d.")
+		if raw_gain_line.find("%d") >= 0:
+			time_together_line = display_name(raw_gain_line % [gain_l, gain_b])
+		else:
+			time_together_line = display_name(raw_gain_line)
 	return {
 		"id": String(record.get("id", "")),
 		"name": String(record.get("name", _species_name(String(record.get("species", ""))))),
@@ -1242,6 +1300,9 @@ func _pet_row(
 		"y": int(record.get("y", house_tile.y)),
 		"house_gap": gap_house,
 		"near_house": mine and map_id == house_map and gap_house <= house_radius,
+		"time_gain_loyalty": gain_l,
+		"time_gain_bond": gain_b,
+		"time_together_line": time_together_line,
 		"can_catch": false,
 		"catch_refusal": "",
 	}
