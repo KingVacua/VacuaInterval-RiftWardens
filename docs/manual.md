@@ -150,6 +150,44 @@ Close it with Escape, `B`, or the Close button.
 - Call a strayed pet back from the pet panel to bring it home. Catching another
   player's stray changes its owner and tells the old owner in the journal.
 
+## Creatures and their intelligence
+
+- Every wild creature belongs to one of six intelligence tiers, in this order:
+  normal creatures, monsters, cryptids, fabled creatures, ancient beasts and
+  created hybrid animals. The same six ranks drive pet taming.
+- Creatures live on the existing wild, wood, shore and town edge habitats. Some
+  can be seen in daylight, and some only come out at dusk or in the dark.
+- The server decides what you notice and what a creature does, using the same
+  awareness rule as fights in game/fight/awareness.json. You never pick a
+  reaction from a menu. At low awareness a creature ignores, hides from or tests
+  you. At middle awareness it watches and answers your approach. At high
+  awareness it reads your stance and leaves a clearer sign, mark or warning.
+- Higher tiers are harder to notice, harder to fight and worth far more
+  progress. Each creature also knows something it can teach only at high
+  skill. Some creatures can be fought, some can be caught as a pet, and some
+  cannot be caught at all.
+- Which creature appears is a server chance roll, not a choice. Rare tiers stay
+  rare. An ancient beast is met at most once per character and cannot be
+  farmed. A meeting is written to your saved record and survives relog and a
+  server restart.
+- Each tier has its own awareness range, choice to flee or fight, group
+  behaviour and taming difficulty. A normal animal grazes and bolts when it
+  sees you. A monster hunts you on sight. A cryptid watches from cover, circles
+  you and tests you. A fabled creature thinks ahead, uses the ground and waits
+  for your mistake. An ancient beast is slow and huge and does not care until
+  you hit it. A created hybrid copies one habit of another creature and does
+  something that reads wrong.
+- Taming needs the strategy for that tier. Luring works on a normal animal, but
+  the same method fails on a higher tier. Watch the creature, learn its habit
+  and use the approach its rank calls for.
+- Pets live outside town at the pet house. Feed a pet at the pet house or spend
+  time with it to raise its loyalty and bond. Loyalty and bond drop if the pet
+  is left alone or hit. A pet that strays can be caught again by you or by
+  another player, and it keeps its name.
+- Every creature name, field, reaction, teaching line and number is placeholder
+  data for Jermont to tune in game/world/creatures.json. Pet feeding, loyalty
+  loss and taming numbers are placeholders in game/world/pets.json.
+
 ## Magic
 
 - Magic is the hardest knowledge in the game. No starting character knows any

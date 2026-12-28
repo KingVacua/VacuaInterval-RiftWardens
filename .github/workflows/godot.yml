@@ -496,6 +496,28 @@ jobs:
             exit 1
           fi
           echo "The palette loads, the town loads, depth and light hold, a path goes around a wall, a teleport is refused."
+      - name: Creature ladder check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/creatures_check.gd > creatures.log 2>&1
+          code=$?
+          set -e
+          cat creatures.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Creature ladder check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "CREATURES OK" creatures.log; then
+            echo "::error title=Creature ladder check failed::the log has no CREATURES OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" creatures.log; then
+            echo "::error title=Creature ladder check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Six intelligence tiers, every creature field, every habitat map, rare rates, awareness reads, saved records and the ancient beast limit hold."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |

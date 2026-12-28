@@ -205,7 +205,7 @@ func _read_config() -> void:
 				errors.append("species " + sid + " has out-of-range tame steps")
 			species_by_id[sid] = entry
 			species_order.append(sid)
-	for key: String in ["words", "loyalty", "taming", "capture", "tune", "stray"]:
+	for key: String in ["words", "loyalty", "taming", "capture", "tune", "stray", "feed"]:
 		var raw: Variant = config.get(key, {})
 		if typeof(raw) == TYPE_DICTIONARY and key == "words":
 			words = raw
@@ -256,7 +256,7 @@ func _roll(chance: int) -> bool:
 
 
 func _line(key: String, fallback := "") -> String:
-	for group: String in ["taming", "loyalty", "stray"]:
+	for group: String in ["taming", "loyalty", "stray", "feed"]:
 		var table: Variant = _lines.get(group, {})
 		if typeof(table) == TYPE_DICTIONARY and (table as Dictionary).has(key):
 			return String((table as Dictionary).get(key, fallback))
@@ -297,6 +297,7 @@ func ensure_state(character: Dictionary) -> Dictionary:
 			rec["loyalty"] = clampi(int(rec.get("loyalty", 0)), 0, _max_loyalty())
 			rec["bond"] = clampi(int(rec.get("bond", 0)), 0, _max_bond())
 			rec["away_seconds"] = maxf(0.0, float(rec.get("away_seconds", 0.0)))
+			rec["away_loss_acc"] = maxf(0.0, float(rec.get("away_loss_acc", 0.0)))
 			rec["time_with"] = maxf(0.0, float(rec.get("time_with", 0.0)))
 			rec["time_acc"] = maxf(0.0, float(rec.get("time_acc", 0.0)))
 			rec["state"] = String(rec.get("state", "home"))
@@ -519,6 +520,7 @@ func advance_pets(party: Dictionary, online_roles: Dictionary, delta: float, now
 					changed = true
 				elif float(record.get("away_seconds", 0.0)) > 0.0:
 					record["away_seconds"] = 0.0
+					record["away_loss_acc"] = 0.0
 					changed = true
 				record["time_with"] = float(record.get("time_with", 0.0)) + delta
 				record["time_acc"] = float(record.get("time_acc", 0.0)) + delta
@@ -537,6 +539,15 @@ func advance_pets(party: Dictionary, online_roles: Dictionary, delta: float, now
 						break
 			else:
 				record["away_seconds"] = float(record.get("away_seconds", 0.0)) + delta
+				var away_every := maxf(1.0, float(_tuning("loyalty").get("away_loyalty_loss_every_seconds", 60.0)))
+				var away_loss := maxi(1, int(_tuning("loyalty").get("away_loyalty_loss", 1)))
+				record["away_loss_acc"] = float(record.get("away_loss_acc", 0.0)) + delta
+				while float(record.get("away_loss_acc", 0.0)) >= away_every:
+					record["away_loss_acc"] = float(record.get("away_loss_acc", 0.0)) - away_every
+					var before_away_l := int(record.get("loyalty", 0))
+					record["loyalty"] = maxi(0, before_away_l - away_loss)
+					if int(record["loyalty"]) != before_away_l:
+						changed = true
 				var current := String(record.get("state", "home"))
 				if current == "home" and float(record["away_seconds"]) >= _wander_after(record):
 					record["state"] = "wandering"
@@ -551,6 +562,71 @@ func advance_pets(party: Dictionary, online_roles: Dictionary, delta: float, now
 					record["y"] = far.y
 					changed = true
 	return changed
+
+
+## Feeds one of your own pets at the pet house. Loyalty and bond grow from the
+## feed data. A strayed pet must be caught before it can be fed again.
+func feed_pet(character: Dictionary, pet_id: String, map_id: String, tile: Vector2i, now: float) -> Dictionary:
+	var state := ensure_state(character)
+	if String(pet_id).is_empty():
+		for raw: Variant in state.get("list", []):
+			if typeof(raw) == TYPE_DICTIONARY:
+				pet_id = String((raw as Dictionary).get("id", ""))
+				break
+	if String(pet_id).is_empty():
+		return _refuse(_line("no_pet_line", "You have no pet here to feed."))
+	var record := _find_pet(state, pet_id)
+	if record.is_empty():
+		return _refuse(_line("no_pet_line", "You have no pet here to feed."))
+	if not _at_house(map_id, tile):
+		return _refuse(_line("too_far_line", "You are too far from the pet house to feed it."))
+	if String(record.get("state", "home")) == "strayed":
+		return _refuse(_line("strayed_line", "Your pet has strayed too far to feed. Catch it first."))
+	if int(record.get("loyalty", 0)) >= _max_loyalty() and int(record.get("bond", 0)) >= _max_bond():
+		return _refuse(_line("max_line", "Your pet is already full and content."))
+	var cfg: Dictionary = _tuning("feed")
+	var species_id := String(record.get("species", ""))
+	var intel := _intel_of(species_id)
+	var l_gain := maxi(1, int(round(float(cfg.get("loyalty_gain", 8)) * float(intel.get("loyalty_step_percent", 100)) / 100.0)))
+	var b_gain := maxi(1, int(round(float(cfg.get("bond_gain", 3)) * float(intel.get("bond_step_percent", 100)) / 100.0)))
+	record["loyalty"] = mini(_max_loyalty(), int(record.get("loyalty", 0)) + l_gain)
+	record["bond"] = mini(_max_bond(), int(record.get("bond", 0)) + b_gain)
+	var line := _line("feed_line", "You feed your pet. Its loyalty grows.")
+	return {
+		"ok": true,
+		"refused": false,
+		"changed": true,
+		"line": line,
+		"pet_id": pet_id,
+		"loyalty": int(record["loyalty"]),
+		"bond": int(record["bond"]),
+	}
+
+
+## A blow lands on one of your pets. Loyalty and bond drop by the hit tuning.
+## A pet that is hit loses trust even while it is away or strayed.
+func hit_pet(character: Dictionary, pet_id: String, now := 0.0, hits := 1) -> Dictionary:
+	var state := ensure_state(character)
+	var record := _find_pet(state, pet_id)
+	if record.is_empty():
+		return _refuse(_line("no_such_pet_line", "No such pet."))
+	var count := maxi(1, hits)
+	var cfg: Dictionary = _tuning("loyalty")
+	var l_loss := maxi(1, int(cfg.get("hit_loyalty_loss", 10)) * count)
+	var b_loss := maxi(0, int(cfg.get("hit_bond_loss", 6)) * count)
+	var old_l := int(record.get("loyalty", 0))
+	var old_b := int(record.get("bond", 0))
+	record["loyalty"] = maxi(0, old_l - l_loss)
+	record["bond"] = maxi(0, old_b - b_loss)
+	return {
+		"ok": true,
+		"refused": false,
+		"changed": int(record["loyalty"]) != old_l or int(record["bond"]) != old_b,
+		"line": _line("hit_loss_line", "Your pet flinches from the blow and trusts you less."),
+		"pet_id": pet_id,
+		"loyalty": int(record["loyalty"]),
+		"bond": int(record["bond"]),
+	}
 
 
 ## Spends quiet time with one of your own pets at the pet house. Raises loyalty,
