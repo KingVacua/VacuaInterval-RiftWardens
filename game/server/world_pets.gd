@@ -9,6 +9,7 @@ extends RefCounted
 ## ever part of this data or this world.
 
 const CONFIG_PATH := "res://world/pets.json"
+const CREATURES_PATH := "res://world/creatures.json"
 const STATE_FIELD := "pets"
 const MAX_FILE_BYTES := 262144
 const TAME_STEPS_MIN := 1
@@ -41,6 +42,15 @@ var species_by_id: Dictionary = {}
 var species_order: Array = []
 var strategies_by_id: Dictionary = {}
 var strategy_order: Array = []
+var taming_cfg: Dictionary = {}
+var approaches_by_id: Dictionary = {}
+var approach_order: Array = []
+var tier_rules_by_id: Dictionary = {}
+var tier_rule_order: Array = []
+var creature_tiers_by_id: Dictionary = {}
+var legacy_aliases: Dictionary = {}
+var legacy_allow: Dictionary = {}
+var gate_exempt_approaches: Array = []
 var words: Dictionary = {}
 var _lines: Dictionary = {}
 
@@ -126,11 +136,138 @@ func _reset() -> void:
 	species_order = []
 	strategies_by_id = {}
 	strategy_order = []
+	taming_cfg = {}
+	approaches_by_id = {}
+	approach_order = []
+	tier_rules_by_id = {}
+	tier_rule_order = []
+	creature_tiers_by_id = {}
+	legacy_aliases = {}
+	legacy_allow = {}
+	gate_exempt_approaches = []
 	words = {}
 	_lines = {}
 
 
+func _read_creature_tiers() -> void:
+	creature_tiers_by_id = {}
+	if not FileAccess.file_exists(CREATURES_PATH):
+		errors.append("no creature data at " + CREATURES_PATH)
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(CREATURES_PATH))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		errors.append("creature data at " + CREATURES_PATH + " is not valid JSON")
+		return
+	var raw_ladder: Variant = (parsed as Dictionary).get("intelligence_ladder", [])
+	if typeof(raw_ladder) != TYPE_ARRAY:
+		errors.append("creature data has no intelligence_ladder")
+		return
+	for raw: Variant in raw_ladder:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = raw
+		var tid := String(row.get("id", ""))
+		if tid.is_empty():
+			continue
+		creature_tiers_by_id[tid] = row
+	if creature_tiers_by_id.is_empty():
+		errors.append("creature data has no intelligence tiers")
+
+
+func _index_taming_cfg() -> void:
+	approaches_by_id = {}
+	approach_order = []
+	tier_rules_by_id = {}
+	tier_rule_order = []
+	legacy_aliases = {}
+	legacy_allow = {}
+	gate_exempt_approaches = []
+	var raw_approaches: Variant = taming_cfg.get("approaches", [])
+	if typeof(raw_approaches) == TYPE_ARRAY:
+		for raw: Variant in raw_approaches:
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var row: Dictionary = raw
+			var aid := String(row.get("id", ""))
+			if aid.is_empty():
+				continue
+			approaches_by_id[aid] = row
+			approach_order.append(aid)
+	var raw_tiers: Variant = taming_cfg.get("tiers", [])
+	if typeof(raw_tiers) == TYPE_ARRAY:
+		for raw: Variant in raw_tiers:
+			if typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var row: Dictionary = raw
+			var tid := String(row.get("id", ""))
+			if tid.is_empty():
+				continue
+			tier_rules_by_id[tid] = row
+			tier_rule_order.append(tid)
+	var raw_aliases: Variant = taming_cfg.get("legacy_aliases", {})
+	if typeof(raw_aliases) == TYPE_DICTIONARY:
+		legacy_aliases = raw_aliases
+	var raw_allow: Variant = taming_cfg.get("legacy_allow", {})
+	if typeof(raw_allow) == TYPE_DICTIONARY:
+		legacy_allow = raw_allow
+	var raw_exempt: Variant = taming_cfg.get("gate_exempt_approaches", [])
+	if typeof(raw_exempt) == TYPE_ARRAY:
+		gate_exempt_approaches = raw_exempt
+
+
+func _read_taming_config() -> void:
+	taming_cfg = {}
+	var raw: Variant = config.get("taming_approaches", null)
+	if typeof(raw) != TYPE_DICTIONARY:
+		errors.append("pets data needs taming_approaches")
+		return
+	taming_cfg = (raw as Dictionary).duplicate(true)
+	_index_taming_cfg()
+	if approach_order.size() < 4:
+		errors.append("taming_approaches needs at least four approaches")
+	var raw_tuning: Variant = taming_cfg.get("tuning", {})
+	var tuning: Dictionary = raw_tuning if typeof(raw_tuning) == TYPE_DICTIONARY else {}
+	for key: String in ["difficulty_chance_penalty", "bond_chance_divisor", "max_bond_chance_bonus", "failure_wait_seconds"]:
+		if not tuning.has(key):
+			errors.append("taming_approaches tuning is missing " + key)
+	for aid: String in approach_order:
+		var row: Dictionary = approaches_by_id[aid]
+		for key: String in ["name", "line", "good_for", "risk"]:
+			if String(row.get(key, "")).is_empty():
+				errors.append("taming approach " + aid + " is missing " + key)
+		for key: String in ["difficulty", "chance_bonus", "risk_trust_loss_multiplier", "bond_bonus_per_point"]:
+			if not row.has(key):
+				errors.append("taming approach " + aid + " is missing " + key)
+	for iid: String in intelligence_order:
+		if not creature_tiers_by_id.has(iid):
+			errors.append("intelligence " + iid + " is missing from creatures.json")
+		if not tier_rules_by_id.has(iid):
+			errors.append("taming_approaches has no tier rule for " + iid)
+	for tid: String in tier_rule_order:
+		if not intelligence_by_id.has(tid):
+			errors.append("taming tier rule " + tid + " is not an intelligence rank")
+		var row: Dictionary = tier_rules_by_id[tid]
+		var allowed: Variant = row.get("allowed", [])
+		if typeof(allowed) != TYPE_ARRAY or (allowed as Array).is_empty():
+			errors.append("taming tier " + tid + " needs allowed approaches")
+		else:
+			for aid_v: Variant in allowed:
+				if not approaches_by_id.has(String(aid_v)):
+					errors.append("taming tier " + tid + " names an unknown approach")
+		for key: String in ["required_taming_level", "required_awareness_level"]:
+			if not row.has(key):
+				errors.append("taming tier " + tid + " is missing " + key)
+		if String(row.get("reason", "")).is_empty():
+			errors.append("taming tier " + tid + " needs a plain reason")
+	if String(taming_cfg.get("awareness_skill", "")).is_empty():
+		errors.append("taming_approaches needs awareness_skill")
+	for alias: Variant in legacy_aliases:
+		if not approaches_by_id.has(String((legacy_aliases as Dictionary).get(alias, ""))):
+			errors.append("taming legacy alias " + String(alias) + " names an unknown approach")
+
+
 func _read_config() -> void:
+	_read_creature_tiers()
 	var raw_house: Variant = config.get("house", {})
 	if typeof(raw_house) != TYPE_DICTIONARY:
 		errors.append("pets data needs a house object")
@@ -190,6 +327,7 @@ func _read_config() -> void:
 			intelligence_order.append(iid)
 	if intelligence_order.is_empty():
 		errors.append("pets data needs intelligence ranks")
+	_read_taming_config()
 	var raw_species: Variant = config.get("species", [])
 	if typeof(raw_species) == TYPE_ARRAY:
 		for raw: Variant in raw_species:
@@ -416,6 +554,71 @@ func _skill_use(state: Dictionary) -> Dictionary:
 func _skill_chance_bonus(state: Dictionary, per_level: int) -> int:
 	var info := _skill_info(state)
 	return maxi(0, int(info.get("level", 1)) - 1) * per_level
+
+
+func _tame_tuning() -> Dictionary:
+	var raw: Variant = taming_cfg.get("tuning", {})
+	return raw if typeof(raw) == TYPE_DICTIONARY else {}
+
+
+func _taming_line(key: String, fallback := "") -> String:
+	return String(taming_cfg.get(key, fallback))
+
+
+func _awareness_level(character: Dictionary) -> int:
+	var skill := String(taming_cfg.get("awareness_skill", "guarding"))
+	var uses := 0
+	var raw_skills: Variant = character.get("skills", {})
+	if typeof(raw_skills) == TYPE_DICTIONARY:
+		var raw_row: Variant = (raw_skills as Dictionary).get(skill, {})
+		if typeof(raw_row) == TYPE_DICTIONARY:
+			uses = maxi(0, int((raw_row as Dictionary).get("uses", 0)))
+	return int(RpgSkills.level_and_bonus(uses, RpgSkills.load_rules()).get("level", 1))
+
+
+func _creature_tier_of(species_id: String) -> Dictionary:
+	var species: Dictionary = species_by_id.get(species_id, {})
+	var tier_id := String(species.get("intelligence", ""))
+	return creature_tiers_by_id.get(tier_id, {})
+
+
+func _resolve_tame_approach(raw_approach: String, tier_id: String) -> String:
+	var key := String(raw_approach)
+	if legacy_aliases.has(key):
+		var allow: Variant = legacy_allow.get(key, [])
+		if typeof(allow) == TYPE_ARRAY and (allow as Array).has(tier_id):
+			return String(legacy_aliases.get(key, ""))
+		return ""
+	if approaches_by_id.has(key):
+		return key
+	return ""
+
+
+func _approach_display_name(approach_id: String) -> String:
+	if approaches_by_id.has(approach_id):
+		return display_name(String((approaches_by_id[approach_id] as Dictionary).get("name", approach_id)))
+	if strategies_by_id.has(approach_id):
+		return display_name(String((strategies_by_id[approach_id] as Dictionary).get("name", approach_id)))
+	return display_name(approach_id)
+
+
+func _wrong_approach_line(approach_id: String, tier_id: String, tier_rule: Dictionary) -> String:
+	var approach_name := _approach_display_name(approach_id)
+	var tier_name := display_name(String((intelligence_by_id.get(tier_id, {}) as Dictionary).get("name", tier_id)))
+	var reason := display_name(String(tier_rule.get("reason", "")))
+	var template := _taming_line("wrong_approach_line", "%s is wrong for a %s. %s")
+	if template.find("%s") >= 0:
+		return display_name(template % [approach_name, tier_name, reason])
+	return display_name(template)
+
+
+func _gate_refusal_line(approach_id: String, tier_id: String) -> String:
+	var approach_name := _approach_display_name(approach_id)
+	var tier_name := display_name(String((intelligence_by_id.get(tier_id, {}) as Dictionary).get("name", tier_id)))
+	var template := _taming_line("gate_refusal_line", "%s needs high awareness or taming skill to tame a %s.")
+	if template.find("%s") >= 0:
+		return display_name(template % [approach_name, tier_name])
+	return display_name(template)
 
 
 func _word_for(kind: String, value: int) -> String:
@@ -821,10 +1024,12 @@ func call_pet(character: Dictionary, pet_id: String, now: float, actor_role := "
 	}
 
 
-## One taming step for a wild creature at the pet house. The approach must be
-## the one the creature's intelligence rank calls for, and each step needs its
-## own time before the next. Returns an action result.
-func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: String, approach: String, now: float, actor_name := "", actor_role := "", hybrid: Dictionary = {}) -> Dictionary:
+## One taming step for a wild creature at the pet house. The creature's
+## intelligence tier comes from creatures.json; its tier rule picks the allowed
+## approaches, the plain refusal reason and any high-skill gate. Each approach
+## has its own difficulty, chance bonus, trust risk and familiar bond factor.
+## The server owns the gate, trust loss, wait and roll. Returns an action result.
+func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: String, approach: String, now: float, actor_name := "", actor_role := "", hybrid: Dictionary = {}, familiar_id := "") -> Dictionary:
 	var state := ensure_state(character)
 	if not species_by_id.has(species_id):
 		return _refuse(_line("no_such_species_line", "No such creature."))
@@ -833,10 +1038,50 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 	if not _at_house(map_id, tile):
 		return _refuse(_line("too_far_house_line", "You are too far from the pet house."))
 	var intel := _intel_of(species_id)
-	var needed := String(intel.get("tame_approach", ""))
-	if approach != needed:
+	var creature_tier := _creature_tier_of(species_id)
+	if creature_tier.is_empty():
+		return _refuse(_line("no_such_species_line", "No such creature."))
+	var tier_id := String(creature_tier.get("id", intel.get("id", "")))
+	var tier_rule: Dictionary = tier_rules_by_id.get(tier_id, {})
+	if tier_rule.is_empty():
 		return _refuse(_line("wrong_approach_line", "That approach will not tame this creature."))
-	var taming_cfg: Dictionary = _tuning("tame")
+	var raw_approach := String(approach)
+	if raw_approach.strip_edges().is_empty():
+		return _refuse(_taming_line("unknown_approach_line", "That is not a taming approach."))
+	var approach_id := _resolve_tame_approach(raw_approach, tier_id)
+	if approach_id.is_empty():
+		return _refuse(_wrong_approach_line(raw_approach, tier_id, tier_rule))
+	var allowed: Variant = tier_rule.get("allowed", [])
+	if typeof(allowed) != TYPE_ARRAY or not (allowed as Array).has(approach_id):
+		return _refuse(_wrong_approach_line(approach_id, tier_id, tier_rule))
+	var gate_exempt := gate_exempt_approaches.has(raw_approach)
+	if not gate_exempt:
+		var req_skill := maxi(0, int(tier_rule.get("required_taming_level", 0)))
+		var req_aw := maxi(0, int(tier_rule.get("required_awareness_level", 0)))
+		var taming_level := int(_skill_info(state).get("level", 1))
+		var awareness_level := _awareness_level(character)
+		var gate_ok := true
+		if req_skill > 0 and req_aw > 0:
+			gate_ok = taming_level >= req_skill or awareness_level >= req_aw
+		elif req_skill > 0:
+			gate_ok = taming_level >= req_skill
+		elif req_aw > 0:
+			gate_ok = awareness_level >= req_aw
+		if not gate_ok:
+			return _refuse(_gate_refusal_line(approach_id, tier_id))
+	var tuning := _tame_tuning()
+	var familiar_bonus := 0
+	if not String(familiar_id).is_empty():
+		var familiar := _find_pet(state, familiar_id)
+		if familiar.is_empty():
+			return _refuse(_taming_line("familiar_missing_line", "That familiar pet is not yours."))
+		if String(familiar.get("state", "home")) != "home":
+			return _refuse(_taming_line("familiar_home_line", "Your familiar pet must be at home in the pet house."))
+		var divisor := maxi(1, int(tuning.get("bond_chance_divisor", 10)))
+		var max_bonus := maxi(0, int(tuning.get("max_bond_chance_bonus", 20)))
+		var factor := float((approaches_by_id.get(approach_id, {}) as Dictionary).get("bond_bonus_per_point", 1))
+		familiar_bonus = mini(max_bonus, int(floor(float(familiar.get("bond", 0)) / float(divisor) * factor)))
+	var taming_cfg_tame: Dictionary = _tuning("tame")
 	var taming: Dictionary = state.get("taming", {})
 	var entry: Dictionary = taming.get(species_id, {"steps": 0, "trust": 0, "ready_at": 0.0})
 	if now < float(entry.get("ready_at", 0.0)):
@@ -844,21 +1089,25 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 	var step_seconds := maxf(0.0, float(intel.get("tame_step_seconds", 10.0)))
 	var maker_match := not hybrid.is_empty() and not actor_role.is_empty() and actor_role == String(hybrid.get("maker_role", ""))
 	var maker_bonus := int(hybrid.get("maker_tame_chance_bonus", 0)) if maker_match else 0
+	var app_row: Dictionary = approaches_by_id.get(approach_id, {})
 	var chance := _clamp_chance(
 		int(intel.get("tame_chance_base", 50))
-		+ _skill_chance_bonus(state, int(taming_cfg.get("skill_per_level", 6)))
-		- maxi(0, int(intel.get("rank", 1)) - 1) * int(taming_cfg.get("difficulty_per_rank", 7))
+		+ _skill_chance_bonus(state, int(taming_cfg_tame.get("skill_per_level", 6)))
+		- maxi(0, int(creature_tier.get("tame_difficulty", intel.get("tame_difficulty", 1))) - 1) * int(taming_cfg_tame.get("difficulty_per_rank", 7))
 		+ int(entry.get("trust", 0)) / 10
-		+ maker_bonus,
-		int(taming_cfg.get("chance_min", 10)),
-		int(taming_cfg.get("chance_max", 92))
+		+ maker_bonus
+		+ int(app_row.get("chance_bonus", 0))
+		- maxi(0, int(app_row.get("difficulty", 1))) * maxi(0, int(tuning.get("difficulty_chance_penalty", 0)))
+		+ familiar_bonus,
+		int(taming_cfg_tame.get("chance_min", 10)),
+		int(taming_cfg_tame.get("chance_max", 92))
 	)
 	var passed := _roll(chance)
 	var step_reduction := int(hybrid.get("maker_tame_step_reduction", 0)) if maker_match else 0
 	var success_steps := maxi(1, int(intel.get("tame_steps", 1)) - step_reduction)
 	if passed:
 		entry["steps"] = mini(success_steps, int(entry.get("steps", 0)) + 1)
-		entry["trust"] = mini(100, int(entry.get("trust", 0)) + int(taming_cfg.get("trust_gain", 10)))
+		entry["trust"] = mini(100, int(entry.get("trust", 0)) + int(taming_cfg_tame.get("trust_gain", 10)))
 		entry["ready_at"] = now + step_seconds
 		var line := _line("tame_step_line", "The creature accepts one more step.")
 		if int(entry["steps"]) >= success_steps:
@@ -884,8 +1133,10 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 				"line": _line("tame_success_line", "The creature accepts you.") + " " + String(record.get("name", "")),
 				"pet_id": String(record.get("id", "")),
 				"species": species_id,
+				"approach": approach_id,
 				"tamed": true,
 				"chance": chance,
+				"familiar_bonus": familiar_bonus,
 				"maker": maker_match,
 				"steps_needed": success_steps,
 				"skill_line": _skill_line(state),
@@ -899,15 +1150,20 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 			"changed": true,
 			"line": line,
 			"species": species_id,
+			"approach": approach_id,
 			"steps": int(entry.get("steps", 0)),
 			"steps_needed": success_steps,
 			"trust": int(entry.get("trust", 0)),
 			"ready_in": step_seconds,
 			"chance": chance,
+			"familiar_bonus": familiar_bonus,
 			"maker": maker_match,
 		}
-	entry["trust"] = maxi(0, int(entry.get("trust", 0)) - maxi(0, int(intel.get("tame_trust_loss", 5))))
-	entry["ready_at"] = now + step_seconds
+	var failure_wait := maxf(step_seconds, maxf(0.0, float(tuning.get("failure_wait_seconds", 0.0))))
+	var loss_multiplier := maxf(0.0, float(app_row.get("risk_trust_loss_multiplier", 1.0)))
+	var trust_loss := maxi(1, int(round(float(maxi(0, int(intel.get("tame_trust_loss", 5)))) * loss_multiplier)))
+	entry["trust"] = maxi(0, int(entry.get("trust", 0)) - trust_loss)
+	entry["ready_at"] = now + failure_wait
 	taming[species_id] = entry
 	state["taming"] = taming
 	return {
@@ -916,11 +1172,14 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 		"changed": true,
 		"line": _line("tame_fail_line", "The creature pulls away and loses some trust."),
 		"species": species_id,
+		"approach": approach_id,
 		"steps": int(entry.get("steps", 0)),
 		"steps_needed": success_steps,
 		"trust": int(entry.get("trust", 0)),
-		"ready_in": step_seconds,
+		"trust_lost": trust_loss,
+		"ready_in": failure_wait,
 		"chance": chance,
+		"familiar_bonus": familiar_bonus,
 		"maker": maker_match,
 	}
 
@@ -1219,6 +1478,12 @@ func build_view(
 	for sid: String in species_order:
 		var sp: Dictionary = species_by_id[sid]
 		var intel := _intel_of(sid)
+		var tier_id := String(sp.get("intelligence", ""))
+		var tier_rule: Dictionary = tier_rules_by_id.get(tier_id, {})
+		var allowed_ids: Array = tier_rule.get("allowed", []) if typeof(tier_rule.get("allowed", [])) == TYPE_ARRAY else []
+		var allowed_names: Array = []
+		for aid_v: Variant in allowed_ids:
+			allowed_names.append(_approach_display_name(String(aid_v)))
 		var trow: Dictionary = taming.get(sid, {}) if typeof(taming.get(sid, {})) == TYPE_DICTIONARY else {}
 		var steps_needed := maxi(1, int(intel.get("tame_steps", 1)))
 		var ready_in := maxf(0.0, float(trow.get("ready_at", 0.0)) - now)
@@ -1236,6 +1501,11 @@ func build_view(
 				"capture_difficulty": int(intel.get("capture_difficulty", 1)),
 				"tame_approach": String(intel.get("tame_approach", "")),
 				"tame_approach_name": display_name(String((strategies_by_id.get(String(intel.get("tame_approach", "")), {}) as Dictionary).get("name", ""))),
+				"tame_allowed_approaches": allowed_ids,
+				"tame_allowed_names": ", ".join(allowed_names),
+				"tame_tier_reason": display_name(String(tier_rule.get("reason", ""))),
+				"tame_gate_taming": int(tier_rule.get("required_taming_level", 0)),
+				"tame_gate_awareness": int(tier_rule.get("required_awareness_level", 0)),
 				"capture_approach": String(intel.get("capture_approach", "")),
 				"capture_approach_name": display_name(String((strategies_by_id.get(String(intel.get("capture_approach", "")), {}) as Dictionary).get("name", ""))),
 				"catch_approach": String(intel.get("catch_approach", "")),
@@ -1256,6 +1526,20 @@ func build_view(
 				"id": sid,
 				"name": display_name(String(st.get("name", sid))),
 				"line": String(st.get("line", "")),
+			}
+		)
+	var approach_rows: Array = []
+	for aid: String in approach_order:
+		var app: Dictionary = approaches_by_id[aid]
+		approach_rows.append(
+			{
+				"id": aid,
+				"name": display_name(String(app.get("name", aid))),
+				"line": display_name(String(app.get("line", ""))),
+				"good_for": display_name(String(app.get("good_for", ""))),
+				"risk": display_name(String(app.get("risk", ""))),
+				"difficulty": int(app.get("difficulty", 1)),
+				"chance_bonus": int(app.get("chance_bonus", 0)),
 			}
 		)
 	var house_here := map_id == house_map
@@ -1306,6 +1590,7 @@ func build_view(
 		"strays": capture_targets,
 		"species": species_rows,
 		"strategies": strategy_rows,
+		"taming_approaches": approach_rows,
 		"capture": {
 			"targets": capture_targets,
 			"can_catch": first_refusal.is_empty() and not capture_targets.is_empty(),

@@ -100,6 +100,12 @@ them from returning.
 | --- | --- | --- | --- |
 | HY-1 | The six-tier creature ladder had a created hybrid tier, but nothing in the game made a hybrid, so the player could meet a tier that never existed. | Keep one server-owned pairing rule in `game/server/world_hybrids.gd` and placeholder tuning in `game/world/hybrids.json`. Pair two owned pets kept at home at the pet house. Refuse with a plain line for every reason: not owned, not at the pet house, pet paired inside cooldown, pair made a hybrid inside cooldown, a hybrid itself, bloodline limit, or cost not met. Charge the wallet only on success. Build the name from the parents, record a parent on every line of the hybrid data, take the higher parent value where higher helps and the lower where lower helps, and add one new trait neither parent has. Tame created hybrids by the maker's method with a maker bonus and the normal path for anyone else. Never pair hybrids. | `game/tests/hybrid_check.gd`, `.github/workflows/godot.yml` Hybrid check (blocking) |
 
+## Pet taming approach guard
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| TM-1 | Taming used one flat chance and one hardcoded approach id per intelligence rank, so skill and patience could not beat luck, the tier came only from pets.json, wrong approaches gave a vague line, and a failed roll did not make the creature wait. A client could also supply a chance or pick a tier without a server gate. | Keep the four taming approaches, the six tier rules and every new taming number in the `taming_approaches` block of `game/world/pets.json`; read the tier from the `intelligence_ladder` in `game/world/creatures.json`; let the server check the tier, allowed approaches, high awareness or taming skill gate, familiar bond bonus, trust loss, failure wait and every roll. Refuse wrong approaches and failed gates in plain words with the tier reason and change no state. Add a headless approach/tier check with a self-break and a separate check that every new numeric value changes a real outcome. | `game/tests/pet_taming_check.gd`, `game/tests/pet_taming_values_check.gd`, `.github/workflows/godot.yml` Pet taming check and Pet taming values check (blocking) |
+
 ## Weapon parts guard
 
 | ID | Cause | Prevention rule | Check |

@@ -99,6 +99,14 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"Stitched coat",
 		"Night eyes",
 		"untuned placeholder",
+		"Taming has four approaches",
+		"Slow approach",
+		"Bait and wait",
+		"Track and follow",
+		"familiar creature or food",
+		"wrong approach",
+		"bond chance bonus",
+		"docs/TAMING.md",
 	]:
 		if plain.find(phrase) < 0:
 			fail.call("the in-game manual does not cover the topic: " + phrase)
@@ -157,6 +165,14 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"Stitched coat",
 		"Night eyes",
 		"untuned placeholder",
+		"Taming has four approaches",
+		"Slow approach",
+		"Bait and wait",
+		"Track and follow",
+		"familiar creature or food",
+		"wrong approach",
+		"bond chance bonus",
+		"docs/TAMING.md",
 	]:
 		if doc.find(phrase) < 0:
 			fail.call("docs/manual.md is missing the manual phrase: " + phrase)

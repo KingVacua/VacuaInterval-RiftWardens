@@ -618,6 +618,58 @@ jobs:
             exit 1
           fi
           echo "Time together raises loyalty and bond near the owner, the hourly cap holds, a strayed or far or captured pet gains nothing, and the panel shows the short server line and amounts."
+      - name: Pet taming check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/pet_taming_check.gd > pet_taming.log 2>&1
+          code=$?
+          set -e
+          cat pet_taming.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Pet taming check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "PET TAMING OK" pet_taming.log; then
+            echo "::error title=Pet taming check failed::the log has no PET TAMING OK"
+            exit 1
+          fi
+          if grep -q "PET TAMING CASE .*: FAIL" pet_taming.log; then
+            echo "::error title=Pet taming check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" pet_taming.log; then
+            echo "::error title=Pet taming check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Taming has four data-driven approaches with their own difficulty and risk, results follow the creature tier from creatures.json with plain wrong-approach reasons and a high-skill gate, a failed step lowers trust and sets a wait, bond and taming skill raise the chance, and a broken tier rule fails then restores."
+      - name: Pet taming values check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/pet_taming_values_check.gd > pet_taming_values.log 2>&1
+          code=$?
+          set -e
+          cat pet_taming_values.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Pet taming values check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "PET TAMING VALUES OK" pet_taming_values.log; then
+            echo "::error title=Pet taming values check failed::the log has no PET TAMING VALUES OK"
+            exit 1
+          fi
+          if grep -q "PET TAMING VALUES CASE .*: FAIL" pet_taming_values.log; then
+            echo "::error title=Pet taming values check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" pet_taming_values.log; then
+            echo "::error title=Pet taming values check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Every new numeric value in the taming_approaches block changes a real server outcome at two probe levels, and a disconnected value fails then restores."
       - name: Hybrid check (blocking)
         shell: bash
         run: |

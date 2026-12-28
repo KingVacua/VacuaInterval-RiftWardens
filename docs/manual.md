@@ -141,6 +141,19 @@ Close it with Escape, `B`, or the Close button.
   needs the right approach for that creature. Capturing a wild creature needs
   it worn down or calm. Catching a stray needs you to be close and quiet, its
   owner away, and the pet strayed.
+- Taming has four approaches: Slow approach, Bait and wait, Track and follow,
+  and Lure with a familiar creature or food. Each one has its own difficulty
+  and its own risk.
+- Normal creatures tame with Slow approach. Monsters need Bait and wait or
+  Slow approach. Cryptids and Fabled creatures need Track and follow or Lure
+  with a familiar creature or food, and refuse the wrong approach in plain
+  words and say why. Ancient beasts and Created hybrids need Lure with a
+  familiar creature or food, and also need high awareness or high taming skill.
+- A failed taming step lowers the creature's trust and makes it wait before
+  you can try again. A wrong approach refuses and changes nothing. A bonded
+  familiar pet kept at home adds a bond chance bonus to the roll. Higher bond
+  and higher taming skill raise your chance. Time spent together still raises
+  loyalty and bond as before.
 - Creatures split by intelligence: normal creatures, monsters, cryptids, fabled
   creatures, ancient beasts and created hybrid animals. Higher intelligence
   means harder taming, longer loyalty to build and richer behaviour.
@@ -252,9 +265,12 @@ Close it with Escape, `B`, or the Close button.
   for your mistake. An ancient beast is slow and huge and does not care until
   you hit it. A created hybrid copies one habit of another creature and does
   something that reads wrong.
-- Taming needs the strategy for that tier. Luring works on a normal animal, but
-  the same method fails on a higher tier. Watch the creature, learn its habit
-  and use the approach its rank calls for.
+- Taming needs the approach for that tier. Normal creatures tame with patience
+  alone, monsters need bait and a steady approach, cryptids and fabled
+  creatures need tracking or the right lure, and ancient beasts and created
+  hybrids need the strongest approach plus high awareness or taming skill.
+  Wrong approaches refuse in plain words and say why. See `docs/TAMING.md` and
+  the `taming_approaches` block in `game/world/pets.json`.
 - Pets live outside town at the pet house. Feed a pet at the pet house or spend
   time with it to raise its loyalty and bond. Loyalty and bond drop if the pet
   is left alone or hit. A pet that strays can be caught again by you or by
