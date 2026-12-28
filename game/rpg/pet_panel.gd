@@ -24,8 +24,17 @@ var _controls
 var _settings
 var _host: Node = null
 var _built := false
+const FAIL_NOT_HOME := "Pet not home. Values unchanged."
+const FAIL_WANDERING := "Pet out wandering. Values unchanged."
+const FAIL_CAPTURED := "Pet captured by another player. Values unchanged."
+const FAIL_SERVER := "Server error. Values unchanged."
+
 var _pets_view: Dictionary = {}
 var _server_line := ""
+var _feedback := ""
+var _pending_action := ""
+var _confirm_action := ""
+var _pending_before: Dictionary = {}
 var _tab := "pets"
 var _active := false
 var _signature := ""
@@ -112,10 +121,69 @@ func setup(controls_manager = null, settings_manager = null) -> void:
 ## Shows one pets view and optional server line. This is the only data input;
 ## every label is rebuilt from it.
 func show_pets(pets_view: Dictionary, line: String = "") -> void:
-	_pets_view = pets_view.duplicate(true) if typeof(pets_view) == TYPE_DICTIONARY else {}
+	var next_view: Dictionary = pets_view.duplicate(true) if typeof(pets_view) == TYPE_DICTIONARY else {}
+	if not _pending_action.is_empty():
+		_finish_from_view(next_view, line)
+		return
+	_pets_view = next_view
 	_server_line = line
+	_feedback = line
 	_ensure_selections()
 	refresh()
+
+
+## Applies one server action result directly. Tests and probes use this with a
+## fake server answer. A refusal or a server error leaves the shown values as
+## they were and shows one short line.
+func handle_server_result(result: Dictionary, pets_view: Dictionary = {}) -> void:
+	var action := _pending_action
+	var before := _pending_before.duplicate(true)
+	var refused := bool(result.get("refused", false))
+	var ok := bool(result.get("ok", false)) and not refused and not result.has("error")
+	var line := String(result.get("line", result.get("error", "")))
+	if not ok:
+		_pending_action = ""
+		_confirm_action = ""
+		_pending_before = {}
+		if result.has("error") or (not refused and line.is_empty()):
+			_feedback = FAIL_SERVER
+		else:
+			_feedback = _failure_feedback_for(
+				action, line, pets_view, String(before.get("id", _pet))
+			)
+		refresh()
+		return
+	var next_view: Dictionary = _view_from_result(result, before) if pets_view.is_empty() else pets_view.duplicate(true)
+	var pet_id := String(result.get("pet_id", before.get("id", _pet)))
+	var after_row := _find_own_pet(next_view, pet_id)
+	if after_row.is_empty():
+		after_row = before.duplicate(true)
+		after_row["loyalty"] = int(result.get("loyalty", before.get("loyalty", 0)))
+		after_row["bond"] = int(result.get("bond", before.get("bond", 0)))
+		if result.has("loyalty_word"):
+			after_row["loyalty_word"] = String(result.get("loyalty_word", ""))
+		if result.has("bond_word"):
+			after_row["bond_word"] = String(result.get("bond_word", ""))
+	_pets_view = next_view
+	_server_line = line
+	_feedback = _success_feedback(action, before, after_row, line)
+	_pending_action = ""
+	_confirm_action = ""
+	_pending_before = {}
+	_ensure_selections()
+	refresh()
+
+
+func pending_action() -> String:
+	return _pending_action
+
+
+func awaiting_confirm() -> String:
+	return _confirm_action
+
+
+func feedback_line() -> String:
+	return _feedback
 
 
 func open(tab_name: String = "") -> void:
@@ -184,6 +252,7 @@ func select_pet(pet_id: String) -> bool:
 	for raw: Variant in _pets_view.get("pets", []):
 		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == pet_id:
 			_pet = pet_id
+			_confirm_action = ""
 			refresh()
 			return true
 	return false
@@ -226,6 +295,135 @@ func status_line() -> String:
 	if _status_label == null:
 		return ""
 	return _status_label.text
+
+
+func _find_own_pet(pets_view: Dictionary, pet_id: String) -> Dictionary:
+	for raw: Variant in pets_view.get("pets", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == pet_id:
+			return raw
+	return {}
+
+
+func _find_other_pet(pets_view: Dictionary, pet_id: String) -> bool:
+	for raw: Variant in pets_view.get("all_pets", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == pet_id:
+			return not bool((raw as Dictionary).get("mine", false))
+	return false
+
+
+func _line_looks_like_failure(line: String) -> bool:
+	if line.is_empty():
+		return false
+	var lower := line.to_lower()
+	for needle: String in [
+		"no pet", "no such", "too far", "strayed", "already full", "nothing to feed",
+		"caught by another", "captured by another", "wandering", "not at home",
+		"not here", "could not", "server error", "the server",
+	]:
+		if lower.find(needle) >= 0:
+			return true
+	return false
+
+
+func _failure_feedback_for(action: String, line: String, pets_view: Dictionary, pet_id: String) -> String:
+	var lower := line.to_lower()
+	if lower.find("another player") >= 0 or lower.find("caught by") >= 0 or lower.find("captured") >= 0:
+		return FAIL_CAPTURED
+	if lower.find("wander") >= 0:
+		return FAIL_WANDERING
+	if (
+		lower.find("no pet") >= 0
+		or lower.find("not home") >= 0
+		or lower.find("strayed") >= 0
+		or lower.find("too far") >= 0
+		or lower.find("not here") >= 0
+		or lower.find("no such") >= 0
+	):
+		return FAIL_NOT_HOME
+	if not pets_view.is_empty() and _find_own_pet(pets_view, pet_id).is_empty():
+		return FAIL_CAPTURED if _find_other_pet(pets_view, pet_id) else FAIL_NOT_HOME
+	if line.is_empty():
+		return FAIL_SERVER
+	return line
+
+
+func _view_from_result(result: Dictionary, before: Dictionary) -> Dictionary:
+	var out: Dictionary = _pets_view.duplicate(true)
+	var pet_id := String(result.get("pet_id", before.get("id", _pet)))
+	for raw: Variant in out.get("pets", []):
+		if typeof(raw) != TYPE_DICTIONARY or String((raw as Dictionary).get("id", "")) != pet_id:
+			continue
+		var row: Dictionary = raw
+		if result.has("loyalty"):
+			row["loyalty"] = int(result.get("loyalty", row.get("loyalty", 0)))
+		if result.has("bond"):
+			row["bond"] = int(result.get("bond", row.get("bond", 0)))
+		if result.has("loyalty_word"):
+			row["loyalty_word"] = String(result.get("loyalty_word", ""))
+		if result.has("bond_word"):
+			row["bond_word"] = String(result.get("bond_word", ""))
+		row["loyalty_line"] = "Loyalty: %s (%d)" % [String(row.get("loyalty_word", "")), int(row.get("loyalty", 0))]
+		row["bond_line"] = "Bond: %s (%d)" % [String(row.get("bond_word", "")), int(row.get("bond", 0))]
+		break
+	return out
+
+
+func _finish_from_view(next_view: Dictionary, line: String) -> void:
+	var action := _pending_action
+	var before := _pending_before.duplicate(true)
+	var pet_id := String(before.get("id", _pet))
+	var after_row := _find_own_pet(next_view, pet_id)
+	var failed := _line_looks_like_failure(line)
+	var changed := not after_row.is_empty() and (
+		int(after_row.get("loyalty", 0)) != int(before.get("loyalty", 0))
+		or int(after_row.get("bond", 0)) != int(before.get("bond", 0))
+	)
+	_pending_action = ""
+	_confirm_action = ""
+	_pending_before = {}
+	if failed or after_row.is_empty() or (line.is_empty() and not changed):
+		_feedback = _failure_feedback_for(action, line, next_view, pet_id)
+		refresh()
+		return
+	_pets_view = next_view
+	_server_line = line
+	_feedback = _success_feedback(action, before, after_row, line)
+	_ensure_selections()
+	refresh()
+
+
+func _success_feedback(action: String, before: Dictionary, after: Dictionary, server_line: String) -> String:
+	var pet_name := _plain(String(before.get("name", after.get("name", "your pet"))))
+	var before_word := _plain(String(before.get("loyalty_word", "")))
+	var after_word := _plain(String(after.get("loyalty_word", before_word)))
+	var before_bond_word := _plain(String(before.get("bond_word", "")))
+	var after_bond_word := _plain(String(after.get("bond_word", before_bond_word)))
+	var b_l := int(before.get("loyalty", 0))
+	var a_l := int(after.get("loyalty", b_l))
+	var b_b := int(before.get("bond", 0))
+	var a_b := int(after.get("bond", b_b))
+	var lead := ("Fed %s" % pet_name) if action == "pet_feed" else ("Trust loss on %s" % pet_name)
+	var trust_part := "trust %d -> %d" % [b_l, a_l] if before_word.is_empty() and after_word.is_empty() else "trust %s -> %s" % [before_word, after_word]
+	var bond_part := "bond %s -> %s (%d -> %d)" % [before_bond_word, after_bond_word, b_b, a_b]
+	if before_bond_word.is_empty() and after_bond_word.is_empty():
+		bond_part = "bond %d -> %d" % [b_b, a_b]
+	var out := "%s: %s, loyalty %d -> %d, %s." % [lead, trust_part, b_l, a_l, bond_part]
+	if not server_line.is_empty():
+		out += " " + server_line
+	return out
+
+
+func _precheck_failure(pet_id: String, action: String) -> String:
+	var row := _find_own_pet(_pets_view, pet_id)
+	if row.is_empty():
+		return FAIL_CAPTURED if _find_other_pet(_pets_view, pet_id) else FAIL_NOT_HOME
+	var state := String(row.get("state", "home"))
+	if action == "pet_feed":
+		if state == "wandering":
+			return FAIL_WANDERING
+		if state != "home":
+			return FAIL_NOT_HOME
+	return ""
 
 
 func panel_text() -> String:
@@ -368,14 +566,15 @@ func refresh() -> void:
 	if not _built or not is_node_ready():
 		return
 	_ensure_selections()
-	var signature := JSON.stringify([_pets_view, _server_line, _tab, _species, _approach, _stray, _pet])
+	var signature := JSON.stringify([_pets_view, _server_line, _feedback, _pending_action, _confirm_action, _tab, _species, _approach, _stray, _pet])
 	if signature == _signature and _content.get_child_count() != 0:
 		return
 	_signature = signature
 	_title_label.text = _title_text()
 	_hint_label.text = _hint_text()
-	_status_label.text = _server_line
-	_status_label.visible = not _server_line.is_empty()
+	var shown_line := _feedback if not _feedback.is_empty() else _server_line
+	_status_label.text = shown_line
+	_status_label.visible = not shown_line.is_empty()
 	for tab_key: String in TAB_NAMES:
 		var button: Button = _tab_buttons.get(tab_key, null)
 		if button != null:
@@ -514,6 +713,7 @@ func _on_option_selected(index: int, key: String) -> void:
 			_stray = picked
 		"pet":
 			_pet = picked
+			_confirm_action = ""
 	refresh()
 
 
@@ -620,7 +820,15 @@ func _build_pets_tab() -> void:
 			break
 	if chosen.is_empty():
 		return
-	_add_line("%s: %s" % [_plain(String(chosen.get("name", ""))), _plain(String(chosen.get("intelligence_name", "")))], 16, "PetNameLine")
+	_add_line(
+		"Name: %s (%s)" % [
+			_plain(String(chosen.get("name", ""))),
+			_plain(String(chosen.get("intelligence_name", ""))),
+		],
+		16,
+		"PetNameLine"
+	)
+	_add_line("Trust: " + _plain(String(chosen.get("loyalty_word", ""))), 15, "TrustLine")
 	_add_line(String(chosen.get("loyalty_line", "")), 15, "LoyaltyLine")
 	_add_line(String(chosen.get("bond_line", "")), 15, "BondLine")
 	_add_line("State: " + _plain(String(chosen.get("state_word", ""))), 15, "StateLine")
@@ -632,10 +840,20 @@ func _build_pets_tab() -> void:
 	var species_row := _species_row(String(chosen.get("species", "")))
 	if not species_row.is_empty():
 		_add_line(_plain(String(species_row.get("behaviour", ""))), 14)
-	_add_action_button("pet_time", "Spend time with this pet", false, _on_spend_time)
-	_add_action_button("pet_call", "Call this pet back", false, _on_call_pet)
+	var busy := not _pending_action.is_empty()
+	var confirming := _confirm_action == "pet_hit"
+	_add_action_button("pet_feed", "Feed this pet", busy or confirming, _on_feed_pressed)
+	_add_action_button("pet_hit", "Trust loss (discipline)", busy or confirming, _on_hit_pressed)
+	if confirming:
+		_add_line("Confirm trust loss? This lowers your pet's loyalty and bond.", 15, "ConfirmLine")
+		_add_action_button("pet_hit_confirm", "Confirm trust loss", busy, _on_hit_confirm)
+		_add_action_button("pet_hit_cancel", "Cancel", false, _on_hit_cancel)
+	if busy:
+		_add_line("Sending...", 14, "PendingLine")
+	_add_action_button("pet_time", "Spend time with this pet", busy, _on_spend_time)
+	_add_action_button("pet_call", "Call this pet back", busy, _on_call_pet)
 	if _action_buttons.has("pet_call"):
-		(_action_buttons["pet_call"] as Button).disabled = String(chosen.get("state", "home")) == "home"
+		(_action_buttons["pet_call"] as Button).disabled = busy or String(chosen.get("state", "home")) == "home"
 
 
 func _build_tame_tab() -> void:
@@ -759,6 +977,47 @@ func _on_spend_time() -> void:
 
 func _on_call_pet() -> void:
 	_send("pet_call", {"pet": _pet})
+
+
+func _on_feed_pressed() -> void:
+	if not _pending_action.is_empty():
+		return
+	_start_action("pet_feed")
+
+
+func _on_hit_pressed() -> void:
+	if not _pending_action.is_empty():
+		return
+	_confirm_action = "pet_hit"
+	_feedback = "Confirm trust loss: this lowers your pet's loyalty and bond."
+	refresh()
+
+
+func _on_hit_confirm() -> void:
+	if _pending_action.is_empty() and _confirm_action == "pet_hit":
+		_start_action("pet_hit")
+
+
+func _on_hit_cancel() -> void:
+	_confirm_action = ""
+	_feedback = "Trust loss cancelled. Nothing changed."
+	refresh()
+
+
+func _start_action(action: String) -> void:
+	var failure := _precheck_failure(_pet, action)
+	if not failure.is_empty():
+		_confirm_action = ""
+		_feedback = failure
+		refresh()
+		return
+	var row := _find_own_pet(_pets_view, _pet)
+	_pending_before = row.duplicate(true)
+	_pending_action = action
+	_confirm_action = ""
+	_feedback = ""
+	refresh()
+	_send(action, {"pet": _pet})
 
 
 func _on_tame() -> void:
