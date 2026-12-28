@@ -618,6 +618,32 @@ jobs:
             exit 1
           fi
           echo "Time together raises loyalty and bond near the owner, the hourly cap holds, a strayed or far or captured pet gains nothing, and the panel shows the short server line and amounts."
+      - name: Session playthrough check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/session_playthrough_check.gd > session_playthrough.log 2>&1
+          code=$?
+          set -e
+          cat session_playthrough.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Session playthrough check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "SESSION PLAYTHROUGH OK" session_playthrough.log; then
+            echo "::error title=Session playthrough check failed::the log has no SESSION PLAYTHROUGH OK"
+            exit 1
+          fi
+          if grep -q "SESSION PLAYTHROUGH STEP .*: FAIL" session_playthrough.log; then
+            echo "::error title=Session playthrough check failed::a step failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" session_playthrough.log; then
+            echo "::error title=Session playthrough check found a script error::see the step log"
+            exit 1
+          fi
+          echo "One real session starts a server, saves a character, raises a skill by use, forges enhances hardens a weapon, feeds and disciplines a pet, caps time together, strays and catches a pet, learns a spell, fights basic versus mastery with caution, reconnects the same state, and fails on a broken expected value."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |
