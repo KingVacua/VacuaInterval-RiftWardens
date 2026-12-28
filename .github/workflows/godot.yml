@@ -540,6 +540,32 @@ jobs:
             exit 1
           fi
           echo "Seven part slots, stable weapon ids, 5,000 distinct builds, enhancement history, failed enhance safety, hardening chip and bend trade-offs, and no gun or car in the crafting tree hold."
+      - name: Weapon hardening check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/weapon_hardening_check.gd > weapon_hardening.log 2>&1
+          code=$?
+          set -e
+          cat weapon_hardening.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Weapon hardening check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "WEAPON CHECK OK (" weapon_hardening.log; then
+            echo "::error title=Weapon hardening check failed::the log has no WEAPON CHECK OK line"
+            exit 1
+          fi
+          if grep -q "WEAPON RULE FAIL" weapon_hardening.log; then
+            echo "::error title=Weapon hardening check failed::a rule failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" weapon_hardening.log; then
+            echo "::error title=Weapon hardening check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Twenty weapon rules print one line each and finish with WEAPON CHECK OK: slot counts, fields, ranges, balance point, derivation bounds, stable ids, 5,000 builds, all 78,125 ids, rounding, seeded rolls, chance bounds, enhancement history, the four-step limit, the 78 threshold, hardening trade-off, placeholder text, no guns or cars, and server actions hold."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |
