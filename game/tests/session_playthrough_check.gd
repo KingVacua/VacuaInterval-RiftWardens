@@ -439,6 +439,17 @@ func _run() -> void:
 		_send(world, ash, "magic_way", {"way": "wild_old_text"})
 		_check(_magic_way_unlocked(ash, "wild_old_text"), "the wild old text did not open at night: " + String(ash.view.get("refused", "")))
 		_check(int(rules.trade.count_item("Ash", "item-rest")) == 0 and int(rules.trade.count_item("Ash", "item-wits")) == 1, "the real ways did not charge their item prices")
+		rules.env.set_time(1, HOUR_DAY)
+		_place(rules, "Ash", WOOD, WOOD_TILE)
+		for part_id: String in ["theory", "form", "word", "feel"]:
+			var part_need := int((spell.get("part_requirements", {}) as Dictionary).get(part_id, 0))
+			var part_guard := 0
+			while _magic_part_value(ash, spell_id, part_id) < part_need and part_guard < 80:
+				part_guard += 1
+				_send(world, ash, "magic_part", {"spell": spell_id, "part": part_id, "way": "wood_teacher", "source": "teacher"}, 26.0)
+				if not String(ash.view.get("refused", "")).is_empty():
+					break
+			_check(_magic_part_value(ash, spell_id, part_id) >= part_need, "teacher did not fill the " + part_id + " part: " + str(_magic_part_value(ash, spell_id, part_id)) + "/" + str(part_need))
 		rules.env.set_time(1, HOUR_LOW)
 		_place(rules, "Ash", SHORE, MARK_TILE)
 		var learn_at := int(spell.get("learn_at", 100))
@@ -889,6 +900,16 @@ func _magic_progress(client, spell_id: String) -> int:
 
 func _magic_study_time(client) -> float:
 	return float(_magic_view(client).get("study_time", 0.0))
+
+
+func _magic_part_value(client, spell_id: String, part_id: String) -> int:
+	for raw_row: Variant in _magic_view(client).get("spells", []):
+		if typeof(raw_row) != TYPE_DICTIONARY or String((raw_row as Dictionary).get("id", "")) != spell_id:
+			continue
+		for raw_part: Variant in (raw_row as Dictionary).get("parts", []):
+			if typeof(raw_part) == TYPE_DICTIONARY and String((raw_part as Dictionary).get("id", "")) == part_id:
+				return int((raw_part as Dictionary).get("value", 0))
+	return 0
 
 
 func _magic_known(client) -> Array:

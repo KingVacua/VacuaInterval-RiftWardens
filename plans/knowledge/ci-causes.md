@@ -106,6 +106,12 @@ them from returning.
 | --- | --- | --- | --- |
 | TM-1 | Taming used one flat chance and one hardcoded approach id per intelligence rank, so skill and patience could not beat luck, the tier came only from pets.json, wrong approaches gave a vague line, and a failed roll did not make the creature wait. A client could also supply a chance or pick a tier without a server gate. | Keep the four taming approaches, the six tier rules and every new taming number in the `taming_approaches` block of `game/world/pets.json`; read the tier from the `intelligence_ladder` in `game/world/creatures.json`; let the server check the tier, allowed approaches, high awareness or taming skill gate, familiar bond bonus, trust loss, failure wait and every roll. Refuse wrong approaches and failed gates in plain words with the tier reason and change no state. Add a headless approach/tier check with a self-break and a separate check that every new numeric value changes a real outcome. | `game/tests/pet_taming_check.gd`, `game/tests/pet_taming_values_check.gd`, `.github/workflows/godot.yml` Pet taming check and Pet taming values check (blocking) |
 
+## Magic knowledge parts guard
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| MG-1 | Magic was one flat progress value per spell, so a player could grind one practice action to learn a spell and cast it with no gesture, word or feel, and a cast could not fail. A client or partial state could also skip a missing part. | Keep the four parts, their earning ways, gain values, cooldowns and the failed-cast cost in the `part_knowledge` block and each spell's `part_requirements` in `game/world/magic.json`. Let the server gate learn and cast on all four parts, name the missing part and where to earn it in plain words, allow feel only from a teacher or a real cast, and own every gain, failed-cast health loss, wait and daily limit. Add a headless part check with a self-break and a separate check that every new numeric value changes a real outcome. | `game/tests/magic_knowledge_check.gd`, `game/tests/magic_knowledge_values_check.gd`, `.github/workflows/godot.yml` Magic knowledge check and Magic knowledge values check (blocking) |
+
 ## Weapon parts guard
 
 | ID | Cause | Prevention rule | Check |

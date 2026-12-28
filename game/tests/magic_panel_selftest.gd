@@ -106,6 +106,13 @@ static func run(root: Node, fail: Callable) -> void:
 		"Practice a little",
 		"Show you understand",
 		"Learn this spell",
+		"Four parts of this spell",
+		"Theory:",
+		"Form:",
+		"Word:",
+		"Feel:",
+		"Study or learn the chosen part here",
+		"Practise the chosen part without casting",
 	]:
 		if study_text.find(phrase) < 0:
 			fail.call("the magic study tab is missing: " + phrase)
@@ -162,6 +169,7 @@ static func run(root: Node, fail: Callable) -> void:
 		known.append("bend_lock")
 	state["known"] = known
 	state["progress"] = {"bend_lock": 100}
+	state["parts"] = {"bend_lock": {"theory": 100, "form": 100, "word": 100, "feel": 100}}
 	panel.show_magic(rules.view("Ash").get("magic", {}), "")
 	panel.set_tab("spells")
 	panel.select_spell("bend_lock")

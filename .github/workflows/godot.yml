@@ -830,6 +830,58 @@ jobs:
             exit 1
           fi
           echo "Magic starts unknown, opens only through the three hidden ways, costs time, study, price and risk, gates each rank on proof shown in play, bends lock, light, wound and sound with real limits, and survives reconnect and restart."
+      - name: Magic knowledge check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/magic_knowledge_check.gd > magic_knowledge.log 2>&1
+          code=$?
+          set -e
+          cat magic_knowledge.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Magic knowledge check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "MAGIC KNOWLEDGE OK" magic_knowledge.log; then
+            echo "::error title=Magic knowledge check failed::the log has no MAGIC KNOWLEDGE OK"
+            exit 1
+          fi
+          if grep -q "MAGIC KNOWLEDGE CASE .*: FAIL" magic_knowledge.log; then
+            echo "::error title=Magic knowledge check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" magic_knowledge.log; then
+            echo "::error title=Magic knowledge check found a script error::see the step log"
+            exit 1
+          fi
+          echo "A spell needs theory, form, word and feel at their own level to learn and cast, a missing part refuses in plain words and names it and where to earn it, each earning way gives a small gain, the feel part is rare, a failed cast gives a little knowledge and costs health, price, wait and a daily limit, and a broken feel rule fails then restores."
+      - name: Magic knowledge values check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/magic_knowledge_values_check.gd > magic_knowledge_values.log 2>&1
+          code=$?
+          set -e
+          cat magic_knowledge_values.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Magic knowledge values check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "MAGIC KNOWLEDGE VALUES OK" magic_knowledge_values.log; then
+            echo "::error title=Magic knowledge values check failed::the log has no MAGIC KNOWLEDGE VALUES OK"
+            exit 1
+          fi
+          if grep -q "MAGIC KNOWLEDGE VALUES CASE .*: FAIL" magic_knowledge_values.log; then
+            echo "::error title=Magic knowledge values check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" magic_knowledge_values.log; then
+            echo "::error title=Magic knowledge values check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Every new numeric value in the part_knowledge block and in each spell part_requirements changes a real server outcome at two probe levels, and a disconnected value fails then restores."
       - name: Art check (blocking)
         shell: bash
         run: |

@@ -14,6 +14,24 @@ const STATE_FIELD := "magic"
 const MAX_FILE_BYTES := 262144
 const EFFECTS := ["unlock", "light", "wound", "sound"]
 const WAY_KINDS := ["discovery", "teacher", "old_text"]
+const PART_IDS := ["theory", "form", "word", "feel"]
+const PART_SOURCES := ["study", "teacher", "book", "practice", "witness", "failed_cast"]
+const PART_ACTIONS := ["study", "teacher", "book", "practice"]
+const PART_GAIN_KEYS := [
+	"study_gain",
+	"teacher_gain",
+	"book_gain",
+	"practice_gain",
+	"witness_gain",
+	"failed_cast_gain",
+]
+const PART_TIME_KEYS := [
+	"study_seconds",
+	"teacher_seconds",
+	"book_seconds",
+	"practice_seconds",
+	"witness_seconds",
+]
 const REQUIRED_LINES := [
 	"no_way_here",
 	"no_way_unlocked",
@@ -37,6 +55,19 @@ const REQUIRED_LINES := [
 	"practice_line",
 	"learn_success",
 	"learn_failed",
+	"missing_part",
+	"part_unknown",
+	"part_wrong_source",
+	"part_cooldown",
+	"part_maxed",
+	"part_success",
+	"part_teacher_needed",
+	"part_book_needed",
+	"part_witness_only",
+	"part_failed_cast_only",
+	"cast_failed_line",
+	"cast_failed_limit",
+	"witness_line",
 	"cast_cooldown",
 	"cast_active_limit",
 	"cast_day_limit",
@@ -64,6 +95,9 @@ var items: Dictionary = {}
 var skill_id := ""
 var skill_name := ""
 var modes: Dictionary = {}
+var part_tuning: Dictionary = {}
+var parts_by_id: Dictionary = {}
+var part_order: Array = []
 var ways_by_id: Dictionary = {}
 var way_order: Array = []
 var spells_by_id: Dictionary = {}
@@ -104,6 +138,9 @@ func setup(areas_ref, maps_ref: Dictionary, interactives_ref, trade_ref, items_r
 	if not errors.is_empty():
 		ways_by_id = {}
 		way_order = []
+		part_tuning = {}
+		parts_by_id = {}
+		part_order = []
 		spells_by_id = {}
 		spell_order = []
 		lines = {}
@@ -124,6 +161,9 @@ func _reset() -> void:
 	skill_id = ""
 	skill_name = ""
 	modes = {}
+	part_tuning = {}
+	parts_by_id = {}
+	part_order = []
 	ways_by_id = {}
 	way_order = []
 	spells_by_id = {}
@@ -196,6 +236,7 @@ func _read_config() -> void:
 		for key: String in REQUIRED_LINES:
 			if not _is_placeholder(lines.get(key, null)):
 				errors.append("magic line " + key + " is missing or not a PLACEHOLDER line")
+	_read_part_knowledge()
 	_read_ways()
 	_read_spells()
 	# Each effect must be present: a lock, a light, a wound and a sound.
@@ -207,6 +248,89 @@ func _read_config() -> void:
 				break
 		if not found:
 			errors.append("magic data has no spell that bends " + effect)
+
+
+func _read_part_knowledge() -> void:
+	var raw: Variant = config.get("part_knowledge", null)
+	if typeof(raw) != TYPE_DICTIONARY:
+		errors.append("magic data needs a part_knowledge object")
+		return
+	var block: Dictionary = raw
+	part_tuning = block
+	if not _is_placeholder(block.get("note", null)):
+		errors.append("part_knowledge note is not a PLACEHOLDER line")
+	if not _is_placeholder(block.get("numbers_note", null)):
+		errors.append("part_knowledge numbers_note is not a PLACEHOLDER line")
+	if int(block.get("max_part_value", 0)) <= 0:
+		errors.append("part_knowledge max_part_value must be positive")
+	for key: String in PART_GAIN_KEYS:
+		if int(block.get(key, 0)) <= 0:
+			errors.append("part_knowledge " + key + " must be positive")
+	for key: String in PART_TIME_KEYS:
+		if float(block.get(key, 0.0)) <= 0.0:
+			errors.append("part_knowledge " + key + " must be positive")
+	if float(block.get("part_cooldown_seconds", 0.0)) <= 0.0:
+		errors.append("part_knowledge part_cooldown_seconds must be positive")
+	if int(block.get("cast_success_chance", -1)) < 0 or int(block.get("cast_success_chance", -1)) > 100:
+		errors.append("part_knowledge cast_success_chance must be a percent")
+	var low := int(block.get("cast_chance_min", -1))
+	var high := int(block.get("cast_chance_max", -1))
+	if low < 0 or high > 100 or low > high:
+		errors.append("part_knowledge cast chance bounds are out of order")
+	if int(block.get("cast_skill_bonus_per_level", 0)) <= 0:
+		errors.append("part_knowledge cast_skill_bonus_per_level must be positive")
+	if int(block.get("failed_cast_health_loss", 0)) <= 0:
+		errors.append("part_knowledge failed_cast_health_loss must be positive")
+	if float(block.get("failed_cast_wait_seconds", 0.0)) <= 0.0:
+		errors.append("part_knowledge failed_cast_wait_seconds must be positive")
+	if int(block.get("failed_cast_daily_limit", 0)) <= 0:
+		errors.append("part_knowledge failed_cast_daily_limit must be positive")
+	if int(block.get("witness_range_tiles", -1)) < 0:
+		errors.append("part_knowledge witness_range_tiles cannot be negative")
+	var raw_parts: Variant = block.get("parts", null)
+	if typeof(raw_parts) != TYPE_ARRAY:
+		errors.append("part_knowledge needs a parts array")
+		return
+	var list: Array = raw_parts
+	for raw_part: Variant in list:
+		if typeof(raw_part) != TYPE_DICTIONARY:
+			errors.append("part_knowledge part is not an object")
+			continue
+		var row: Dictionary = raw_part
+		var pid := String(row.get("id", "")).strip_edges()
+		if pid.is_empty() or not PART_IDS.has(pid) or parts_by_id.has(pid):
+			errors.append("part_knowledge part id is unknown or repeated: " + pid)
+			continue
+		for key: String in ["name", "way_line", "practice_line"]:
+			if not _is_placeholder(row.get(key, null)):
+				errors.append("part_knowledge " + pid + " " + key + " is not a PLACEHOLDER line")
+		if typeof(row.get("practice_allowed", null)) != TYPE_BOOL:
+			errors.append("part_knowledge " + pid + " needs a true or false practice_allowed")
+		var ways: Array = []
+		var raw_ways: Variant = row.get("ways", null)
+		if typeof(raw_ways) != TYPE_ARRAY:
+			errors.append("part_knowledge " + pid + " needs a ways array")
+		else:
+			for raw_way: Variant in raw_ways:
+				var source := String(raw_way)
+				if not PART_SOURCES.has(source):
+					errors.append("part_knowledge " + pid + " has an unknown way: " + source)
+				elif not ways.has(source):
+					ways.append(source)
+		if ways.is_empty():
+			errors.append("part_knowledge " + pid + " has no way to be earned")
+		if bool(row.get("practice_allowed", false)) != ways.has("practice"):
+			errors.append("part_knowledge " + pid + " practice_allowed must match its practice way")
+		if pid == "feel":
+			if ways.has("practice") or ways.has("study") or ways.has("book") or ways.has("failed_cast"):
+				errors.append("part_knowledge feel may come only from a teacher or a real cast")
+			if not ways.has("teacher") or not ways.has("witness"):
+				errors.append("part_knowledge feel needs the teacher and witness ways")
+		parts_by_id[pid] = row
+		part_order.append(pid)
+	for pid: String in PART_IDS:
+		if not parts_by_id.has(pid):
+			errors.append("part_knowledge misses the part: " + pid)
 
 
 func _read_ways() -> void:
@@ -334,6 +458,19 @@ func _read_spells() -> void:
 			errors.append("magic first spell " + spell_id + " cannot have a prereq")
 		if rank > 1 and not spells_by_id.has(prereq):
 			errors.append("magic spell " + spell_id + " prereq is missing or not earlier: " + prereq)
+		var raw_requirements: Variant = spell.get("part_requirements", null)
+		if typeof(raw_requirements) != TYPE_DICTIONARY:
+			errors.append("magic spell " + spell_id + " needs a part_requirements object")
+		else:
+			var requirements: Dictionary = raw_requirements
+			var part_max := int(part_tuning.get("max_part_value", 100))
+			for pid: String in PART_IDS:
+				if not requirements.has(pid):
+					errors.append("magic spell " + spell_id + " part_requirements misses " + pid)
+					continue
+				var need := int(requirements.get(pid, 0))
+				if need < 1 or need > part_max:
+					errors.append("magic spell " + spell_id + " " + pid + " part requirement is out of range")
 		var learn_at := int(spell.get("learn_at", 0))
 		var max_progress := int(modes.get("max_progress", 100))
 		if learn_at < 1 or learn_at > max_progress:
@@ -408,6 +545,10 @@ func new_state() -> Dictionary:
 		"proofs": {},
 		"known": [],
 		"casts": {},
+		"parts": {},
+		"cast_fails": {"day": -1, "count": 0},
+		"part_ready_at": 0.0,
+		"part_time": 0.0,
 		"active": [],
 		"day_uses": {},
 		"study_ready_at": 0.0,
@@ -465,6 +606,32 @@ func ensure_state(character: Dictionary) -> Dictionary:
 			if spells_by_id.has(spell_id):
 				clean_casts[spell_id] = maxi(0, int((raw_casts as Dictionary)[raw_id]))
 	state["casts"] = clean_casts
+	var clean_parts: Dictionary = {}
+	var raw_parts: Variant = state.get("parts", {})
+	var part_max := int(part_tuning.get("max_part_value", 100))
+	if typeof(raw_parts) == TYPE_DICTIONARY:
+		for raw_id: Variant in raw_parts:
+			var spell_id := String(raw_id)
+			if not spells_by_id.has(spell_id):
+				continue
+			var raw_row: Variant = (raw_parts as Dictionary)[raw_id]
+			if typeof(raw_row) != TYPE_DICTIONARY:
+				continue
+			var clean_row: Dictionary = {}
+			for pid: String in PART_IDS:
+				clean_row[pid] = clampi(int((raw_row as Dictionary).get(pid, 0)), 0, part_max)
+			clean_parts[spell_id] = clean_row
+	state["parts"] = clean_parts
+	var raw_fails: Variant = state.get("cast_fails", {})
+	if typeof(raw_fails) == TYPE_DICTIONARY:
+		state["cast_fails"] = {
+			"day": int((raw_fails as Dictionary).get("day", -1)),
+			"count": maxi(0, int((raw_fails as Dictionary).get("count", 0))),
+		}
+	else:
+		state["cast_fails"] = {"day": -1, "count": 0}
+	state["part_ready_at"] = maxf(0.0, float(state.get("part_ready_at", 0.0)))
+	state["part_time"] = maxf(0.0, float(state.get("part_time", 0.0)))
 	var clean_active: Array = []
 	var raw_active: Variant = state.get("active", [])
 	if typeof(raw_active) == TYPE_ARRAY:
@@ -580,6 +747,285 @@ func _spell_for(state: Dictionary, requested: String) -> String:
 			return ""
 		return requested
 	return _next_spell_id(state)
+
+
+func _part_name(part_id: String) -> String:
+	var row: Dictionary = parts_by_id.get(part_id, {})
+	return display_name(String(row.get("name", part_id)))
+
+
+func _part_values(state: Dictionary, spell_id: String) -> Dictionary:
+	var out: Dictionary = {}
+	var raw_parts: Variant = state.get("parts", {})
+	var raw_row: Variant = (raw_parts as Dictionary).get(spell_id, {}) if typeof(raw_parts) == TYPE_DICTIONARY else {}
+	for pid: String in PART_IDS:
+		out[pid] = int((raw_row as Dictionary).get(pid, 0)) if typeof(raw_row) == TYPE_DICTIONARY else 0
+	return out
+
+
+func _write_part_value(state: Dictionary, spell_id: String, part_id: String, value: int) -> void:
+	var raw_parts: Variant = state.get("parts", {})
+	var parts: Dictionary = raw_parts if typeof(raw_parts) == TYPE_DICTIONARY else {}
+	var raw_row: Variant = parts.get(spell_id, {})
+	var row: Dictionary = raw_row if typeof(raw_row) == TYPE_DICTIONARY else {}
+	row[part_id] = clampi(value, 0, int(part_tuning.get("max_part_value", 100)))
+	parts[spell_id] = row
+	state["parts"] = parts
+
+
+func _part_gain_for(source: String) -> int:
+	match source:
+		"study":
+			return int(part_tuning.get("study_gain", 1))
+		"teacher":
+			return int(part_tuning.get("teacher_gain", 1))
+		"book":
+			return int(part_tuning.get("book_gain", 1))
+		"practice":
+			return int(part_tuning.get("practice_gain", 1))
+		"witness":
+			return int(part_tuning.get("witness_gain", 1))
+		"failed_cast":
+			return int(part_tuning.get("failed_cast_gain", 1))
+	return 0
+
+
+func _part_seconds_for(source: String) -> float:
+	match source:
+		"study":
+			return float(part_tuning.get("study_seconds", 1.0))
+		"teacher":
+			return float(part_tuning.get("teacher_seconds", 1.0))
+		"book":
+			return float(part_tuning.get("book_seconds", 1.0))
+		"practice":
+			return float(part_tuning.get("practice_seconds", 1.0))
+		"witness":
+			return float(part_tuning.get("witness_seconds", 1.0))
+	return 0.0
+
+
+func _part_requirement(spell: Dictionary, part_id: String) -> int:
+	var raw: Variant = spell.get("part_requirements", {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return 0
+	return maxi(0, int((raw as Dictionary).get(part_id, 0)))
+
+
+## Returns the first missing part row for a spell, or {} when all four parts
+## are at their own required knowledge value.
+func _missing_part(state: Dictionary, spell: Dictionary) -> Dictionary:
+	var spell_id := String(spell.get("id", ""))
+	var values := _part_values(state, spell_id)
+	for raw_id: Variant in part_order:
+		var pid := String(raw_id)
+		var need := _part_requirement(spell, pid)
+		if int(values.get(pid, 0)) < need:
+			var row: Dictionary = parts_by_id.get(pid, {})
+			return {
+				"id": pid,
+				"name": _part_name(pid),
+				"value": int(values.get(pid, 0)),
+				"required": need,
+				"way_line": display_name(String(row.get("way_line", ""))),
+				"practice_line": display_name(String(row.get("practice_line", ""))),
+			}
+	return {}
+
+
+func _part_gate_line(spell: Dictionary, part: Dictionary) -> String:
+	return _line("missing_part").format(
+		{
+			"spell": display_name(String(spell.get("name", ""))),
+			"part": String(part.get("name", "")),
+			"where": String(part.get("way_line", "")),
+		}
+	)
+
+
+func _format_part_line(key: String, spell: Dictionary, part_id: String, value: int) -> String:
+	return _line(key).format(
+		{
+			"spell": display_name(String(spell.get("name", ""))),
+			"part": _part_name(part_id),
+			"value": str(value),
+		}
+	)
+
+
+func _cast_chance(state: Dictionary) -> int:
+	var info := _skill_info(state)
+	var level := maxi(1, int(info.get("level", 1)))
+	var raw := (
+		int(part_tuning.get("cast_success_chance", 85))
+		+ (level - 1) * int(part_tuning.get("cast_skill_bonus_per_level", 2))
+	)
+	return clampi(raw, int(part_tuning.get("cast_chance_min", 0)), int(part_tuning.get("cast_chance_max", 100)))
+
+
+func _day_of(now: float) -> int:
+	return int(floor(now / maxf(1.0, float(_mode("day_seconds", 1440.0)))))
+
+
+func _failed_today(state: Dictionary, now: float) -> int:
+	var raw: Variant = state.get("cast_fails", {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return 0
+	if int((raw as Dictionary).get("day", -1)) != _day_of(now):
+		return 0
+	return maxi(0, int((raw as Dictionary).get("count", 0)))
+
+
+func _note_failed_cast(state: Dictionary, now: float) -> void:
+	var count := _failed_today(state, now) + 1
+	state["cast_fails"] = {"day": _day_of(now), "count": count}
+
+
+func _grant_witness(character: Dictionary, spell_id: String) -> Dictionary:
+	var state := ensure_state(character)
+	if not spells_by_id.has(spell_id):
+		return {"changed": false, "lines": []}
+	var spell: Dictionary = spells_by_id[spell_id]
+	var gain := _part_gain_for("witness")
+	var lines: Array = []
+	var parts: Array = []
+	var changed := false
+	for raw_id: Variant in part_order:
+		var pid := String(raw_id)
+		var row: Dictionary = parts_by_id[pid]
+		var ways: Variant = row.get("ways", [])
+		if typeof(ways) != TYPE_ARRAY or not (ways as Array).has("witness"):
+			continue
+		var before := int(_part_values(state, spell_id).get(pid, 0))
+		if before >= int(part_tuning.get("max_part_value", 100)):
+			continue
+		var after := clampi(before + gain, 0, int(part_tuning.get("max_part_value", 100)))
+		_write_part_value(state, spell_id, pid, after)
+		changed = true
+		parts.append(pid)
+		lines.append(_format_part_line("witness_line", spell, pid, after))
+	if changed:
+		state["part_time"] = float(state.get("part_time", 0.0)) + _part_seconds_for("witness")
+		state["attempts"] = int(state.get("attempts", 0)) + 1
+	return {"changed": changed, "lines": lines, "parts": parts}
+
+
+## Grants witness knowledge to party members on the same map within the
+## witness range after a real cast. positions maps role to map, x and y.
+func witness_after_cast(
+	party: Dictionary,
+	actor_role: String,
+	map_id: String,
+	tile: Vector2i,
+	spell_id: String,
+	positions: Dictionary
+) -> Array:
+	var out: Array = []
+	if not spells_by_id.has(spell_id):
+		return out
+	var reach := maxi(0, int(part_tuning.get("witness_range_tiles", 0)))
+	var chars: Variant = party.get("characters", {}) if typeof(party) == TYPE_DICTIONARY else {}
+	if typeof(chars) != TYPE_DICTIONARY:
+		return out
+	for raw_role: Variant in chars:
+		var role := String(raw_role)
+		if role == actor_role or not positions.has(role):
+			continue
+		var raw_pos: Variant = positions[role]
+		if typeof(raw_pos) != TYPE_DICTIONARY:
+			continue
+		var pos: Dictionary = raw_pos
+		if String(pos.get("map", "")) != map_id:
+			continue
+		var gap := absi(int(pos.get("x", 0)) - tile.x) + absi(int(pos.get("y", 0)) - tile.y)
+		if gap > reach:
+			continue
+		var raw_char: Variant = (chars as Dictionary)[raw_role]
+		if typeof(raw_char) != TYPE_DICTIONARY:
+			continue
+		var learned: Dictionary = _grant_witness(raw_char, spell_id)
+		if bool(learned.get("changed", false)):
+			out.append(
+				{
+					"role": role,
+					"parts": (learned.get("parts", []) as Array).duplicate(),
+					"lines": (learned.get("lines", []) as Array).duplicate(),
+				}
+			)
+	return out
+
+
+## Earns one part of one spell from a server action. The part's ways decide
+## what is allowed, and the server owns the gain, time, cooldown and gate.
+func gain_part(
+	character: Dictionary,
+	map_id: String,
+	tile: Vector2i,
+	payload: Dictionary,
+	now: float,
+	minute_of_day: int
+) -> Dictionary:
+	var state := ensure_state(character)
+	var spell_id := _spell_for(state, String(payload.get("spell", "")))
+	if spell_id.is_empty() or not spells_by_id.has(spell_id):
+		return _refuse(_line("no_such_spell"))
+	var spell: Dictionary = spells_by_id[spell_id]
+	var part_id := String(payload.get("part", "")).strip_edges()
+	if part_id.is_empty() or not parts_by_id.has(part_id):
+		return _refuse(_line("part_unknown"))
+	var part: Dictionary = parts_by_id[part_id]
+	var source := String(payload.get("source", "study")).strip_edges()
+	if source == "witness":
+		return _refuse(_line("part_witness_only"))
+	if source == "failed_cast":
+		return _refuse(_line("part_failed_cast_only"))
+	if not PART_ACTIONS.has(source):
+		return _refuse(_line("part_wrong_source"))
+	var ways: Array = part.get("ways", []) if typeof(part.get("ways", [])) == TYPE_ARRAY else []
+	if not ways.has(source):
+		if source == "practice" and not bool(part.get("practice_allowed", false)):
+			return _refuse(display_name(String(part.get("practice_line", _line("part_wrong_source")))))
+		return _refuse(display_name(String(part.get("way_line", _line("part_wrong_source")))))
+	if now < float(state.get("part_ready_at", 0.0)):
+		return _refuse(_line("part_cooldown"))
+	var resolved := _study_way(state, payload, map_id, tile, minute_of_day)
+	if not String(resolved.get("refusal", "")).is_empty():
+		return _refuse(String(resolved.get("refusal", "")))
+	var way: Dictionary = resolved.get("way", {})
+	var kind := String(way.get("kind", ""))
+	if source == "teacher" and kind != "teacher":
+		return _refuse(_line("part_teacher_needed"))
+	if source == "book" and kind != "old_text":
+		return _refuse(_line("part_book_needed"))
+	var before := int(_part_values(state, spell_id).get(part_id, 0))
+	var cap := int(part_tuning.get("max_part_value", 100))
+	if before >= cap:
+		return _refuse(_line("part_maxed"))
+	var gain := _part_gain_for(source)
+	var after := clampi(before + gain, 0, cap)
+	_write_part_value(state, spell_id, part_id, after)
+	state["part_ready_at"] = now + float(part_tuning.get("part_cooldown_seconds", 0.0))
+	state["part_time"] = float(state.get("part_time", 0.0)) + _part_seconds_for(source)
+	state["attempts"] = int(state.get("attempts", 0)) + 1
+	var skill_result := _skill_use(state)
+	return {
+		"ok": true,
+		"refused": false,
+		"changed": true,
+		"line": _format_part_line("part_success", spell, part_id, after),
+		"spell": spell_id,
+		"spell_name": display_name(String(spell.get("name", ""))),
+		"part": part_id,
+		"part_name": _part_name(part_id),
+		"source": source,
+		"way_id": String(way.get("id", "")),
+		"value": after,
+		"gain": after - before,
+		"required": _part_requirement(spell, part_id),
+		"part_time": float(state.get("part_time", 0.0)),
+		"skill_line": _skill_line(state),
+		"level_up": bool(skill_result.get("level_up", false)),
+	}
 
 
 func _price_items(price: Dictionary) -> Array:
@@ -1014,6 +1460,9 @@ func learn(
 	var prereq := String(spell.get("prereq", ""))
 	if not prereq.is_empty() and not (state.get("known", []) as Array).has(prereq):
 		return _refuse(_line("not_ready_prereq"))
+	var missing := _missing_part(state, spell)
+	if not missing.is_empty():
+		return _refuse(_part_gate_line(spell, missing))
 	var before := int((state.get("progress", {}) as Dictionary).get(spell_id, 0))
 	if before < int(spell.get("learn_at", _max_progress())):
 		return _refuse(_line("not_ready_progress"))
@@ -1173,6 +1622,9 @@ func cast(
 	if not (state.get("known", []) as Array).has(spell_id):
 		return _refuse(_line("not_learned"))
 	var spell: Dictionary = spells_by_id[spell_id]
+	var missing := _missing_part(state, spell)
+	if not missing.is_empty():
+		return _refuse(_part_gate_line(spell, missing))
 	if now < float(state.get("cast_ready_at", 0.0)):
 		return _refuse(_line("cast_cooldown"))
 	var effect := String(spell.get("effect", ""))
@@ -1221,8 +1673,50 @@ func cast(
 	var health_price := maxi(0, int(price.get("health", 0)))
 	if health - health_price < 1:
 		return _refuse(_line("cast_no_health"))
+	if _failed_today(state, now) >= int(part_tuning.get("failed_cast_daily_limit", 1)):
+		return _refuse(_line("cast_failed_limit"))
 	_consume_price(name, price)
 	var new_health := health - health_price
+	var chance := _cast_chance(state)
+	var passed := _roll(chance)
+	if not passed:
+		var failed_part := String(payload.get("part", "theory"))
+		if not parts_by_id.has(failed_part) or failed_part == "feel":
+			failed_part = "theory"
+		var raw_ways: Variant = (parts_by_id.get(failed_part, {}) as Dictionary).get("ways", [])
+		if typeof(raw_ways) != TYPE_ARRAY or not (raw_ways as Array).has("failed_cast"):
+			failed_part = "theory"
+		var before_part := int(_part_values(state, spell_id).get(failed_part, 0))
+		var cap := int(part_tuning.get("max_part_value", 100))
+		var after_part := clampi(before_part + _part_gain_for("failed_cast"), 0, cap)
+		_write_part_value(state, spell_id, failed_part, after_part)
+		var fail_loss := maxi(0, int(part_tuning.get("failed_cast_health_loss", 0)))
+		new_health = maxi(1, health - health_price - fail_loss)
+		state["cast_ready_at"] = now + float(part_tuning.get("failed_cast_wait_seconds", 0.0))
+		state["fails"] = int(state.get("fails", 0)) + 1
+		state["attempts"] = int(state.get("attempts", 0)) + 1
+		_note_failed_cast(state, now)
+		var fail_skill := _skill_use(state)
+		return {
+			"ok": false,
+			"refused": false,
+			"changed": true,
+			"cast_failed": true,
+			"line": _format_part_line("cast_failed_line", spell, failed_part, after_part),
+			"spell": spell_id,
+			"spell_name": display_name(String(spell.get("name", ""))),
+			"part": failed_part,
+			"part_name": _part_name(failed_part),
+			"part_value": after_part,
+			"knowledge_gain": after_part - before_part,
+			"chance": chance,
+			"health": new_health,
+			"health_loss": maxi(0, health - new_health),
+			"wait": float(part_tuning.get("failed_cast_wait_seconds", 0.0)),
+			"failed_today": _failed_today(state, now),
+			"skill_line": _skill_line(state),
+			"level_up": bool(fail_skill.get("level_up", false)),
+		}
 	var line := display_name(String(spell.get("line", "")))
 	var active_id := ""
 	if effect == "unlock":
@@ -1304,7 +1798,7 @@ func cast(
 		"health": new_health,
 		"health_loss": maxi(0, health - new_health),
 		"heal": maxi(0, new_health - health + health_price),
-		"chance": 100,
+		"chance": chance,
 		"skill_line": _skill_line(state),
 		"level_up": bool(skill_result.get("level_up", false)),
 	}
@@ -1343,6 +1837,27 @@ func _spell_view_row(spell: Dictionary, state: Dictionary, study_time: float) ->
 	var progress_value := int((state.get("progress", {}) as Dictionary).get(spell_id, 0))
 	var prereq := String(spell.get("prereq", ""))
 	var proof: Dictionary = spell.get("proof", {})
+	var part_values := _part_values(state, spell_id)
+	var part_rows: Array = []
+	for raw_pid: Variant in part_order:
+		var pid := String(raw_pid)
+		var part_cfg: Dictionary = parts_by_id[pid]
+		var need := _part_requirement(spell, pid)
+		var value := int(part_values.get(pid, 0))
+		part_rows.append(
+			{
+				"id": pid,
+				"name": _part_name(pid),
+				"value": value,
+				"required": need,
+				"met": value >= need,
+				"ways": (part_cfg.get("ways", []) as Array).duplicate(),
+				"practice_allowed": bool(part_cfg.get("practice_allowed", false)),
+				"way_line": display_name(String(part_cfg.get("way_line", ""))),
+				"practice_line": display_name(String(part_cfg.get("practice_line", ""))),
+			}
+		)
+	var missing := _missing_part(state, spell)
 	return {
 		"id": spell_id,
 		"rank": int(spell.get("rank", 1)),
@@ -1354,6 +1869,11 @@ func _spell_view_row(spell: Dictionary, state: Dictionary, study_time: float) ->
 		"learn_line": display_name(display_name(String(spell.get("learn_line", "")))),
 		"refusal": display_name(display_name(String(spell.get("refusal", "")))),
 		"proof_line": display_name(String(spell.get("proof_line", ""))),
+		"parts": part_rows,
+		"parts_met": missing.is_empty(),
+		"missing_part": String(missing.get("id", "")),
+		"missing_part_name": String(missing.get("name", "")),
+		"missing_part_line": "" if missing.is_empty() else _part_gate_line(spell, missing),
 		"learned": learned,
 		"progress": _max_progress() if learned else progress_value,
 		"learn_at": int(spell.get("learn_at", _max_progress())),
@@ -1443,6 +1963,8 @@ func build_view(
 				)
 	var ready_in := roundf(maxf(0.0, float(state.get("study_ready_at", 0.0)) - now) * 10.0) / 10.0
 	var cast_ready_in := roundf(maxf(0.0, float(state.get("cast_ready_at", 0.0)) - now) * 10.0) / 10.0
+	var part_ready_in := roundf(maxf(0.0, float(state.get("part_ready_at", 0.0)) - now) * 10.0) / 10.0
+	var part_time := float(state.get("part_time", 0.0))
 	var skill_line := _skill_line(state)
 	var lines_out: Array = []
 	lines_out.append(skill_line)
@@ -1464,8 +1986,13 @@ func build_view(
 		"next_spell_name": next_name,
 		"progress": next_progress,
 		"study_time": roundf(study_time * 10.0) / 10.0,
+		"part_time": roundf(part_time * 10.0) / 10.0,
 		"ready_in": ready_in,
+		"part_ready_in": part_ready_in,
 		"cast_ready_in": cast_ready_in,
+		"cast_chance": _cast_chance(state),
+		"failed_casts_today": _failed_today(state, now),
+		"failed_cast_daily_limit": int(part_tuning.get("failed_cast_daily_limit", 0)),
 		"active": active_rows,
 		"ways_unlocked": unlocked_ways.size(),
 		"known": (state.get("known", []) as Array).duplicate(),
@@ -1475,6 +2002,16 @@ func build_view(
 		"lines": lines_out,
 		"text": "\n".join(PackedStringArray(lines_out)),
 		"tune": {
+			"study_gain": int(part_tuning.get("study_gain", 1)),
+			"teacher_gain": int(part_tuning.get("teacher_gain", 1)),
+			"book_gain": int(part_tuning.get("book_gain", 1)),
+			"practice_gain": int(part_tuning.get("practice_gain", 1)),
+			"witness_gain": int(part_tuning.get("witness_gain", 1)),
+			"failed_cast_gain": int(part_tuning.get("failed_cast_gain", 1)),
+			"max_part_value": int(part_tuning.get("max_part_value", 100)),
+			"cast_success_chance": int(part_tuning.get("cast_success_chance", 85)),
+			"failed_cast_health_loss": int(part_tuning.get("failed_cast_health_loss", 0)),
+			"failed_cast_daily_limit": int(part_tuning.get("failed_cast_daily_limit", 0)),
 			"practice_step_percent": int(_mode("practice_step_percent", 2)),
 			"study_gain_percent": int(_mode("study_gain_percent", 6)),
 			"study_fail_loss_percent": int(_mode("study_fail_loss_percent", 8)),

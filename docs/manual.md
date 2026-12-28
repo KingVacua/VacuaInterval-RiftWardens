@@ -324,7 +324,21 @@ Close it with Escape, `B`, or the Close button.
   names it. Press Use / interact to open the magic panel.
 - A way in needs a fitting hour and sometimes a price such as a favour or an
   item. Each opened way is a place of learning.
-- Learning costs time, study and a price. Each lesson makes a server roll:
+- Every spell is learned in four parts. The four parts are theory, form, word and feel. Form is the gesture and stance. Feel is what the spell should do to the air and to the caster's own body. Each spell sets its own knowledge value for each part.
+- Learning needs all four parts at their own level before the spell can be
+  cast. With three parts you cast nothing. The server refuses in plain words,
+  names the missing part and says where to practice or earn it.
+- Magic knowledge is slow to gain. Study at an open way, a teacher, a book at
+  an old text, and practice of a part without casting each give only a small
+  gain. Seeing the spell cast correctly by someone nearby also gives a small
+  gain, and that is one way to earn feel.
+- The feel part is rare. It comes only from a teacher or from a real cast of
+  the spell. Study, a book and practice alone never give feel, so it cannot be
+  ground alone.
+- A failed cast gives a little knowledge of a part, but it costs health, the
+  spell price and a wait. There is also a daily limit on failed casts. That
+  keeps failing on purpose from being a fast path to knowledge.
+- Learning costs time, study and a price. Each old lesson makes a server roll:
   success raises progress, and a failed lesson burns effort, costs health and
   can take the price.
 - Every small practice raises progress by a small percentage, like a skill
@@ -336,8 +350,11 @@ Close it with Escape, `B`, or the Close button.
 - A spell bends a world rule for a moment: a lock opens and closes again, a
   light glows and fades, a wound closes once a day, a sound rings and fades.
   Every spell has a real price, a cooldown and a limit.
-- The server owns every way, roll, cost, cooldown, limit and effect. The magic
-  panel and the magic view show only what the server says.
+- The server owns every way, part value, gain, gate, roll, cooldown, cost,
+  limit and effect. The Study tab shows the four parts, the missing part and
+  its way to earn it. The magic panel and the magic view show only what the
+  server says. See `docs/MAGIC.md` and the `part_knowledge` block in
+  `game/world/magic.json`.
 - Use the mouse wheel or `]` and `[` to change the third-person camera distance
   in 3D, the same as in the rest of the world.
 - All magic names, lines, costs, hours and numbers are `PLACEHOLDER:` data for

@@ -991,7 +991,14 @@ func _build_magic_view(shot: Dictionary) -> Dictionary:
 				known.append(spell_id)
 		state["known"] = known
 		state["progress"] = {"bend_lock": 100, "bend_light": 100}
+		state["parts"] = {
+			"bend_light": {"theory": 100, "form": 100, "word": 100, "feel": 100},
+		}
 		state["study_time"] = 1000.0
+		for seed in range(1, 500):
+			rules.set_magic_seed(seed)
+			if rules.magic._roll(rules.magic._cast_chance(state)):
+				break
 		rules.trade.add_items("Ash", ["item-wits"])
 		seq += 1
 		var cast: Dictionary = rules.handle("Ash", "magic_cast", {"spell": "bend_light"}, seq)
