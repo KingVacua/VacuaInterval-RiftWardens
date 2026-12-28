@@ -164,6 +164,35 @@ Close it with Escape, `B`, or the Close button.
   server does not answer, the panel shows a short message and keeps the old
   values. The pet action numbers stay placeholder data in game/world/pets.json.
 
+## Pairing pets and hybrids
+
+- At the pet house, open the **Pair Pets** tab in the pet panel. Pick two
+  pets you own and keep at home, then press **Pair these pets**. The server
+  decides whether the pair is allowed and what the hybrid is. The client only
+  asks and shows the answer.
+- The server refuses with a plain reason in each case: a pet is not yours, a
+  pet is not kept at the pet house, a pet was paired inside the pairing
+  cooldown, a hybrid was already made from this pair inside the pair cooldown,
+  one of the pets is a hybrid itself, or the pairing cost is not met.
+- A created hybrid cannot be paired with any pet. Hybrids are made by craft
+  from two other pets, not by pairing a hybrid with another pet.
+- The pairing cost comes from your wallet and is paid only when a hybrid is
+  made. If the cost is not met, nothing changes.
+- The hybrid name is built from its two parent species names. Every line of
+  the hybrid data lists its parent, or names the new trait as coming from
+  neither parent.
+- Inherited traits follow a stated rule: the higher parent value is taken
+  where a higher value helps, such as speed and strength, and the lower parent
+  value is taken where a lower value helps, such as upkeep and appetite. One
+  new trait that neither parent has is added.
+- A created hybrid is in the created hybrid animal intelligence rank. It
+  trusts its maker first: taming it uses the maker's method, and it is easier
+  for the maker with a higher chance and fewer steps. Anyone else tames it by
+  the normal created hybrid path.
+- Every pairing number, cooldown, cost, trait weight, trait count, bloodline
+  limit and hybrid trait is placeholder data for Jermont to tune in
+  `game/world/hybrids.json`.
+
 ## Creatures and their intelligence
 
 - Every wild creature belongs to one of six intelligence tiers, in this order:

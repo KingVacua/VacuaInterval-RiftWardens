@@ -222,6 +222,15 @@ static func display_name(raw: String) -> String:
 	return text
 
 
+## Adds one server-owned species entry outside the wild species list. Created
+## hybrid animals use this so their saved pets load after a restart while they
+## stay out of the wild creature lists and the tame choices.
+func register_species(species_id: String, entry: Dictionary) -> void:
+	if species_id.is_empty() or entry.is_empty():
+		return
+	species_by_id[species_id] = entry.duplicate(true)
+
+
 func _tile_ok(tile: Vector2i) -> bool:
 	if wild_map == null:
 		return false
@@ -755,7 +764,7 @@ func call_pet(character: Dictionary, pet_id: String, now: float) -> Dictionary:
 ## One taming step for a wild creature at the pet house. The approach must be
 ## the one the creature's intelligence rank calls for, and each step needs its
 ## own time before the next. Returns an action result.
-func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: String, approach: String, now: float, actor_name := "", actor_role := "") -> Dictionary:
+func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: String, approach: String, now: float, actor_name := "", actor_role := "", hybrid: Dictionary = {}) -> Dictionary:
 	var state := ensure_state(character)
 	if not species_by_id.has(species_id):
 		return _refuse(_line("no_such_species_line", "No such creature."))
@@ -773,16 +782,20 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 	if now < float(entry.get("ready_at", 0.0)):
 		return _refuse(_line("wait_line", "Give the creature time before the next step."))
 	var step_seconds := maxf(0.0, float(intel.get("tame_step_seconds", 10.0)))
+	var maker_match := not hybrid.is_empty() and not actor_role.is_empty() and actor_role == String(hybrid.get("maker_role", ""))
+	var maker_bonus := int(hybrid.get("maker_tame_chance_bonus", 0)) if maker_match else 0
 	var chance := _clamp_chance(
 		int(intel.get("tame_chance_base", 50))
 		+ _skill_chance_bonus(state, int(taming_cfg.get("skill_per_level", 6)))
 		- maxi(0, int(intel.get("rank", 1)) - 1) * int(taming_cfg.get("difficulty_per_rank", 7))
-		+ int(entry.get("trust", 0)) / 10,
+		+ int(entry.get("trust", 0)) / 10
+		+ maker_bonus,
 		int(taming_cfg.get("chance_min", 10)),
 		int(taming_cfg.get("chance_max", 92))
 	)
 	var passed := _roll(chance)
-	var success_steps := maxi(1, int(intel.get("tame_steps", 1)))
+	var step_reduction := int(hybrid.get("maker_tame_step_reduction", 0)) if maker_match else 0
+	var success_steps := maxi(1, int(intel.get("tame_steps", 1)) - step_reduction)
 	if passed:
 		entry["steps"] = mini(success_steps, int(entry.get("steps", 0)) + 1)
 		entry["trust"] = mini(100, int(entry.get("trust", 0)) + int(taming_cfg.get("trust_gain", 10)))
@@ -813,6 +826,8 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 				"species": species_id,
 				"tamed": true,
 				"chance": chance,
+				"maker": maker_match,
+				"steps_needed": success_steps,
 				"skill_line": _skill_line(state),
 				"level_up": bool(skill_result.get("level_up", false)),
 			}
@@ -829,6 +844,7 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 			"trust": int(entry.get("trust", 0)),
 			"ready_in": step_seconds,
 			"chance": chance,
+			"maker": maker_match,
 		}
 	entry["trust"] = maxi(0, int(entry.get("trust", 0)) - maxi(0, int(intel.get("tame_trust_loss", 5))))
 	entry["ready_at"] = now + step_seconds
@@ -845,6 +861,7 @@ func tame(character: Dictionary, map_id: String, tile: Vector2i, species_id: Str
 		"trust": int(entry.get("trust", 0)),
 		"ready_in": step_seconds,
 		"chance": chance,
+		"maker": maker_match,
 	}
 
 

@@ -1,0 +1,141 @@
+{
+  "comment": "PLACEHOLDER: Every number in this file is a placeholder number for Jermont to tune later. None of these numbers is final balance. The pairing cooldown, cost, trait weight, trait count, bloodline limit, maker taming bonus, step reduction and trait values are all placeholder numbers.",
+  "note": "PLACEHOLDER: Created hybrid animal pairing data for Jermont to rename and tune. Two pets the player owns and keeps at the pet house can be paired to make one created hybrid animal. The server decides whether a pair is allowed, what the hybrid inherits and what it costs. Every name, line and number here is placeholder data. The server owns every check, record and timer. Hybrids cannot be paired with other pets.",
+  "tuning": {
+    "pairing_cooldown_seconds": 60.0,
+    "pair_hybrid_cooldown_seconds": 180.0,
+    "cost": 20,
+    "cost_currency": "PLACEHOLDER: coins",
+    "trait_weight": 1,
+    "trait_count": 4,
+    "new_trait_count": 1,
+    "bloodline_limit": 2,
+    "maker_tame_chance_bonus": 30,
+    "maker_tame_step_reduction": 2
+  },
+  "created_species": {
+    "id": "created_hybrid",
+    "name": "PLACEHOLDER: Created hybrid animal",
+    "intelligence": "hybrid",
+    "colour": "cipher",
+    "shape": "hare"
+  },
+  "name_pattern": "PLACEHOLDER: %s x %s",
+  "traits": [
+    {
+      "id": "speed",
+      "name": "PLACEHOLDER: Speed",
+      "higher_is_better": true
+    },
+    {
+      "id": "strength",
+      "name": "PLACEHOLDER: Strength",
+      "higher_is_better": true
+    },
+    {
+      "id": "upkeep",
+      "name": "PLACEHOLDER: Upkeep",
+      "higher_is_better": false
+    },
+    {
+      "id": "appetite",
+      "name": "PLACEHOLDER: Appetite",
+      "higher_is_better": false
+    },
+    {
+      "id": "hardiness",
+      "name": "PLACEHOLDER: Hardiness",
+      "higher_is_better": true
+    },
+    {
+      "id": "focus",
+      "name": "PLACEHOLDER: Focus",
+      "higher_is_better": true
+    }
+  ],
+  "new_traits": [
+    {
+      "id": "maker_ear",
+      "name": "PLACEHOLDER: Maker's ear",
+      "weight": 3,
+      "line": "PLACEHOLDER: It turns toward its maker's voice before anyone else speaks."
+    },
+    {
+      "id": "stitched_coat",
+      "name": "PLACEHOLDER: Stitched coat",
+      "weight": 2,
+      "line": "PLACEHOLDER: Its coat shows the maker's stitches in a pattern neither parent had."
+    },
+    {
+      "id": "night_eyes",
+      "name": "PLACEHOLDER: Night eyes",
+      "weight": 1,
+      "line": "PLACEHOLDER: Its eyes catch light in the dark in a way neither parent showed."
+    }
+  ],
+  "species_traits": {
+    "hearth_hound": {
+      "speed": 6,
+      "strength": 7,
+      "upkeep": 4,
+      "appetite": 6,
+      "hardiness": 7,
+      "focus": 5
+    },
+    "bramble_cat": {
+      "speed": 9,
+      "strength": 4,
+      "upkeep": 3,
+      "appetite": 4,
+      "hardiness": 5,
+      "focus": 8
+    },
+    "mire_troll": {
+      "speed": 3,
+      "strength": 10,
+      "upkeep": 8,
+      "appetite": 9,
+      "hardiness": 9,
+      "focus": 3
+    },
+    "reed_wisp": {
+      "speed": 8,
+      "strength": 2,
+      "upkeep": 2,
+      "appetite": 2,
+      "hardiness": 3,
+      "focus": 9
+    },
+    "ember_stag": {
+      "speed": 7,
+      "strength": 6,
+      "upkeep": 6,
+      "appetite": 5,
+      "hardiness": 6,
+      "focus": 7
+    },
+    "old_stone_boar": {
+      "speed": 2,
+      "strength": 9,
+      "upkeep": 7,
+      "appetite": 8,
+      "hardiness": 10,
+      "focus": 4
+    }
+  },
+  "lines": {
+    "success_line": "PLACEHOLDER: The two pets accept the pairing. A created hybrid animal is made.",
+    "hybrid_made_line": "PLACEHOLDER: Created hybrid animal: %s. Parents: %s.",
+    "no_pair_pets_line": "PLACEHOLDER: Choose two pets to pair.",
+    "same_pet_line": "PLACEHOLDER: Choose two different pets to pair.",
+    "not_owned_line": "PLACEHOLDER: You do not own that pet.",
+    "not_at_house_line": "PLACEHOLDER: Both pets must be kept at home at the pet house to pair.",
+    "actor_too_far_line": "PLACEHOLDER: You are too far from the pet house to pair pets.",
+    "hybrid_parent_line": "PLACEHOLDER: A created hybrid cannot be paired. Hybrids are made by craft, not by pairing hybrids.",
+    "pet_cooldown_line": "PLACEHOLDER: That pet was paired too recently. Wait for the pairing cooldown.",
+    "pair_cooldown_line": "PLACEHOLDER: A hybrid was already made from this pair too recently. Wait for the pair cooldown.",
+    "bloodline_limit_line": "PLACEHOLDER: This bloodline already holds its limit of hybrids.",
+    "cost_line": "PLACEHOLDER: The pairing cost is not met.",
+    "no_shop_line": "PLACEHOLDER: The server owns the pairing cost."
+  }
+}

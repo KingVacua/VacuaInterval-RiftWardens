@@ -78,6 +78,11 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"take it on the arm",
 		"press beats hold",
 		"game/fight/awareness.json",
+		"Pair Pets",
+		"created hybrid animal",
+		"made by craft",
+		"pairing cost",
+		"game/world/hybrids.json",
 	]:
 		if plain.find(phrase) < 0:
 			fail.call("the in-game manual does not cover the topic: " + phrase)
@@ -115,6 +120,11 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"take it on the arm",
 		"press beats hold",
 		"game/fight/awareness.json",
+		"Pair Pets",
+		"created hybrid animal",
+		"made by craft",
+		"pairing cost",
+		"game/world/hybrids.json",
 	]:
 		if doc.find(phrase) < 0:
 			fail.call("docs/manual.md is missing the manual phrase: " + phrase)
