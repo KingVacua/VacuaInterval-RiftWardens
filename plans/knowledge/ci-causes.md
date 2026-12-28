@@ -93,3 +93,9 @@ them from returning.
 | ID | Cause | Prevention rule | Check |
 | --- | --- | --- | --- |
 | CI-8 | A creature entry could lose a required field, point at a map that does not exist, use a tier outside the six, or let a rare tier appear at a common rate without a blocking check catching it. | Keep the six intelligence tiers in exact order, match them to the pet intelligence ranks, validate every field and habitat on world load, and reject rare appearance rates or a farmable ancient beast in the blocking check. | `game/tests/creatures_check.gd`, `.github/workflows/godot.yml` |
+
+## Weapon parts guard
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| WH-1 | The part loader accepted a slot with 1 to 32 options, inverted enhance chance bounds, a five-step hardening limit, an unseeded RNG after setup, and pipe or equals signs in part ids that let two different part sets share one canonical string and weapon id. | Refuse a part slot unless it has exactly five options, refuse separators in ids, keep chance_min at or below chance_max inside 0 to 100, cap max_steps at four, seed the RNG at setup before any roll, and keep a blocking check that prints one line per rule plus `WEAPON CHECK OK (N rules, M weapons)`. Lock it with a real break test that removes one head option and requires a non-zero exit and a restore pass. | `game/tests/weapon_hardening_check.gd`, `.github/workflows/godot.yml`, `scripts/weapon_breaks.py`, `tests/test_weapon_breaks.py` |

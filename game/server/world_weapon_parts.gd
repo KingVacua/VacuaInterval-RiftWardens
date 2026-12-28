@@ -11,6 +11,9 @@ extends RefCounted
 const CONFIG_PATH := "res://world/weapon_parts.json"
 const STATE_FIELD := "part_weapons"
 const MAX_FILE_BYTES := 524288
+const OPTIONS_PER_SLOT := 5
+const MAX_HARDEN_STEPS := 4
+const FORBIDDEN_ID_SEPARATORS := ["|", "="]
 const SLOT_ORDER := [
 	"head", "shaft", "guard", "grip", "pommel", "binding", "treatment",
 ]
@@ -127,7 +130,12 @@ func setup(path := CONFIG_PATH) -> bool:
 	_load_enhance(config.get("enhance", null))
 	_load_hardening(config.get("hardening", null))
 	_load_lines(config.get("lines", null))
-	return errors.is_empty()
+	if not errors.is_empty():
+		return false
+	if not seeded:
+		rng.randomize()
+		seeded = true
+	return true
 
 
 func _reset() -> void:
@@ -223,6 +231,9 @@ func _id(value: Variant, label: String) -> String:
 	for bad: String in FORBIDDEN_ID_PARTS:
 		if low.find(bad) >= 0:
 			errors.append(label + " id may not name a gun or a car: " + text)
+	for bad_sep: String in FORBIDDEN_ID_SEPARATORS:
+		if text.find(bad_sep) >= 0:
+			errors.append(label + " id may not contain a pipe or equals sign: " + text)
 	return text
 
 
@@ -251,8 +262,8 @@ func _load_slots(raw: Variant) -> void:
 		_check_keys(slot_data, ["name", "options"], "weapon parts slot " + slot)
 		_placeholder(slot_data.get("name", null), "weapon parts slot name " + slot)
 		var raw_opts: Variant = slot_data.get("options", null)
-		if typeof(raw_opts) != TYPE_ARRAY or (raw_opts as Array).is_empty() or (raw_opts as Array).size() > 32:
-			errors.append("weapon parts slot needs 1 to 32 options: " + slot)
+		if typeof(raw_opts) != TYPE_ARRAY or (raw_opts as Array).size() != OPTIONS_PER_SLOT:
+			errors.append("weapon parts slot needs exactly " + str(OPTIONS_PER_SLOT) + " options: " + slot)
 			continue
 		var options: Dictionary = {}
 		var order: Array = []
@@ -315,6 +326,8 @@ func _load_enhance(raw: Variant) -> void:
 		clean[key] = _int_in_range(data.get(key, null), "weapon parts enhance " + key, 0, 100)
 	for key: String in ["success_quality_cost", "failure_quality_cost"]:
 		clean[key] = _int_in_range(data.get(key, null), "weapon parts enhance " + key, 0, 100)
+	if int(clean["chance_min"]) > int(clean["chance_max"]):
+		errors.append("weapon parts enhance chance_min must not exceed chance_max")
 	var raw_traits: Variant = data.get("traits", null)
 	if typeof(raw_traits) != TYPE_ARRAY or (raw_traits as Array).size() != REQUIRED_TRAITS.size():
 		errors.append("weapon parts enhance must list exactly the five traits")
@@ -394,7 +407,7 @@ func _load_hardening(raw: Variant) -> void:
 	var data: Dictionary = raw
 	_check_keys(data, HARDENING_KEYS, "weapon parts hardening")
 	var clean: Dictionary = {"note": _placeholder(data.get("note", null), "weapon parts hardening note")}
-	clean["max_steps"] = _int_in_range(data.get("max_steps", null), "weapon parts hardening max_steps", 1, 12)
+	clean["max_steps"] = _int_in_range(data.get("max_steps", null), "weapon parts hardening max_steps", 1, MAX_HARDEN_STEPS)
 	clean["quality_cost"] = _int_in_range(data.get("quality_cost", null), "weapon parts hardening quality_cost", 0, 100)
 	clean["chip_at"] = _int_in_range(data.get("chip_at", null), "weapon parts hardening chip_at", 1, 100)
 	clean["bend_at"] = _int_in_range(data.get("bend_at", null), "weapon parts hardening bend_at", 1, 100)
@@ -948,7 +961,9 @@ func _enhance_chance(state: Dictionary, target_quality: int) -> int:
 		+ (_skill_level(state) - 1) * int(cfg.get("skill_per_level", 5))
 		+ target_quality * int(cfg.get("quality_per_point", 2))
 	)
-	return clampi(chance, int(cfg.get("chance_min", 15)), int(cfg.get("chance_max", 95)))
+	var low := clampi(int(cfg.get("chance_min", 15)), 0, 100)
+	var high := clampi(int(cfg.get("chance_max", 95)), low, 100)
+	return clampi(chance, low, high)
 
 
 func enhance_weapon(character: Dictionary, payload: Dictionary, _now := 0.0) -> Dictionary:
@@ -976,6 +991,9 @@ func enhance_weapon(character: Dictionary, payload: Dictionary, _now := 0.0) -> 
 	if target_quality <= 0:
 		return _refuse(_line("no_quality"))
 	var chance := _enhance_chance(state, target_quality)
+	if not seeded:
+		rng.randomize()
+		seeded = true
 	var die := rng.randi_range(1, 100)
 	var success := die <= chance
 	var cfg: Dictionary = enhance_cfg
