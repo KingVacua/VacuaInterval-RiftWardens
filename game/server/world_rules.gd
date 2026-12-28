@@ -1038,7 +1038,7 @@ func advance_world(delta: float) -> bool:
 		if creatures.advance_encounters(party, players, encounter_env, delta, now_time, progress_config):
 			changed = true
 			save_all()
-	if pets != null and pets.advance_pets(party, _online_roles(), delta, now_time):
+	if pets != null and pets.advance_pets(party, _online_roles(), delta, now_time, _pet_owner_places()):
 		changed = true
 		save_all()
 	if magic != null and magic.advance_magic(party, now_time):
@@ -6139,6 +6139,25 @@ func _online_roles() -> Dictionary:
 		var role := String(p.get("role", ""))
 		if not role.is_empty():
 			out[role] = true
+	return out
+
+
+## The server-owned map and tile of every online player, keyed by role, so the
+## pet time-together rule never reads a client number.
+func _pet_owner_places() -> Dictionary:
+	var out: Dictionary = {}
+	for pname: String in players:
+		var p: Dictionary = players[pname]
+		if not bool(p.get("online", true)):
+			continue
+		var role := String(p.get("role", ""))
+		if role.is_empty():
+			continue
+		out[role] = {
+			"map": _map_of_player(pname),
+			"x": int(p.get("x", 0)),
+			"y": int(p.get("y", 0)),
+		}
 	return out
 
 

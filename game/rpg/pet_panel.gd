@@ -831,6 +831,14 @@ func _build_pets_tab() -> void:
 	_add_line("Trust: " + _plain(String(chosen.get("loyalty_word", ""))), 15, "TrustLine")
 	_add_line(String(chosen.get("loyalty_line", "")), 15, "LoyaltyLine")
 	_add_line(String(chosen.get("bond_line", "")), 15, "BondLine")
+	var time_line := String(chosen.get("time_together_line", ""))
+	if time_line.is_empty():
+		var gain_l := int(chosen.get("time_gain_loyalty", 0))
+		var gain_b := int(chosen.get("time_gain_bond", 0))
+		if gain_l > 0 or gain_b > 0:
+			time_line = "Time together: loyalty up %d, bond up %d." % [gain_l, gain_b]
+	if not time_line.is_empty():
+		_add_line(_plain(time_line), 14, "TimeTogetherLine")
 	_add_line("State: " + _plain(String(chosen.get("state_word", ""))), 15, "StateLine")
 	_add_line(
 		"Stray timer: %s seconds away." % str(float(chosen.get("away_seconds", 0.0))),

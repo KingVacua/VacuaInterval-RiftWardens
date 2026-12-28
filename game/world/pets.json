@@ -406,5 +406,15 @@
     "too_far_line": "PLACEHOLDER: You are too far from the pet house to feed it.",
     "strayed_line": "PLACEHOLDER: Your pet has strayed too far to feed. Catch it first.",
     "max_line": "PLACEHOLDER: Your pet is already full and content."
+  },
+  "time_together": {
+    "note": "PLACEHOLDER: Time together tuning for Jermont. The server owns the clock, the map check and the distance check. Seconds per step is the real-time gap between small gains. The hourly cap is per pet and limits how much a player can gain by sitting still. Only a pet at home or wandering, near its online owner on the same map, gains anything. A strayed pet or a captured pet gains nothing.",
+    "seconds_per_step": 30.0,
+    "loyalty_per_step": 1,
+    "bond_per_step": 1,
+    "max_loyalty_per_hour": 4,
+    "max_bond_per_hour": 2,
+    "near_tiles": 3,
+    "time_together_line": "PLACEHOLDER: Time together: loyalty up %d, bond up %d."
   }
 }

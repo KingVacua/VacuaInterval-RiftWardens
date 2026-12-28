@@ -592,6 +592,32 @@ jobs:
             exit 1
           fi
           echo "The pet panel feeds and disciplines a pet with a fake server, disables the action while running, requires confirm for trust loss, and shows a short message without value change on each failure."
+      - name: Pet time together check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/pet_time_together_check.gd > pet_time_together.log 2>&1
+          code=$?
+          set -e
+          cat pet_time_together.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Pet time together check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "PET TIME TOGETHER OK" pet_time_together.log; then
+            echo "::error title=Pet time together check failed::the log has no PET TIME TOGETHER OK"
+            exit 1
+          fi
+          if grep -q "PET TIME TOGETHER CASE .*: FAIL" pet_time_together.log; then
+            echo "::error title=Pet time together check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" pet_time_together.log; then
+            echo "::error title=Pet time together check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Time together raises loyalty and bond near the owner, the hourly cap holds, a strayed or far or captured pet gains nothing, and the panel shows the short server line and amounts."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |
