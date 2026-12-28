@@ -188,6 +188,32 @@ Close it with Escape, `B`, or the Close button.
   data for Jermont to tune in game/world/creatures.json. Pet feeding, loyalty
   loss and taming numbers are placeholders in game/world/pets.json.
 
+## Making, enhancing and hardening weapons
+
+- Weapons are made from seven parts: head, shaft or haft, guard, grip, pommel
+  or counterweight, binding, and treatment. Every part carries a material, a
+  mass, a hardness, a flexibility, a length, a balance point and a finish.
+- The same parts always make the same weapon with the same stable id and the
+  same stats. Swap any one part and you get a different weapon. Its play stats
+  come from the parts: reach, weight, balance, damage by cutting, bashing and
+  piercing, armour piercing, durability, swing speed, recovery and how hard it
+  is to control. Two weapons of the same kind from different parts read
+  differently in play.
+- Enhancing adds one trait to an existing weapon: sharper edge, heavier head,
+  longer reach, better grip or hardened spine. Each attempt can fail and can
+  cost some part quality, so a weapon keeps a history of its tries and
+  results. A failed try never removes the base weapon; it stays usable.
+- Hardening is a heat and quench step. It can raise hardness and lower
+  flexibility, or lower hardness and raise flexibility. That is a real
+  trade-off: a too-hard blade chips, and a too-soft blade bends. The weapon
+  stats show the hardness, flexibility, chip risk and bend risk, and the
+  result line tells you when a blade chips or bends.
+- No making, enhancing or hardening step needs magic. Magic is the hardest
+  knowledge to gain in the game, and a player can work every weapon step
+  without it. Guns are not made or improved here.
+- All weapon part names, materials, finishes, messages and balance numbers are
+  PLACEHOLDER: data for Jermont to tune in game/world/weapon_parts.json.
+
 ## Magic
 
 - Magic is the hardest knowledge in the game. No starting character knows any

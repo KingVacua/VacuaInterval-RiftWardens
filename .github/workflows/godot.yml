@@ -518,6 +518,28 @@ jobs:
             exit 1
           fi
           echo "Six intelligence tiers, every creature field, every habitat map, rare rates, awareness reads, saved records and the ancient beast limit hold."
+      - name: Weapon parts check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/weapon_parts_check.gd > weapon_parts.log 2>&1
+          code=$?
+          set -e
+          cat weapon_parts.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Weapon parts check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "WEAPON PARTS OK" weapon_parts.log; then
+            echo "::error title=Weapon parts check failed::the log has no WEAPON PARTS OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" weapon_parts.log; then
+            echo "::error title=Weapon parts check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Seven part slots, stable weapon ids, 5,000 distinct builds, enhancement history, failed enhance safety, hardening chip and bend trade-offs, and no gun or car in the crafting tree hold."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |
