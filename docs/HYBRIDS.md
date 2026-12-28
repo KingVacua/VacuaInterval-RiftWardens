@@ -24,10 +24,12 @@ created hybrid animals in Unacceptable Online.
   `pet_pair` with `pet_a` and `pet_b`; it only shows the server answer. The My
   Pets tab shows each parent line, each trait line with its plain effect line,
   the new trait effect line and any current threat read.
-- `game/tests/hybrid_check.gd` and `game/tests/hybrid_play_check.gd`: the
-  blocking headless checks for pairing and for trait effects in play.
+- `game/tests/hybrid_check.gd`, `game/tests/hybrid_play_check.gd` and
+  `game/tests/hybrid_play_values_check.gd`: the blocking headless checks for
+  pairing, trait effects in play and every value in the play block.
 - `docs/manual.md` and `game/controls/manual_text.gd`: the player manual.
-- `.github/workflows/godot.yml`: the blocking Hybrid check step.
+- `.github/workflows/godot.yml`: the blocking Hybrid check, Hybrid play check
+  and Hybrid play values check steps.
 
 The existing `game/world/creatures.json` and `game/world/pets.json` values are
 not changed. Created hybrids use the existing `hybrid` intelligence rank from
@@ -120,6 +122,60 @@ and join the inherited list when `trait_count` is raised to 5 or 6. The pet
 panel shows every inherited trait and the new trait with the exact effect line
 and server numbers, so the player sees the same math the server uses.
 
+## Play value coverage
+
+Every numeric and enum value in the `play` block has a row in
+`game/tests/hybrid_play_values_check.gd`. The check reads the keys from the
+file, sets one value at a time in an in-memory test copy at its floor and its
+ceiling, and runs the real server action twice. A value that does not move the
+outcome in the expected direction fails and prints the value name.
+
+| Play value | Floor -> ceiling used by the check | What it changes |
+| --- | --- | --- |
+| `speed_step_seconds_saved_per_point` | 0 -> 3 | Seconds saved per step for each speed point; more saves more time. |
+| `speed_step_seconds_floor` | 5 -> 25 | Lowest seconds per step; a higher floor slows steps. |
+| `strength_catch_chance_per_point` | 0 -> 5 | Catch chance removed per strength point; more lowers the chance. |
+| `strength_catch_chance_floor` | 0 -> 25 | Lowest catch chance; a higher floor raises a very low chance. |
+| `upkeep_call_cost_saved_per_point` | 0 -> 3 | Call-back loyalty saved per upkeep point; more lowers the cost. |
+| `appetite_baseline` | 0 -> 10 | Appetite value where feed bonuses start; a higher baseline gives more feed gain. |
+| `appetite_feed_loyalty_bonus_per_point` | 0 -> 2 | Feed loyalty added per point below the baseline. |
+| `appetite_feed_bond_bonus_every_points` | 1 -> 6 | Points below the baseline for one bonus bond; a higher step gives fewer bonus bond. |
+| `hardiness_hit_reduction_percent_per_point` | 0 -> 10 | Hit loss reduction per hardiness point; more lowers the loss. |
+| `hardiness_hit_reduction_max_percent` | 0 -> 50 | Cap on hit loss reduction; a higher cap lowers the loss when the cap binds. |
+| `focus_notice_chance_at` | 0 -> 100 | Awareness chance needed to answer a threat; a higher gate changes the high action from fight to ignore. |
+| `focus_awareness_middle_at` | 20 -> 42 | Chance for the middle band; a higher gate lowers a middle threat to low. |
+| `focus_awareness_high_at` | 40 -> 60 | Chance for the high band; a higher gate lowers a high threat to middle. |
+| `focus_notice_seconds_base` | 0 -> 100 | Base notice seconds; more makes notice later. |
+| `focus_notice_seconds_saved_per_point` | 0 -> 5 | Notice seconds saved per focus point; more makes notice earlier. |
+| `focus_notice_seconds_floor` | 0 -> 50 | Lowest notice seconds; a higher floor makes notice later. |
+| `focus_low_action` | `ignore` -> `flee` | Action in the low band; flee leaves home, ignore stays. |
+| `focus_middle_action` | `ignore` -> `flee` | Action in the middle band; flee leaves home, ignore stays. |
+| `focus_high_action` | `flee` -> `fight` | Action in the high band; fight holds home, flee leaves. |
+| `stitched_coat_feed_bond_bonus` | 0 -> 3 | Extra bond from each feed for a stitched coat hybrid. |
+| `night_eyes_focus_bonus` | 0 -> 5 | Extra focus in dusk or dark for a night eyes hybrid; more makes notice earlier. |
+
+The check prints one coverage line per value, for example:
+
+```
+HYBRID PLAY VALUES COVER speed_step_seconds_saved_per_point 0.0 -> 3.0 : loyalty_gain=0 bond_gain=0 -> loyalty_gain=2 bond_gain=2 : PASS
+```
+
+How to read a failure:
+
+- `COVER <value> ... : FAIL` or `CASE play value <value> changes play: FAIL`
+  names the value and shows the floor outcome, ceiling outcome and expected
+direction. Tune or wire that value on the server play path; the repo data is
+never changed by the check.
+- `CASE self-break ... : FAIL` means the check could not catch a forced no-op.
+- `CASE hybrid playthrough ... : FAIL` means an inherited focus trait or the
+  maker's ear new trait no longer swings the end-to-end pet outcome, or the
+  control run with the trait removed did not restore it.
+
+The self-break case forces `stitched_coat_feed_bond_bonus` to its no-op floor in
+the test copy and proves the value check fails and names the value. It then
+restores the value and proves the check passes again. No number in
+`game/world/hybrids.json` is changed.
+
 ## View and saving
 
 Hybrid pairing records live in the character's saved pet state under
@@ -137,6 +193,7 @@ Run:
 ```
 godot --headless --path game --script res://tests/hybrid_check.gd
 godot --headless --path game --script res://tests/hybrid_play_check.gd
+godot --headless --path game --script res://tests/hybrid_play_values_check.gd
 ```
 
 The pairing check proves one valid pair makes exactly one hybrid with the
@@ -151,3 +208,10 @@ compared with a plain pet and its lower-trait parent in the same setup, each
 new trait effect fires, the panel rows match the server values, and a
 deliberately wrong expected value fails while the restored check passes. It
 prints `HYBRID PLAY CHECK OK` with the case and effect counts.
+
+The play values check proves every numeric and enum value in the `play` block
+is read by server code on a real play path, moves the outcome between its floor
+and ceiling, names any value that changes nothing, catches a forced no-op
+self-break, and proves a paired hybrid's inherited focus and maker's ear new
+trait swing an end-to-end pet outcome and restore when the trait is removed. It
+prints `HYBRID PLAY VALUES OK` with the value and case counts.

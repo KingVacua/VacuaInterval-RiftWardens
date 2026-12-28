@@ -670,6 +670,36 @@ jobs:
             exit 1
           fi
           echo "Each inherited hybrid trait changes real server behaviour against a plain pet and its lower-trait parent, each new trait effect fires, the panel shows effect rows matching server values, and a broken expected value fails then restores."
+      - name: Hybrid play values check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/hybrid_play_values_check.gd > hybrid_play_values.log 2>&1
+          code=$?
+          set -e
+          cat hybrid_play_values.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Hybrid play values check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "HYBRID PLAY VALUES OK" hybrid_play_values.log; then
+            echo "::error title=Hybrid play values check failed::the log has no HYBRID PLAY VALUES OK"
+            exit 1
+          fi
+          if grep -q "HYBRID PLAY VALUES COVER .*: FAIL" hybrid_play_values.log; then
+            echo "::error title=Hybrid play values check failed::a play value moved nothing"
+            exit 1
+          fi
+          if grep -q "HYBRID PLAY VALUES CASE .*: FAIL" hybrid_play_values.log; then
+            echo "::error title=Hybrid play values check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" hybrid_play_values.log; then
+            echo "::error title=Hybrid play values check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Every numeric and enum value in the play block is read on a real server action path, moves the outcome between floor and ceiling, fails by name when made a no-op, and the hybrid playthrough swings then restores with the trait removed."
       - name: Session playthrough check (blocking)
         shell: bash
         run: |
