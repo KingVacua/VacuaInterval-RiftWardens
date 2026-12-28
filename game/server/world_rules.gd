@@ -49,6 +49,7 @@ const WorldTraining := preload("res://server/world_training.gd")
 const WorldWeapons := preload("res://server/world_weapons.gd")
 const WorldWeaponParts := preload("res://server/world_weapon_parts.gd")
 const WorldPets := preload("res://server/world_pets.gd")
+const WorldHybrids := preload("res://server/world_hybrids.gd")
 const WorldMagic := preload("res://server/world_magic.gd")
 
 const MAX_PLAYERS := 4
@@ -463,6 +464,10 @@ var part_weapons_path := WorldWeaponParts.CONFIG_PATH
 var pets
 ## The pets data path; tests can point it at a temporary file.
 var pets_path := WorldPets.CONFIG_PATH
+## Server-owned pet pairing and created hybrids from game/world/hybrids.json.
+var hybrids
+## The hybrids data path; tests can point it at a temporary file.
+var hybrids_path := WorldHybrids.CONFIG_PATH
 ## Server-owned magic ways, study, proofs, ranks, prices and effects from
 ## game/world/magic.json.
 var magic
@@ -634,6 +639,9 @@ func start(path: String, save_path := "") -> bool:
 	pets = WorldPets.new()
 	if not pets.setup(maps.get(WILD_MAP, map), pets_path):
 		return _config_failure("pets.json", pets_path, pets.errors)
+	hybrids = WorldHybrids.new()
+	if not hybrids.setup(pets, hybrids_path):
+		return _config_failure("hybrids.json", hybrids_path, hybrids.errors)
 	magic = WorldMagic.new()
 	if not magic.setup(areas, maps, interactives, trade, items, magic_path):
 		return _config_failure("magic.json", magic_path, magic.errors)
@@ -889,6 +897,15 @@ func view(name: String) -> Dictionary:
 			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
 			now_time,
 			_online_roles()
+		)
+	if hybrids != null:
+		pet_facts = hybrids.attach_view(
+			pet_facts,
+			character,
+			player_map,
+			Vector2i(int(p.get("x", 0)), int(p.get("y", 0))),
+			wallet,
+			WorldShop.currency_name(shop_config)
 		)
 	var magic_facts: Dictionary = {}
 	if magic != null:
@@ -2033,6 +2050,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _pet_action(name, payload, "feed")
 		"pet_hit", "hit_pet":
 			answer = _pet_action(name, payload, "hit")
+		"pet_pair", "pair_pets", "pet_hybrid":
+			answer = _pet_action(name, payload, "pair")
 		"magic", "magic_view", "magic_list":
 			answer = _magic(name)
 		"magic_way", "magic_discover", "magic_ask_teacher", "magic_read_text":
@@ -6239,6 +6258,8 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 	var map_id := _map_of_player(name)
 	var tile := Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
 	var pet_id := String(payload.get("pet", payload.get("pet_id", payload.get("id", ""))))
+	var pet_a := String(payload.get("pet_a", payload.get("a", "")))
+	var pet_b := String(payload.get("pet_b", payload.get("b", "")))
 	var species_id := String(payload.get("species", payload.get("creature", "")))
 	var approach := String(payload.get("approach", ""))
 	var result: Dictionary = {}
@@ -6259,6 +6280,12 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 			result = pets.feed_pet(character, pet_id, map_id, tile, now_time)
 		"hit":
 			result = pets.hit_pet(character, pet_id, now_time)
+		"pair":
+			if hybrids == null:
+				return _no_change(name, "the server owns the hybrids")
+			result = hybrids.pair(
+				character, name, role, map_id, tile, pet_a, pet_b, now_time, shop.wallet_of(name), shop
+			)
 		_:
 			return _no_change(name, "no such pet action")
 	var line := String(result.get("line", ""))

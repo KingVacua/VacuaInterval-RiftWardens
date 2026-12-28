@@ -94,6 +94,12 @@ them from returning.
 | --- | --- | --- | --- |
 | CI-8 | A creature entry could lose a required field, point at a map that does not exist, use a tier outside the six, or let a rare tier appear at a common rate without a blocking check catching it. | Keep the six intelligence tiers in exact order, match them to the pet intelligence ranks, validate every field and habitat on world load, and reject rare appearance rates or a farmable ancient beast in the blocking check. | `game/tests/creatures_check.gd`, `.github/workflows/godot.yml` |
 
+## Pet hybrid pairing guard
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| HY-1 | The six-tier creature ladder had a created hybrid tier, but nothing in the game made a hybrid, so the player could meet a tier that never existed. | Keep one server-owned pairing rule in `game/server/world_hybrids.gd` and placeholder tuning in `game/world/hybrids.json`. Pair two owned pets kept at home at the pet house. Refuse with a plain line for every reason: not owned, not at the pet house, pet paired inside cooldown, pair made a hybrid inside cooldown, a hybrid itself, bloodline limit, or cost not met. Charge the wallet only on success. Build the name from the parents, record a parent on every line of the hybrid data, take the higher parent value where higher helps and the lower where lower helps, and add one new trait neither parent has. Tame created hybrids by the maker's method with a maker bonus and the normal path for anyone else. Never pair hybrids. | `game/tests/hybrid_check.gd`, `.github/workflows/godot.yml` Hybrid check (blocking) |
+
 ## Weapon parts guard
 
 | ID | Cause | Prevention rule | Check |

@@ -618,6 +618,32 @@ jobs:
             exit 1
           fi
           echo "Time together raises loyalty and bond near the owner, the hourly cap holds, a strayed or far or captured pet gains nothing, and the panel shows the short server line and amounts."
+      - name: Hybrid check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/hybrid_check.gd > hybrid.log 2>&1
+          code=$?
+          set -e
+          cat hybrid.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Hybrid check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "HYBRID CHECK OK" hybrid.log; then
+            echo "::error title=Hybrid check failed::the log has no HYBRID CHECK OK"
+            exit 1
+          fi
+          if grep -q "HYBRID CHECK CASE .*: FAIL" hybrid.log; then
+            echo "::error title=Hybrid check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" hybrid.log; then
+            echo "::error title=Hybrid check found a script error::see the step log"
+            exit 1
+          fi
+          echo "Pet pairing makes exactly one created hybrid with stated inheritance, every refusal reason fires, cost must be paid, both cooldowns hold, the maker tames easier, and a broken expected value fails then restores."
       - name: Session playthrough check (blocking)
         shell: bash
         run: |

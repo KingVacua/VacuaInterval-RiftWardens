@@ -12,9 +12,10 @@ signal action_sent(action: String, payload: Dictionary)
 ## and the server answer comes back in the view.
 
 const UiStyle := preload("res://controls/ui_style.gd")
-const TAB_NAMES := ["pets", "tame", "capture", "strays"]
+const TAB_NAMES := ["pets", "pair", "tame", "capture", "strays"]
 const TAB_LABELS := {
 	"pets": "My Pets",
+	"pair": "Pair Pets",
 	"tame": "Tame",
 	"capture": "Capture",
 	"strays": "Catch Stray",
@@ -42,6 +43,8 @@ var _species := ""
 var _approach := ""
 var _stray := ""
 var _pet := ""
+var _pair_a := ""
+var _pair_b := ""
 var _section_nodes: Dictionary = {}
 var _option_nodes: Dictionary = {}
 var _action_buttons: Dictionary = {}
@@ -271,6 +274,19 @@ func set_approach(approach_id: String) -> bool:
 	if not approach_ids().has(approach_id):
 		return false
 	_approach = approach_id
+	refresh()
+	return true
+
+
+func select_pair(first_id: String, second_id: String) -> bool:
+	var ids: Array = []
+	for raw: Variant in _pets_view.get("pets", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			ids.append(String((raw as Dictionary).get("id", "")))
+	if not ids.has(first_id) or not ids.has(second_id):
+		return false
+	_pair_a = first_id
+	_pair_b = second_id
 	refresh()
 	return true
 
@@ -566,7 +582,7 @@ func refresh() -> void:
 	if not _built or not is_node_ready():
 		return
 	_ensure_selections()
-	var signature := JSON.stringify([_pets_view, _server_line, _feedback, _pending_action, _confirm_action, _tab, _species, _approach, _stray, _pet])
+	var signature := JSON.stringify([_pets_view, _server_line, _feedback, _pending_action, _confirm_action, _tab, _species, _approach, _stray, _pet, _pair_a, _pair_b])
 	if signature == _signature and _content.get_child_count() != 0:
 		return
 	_signature = signature
@@ -583,6 +599,8 @@ func refresh() -> void:
 	match _tab:
 		"pets":
 			_build_pets_tab()
+		"pair":
+			_build_pair_tab()
 		"tame":
 			_build_tame_tab()
 		"capture":
@@ -647,6 +665,14 @@ func _ensure_selections() -> void:
 		_pet = ""
 	elif not pet_ids.has(_pet):
 		_pet = String(pet_ids[0])
+	if pet_ids.is_empty():
+		_pair_a = ""
+		_pair_b = ""
+	else:
+		if not pet_ids.has(_pair_a):
+			_pair_a = String(pet_ids[0])
+		if not pet_ids.has(_pair_b):
+			_pair_b = String(pet_ids[1]) if pet_ids.size() > 1 else String(pet_ids[0])
 
 
 func _add_heading(text: String, size: int = 18) -> Label:
@@ -714,6 +740,10 @@ func _on_option_selected(index: int, key: String) -> void:
 		"pet":
 			_pet = picked
 			_confirm_action = ""
+		"pair_a":
+			_pair_a = picked
+		"pair_b":
+			_pair_b = picked
 	refresh()
 
 
@@ -848,6 +878,15 @@ func _build_pets_tab() -> void:
 	var species_row := _species_row(String(chosen.get("species", "")))
 	if not species_row.is_empty():
 		_add_line(_plain(String(species_row.get("behaviour", ""))), 14)
+	if bool(chosen.get("hybrid", false)):
+		_add_line("Created hybrid animal, made by %s." % _plain(String(chosen.get("maker", ""))), 15, "HybridLine")
+		for raw_parent: Variant in chosen.get("parent_lines", []):
+			_add_line(_plain(String(raw_parent)), 14, "HybridParentLine")
+		for raw_trait: Variant in chosen.get("trait_lines", []):
+			_add_line(_plain(String(raw_trait)), 14, "HybridTraitLine")
+		var new_line := _plain(String(chosen.get("new_trait_line", "")))
+		if not new_line.is_empty():
+			_add_line(new_line, 14, "HybridNewTraitLine")
 	var busy := not _pending_action.is_empty()
 	var confirming := _confirm_action == "pet_hit"
 	_add_action_button("pet_feed", "Feed this pet", busy or confirming, _on_feed_pressed)
@@ -862,6 +901,67 @@ func _build_pets_tab() -> void:
 	_add_action_button("pet_call", "Call this pet back", busy, _on_call_pet)
 	if _action_buttons.has("pet_call"):
 		(_action_buttons["pet_call"] as Button).disabled = busy or String(chosen.get("state", "home")) == "home"
+
+
+func _build_pair_tab() -> void:
+	_add_heading("Pair two pets at the pet house", 18)
+	var raw_pairing: Variant = _pets_view.get("pairing", {})
+	var pairing: Dictionary = raw_pairing if typeof(raw_pairing) == TYPE_DICTIONARY else {}
+	_add_line("Pair two pets you own and keep at home to make one created hybrid animal. The server decides the result.", 14, "PairHintLine")
+	if not pairing.is_empty():
+		_add_line(
+			"Cost: %d %s. Pairing cooldown: %s seconds. Pair cooldown: %s seconds. Bloodline limit: %d."
+			% [
+				int(pairing.get("cost", 0)),
+				_plain(String(pairing.get("cost_currency", ""))),
+				str(float(pairing.get("pairing_cooldown_seconds", 0.0))),
+				str(float(pairing.get("pair_hybrid_cooldown_seconds", 0.0))),
+				int(pairing.get("bloodline_limit", 0)),
+			],
+			14,
+			"PairCostLine"
+		)
+		_add_line(_plain(String(pairing.get("rule_line", ""))), 14, "PairRuleLine")
+		_add_line("A created hybrid cannot be paired with another pet. Hybrids come from pairing two other pets.", 14, "PairHybridRuleLine")
+		if not bool(pairing.get("at_house", false)):
+			_add_line("You are too far from the pet house to pair pets.", 14, "PairFarLine")
+	var pets: Array = _pets_view.get("pets", [])
+	if pets.size() < 2:
+		_add_line("You need two pets you own at the pet house to pair.", 15, "PairFewPetsLine")
+		return
+	var entries: Array = []
+	for raw: Variant in pets:
+		var row: Dictionary = raw
+		var suffix := " (hybrid)" if bool(row.get("hybrid", false)) else ""
+		entries.append(
+			{
+				"id": String(row.get("id", "")),
+				"text": "%s — %s%s" % [_plain(String(row.get("name", ""))), _plain(String(row.get("intelligence_name", ""))), suffix],
+			}
+		)
+	_add_option_row("pair_a", "First pet", entries, _pair_a)
+	_add_option_row("pair_b", "Second pet", entries, _pair_b)
+	var chosen_a := _find_own_pet(_pets_view, _pair_a)
+	var chosen_b := _find_own_pet(_pets_view, _pair_b)
+	if not chosen_a.is_empty():
+		_add_line(
+			"First: %s, %s." % [_plain(String(chosen_a.get("name", ""))), _plain(String(chosen_a.get("state_word", "")))],
+			15,
+			"PairFirstLine"
+		)
+	if not chosen_b.is_empty():
+		_add_line(
+			"Second: %s, %s." % [_plain(String(chosen_b.get("name", ""))), _plain(String(chosen_b.get("state_word", "")))],
+			15,
+			"PairSecondLine"
+		)
+	if bool(chosen_a.get("hybrid", false)) or bool(chosen_b.get("hybrid", false)):
+		_add_line("A created hybrid cannot be paired. Hybrids are made by craft, not by pairing hybrids.", 15, "PairHybridRefusalLine")
+	_add_action_button("pet_pair", "Pair these pets", false, _on_pair)
+
+
+func _on_pair() -> void:
+	_send("pet_pair", {"pet_a": _pair_a, "pet_b": _pair_b})
 
 
 func _build_tame_tab() -> void:
