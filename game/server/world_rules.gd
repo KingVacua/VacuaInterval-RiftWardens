@@ -6270,7 +6270,10 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 	var result: Dictionary = {}
 	match kind:
 		"tame":
-			result = pets.tame(character, map_id, tile, species_id, approach, now_time, name, role)
+			var familiar_id := String(payload.get("familiar", ""))
+			if familiar_id.is_empty():
+				familiar_id = pet_id
+			result = pets.tame(character, map_id, tile, species_id, approach, now_time, name, role, {}, familiar_id)
 		"capture":
 			result = pets.capture_wild(character, map_id, tile, species_id, approach, now_time, name, role)
 		"catch":

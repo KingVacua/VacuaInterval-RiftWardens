@@ -70,7 +70,7 @@ static func run(root: Node, fail: Callable) -> void:
 	# Tame tab: choosing the right creature and a wrong approach sends the tame action.
 	panel.set_tab("tame")
 	panel.select_species("hearth_hound")
-	panel.set_approach("quiet")
+	panel.set_approach("track_follow")
 	await root.get_tree().process_frame
 	var tame_text: String = panel.panel_text()
 	for phrase: String in ["Tame a creature", "Hearth Hound", "Approach", "Tame with this approach"]:
@@ -88,11 +88,11 @@ static func run(root: Node, fail: Callable) -> void:
 			fail.call("the tame button did not send pet_tame: " + str(sent))
 		else:
 			var payload: Dictionary = sent[0].get("payload", {})
-			if String(payload.get("species", "")) != "hearth_hound" or String(payload.get("approach", "")) != "quiet":
+			if String(payload.get("species", "")) != "hearth_hound" or String(payload.get("approach", "")) != "track_follow":
 				fail.call("the tame button sent the wrong choices: " + str(payload))
 	# The server answer comes back as a plain refusal line in the panel.
 	var seq := int(rules.players["Ash"].get("seq", 0)) + 1
-	var wrong_answer: Dictionary = rules.handle("Ash", "pet_tame", {"species": "hearth_hound", "approach": "quiet"}, seq)
+	var wrong_answer: Dictionary = rules.handle("Ash", "pet_tame", {"species": "hearth_hound", "approach": "track_follow"}, seq)
 	var refusal := String(wrong_answer.get("ignored", ""))
 	if refusal.is_empty():
 		fail.call("taming with the wrong approach gave no plain refusal from the server")

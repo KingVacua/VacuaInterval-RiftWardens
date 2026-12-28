@@ -397,6 +397,120 @@
     "trust_gain": 10,
     "max_trust": 100
   },
+  "taming_approaches": {
+    "note": "PLACEHOLDER: Four taming approaches, the intelligence tier rules and every new taming number for Jermont to rename and tune. Every number in this block is an untuned placeholder. The server owns every roll, gate, trust loss and wait. The creature's intelligence tier comes from game/world/creatures.json. A wrong approach refuses with a plain reason and changes nothing. A failed step lowers trust and makes the creature wait. A bonded familiar pet at home adds a bond chance bonus. Every failure wait uses failure_wait_seconds when it is longer than the step time.",
+    "tuning": {
+      "difficulty_chance_penalty": 3,
+      "bond_chance_divisor": 10,
+      "max_bond_chance_bonus": 20,
+      "failure_wait_seconds": 25.0
+    },
+    "approaches": [
+      {
+        "id": "slow_approach",
+        "name": "PLACEHOLDER: Slow approach",
+        "line": "PLACEHOLDER: Step closer only when the creature looks away.",
+        "good_for": "PLACEHOLDER: Normal creatures and steady monsters, with patience alone.",
+        "risk": "PLACEHOLDER: Moving too fast spooks the creature and costs trust.",
+        "difficulty": 1,
+        "chance_bonus": 8,
+        "risk_trust_loss_multiplier": 1,
+        "bond_bonus_per_point": 2
+      },
+      {
+        "id": "bait_wait",
+        "name": "PLACEHOLDER: Bait and wait",
+        "line": "PLACEHOLDER: Leave bait downwind and wait still.",
+        "good_for": "PLACEHOLDER: Hungry monsters and normal creatures that come to food.",
+        "risk": "PLACEHOLDER: The bait can draw the wrong attention and a failed try costs more trust.",
+        "difficulty": 2,
+        "chance_bonus": 10,
+        "risk_trust_loss_multiplier": 2,
+        "bond_bonus_per_point": 1
+      },
+      {
+        "id": "track_follow",
+        "name": "PLACEHOLDER: Track and follow",
+        "line": "PLACEHOLDER: Read the signs and follow at a safe distance.",
+        "good_for": "PLACEHOLDER: Cryptids and fabled creatures that keep to cover.",
+        "risk": "PLACEHOLDER: A long chase tires you and a failure scares the creature badly.",
+        "difficulty": 3,
+        "chance_bonus": 14,
+        "risk_trust_loss_multiplier": 3,
+        "bond_bonus_per_point": 2
+      },
+      {
+        "id": "familiar_lure",
+        "name": "PLACEHOLDER: Lure with a familiar creature or food",
+        "line": "PLACEHOLDER: Offer a familiar creature or the food this creature wants.",
+        "good_for": "PLACEHOLDER: Cryptids, fabled creatures, ancient beasts and created hybrids that want the right lure.",
+        "risk": "PLACEHOLDER: The lure must be right, and a failed try costs the most trust.",
+        "difficulty": 4,
+        "chance_bonus": 20,
+        "risk_trust_loss_multiplier": 4,
+        "bond_bonus_per_point": 3
+      }
+    ],
+    "tiers": [
+      {
+        "id": "normal",
+        "allowed": ["slow_approach", "bait_wait"],
+        "required_taming_level": 0,
+        "required_awareness_level": 0,
+        "reason": "PLACEHOLDER: Normal creatures tame with patience alone."
+      },
+      {
+        "id": "monster",
+        "allowed": ["bait_wait", "slow_approach"],
+        "required_taming_level": 0,
+        "required_awareness_level": 0,
+        "reason": "PLACEHOLDER: Monsters need bait and a steady approach."
+      },
+      {
+        "id": "cryptid",
+        "allowed": ["track_follow", "familiar_lure"],
+        "required_taming_level": 0,
+        "required_awareness_level": 0,
+        "reason": "PLACEHOLDER: Cryptids need tracking or the right lure and refuse the wrong approach."
+      },
+      {
+        "id": "fabled",
+        "allowed": ["track_follow", "familiar_lure"],
+        "required_taming_level": 0,
+        "required_awareness_level": 0,
+        "reason": "PLACEHOLDER: Fabled creatures need tracking or the right lure and refuse the wrong approach."
+      },
+      {
+        "id": "ancient",
+        "allowed": ["familiar_lure"],
+        "required_taming_level": 3,
+        "required_awareness_level": 3,
+        "reason": "PLACEHOLDER: Ancient beasts need the strongest approach and high awareness or taming skill."
+      },
+      {
+        "id": "hybrid",
+        "allowed": ["familiar_lure"],
+        "required_taming_level": 4,
+        "required_awareness_level": 4,
+        "reason": "PLACEHOLDER: Created hybrids need the strongest approach and high awareness or taming skill."
+      }
+    ],
+    "legacy_aliases": {
+      "lure": "slow_approach",
+      "maker_method": "familiar_lure"
+    },
+    "legacy_allow": {
+      "lure": ["normal"],
+      "maker_method": ["hybrid"]
+    },
+    "gate_exempt_approaches": ["maker_method"],
+    "awareness_skill": "guarding",
+    "unknown_approach_line": "PLACEHOLDER: That is not a taming approach.",
+    "wrong_approach_line": "PLACEHOLDER: %s is wrong for a %s. %s",
+    "gate_refusal_line": "PLACEHOLDER: %s needs high awareness or taming skill to tame a %s. Pick the strongest approach and raise your awareness or taming skill.",
+    "familiar_missing_line": "PLACEHOLDER: That familiar pet is not yours.",
+    "familiar_home_line": "PLACEHOLDER: Your familiar pet must be at home in the pet house."
+  },
   "feed": {
     "loyalty_gain": 8,
     "bond_gain": 3,

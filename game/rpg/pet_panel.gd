@@ -41,6 +41,7 @@ var _active := false
 var _signature := ""
 var _species := ""
 var _approach := ""
+var _familiar := ""
 var _stray := ""
 var _pet := ""
 var _pair_a := ""
@@ -237,10 +238,15 @@ func species_ids() -> Array:
 
 func approach_ids() -> Array:
 	var out: Array = []
-	for raw: Variant in _pets_view.get("strategies", []):
+	for raw: Variant in _approach_source():
 		if typeof(raw) == TYPE_DICTIONARY:
 			out.append(String((raw as Dictionary).get("id", "")))
 	return out
+
+
+func _approach_source() -> Array:
+	var raw: Variant = _pets_view.get("taming_approaches", []) if _tab == "tame" else _pets_view.get("strategies", [])
+	return raw if typeof(raw) == TYPE_ARRAY else []
 
 
 func select_species(species_id: String) -> bool:
@@ -668,11 +674,14 @@ func _ensure_selections() -> void:
 	if pet_ids.is_empty():
 		_pair_a = ""
 		_pair_b = ""
+		_familiar = ""
 	else:
 		if not pet_ids.has(_pair_a):
 			_pair_a = String(pet_ids[0])
 		if not pet_ids.has(_pair_b):
 			_pair_b = String(pet_ids[1]) if pet_ids.size() > 1 else String(pet_ids[0])
+		if not _familiar.is_empty() and not pet_ids.has(_familiar):
+			_familiar = ""
 
 
 func _add_heading(text: String, size: int = 18) -> Label:
@@ -735,6 +744,8 @@ func _on_option_selected(index: int, key: String) -> void:
 			_species = picked
 		"approach":
 			_approach = picked
+		"familiar":
+			_familiar = picked
 		"stray":
 			_stray = picked
 		"pet":
@@ -779,6 +790,9 @@ func _strategy_row(strategy_id: String) -> Dictionary:
 	for raw: Variant in _pets_view.get("strategies", []):
 		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == strategy_id:
 			return raw
+	for raw: Variant in _pets_view.get("taming_approaches", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == strategy_id:
+			return raw
 	return {}
 
 
@@ -799,7 +813,7 @@ func _species_entries() -> Array:
 
 func _approach_entries() -> Array:
 	var out: Array = []
-	for raw: Variant in _pets_view.get("strategies", []):
+	for raw: Variant in _approach_source():
 		if typeof(raw) != TYPE_DICTIONARY:
 			continue
 		var row: Dictionary = raw
@@ -976,9 +990,20 @@ func _on_pair() -> void:
 func _build_tame_tab() -> void:
 	var row := _species_row(_species)
 	_add_heading("Tame a creature", 18)
-	_add_line("A tame needs the right approach for that creature. Each step needs time.", 14, "TameHintLine")
+	_add_line("A tame needs the right approach for that creature. Each approach has its own difficulty and risk. Each step needs time. A bonded familiar pet at home adds a bond chance bonus.", 14, "TameHintLine")
 	_add_option_row("species", "Creature", _species_entries(), _species)
 	_add_option_row("approach", "Approach", _approach_entries(), _approach)
+	var familiar_entries: Array = [{"id": "", "text": "None"}]
+	for raw: Variant in _pets_view.get("pets", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			var pet_row: Dictionary = raw
+			familiar_entries.append(
+				{
+					"id": String(pet_row.get("id", "")),
+					"text": "%s (bond %d)" % [_plain(String(pet_row.get("name", ""))), int(pet_row.get("bond", 0))],
+				}
+			)
+	_add_option_row("familiar", "Familiar (optional)", familiar_entries, _familiar)
 	if not row.is_empty():
 		_add_line(
 			"%s — %s (rank %d)" % [
@@ -1011,9 +1036,25 @@ func _build_tame_tab() -> void:
 		var wait := float(row.get("tame_ready_in", 0.0))
 		if wait > 0.0:
 			_add_line("Give the creature time: %s seconds before the next step." % str(wait), 14, "TameWaitLine")
+		var allowed_text := _plain(String(row.get("tame_allowed_names", "")))
+		if not allowed_text.is_empty():
+			_add_line("Approaches that can work: " + allowed_text + ".", 14, "TameAllowedLine")
+		var reason_text := _plain(String(row.get("tame_tier_reason", "")))
+		if not reason_text.is_empty():
+			_add_line(reason_text, 14, "TameReasonLine")
+		var gate_taming := int(row.get("tame_gate_taming", 0))
+		var gate_awareness := int(row.get("tame_gate_awareness", 0))
+		if gate_taming > 0 or gate_awareness > 0:
+			_add_line("Needs taming skill level %d or awareness level %d." % [gate_taming, gate_awareness], 14, "TameGateLine")
 		var picked := _strategy_row(_approach)
 		if not picked.is_empty():
 			_add_line(_plain(String(picked.get("line", ""))), 14, "ApproachLine")
+			var good_for := _plain(String(picked.get("good_for", "")))
+			if not good_for.is_empty():
+				_add_line("Good for: " + good_for, 14, "ApproachGoodLine")
+			var risk := _plain(String(picked.get("risk", "")))
+			if not risk.is_empty():
+				_add_line("Risk: " + risk, 14, "ApproachRiskLine")
 	_add_action_button("tame", "Tame with this approach", false, _on_tame)
 
 
@@ -1138,7 +1179,10 @@ func _start_action(action: String) -> void:
 
 
 func _on_tame() -> void:
-	_send("pet_tame", {"species": _species, "approach": _approach})
+	var payload := {"species": _species, "approach": _approach}
+	if not _familiar.is_empty():
+		payload["pet"] = _familiar
+	_send("pet_tame", payload)
 
 
 func _on_capture_wild() -> void:
