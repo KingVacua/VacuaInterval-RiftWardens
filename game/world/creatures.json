@@ -1,6 +1,206 @@
 {
-  "note": "PLACEHOLDER: Two wild creatures for Jermont to rename and tune. The server owns every spawn from the wild map # creature: lines; this file holds each kind's display name, description, health, respawn delay, wind-up, active, recovery, damage range, palette colour, drop, drop count and the small fixed intent set with a clear tell and a vague tell for each intent. Every number a player sees lives here. Rename the ids, names, descriptions, tells and drops freely. The reading skill and its tuning numbers live in game/fight/reading.json.",
+  "note": "PLACEHOLDER: Wild creatures and their six-tier intelligence ladder for Jermont to rename and tune. Every name, description, reaction, teaching line and number here is placeholder data. The six tiers are normal creature, monster, cryptid, fabled creature, ancient beast and created hybrid animal, in that exact order and matched to the pet intelligence ranks. Higher tiers are harder to notice, harder to fight and worth far more progress. Each creature carries its tier, habitat on the existing maps (wild, wood, shore, town edge), whether it can be seen in daylight, how it reacts to a player at low, middle and high awareness, whether it can be fought, whether it can be caught as a pet, and what knowledge it teaches at high skill. Which creature appears is a server chance roll; rare tiers stay rare and an ancient beast is recorded once per character. The two entries in creatures are the existing wild fight kinds kept unchanged for old saves; ladder_creatures holds the new ladder entries. The server owns every spawn, roll, reaction and saved record. The reading skill and awareness weights live in game/fight/reading.json and game/fight/awareness.json.",
   "respawn_seconds": 45.0,
+  "encounter_interval_seconds": 900.0,
+  "awareness_bands": {
+    "middle_at": 7,
+    "high_at": 12
+  },
+  "progress_skill": "guarding",
+  "intelligence_ladder": [
+    {
+      "id": "normal",
+      "rank": 1,
+      "name": "PLACEHOLDER: Normal creature",
+      "behaviour": "PLACEHOLDER: Lives by habit and notices a person only when they come close.",
+      "rarity": "common",
+      "appearance_chance": 55.0,
+      "notice_penalty": 0,
+      "fight_strength": 1,
+      "progress_multiplier": 1,
+      "encounter_cooldown_seconds": 180.0,
+      "once_per_character": false,
+      "awareness_range": {
+        "middle_at": 6,
+        "high_at": 12
+      },
+      "flee_or_fight": {
+        "low": "flee",
+        "middle": "flee",
+        "high": "flee"
+      },
+      "group_behaviour": "PLACEHOLDER: Grazes in a small herd and follows the nearest safe ground.",
+      "group_size": 4,
+      "tier_actions": {
+        "low": "graze",
+        "middle": "bolt",
+        "high": "bolt"
+      },
+      "tame_difficulty": 1,
+      "tame_approach": "lure"
+    },
+    {
+      "id": "monster",
+      "rank": 2,
+      "name": "PLACEHOLDER: Monster",
+      "behaviour": "PLACEHOLDER: Tests nerve and watches a person before it moves.",
+      "rarity": "uncommon",
+      "appearance_chance": 22.0,
+      "notice_penalty": 6,
+      "fight_strength": 2,
+      "progress_multiplier": 4,
+      "encounter_cooldown_seconds": 300.0,
+      "once_per_character": false,
+      "awareness_range": {
+        "middle_at": 7,
+        "high_at": 13
+      },
+      "flee_or_fight": {
+        "low": "fight",
+        "middle": "fight",
+        "high": "fight"
+      },
+      "group_behaviour": "PLACEHOLDER: Hunts alone on sight and does not wait for a group.",
+      "group_size": 1,
+      "tier_actions": {
+        "low": "hunt",
+        "middle": "hunt",
+        "high": "charge"
+      },
+      "tame_difficulty": 2,
+      "tame_approach": "worn_down"
+    },
+    {
+      "id": "cryptid",
+      "rank": 3,
+      "name": "PLACEHOLDER: Cryptid",
+      "behaviour": "PLACEHOLDER: Shy and watchful, and it remembers a slight.",
+      "rarity": "rare",
+      "appearance_chance": 7.0,
+      "notice_penalty": 12,
+      "fight_strength": 3,
+      "progress_multiplier": 12,
+      "encounter_cooldown_seconds": 600.0,
+      "once_per_character": false,
+      "awareness_range": {
+        "middle_at": 6,
+        "high_at": 11
+      },
+      "flee_or_fight": {
+        "low": "flee",
+        "middle": "flee",
+        "high": "fight"
+      },
+      "group_behaviour": "PLACEHOLDER: Keeps to cover alone, circles a watcher and tests their nerve.",
+      "group_size": 1,
+      "tier_actions": {
+        "low": "watch",
+        "middle": "circle",
+        "high": "test"
+      },
+      "tame_difficulty": 3,
+      "tame_approach": "patience"
+    },
+    {
+      "id": "fabled",
+      "rank": 4,
+      "name": "PLACEHOLDER: Fabled creature",
+      "behaviour": "PLACEHOLDER: Comes only when the old words are spoken right.",
+      "rarity": "very_rare",
+      "appearance_chance": 2.5,
+      "notice_penalty": 20,
+      "fight_strength": 4,
+      "progress_multiplier": 36,
+      "encounter_cooldown_seconds": 1200.0,
+      "once_per_character": false,
+      "awareness_range": {
+        "middle_at": 7,
+        "high_at": 14
+      },
+      "flee_or_fight": {
+        "low": "flee",
+        "middle": "fight",
+        "high": "fight"
+      },
+      "group_behaviour": "PLACEHOLDER: Thinks ahead alone, uses the ground and waits for a mistake.",
+      "group_size": 1,
+      "tier_actions": {
+        "low": "think_ahead",
+        "middle": "use_ground",
+        "high": "wait_for_mistake"
+      },
+      "tame_difficulty": 4,
+      "tame_approach": "ritual"
+    },
+    {
+      "id": "ancient",
+      "rank": 5,
+      "name": "PLACEHOLDER: Ancient beast",
+      "behaviour": "PLACEHOLDER: Slow to trust and slow to forget.",
+      "rarity": "mythic",
+      "appearance_chance": 0.5,
+      "notice_penalty": 30,
+      "fight_strength": 5,
+      "progress_multiplier": 100,
+      "encounter_cooldown_seconds": 3600.0,
+      "once_per_character": true,
+      "awareness_range": {
+        "middle_at": 8,
+        "high_at": 15
+      },
+      "flee_or_fight": {
+        "low": "ignore",
+        "middle": "ignore",
+        "high": "fight"
+      },
+      "group_behaviour": "PLACEHOLDER: Walks alone, slow and huge, and does not care until it is hit.",
+      "group_size": 1,
+      "tier_actions": {
+        "low": "ignore",
+        "middle": "ignore_until_hit",
+        "high": "slow_charge"
+      },
+      "tame_difficulty": 5,
+      "tame_approach": "group_trap"
+    },
+    {
+      "id": "hybrid",
+      "rank": 6,
+      "name": "PLACEHOLDER: Created hybrid animal",
+      "behaviour": "PLACEHOLDER: Made by a maker's hand and quick to read yours.",
+      "rarity": "unique",
+      "appearance_chance": 0.2,
+      "notice_penalty": 42,
+      "fight_strength": 6,
+      "progress_multiplier": 250,
+      "encounter_cooldown_seconds": 7200.0,
+      "once_per_character": true,
+      "awareness_range": {
+        "middle_at": 6,
+        "high_at": 13
+      },
+      "flee_or_fight": {
+        "low": "flee",
+        "middle": "fight",
+        "high": "fight"
+      },
+      "group_behaviour": "PLACEHOLDER: Copies one habit of another creature and does something that reads wrong.",
+      "group_size": 2,
+      "tier_actions": {
+        "low": "copy_habit",
+        "middle": "copy_habit",
+        "high": "wrong_move"
+      },
+      "tame_difficulty": 6,
+      "tame_approach": "maker_method"
+    }
+  ],
+  "lines": {
+    "met": "PLACEHOLDER: You meet %s.",
+    "unnoticed": "PLACEHOLDER: Something passes nearby without being seen.",
+    "recorded": "PLACEHOLDER: The meeting with %s is written in your record.",
+    "daylight_hidden": "PLACEHOLDER: It stays out of sight in daylight."
+  },
   "creatures": [
     {
       "id": "wild creature 1",
@@ -9,10 +209,31 @@
       "colour": "cipher",
       "health": 6,
       "respawn_seconds": 45.0,
-      "timing": {"windup": 4, "active": 3, "recovery": 4},
-      "damage": {"min": 1, "max": 2},
+      "timing": {
+        "windup": 4,
+        "active": 3,
+        "recovery": 4
+      },
+      "damage": {
+        "min": 1,
+        "max": 2
+      },
       "drop": "item-might",
       "drop_count": 1,
+      "tier": "normal",
+      "habitat": [
+        "wild"
+      ],
+      "visible_in_daylight": true,
+      "reactions": {
+        "low": "PLACEHOLDER: It ignores a quiet newcomer and keeps to its patch.",
+        "middle": "PLACEHOLDER: It watches, then presses forward to test the ground.",
+        "high": "PLACEHOLDER: It reads your stance and gives ground before you move."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": true,
+      "teaches": "PLACEHOLDER: At high skill, it teaches the first habits of wild ground and simple tells.",
+      "progress": 1,
       "intents": [
         {
           "id": "press",
@@ -50,10 +271,32 @@
       "colour": "weaver",
       "health": 8,
       "respawn_seconds": 60.0,
-      "timing": {"windup": 5, "active": 3, "recovery": 5},
-      "damage": {"min": 2, "max": 3},
+      "timing": {
+        "windup": 5,
+        "active": 3,
+        "recovery": 5
+      },
+      "damage": {
+        "min": 2,
+        "max": 3
+      },
       "drop": "item-wits",
       "drop_count": 1,
+      "tier": "normal",
+      "habitat": [
+        "wild",
+        "wood"
+      ],
+      "visible_in_daylight": true,
+      "reactions": {
+        "low": "PLACEHOLDER: It slips away into cover and waits for you to pass.",
+        "middle": "PLACEHOLDER: It keeps its distance and circles to test your patience.",
+        "high": "PLACEHOLDER: It reads your footing and turns to face you squarely."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": true,
+      "teaches": "PLACEHOLDER: At high skill, it teaches how a shy creature reads a person's footing.",
+      "progress": 1,
       "intents": [
         {
           "id": "give_ground_step",
@@ -84,5 +327,341 @@
         }
       ]
     }
-  ]
+  ],
+  "ladder_creatures": [
+    {
+      "id": "mire_troll",
+      "name": "PLACEHOLDER: Mire Troll",
+      "description": "PLACEHOLDER: A bog-dwelling monster. Replace this line with the creature text from Canon.",
+      "colour": "cipher",
+      "health": 14,
+      "respawn_seconds": 90.0,
+      "timing": {
+        "windup": 5,
+        "active": 3,
+        "recovery": 5
+      },
+      "damage": {
+        "min": 3,
+        "max": 5
+      },
+      "drop": "item-might",
+      "drop_count": 1,
+      "tier": "monster",
+      "habitat": [
+        "wild",
+        "wood"
+      ],
+      "visible_in_daylight": true,
+      "reactions": {
+        "low": "PLACEHOLDER: It stomps closer to see if you will flinch.",
+        "middle": "PLACEHOLDER: It tests your nerve with a heavy feint, then holds its ground.",
+        "high": "PLACEHOLDER: It knows you read it and backs into the reeds before you close."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": true,
+      "teaches": "PLACEHOLDER: At high skill, it teaches how a monster commits its weight before a blow.",
+      "progress": 4,
+      "intents": [
+        {
+          "id": "press_heavy",
+          "label": "lunge forward",
+          "kind": "press",
+          "aim": "head",
+          "tell": "it lunges forward",
+          "vague_tell": "it shifts its weight",
+          "line": "A heavy press. Beaten by give ground."
+        },
+        {
+          "id": "hold_mire",
+          "label": "hold the mud",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it holds the mud",
+          "vague_tell": "it shifts its weight",
+          "line": "A muddy hold. Beaten by press."
+        },
+        {
+          "id": "give_ground_reed",
+          "label": "fall back",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it falls back",
+          "vague_tell": "it shifts its weight",
+          "line": "A backward fall. Beaten by hold."
+        }
+      ]
+    },
+    {
+      "id": "reed_wisp",
+      "name": "PLACEHOLDER: Reed Wisp",
+      "description": "PLACEHOLDER: A shy cryptid of the wood and shore. Replace this line with the creature text from Canon.",
+      "colour": "weaver",
+      "health": 22,
+      "respawn_seconds": 120.0,
+      "timing": {
+        "windup": 4,
+        "active": 3,
+        "recovery": 4
+      },
+      "damage": {
+        "min": 5,
+        "max": 8
+      },
+      "drop": "item-wits",
+      "drop_count": 1,
+      "tier": "cryptid",
+      "habitat": [
+        "wood",
+        "shore"
+      ],
+      "visible_in_daylight": false,
+      "reactions": {
+        "low": "PLACEHOLDER: It flickers between reeds and lets you pass without a sound.",
+        "middle": "PLACEHOLDER: It circles at the edge of sight and waits to see if you look too long.",
+        "high": "PLACEHOLDER: It knows you have seen it and leaves one clear sign before it goes."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": true,
+      "teaches": "PLACEHOLDER: At high skill, it teaches the signs a cryptid leaves only for a careful watcher.",
+      "progress": 12,
+      "intents": [
+        {
+          "id": "press_flicker",
+          "label": "flicker close",
+          "kind": "press",
+          "aim": "head",
+          "tell": "it flickers close",
+          "vague_tell": "the reeds shiver",
+          "line": "A quick press. Beaten by give ground."
+        },
+        {
+          "id": "hold_reed",
+          "label": "hold still",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it holds still",
+          "vague_tell": "the reeds shiver",
+          "line": "A still hold. Beaten by press."
+        },
+        {
+          "id": "give_ground_shore",
+          "label": "fade back",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it fades back",
+          "vague_tell": "the reeds shiver",
+          "line": "A fading step. Beaten by hold."
+        }
+      ]
+    },
+    {
+      "id": "ember_stag",
+      "name": "PLACEHOLDER: Ember Stag",
+      "description": "PLACEHOLDER: A fabled creature of the old story. Replace this line with the creature text from Canon.",
+      "colour": "vanguard",
+      "health": 35,
+      "respawn_seconds": 180.0,
+      "timing": {
+        "windup": 6,
+        "active": 3,
+        "recovery": 5
+      },
+      "damage": {
+        "min": 8,
+        "max": 13
+      },
+      "drop": "item-rest",
+      "drop_count": 1,
+      "tier": "fabled",
+      "habitat": [
+        "wood",
+        "shore"
+      ],
+      "visible_in_daylight": false,
+      "reactions": {
+        "low": "PLACEHOLDER: It turns away from a loud approach and leaves only a warm track.",
+        "middle": "PLACEHOLDER: It pauses, tests the old words on the air and watches your hands.",
+        "high": "PLACEHOLDER: It bows its head, leaves a fabled mark and lets you read its path."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": false,
+      "teaches": "PLACEHOLDER: At high skill, it teaches the old words that open a fabled path.",
+      "progress": 36,
+      "intents": [
+        {
+          "id": "press_ember",
+          "label": "lower the antlers",
+          "kind": "press",
+          "aim": "head",
+          "tell": "it lowers its antlers",
+          "vague_tell": "the air grows warm",
+          "line": "A proud press. Beaten by give ground."
+        },
+        {
+          "id": "hold_ember",
+          "label": "stand in the light",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it stands in the light",
+          "vague_tell": "the air grows warm",
+          "line": "A steady hold. Beaten by press."
+        },
+        {
+          "id": "give_ground_ember",
+          "label": "wheel away",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it wheels away",
+          "vague_tell": "the air grows warm",
+          "line": "A proud wheel. Beaten by hold."
+        }
+      ]
+    },
+    {
+      "id": "old_stone_boar",
+      "name": "PLACEHOLDER: Old Stone Boar",
+      "description": "PLACEHOLDER: An ancient beast that remembers the old ground. Replace this line with the creature text from Canon.",
+      "colour": "sentinel",
+      "health": 55,
+      "respawn_seconds": 300.0,
+      "timing": {
+        "windup": 7,
+        "active": 4,
+        "recovery": 6
+      },
+      "damage": {
+        "min": 13,
+        "max": 20
+      },
+      "drop": "item-might",
+      "drop_count": 2,
+      "tier": "ancient",
+      "habitat": [
+        "wild",
+        "town edge"
+      ],
+      "visible_in_daylight": false,
+      "reactions": {
+        "low": "PLACEHOLDER: It treats you as weather and walks its old line without stopping.",
+        "middle": "PLACEHOLDER: It stops, reads the ground you stand on and decides whether you are worth facing.",
+        "high": "PLACEHOLDER: It meets your eyes once, leaves an ancient mark and lets the meeting be remembered."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": false,
+      "teaches": "PLACEHOLDER: At high skill, it teaches the oldest ground signs and the patience an ancient beast keeps.",
+      "progress": 100,
+      "intents": [
+        {
+          "id": "press_stone",
+          "label": "charge the line",
+          "kind": "press",
+          "aim": "head",
+          "tell": "it charges the line",
+          "vague_tell": "the stones hum",
+          "line": "An ancient press. Beaten by give ground."
+        },
+        {
+          "id": "hold_stone",
+          "label": "set its feet",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it sets its feet",
+          "vague_tell": "the stones hum",
+          "line": "An ancient hold. Beaten by press."
+        },
+        {
+          "id": "give_ground_stone",
+          "label": "yield the path",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it yields the path",
+          "vague_tell": "the stones hum",
+          "line": "An ancient yield. Beaten by hold."
+        }
+      ]
+    },
+    {
+      "id": "stitched_hare",
+      "name": "PLACEHOLDER: Stitched Hare",
+      "description": "PLACEHOLDER: A created hybrid animal made by a maker's hand. Replace this line with the creature text from Canon.",
+      "colour": "cipher",
+      "health": 75,
+      "respawn_seconds": 600.0,
+      "timing": {
+        "windup": 8,
+        "active": 4,
+        "recovery": 7
+      },
+      "damage": {
+        "min": 18,
+        "max": 28
+      },
+      "drop": "item-wits",
+      "drop_count": 3,
+      "tier": "hybrid",
+      "habitat": [
+        "shore",
+        "town edge"
+      ],
+      "visible_in_daylight": true,
+      "reactions": {
+        "low": "PLACEHOLDER: It mirrors your smallest motion and stays just out of reach.",
+        "middle": "PLACEHOLDER: It tests which of your habits it can use and waits for the right opening.",
+        "high": "PLACEHOLDER: It reads your stance back to you and answers with the maker's sign."
+      },
+      "can_fight": true,
+      "can_catch_as_pet": true,
+      "teaches": "PLACEHOLDER: At high skill, it teaches the maker's method and how a created creature reads its maker.",
+      "progress": 250,
+      "intents": [
+        {
+          "id": "press_stitched",
+          "label": "copy your step",
+          "kind": "press",
+          "aim": "head",
+          "tell": "it copies your step",
+          "vague_tell": "its stitches pull tight",
+          "line": "A made press. Beaten by give ground."
+        },
+        {
+          "id": "hold_stitched",
+          "label": "mirror your stance",
+          "kind": "hold",
+          "aim": "body",
+          "tell": "it mirrors your stance",
+          "vague_tell": "its stitches pull tight",
+          "line": "A made hold. Beaten by press."
+        },
+        {
+          "id": "give_ground_stitched",
+          "label": "undo its stitch",
+          "kind": "give_ground",
+          "aim": "legs",
+          "tell": "it undoes a stitch",
+          "vague_tell": "its stitches pull tight",
+          "line": "A made step. Beaten by hold."
+        }
+      ],
+      "copies": "PLACEHOLDER: Copies the graze and bolt habit of a normal creature.",
+      "wrong_move": "PLACEHOLDER: Copies the tell for a bolt, then presses forward instead."
+    }
+  ],
+  "action_lines": {
+    "graze": "PLACEHOLDER: It grazes with its head down and ignores you.",
+    "bolt": "PLACEHOLDER: It bolts away as soon as it sees you.",
+    "hunt": "PLACEHOLDER: It hunts straight at you on sight.",
+    "charge": "PLACEHOLDER: It charges forward to drive you off.",
+    "watch": "PLACEHOLDER: It watches you from cover without moving.",
+    "circle": "PLACEHOLDER: It circles around you and keeps its distance.",
+    "test": "PLACEHOLDER: It tests your nerve with a feint and waits for your answer.",
+    "think_ahead": "PLACEHOLDER: It moves ahead of you and takes the better ground first.",
+    "use_ground": "PLACEHOLDER: It puts high ground or cover between you and waits.",
+    "wait_for_mistake": "PLACEHOLDER: It waits for one mistake, then commits to the opening.",
+    "ignore": "PLACEHOLDER: It ignores you and keeps its slow path.",
+    "ignore_until_hit": "PLACEHOLDER: It does not care about you until you hit it.",
+    "slow_charge": "PLACEHOLDER: It turns slowly and charges with its whole weight.",
+    "copy_habit": "PLACEHOLDER: It copies one habit of another creature and repeats it.",
+    "wrong_move": "PLACEHOLDER: It copies a tell, then does something that reads wrong."
+  }
 }

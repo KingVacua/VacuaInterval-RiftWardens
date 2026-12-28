@@ -87,3 +87,9 @@ them from returning.
 | ID | Cause | Prevention rule | Check |
 | --- | --- | --- | --- |
 | CI-7 | The CI owner's `scripts/check_test_timing.py` (P58, K-150) named 12 wall-clock lines in `game/tests/load_check.gd` on main `0ac2cb86`: total time, temporary path, port choice, account/walk/rest deadlines, and server tick timing. The fixed 25/50/150 ms guard bands still failed on a slow shared VM with `avg_ms=43.055 p95_ms=69.439 max_ms=93.549` while every state and cleanup check passed, so a slow runner could still turn main red. | Keep tests free of fixed wall-clock pass/fail bounds. Count fixed wait steps instead of wall-clock deadlines; use a process id or attempt count for temporary paths and ports; scale performance budgets by a fixed CPU workload measured in the same run and make the ratio fail on real slowdowns. Only reviewed same-run calibration or scaled log lines may call `Time.get_ticks_*`, each with `# P58 allowed: <reason>` on the same line. Lock the ratio limits, fixed-step waits, unchanged clients and coverage markers in the stability test, and run `scripts/check_test_timing.py` before merge. | `game/tests/load_check.gd` `_calibrate_host_ms`, `_measure_load`, `_account_call`, `_wait_for_walks`; `tests/test_load_check_stability.py`; `docs/audits/load-check-stability.md` |
+
+## Creature ladder guard
+
+| ID | Cause | Prevention rule | Check |
+| --- | --- | --- | --- |
+| CI-8 | A creature entry could lose a required field, point at a map that does not exist, use a tier outside the six, or let a rare tier appear at a common rate without a blocking check catching it. | Keep the six intelligence tiers in exact order, match them to the pet intelligence ranks, validate every field and habitat on world load, and reject rare appearance rates or a farmable ancient beast in the blocking check. | `game/tests/creatures_check.gd`, `.github/workflows/godot.yml` |

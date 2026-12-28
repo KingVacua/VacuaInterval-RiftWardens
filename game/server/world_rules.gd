@@ -889,6 +889,9 @@ func view(name: String) -> Dictionary:
 			now_time,
 			minute_now
 		)
+	var creature_ladder_facts: Dictionary = {}
+	if creatures != null:
+		creature_ladder_facts = creatures.ladder_view(character)
 	return {
 		"name": name,
 		"role": role,
@@ -936,6 +939,7 @@ func view(name: String) -> Dictionary:
 		"ground_piles": ground.view_list(player_map) if ground != null else [],
 		"creatures":
 		creatures.view_list(player_map) if creatures != null and _is_wild_map(player_map) else [],
+		"creature_ladder": creature_ladder_facts,
 		"title": String(chapter.get("title", "")),
 		"notice": String(chapter.get("text_status", "")) == "placeholder",
 		"text": String(beat.get("text", "")),
@@ -1010,8 +1014,16 @@ func advance_world(delta: float) -> bool:
 	if talk != null and talk.advance(env.total_minutes()):
 		_board_cleared = true
 		changed = true
-	if creatures != null and creatures.advance(delta):
-		changed = true
+	if creatures != null:
+		if creatures.advance(delta):
+			changed = true
+		var encounter_env: Dictionary = {
+			"minute": env.minute if env != null else 400,
+			"weather": env.weather if env != null else "clear",
+		}
+		if creatures.advance_encounters(party, players, encounter_env, delta, now_time, progress_config):
+			changed = true
+			save_all()
 	if pets != null and pets.advance_pets(party, _online_roles(), delta, now_time):
 		changed = true
 		save_all()
@@ -1511,6 +1523,7 @@ func resume(doc: Dictionary, peer: int) -> Dictionary:
 	_restore_weapon_state(doc, String(players[name].get("role", "")))
 	_restore_pet_state(doc, String(players[name].get("role", "")))
 	_restore_magic_state(doc, String(players[name].get("role", "")))
+	_restore_encounter_state(doc, String(players[name].get("role", "")))
 	_load_inventory(name, doc)
 	_load_bank(name, doc)
 	_load_wallet(name, doc)
@@ -1567,6 +1580,7 @@ func _seat_new(doc: Dictionary, peer: int) -> Dictionary:
 	_restore_weapon_state(doc, role)
 	_restore_pet_state(doc, role)
 	_restore_magic_state(doc, role)
+	_restore_encounter_state(doc, role)
 	if beat_id.is_empty() and not finished:
 		_enter(String(chapter["start"]))
 	_note_start_grant(name, "join")
@@ -1608,6 +1622,9 @@ func _save_one(name: String) -> void:
 	var magic_state: Dictionary = {}
 	if magic != null and not character_role.is_empty():
 		magic_state = magic.ensure_state(Method.character(party, character_role)).duplicate(true)
+	var encounter_state: Dictionary = {}
+	if creatures != null and not character_role.is_empty():
+		encounter_state = creatures.ensure_state(Method.character(party, character_role)).duplicate(true)
 	var doc := {
 		"id": id,
 		"account": String(owned.get("account", "")),
@@ -1628,6 +1645,7 @@ func _save_one(name: String) -> void:
 		"weapons": weapon_state,
 		"pets": pet_state,
 		"magic": magic_state,
+		"creature_encounters": encounter_state,
 		"inventory": trade.inventory_of(name).duplicate() if trade != null else [],
 		"bank": bank.bank_of(name).duplicate() if bank != null else [],
 		"wallet": shop.wallet_of(name) if shop != null else 0,
@@ -1983,6 +2001,10 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _pet_action(name, payload, "call")
 		"pet_spend_time", "pet_time", "spend_time_pet":
 			answer = _pet_action(name, payload, "time")
+		"pet_feed", "feed_pet":
+			answer = _pet_action(name, payload, "feed")
+		"pet_hit", "hit_pet":
+			answer = _pet_action(name, payload, "hit")
 		"magic", "magic_view", "magic_list":
 			answer = _magic(name)
 		"magic_way", "magic_discover", "magic_ask_teacher", "magic_read_text":
@@ -6018,6 +6040,29 @@ func set_pet_seed(value: int) -> void:
 
 
 ## Puts saved pet state back on the seated character, like weapons.
+func _restore_encounter_state(doc: Dictionary, role: String) -> void:
+	if creatures == null or role.is_empty():
+		return
+	var character := Method.character(party, role)
+	var saved: Variant = doc.get("creature_encounters", null)
+	if typeof(saved) == TYPE_DICTIONARY and not (saved as Dictionary).is_empty():
+		var current: Variant = character.get(WorldCreatures.STATE_FIELD, null)
+		if typeof(current) != TYPE_DICTIONARY or (current as Dictionary).is_empty():
+			character[WorldCreatures.STATE_FIELD] = (saved as Dictionary).duplicate(true)
+	elif typeof(character.get(WorldCreatures.STATE_FIELD, null)) != TYPE_DICTIONARY:
+		var saved_party: Variant = doc.get("party", {})
+		if typeof(saved_party) == TYPE_DICTIONARY:
+			var chars: Variant = (saved_party as Dictionary).get("characters", {})
+			if typeof(chars) == TYPE_DICTIONARY:
+				var saved_char: Variant = (chars as Dictionary).get(role, null)
+				if typeof(saved_char) == TYPE_DICTIONARY:
+					var raw_state: Variant = (saved_char as Dictionary).get(WorldCreatures.STATE_FIELD, null)
+					if typeof(raw_state) == TYPE_DICTIONARY:
+						character[WorldCreatures.STATE_FIELD] = (raw_state as Dictionary).duplicate(true)
+	if character.has(WorldCreatures.STATE_FIELD):
+		character[WorldCreatures.STATE_FIELD] = creatures.state_of(character)
+
+
 func _restore_pet_state(doc: Dictionary, role: String) -> void:
 	if pets == null or role.is_empty():
 		return
@@ -6054,7 +6099,8 @@ func _pets(name: String) -> Dictionary:
 
 
 ## One server entrance for every pet action: tame, capture a wild creature,
-## catch another player's stray, call a pet back and spend time with a pet.
+## catch another player's stray, call a pet back, feed a pet, hit a pet and
+## spend time with a pet.
 func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 	if pets == null:
 		return _no_change(name, "the server owns the pets")
@@ -6082,6 +6128,10 @@ func _pet_action(name: String, payload: Dictionary, kind: String) -> Dictionary:
 			result = pets.call_pet(character, pet_id, now_time)
 		"time":
 			result = pets.spend_time(character, pet_id, map_id, tile, now_time)
+		"feed":
+			result = pets.feed_pet(character, pet_id, map_id, tile, now_time)
+		"hit":
+			result = pets.hit_pet(character, pet_id, now_time)
 		_:
 			return _no_change(name, "no such pet action")
 	var line := String(result.get("line", ""))

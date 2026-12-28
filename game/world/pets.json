@@ -55,7 +55,13 @@
     "time_action_seconds": 20.0,
     "low_loyalty_below": 30,
     "high_loyalty_at": 70,
-    "call_loyalty_cost": 5
+    "call_loyalty_cost": 5,
+    "away_loyalty_loss_every_seconds": 60.0,
+    "away_loyalty_loss": 1,
+    "hit_loyalty_loss": 10,
+    "hit_bond_loss": 6,
+    "away_loss_line": "PLACEHOLDER: Your pet misses you and its loyalty slips.",
+    "hit_loss_line": "PLACEHOLDER: Your pet flinches from the blow and trusts you less."
   },
   "words": {
     "loyalty": [
@@ -390,5 +396,15 @@
     "chance_max": 92,
     "trust_gain": 10,
     "max_trust": 100
+  },
+  "feed": {
+    "loyalty_gain": 8,
+    "bond_gain": 3,
+    "line": "PLACEHOLDER: You feed your pet. Its loyalty grows.",
+    "no_pet_line": "PLACEHOLDER: You have no pet here to feed.",
+    "no_feed_line": "PLACEHOLDER: You have nothing to feed your pet right now.",
+    "too_far_line": "PLACEHOLDER: You are too far from the pet house to feed it.",
+    "strayed_line": "PLACEHOLDER: Your pet has strayed too far to feed. Catch it first.",
+    "max_line": "PLACEHOLDER: Your pet is already full and content."
   }
 }
