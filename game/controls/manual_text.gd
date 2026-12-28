@@ -102,9 +102,11 @@ const SECTIONS := [
 	{
 		"heading": "Pairing pets and hybrids",
 		"lines": [
-			"At the pet house, open the Pair Pets tab in the pet panel. Pick two pets you own and keep at home, then press Pair these pets. The server decides whether the pair is allowed and what the hybrid is. The client only asks and shows the answer.",
-			"The server refuses with a plain reason in each case: a pet is not yours, a pet is not kept at the pet house, a pet was paired inside the pairing cooldown, a hybrid was already made from this pair inside the pair cooldown, one of the pets is a hybrid itself, or the pairing cost is not met.",
-			"A created hybrid cannot be paired with any pet. Hybrids are made by craft from two other pets, not by pairing a hybrid with another pet.",
+			"At the pet house, open the Pair Pets tab in the pet panel. Pick two pets you own and keep at home, then press Pair these pets. A created hybrid can be picked too, with a base pet or another created hybrid. The server decides whether the pair is allowed and what the hybrid is. The client only asks and shows the answer.",
+			"The server refuses with a plain reason in each case: a pet is not yours, a pet is not kept at the pet house, a parent and its own child are too closely related, the same pet is named twice, a pet is already in another pairing, a pet is a captive or strayed pet, a parent's owner is not the requester, the pairing would pass the bloodline depth limit, a parent is missing or unknown, a pet was paired inside the pairing cooldown, a hybrid was already made from this pair inside the pair cooldown, or the pairing cost is not met.",
+			"A base pet has bloodline depth 0. A child is one deeper than its deepest parent. A pairing that would pass bloodline_limit is refused with a plain line that names the limit and the depth. Hybrids are made by craft from two other pets, never bought.",
+			"Every created hybrid is server-owned: the server decides the child, its traits, the rolled new trait and its depth. Client supplied traits or depth are ignored.",
+			"The pet panel has one lineage row for a created hybrid: its depth, its two parent names and the bloodline limit. There is no new tab.",
 			"The pairing cost comes from your wallet and is paid only when a hybrid is made. If the cost is not met, nothing changes.",
 			"The hybrid name is built from its two parent species names. Every line of the hybrid data lists its parent, or names the new trait as coming from neither parent.",
 			"Inherited traits follow a stated rule: the higher parent value is taken where a higher value helps, such as speed and strength, and the lower parent value is taken where a lower value helps, such as upkeep and appetite. One new trait that neither parent has is added.",

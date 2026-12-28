@@ -880,6 +880,9 @@ func _build_pets_tab() -> void:
 		_add_line(_plain(String(species_row.get("behaviour", ""))), 14)
 	if bool(chosen.get("hybrid", false)):
 		_add_line("Created hybrid animal, made by %s." % _plain(String(chosen.get("maker", ""))), 15, "HybridLine")
+		var lineage_line := _plain(String(chosen.get("lineage_line", "")))
+		if not lineage_line.is_empty():
+			_add_line(lineage_line, 14, "HybridLineageLine")
 		for raw_parent: Variant in chosen.get("parent_lines", []):
 			_add_line(_plain(String(raw_parent)), 14, "HybridParentLine")
 		for raw_trait: Variant in chosen.get("trait_lines", []):
@@ -930,7 +933,7 @@ func _build_pair_tab() -> void:
 			"PairCostLine"
 		)
 		_add_line(_plain(String(pairing.get("rule_line", ""))), 14, "PairRuleLine")
-		_add_line("A created hybrid cannot be paired with another pet. Hybrids come from pairing two other pets.", 14, "PairHybridRuleLine")
+		_add_line("A created hybrid can be paired with a base pet or another created hybrid, up to the bloodline limit.", 14, "PairHybridRuleLine")
 		if not bool(pairing.get("at_house", false)):
 			_add_line("You are too far from the pet house to pair pets.", 14, "PairFarLine")
 	var pets: Array = _pets_view.get("pets", [])
@@ -963,8 +966,6 @@ func _build_pair_tab() -> void:
 			15,
 			"PairSecondLine"
 		)
-	if bool(chosen_a.get("hybrid", false)) or bool(chosen_b.get("hybrid", false)):
-		_add_line("A created hybrid cannot be paired. Hybrids are made by craft, not by pairing hybrids.", 15, "PairHybridRefusalLine")
 	_add_action_button("pet_pair", "Pair these pets", false, _on_pair)
 
 

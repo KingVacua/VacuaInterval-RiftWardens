@@ -635,6 +635,14 @@ jobs:
             echo "::error title=Hybrid check failed::the log has no HYBRID CHECK OK"
             exit 1
           fi
+          if ! grep -q "HYBRID BLOODLINE OK" hybrid.log; then
+            echo "::error title=Hybrid check failed::the log has no HYBRID BLOODLINE OK"
+            exit 1
+          fi
+          if grep -q "HYBRID CHECK CASE hybrid_bloodline .*: FAIL" hybrid.log; then
+            echo "::error title=Hybrid check failed::a hybrid bloodline case failed"
+            exit 1
+          fi
           if grep -q "HYBRID CHECK CASE .*: FAIL" hybrid.log; then
             echo "::error title=Hybrid check failed::a case failed"
             exit 1
@@ -643,7 +651,7 @@ jobs:
             echo "::error title=Hybrid check found a script error::see the step log"
             exit 1
           fi
-          echo "Pet pairing makes exactly one created hybrid with stated inheritance, every refusal reason fires, cost must be paid, both cooldowns hold, the maker tames easier, and a broken expected value fails then restores."
+          echo "Pet pairing makes exactly one created hybrid with stated inheritance, every refusal reason fires, cost must be paid, both cooldowns hold, the maker tames easier, created hybrids pair up to the bloodline depth limit with two generation inheritance, and broken expected or depth checks fail then restore."
       - name: Hybrid play check (blocking)
         shell: bash
         run: |
