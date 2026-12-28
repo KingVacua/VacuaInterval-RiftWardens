@@ -566,6 +566,32 @@ jobs:
             exit 1
           fi
           echo "Twenty weapon rules print one line each and finish with WEAPON CHECK OK: slot counts, fields, ranges, balance point, derivation bounds, stable ids, 5,000 builds, all 78,125 ids, rounding, seeded rolls, chance bounds, enhancement history, the four-step limit, the 78 threshold, hardening trade-off, placeholder text, no guns or cars, and server actions hold."
+      - name: Pet panel actions check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/pet_panel_actions_check.gd > pet_panel_actions.log 2>&1
+          code=$?
+          set -e
+          cat pet_panel_actions.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Pet panel actions check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "PET PANEL ACTIONS OK" pet_panel_actions.log; then
+            echo "::error title=Pet panel actions check failed::the log has no PET PANEL ACTIONS OK"
+            exit 1
+          fi
+          if grep -q "PET PANEL CASE .*: FAIL" pet_panel_actions.log; then
+            echo "::error title=Pet panel actions check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" pet_panel_actions.log; then
+            echo "::error title=Pet panel actions check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The pet panel feeds and disciplines a pet with a fake server, disables the action while running, requires confirm for trust loss, and shows a short message without value change on each failure."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |

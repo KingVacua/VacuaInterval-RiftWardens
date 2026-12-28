@@ -149,6 +149,16 @@ Close it with Escape, `B`, or the Close button.
   stray.
 - Call a strayed pet back from the pet panel to bring it home. Catching another
   player's stray changes its owner and tells the old owner in the journal.
+- At the pet house, the pet panel shows the pet name, trust, loyalty and bond
+  with clear labels. Press Feed this pet to call the server feed action. The
+  panel shows the server line and the trust, loyalty and bond change, and the
+  feed button stays disabled while the call runs.
+- The Trust loss (discipline) button lowers a pet's loyalty and bond. The panel
+  asks you to confirm first, so one stray tap cannot punish a pet. Press Cancel
+  to stop without a server call.
+- If the pet is not home, out wandering, captured by another player, or the
+  server does not answer, the panel shows a short message and keeps the old
+  values. The pet action numbers stay placeholder data in game/world/pets.json.
 
 ## Creatures and their intelligence
 

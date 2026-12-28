@@ -600,6 +600,8 @@ func feed_pet(character: Dictionary, pet_id: String, map_id: String, tile: Vecto
 		"pet_id": pet_id,
 		"loyalty": int(record["loyalty"]),
 		"bond": int(record["bond"]),
+		"loyalty_word": _word_for("loyalty", int(record["loyalty"])),
+		"bond_word": _word_for("bond", int(record["bond"])),
 	}
 
 
@@ -626,6 +628,8 @@ func hit_pet(character: Dictionary, pet_id: String, now := 0.0, hits := 1) -> Di
 		"pet_id": pet_id,
 		"loyalty": int(record["loyalty"]),
 		"bond": int(record["bond"]),
+		"loyalty_word": _word_for("loyalty", int(record["loyalty"])),
+		"bond_word": _word_for("bond", int(record["bond"])),
 	}
 
 
