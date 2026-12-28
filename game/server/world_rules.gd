@@ -2065,6 +2065,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _magic_action(name, payload, "study")
 		"magic_practice", "magic_practise":
 			answer = _magic_action(name, payload, "practice")
+		"magic_part", "magic_learn_part":
+			answer = _magic_action(name, payload, "part")
 		"magic_prove":
 			answer = _magic_action(name, payload, "prove")
 		"magic_learn":
@@ -6391,6 +6393,8 @@ func _magic_action(name: String, payload: Dictionary, kind: String) -> Dictionar
 			result = magic.study(character, name, map_id, tile, payload, now_time, minute_now, health)
 		"practice":
 			result = magic.practice(character, map_id, tile, payload, now_time, minute_now)
+		"part":
+			result = magic.gain_part(character, map_id, tile, payload, now_time, minute_now)
 		"prove":
 			result = magic.prove(character, name, map_id, tile, payload, now_time, minute_now, health)
 		"learn":
@@ -6399,6 +6403,33 @@ func _magic_action(name: String, payload: Dictionary, kind: String) -> Dictionar
 			result = magic.cast(party, character, role, name, map_id, tile, payload, now_time, health, health_max)
 		_:
 			return _no_change(name, "no such magic action")
+	if kind == "cast" and bool(result.get("ok", false)):
+		var positions: Dictionary = {}
+		for raw_other: Variant in players:
+			var other_name := String(raw_other)
+			var other: Dictionary = players[other_name]
+			var other_role := String(other.get("role", ""))
+			if other_role.is_empty():
+				continue
+			positions[other_role] = {
+				"map": _map_of_player(other_name),
+				"x": int(other.get("x", 0)),
+				"y": int(other.get("y", 0)),
+			}
+		var witnessed: Array = magic.witness_after_cast(
+			party,
+			role,
+			map_id,
+			tile,
+			String(result.get("spell", "")),
+			positions
+		)
+		if not witnessed.is_empty():
+			result["witnessed"] = witnessed
+			for raw_witness: Variant in witnessed:
+				if typeof(raw_witness) == TYPE_DICTIONARY:
+					for raw_line: Variant in (raw_witness as Dictionary).get("lines", []):
+						Rules.add_log(party, String(raw_line))
 	if result.has("health"):
 		var health_table: Dictionary = party.get("health", {})
 		health_table[role] = clampi(int(result.get("health", health)), 1, health_max)

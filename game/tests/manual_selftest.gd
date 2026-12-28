@@ -107,6 +107,11 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"wrong approach",
 		"bond chance bonus",
 		"docs/TAMING.md",
+		"The four parts are theory, form, word and feel",
+		"The feel part is rare",
+		"A failed cast gives a little knowledge",
+		"daily limit on failed casts",
+		"docs/MAGIC.md",
 	]:
 		if plain.find(phrase) < 0:
 			fail.call("the in-game manual does not cover the topic: " + phrase)
@@ -173,6 +178,11 @@ static func _test_manual_text_and_docs(fail: Callable) -> void:
 		"wrong approach",
 		"bond chance bonus",
 		"docs/TAMING.md",
+		"The four parts are theory, form, word and feel",
+		"The feel part is rare",
+		"A failed cast gives a little knowledge",
+		"daily limit on failed casts",
+		"docs/MAGIC.md",
 	]:
 		if doc.find(phrase) < 0:
 			fail.call("docs/manual.md is missing the manual phrase: " + phrase)

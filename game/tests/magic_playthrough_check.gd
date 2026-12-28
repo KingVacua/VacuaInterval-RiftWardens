@@ -204,6 +204,47 @@ func _practice_to(rules, spell_id: String, target: int, label: String) -> bool:
 	return true
 
 
+func _part_value(rules, spell_id: String, part_id: String) -> int:
+	for raw: Variant in _spell_row(rules, spell_id).get("parts", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == part_id:
+			return int((raw as Dictionary).get("value", 0))
+	return 0
+
+
+func _train_parts(rules, spell_id: String) -> bool:
+	rules.env.set_time(1, HOUR_DAY)
+	_place(rules, WOOD, WOOD_TILE)
+	var ok := true
+	for raw_pid: Variant in rules.magic.part_order:
+		var part_id := String(raw_pid)
+		var need: int = rules.magic._part_requirement(rules.magic.spells_by_id[spell_id], part_id)
+		var guard := 0
+		while _part_value(rules, spell_id, part_id) < need and guard < 120:
+			_wait(rules, 25.0)
+			var answer := _act(rules, "magic_part", {"spell": spell_id, "part": part_id, "way": "wood_teacher", "source": "teacher"})
+			if not bool(answer.get("changed", false)):
+				_fail(spell_id + " part " + part_id + " training refused: " + str(answer))
+				ok = false
+				break
+			guard += 1
+		if _part_value(rules, spell_id, part_id) < need:
+			_fail(spell_id + " part " + part_id + " did not reach " + str(need))
+			ok = false
+	_place(rules, SHORE, MARK_TILE)
+	rules.env.set_time(1, HOUR_LOW)
+	return ok
+
+
+func _seed_for_cast(rules, spell_id: String) -> int:
+	var state: Dictionary = rules.magic.ensure_state(_character(rules))
+	var chance: int = rules.magic._cast_chance(state)
+	for seed_value in 500:
+		rules.set_magic_seed(seed_value)
+		if rules.magic._roll(chance):
+			return seed_value
+	return -1
+
+
 func _check_start(rules) -> void:
 	if rules.magic == null:
 		_fail("the server did not load magic")
@@ -412,6 +453,8 @@ func _check_rank_one(rules) -> void:
 		return
 	if _study_time(rules) < 240.0:
 		_fail("rank one study time gate is missing: " + str(_study_time(rules)))
+	if not _train_parts(rules, "bend_lock"):
+		return
 	var health_before_learn := _health(rules)
 	_grant(rules, "item-wits", 1)
 	var learn_fail_seed := _seed_for(rules, "bend_lock", false)
@@ -464,6 +507,9 @@ func _check_rank_two_and_light(rules) -> void:
 	if rules.interactives.is_open(GATE_ID):
 		_fail("the shore gate starts open")
 	_grant(rules, "item-wits", 1)
+	if _seed_for_cast(rules, "bend_lock") < 0:
+		_fail("could not find a passing lock cast seed")
+		return
 	var no_target := _act(rules, "magic_cast", {"spell": "bend_lock"})
 	# The gate is within reach 4 from the adjacent spot, so this should work.
 	if not bool(no_target.get("changed", false)) or not rules.interactives.is_open(GATE_ID):
@@ -497,6 +543,8 @@ func _check_rank_two_and_light(rules) -> void:
 	if not bool(proof.get("ok", false)) or not bool(_spell_row(rules, "bend_light").get("proof_done", false)):
 		_fail("rank two proof did not pass: " + str(proof))
 	if not _practice_to(rules, "bend_light", 100, "rank two learn"):
+		return
+	if not _train_parts(rules, "bend_light"):
 		return
 	if _study_time(rules) < 900.0:
 		_grant(rules, "item-wits", 1)
@@ -539,6 +587,9 @@ func _check_rank_two_and_light(rules) -> void:
 	# Cast the light spell: a real price, a real glow and a real limit.
 	_cast_time(rules)
 	_grant(rules, "item-wits", 1)
+	if _seed_for_cast(rules, "bend_light") < 0:
+		_fail("could not find a passing light cast seed")
+		return
 	var lit := _act(rules, "magic_cast", {"spell": "bend_light"})
 	if not bool(lit.get("changed", false)):
 		_fail("the light spell did not cast: " + str(lit))
@@ -582,6 +633,8 @@ func _check_rank_three_and_wound(rules) -> void:
 		_fail("rank three proof did not pass after using the earlier spell: " + str(proof))
 	if not _practice_to(rules, "bend_wound", 100, "rank three learn"):
 		return
+	if not _train_parts(rules, "bend_wound"):
+		return
 	_grant(rules, "item-rest", 1)
 	if _study_time(rules) < 1800.0:
 		_wait(rules, 25.0)
@@ -619,6 +672,9 @@ func _check_rank_three_and_wound(rules) -> void:
 	_cast_time(rules)
 	_grant(rules, "item-rest", 2)
 	var before := _health(rules)
+	if _seed_for_cast(rules, "bend_wound") < 0:
+		_fail("could not find a passing wound cast seed")
+		return
 	var healed := _act(rules, "magic_cast", {"spell": "bend_wound"})
 	if not bool(healed.get("changed", false)):
 		_fail("the wound spell did not cast: " + str(healed))
@@ -654,6 +710,8 @@ func _check_rank_four_and_sound(rules) -> void:
 	var proof := _act(rules, "magic_prove", {"spell": "bend_sound", "way": "hidden_mark"})
 	if not bool(proof.get("ok", false)):
 		_fail("rank four proof did not pass: " + str(proof))
+	if not _train_parts(rules, "bend_sound"):
+		return
 	_grant(rules, "item-might", 1)
 	if _study_time(rules) < 3000.0:
 		_wait(rules, 25.0)
@@ -688,6 +746,9 @@ func _check_rank_four_and_sound(rules) -> void:
 	_cast_time(rules)
 	_grant(rules, "item-might", 1)
 	var target := Vector2i(MARK_TILE.x - 3, MARK_TILE.y)
+	if _seed_for_cast(rules, "bend_sound") < 0:
+		_fail("could not find a passing sound cast seed")
+		return
 	var sounded := _act(rules, "magic_cast", {"spell": "bend_sound", "x": target.x, "y": target.y})
 	if not bool(sounded.get("changed", false)):
 		_fail("the sound spell did not cast: " + str(sounded))

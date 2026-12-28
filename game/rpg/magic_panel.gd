@@ -26,6 +26,7 @@ var _active := false
 var _signature := ""
 var _way := ""
 var _spell := ""
+var _part := ""
 var _option_nodes: Dictionary = {}
 var _action_buttons: Dictionary = {}
 var _sent_actions: Array = []
@@ -165,6 +166,23 @@ func spell_ids() -> Array:
 		if typeof(raw) == TYPE_DICTIONARY:
 			out.append(String((raw as Dictionary).get("id", "")))
 	return out
+
+
+func part_ids(spell_id: String = "") -> Array:
+	var out: Array = []
+	var row := _spell_row(spell_id if not spell_id.is_empty() else _spell)
+	for raw: Variant in row.get("parts", []):
+		if typeof(raw) == TYPE_DICTIONARY:
+			out.append(String((raw as Dictionary).get("id", "")))
+	return out
+
+
+func select_part(part_id: String) -> bool:
+	if not part_ids().has(part_id):
+		return false
+	_part = part_id
+	refresh()
+	return true
 
 
 func select_way(way_id: String) -> bool:
@@ -345,7 +363,7 @@ func refresh() -> void:
 	if not _built or not is_node_ready():
 		return
 	_ensure_selections()
-	var signature := JSON.stringify([_magic_view, _server_line, _tab, _way, _spell])
+	var signature := JSON.stringify([_magic_view, _server_line, _tab, _way, _spell, _part])
 	if signature == _signature and _content.get_child_count() != 0:
 		return
 	_signature = signature
@@ -399,6 +417,17 @@ func _ensure_selections() -> void:
 	elif not spells.has(_spell):
 		var next_spell := String(_magic_view.get("next_spell", ""))
 		_spell = next_spell if spells.has(next_spell) else String(spells[0])
+	var parts := part_ids()
+	if parts.is_empty():
+		_part = ""
+	elif not parts.has(_part):
+		var pick_part := String(parts[0])
+		var row := _spell_row(_spell)
+		for raw_part: Variant in row.get("parts", []):
+			if typeof(raw_part) == TYPE_DICTIONARY and not bool((raw_part as Dictionary).get("met", false)):
+				pick_part = String((raw_part as Dictionary).get("id", ""))
+				break
+		_part = pick_part
 
 
 func _add_heading(text: String, size: int = 18) -> Label:
@@ -461,6 +490,7 @@ func _on_option_selected(index: int, key: String) -> void:
 			_way = picked
 		"spell", "cast_spell":
 			_spell = picked
+			_part = ""
 			if key == "cast_spell":
 				_tab = "spells"
 			else:
@@ -502,6 +532,28 @@ func _spell_row(spell_id: String) -> Dictionary:
 		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == spell_id:
 			return raw
 	return {}
+
+
+func _part_row(part_id: String) -> Dictionary:
+	for raw: Variant in _spell_row(_spell).get("parts", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == part_id:
+			return raw
+	return {}
+
+
+func _part_entries() -> Array:
+	var out: Array = []
+	for raw: Variant in _spell_row(_spell).get("parts", []):
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = raw
+		out.append(
+			{
+				"id": String(row.get("id", "")),
+				"text": "%s (%d of %d)" % [String(row.get("name", "")), int(row.get("value", 0)), int(row.get("required", 0))],
+			}
+		)
+	return out
 
 
 func _way_entries() -> Array:
@@ -636,11 +688,42 @@ func _build_study_tab() -> void:
 	)
 	_add_line("Learning price: " + String(row.get("price_text", "")), 14, "LearnPriceLine")
 	_add_line("Limit when cast: " + String(row.get("limit_text", "")), 14, "SpellLimitLine")
+	_add_heading("Four parts of this spell", 16)
+	_add_line(
+		"A spell needs theory, form, word and feel at their own level before it can be cast. Each action gives a small gain. The feel part is rare and comes only from a teacher or a real cast.",
+		14,
+		"PartsHintLine"
+	)
+	for raw_part: Variant in row.get("parts", []):
+		if typeof(raw_part) != TYPE_DICTIONARY:
+			continue
+		var part_row: Dictionary = raw_part
+		_add_line(
+			"%s: %d of %d (%s). Earn it: %s" % [
+				String(part_row.get("name", "")),
+				int(part_row.get("value", 0)),
+				int(part_row.get("required", 0)),
+				"met" if bool(part_row.get("met", false)) else "missing",
+				String(part_row.get("way_line", "")),
+			],
+			14,
+			"PartLine_" + String(part_row.get("id", ""))
+		)
+	if not part_ids().is_empty():
+		_add_option_row("part", "Part", _part_entries(), _part)
+	var missing_line := String(row.get("missing_part_line", ""))
+	if not missing_line.is_empty():
+		_add_line(missing_line, 14, "MissingPartLine")
 	var wait := float(_magic_view.get("ready_in", 0.0))
 	if wait > 0.0:
 		_add_line("Give the lesson time: " + str(wait) + " seconds before the next step.", 14, "WaitLine")
+	var part_wait := float(_magic_view.get("part_ready_in", 0.0))
+	if part_wait > 0.0:
+		_add_line("Give the last part lesson time: " + str(part_wait) + " seconds.", 14, "PartWaitLine")
 	_add_action_button("study", "Study the lesson", false, _on_study)
 	_add_action_button("practice", "Practice a little", false, _on_practice)
+	_add_action_button("part_here", "Study or learn the chosen part here", false, _on_part_here)
+	_add_action_button("part_practice", "Practise the chosen part without casting", false, _on_part_practice)
 	_add_action_button("prove", "Show you understand", false, _on_prove)
 	_add_action_button("learn", "Learn this spell", false, _on_learn)
 
@@ -673,6 +756,10 @@ func _build_spells_tab() -> void:
 	_add_line(_plain(String(row.get("line", ""))), 14, "CastLine")
 	_add_line("Price: " + String(row.get("price_text", "")), 14, "CastPriceLine")
 	_add_line("Limit: " + String(row.get("limit_text", "")), 14, "CastLimitLine")
+	_add_line("Cast chance: " + str(int(_magic_view.get("cast_chance", 0))) + " percent. Failed casts today: " + str(int(_magic_view.get("failed_casts_today", 0))) + " of " + str(int(_magic_view.get("failed_cast_daily_limit", 0))) + ".", 14, "CastChanceLine")
+	var missing_cast := String(row.get("missing_part_line", ""))
+	if not missing_cast.is_empty():
+		_add_line(missing_cast, 14, "CastMissingPartLine")
 	var active: Array = _magic_view.get("active", [])
 	if active.is_empty():
 		_add_line("No spell is bending the world right now.", 14, "NoActiveLine")
@@ -692,7 +779,7 @@ func _build_spells_tab() -> void:
 	var wait := float(_magic_view.get("cast_ready_in", 0.0))
 	if wait > 0.0:
 		_add_line("The price is not ready yet: " + str(wait) + " seconds.", 14, "CastWaitLine")
-	_add_action_button("cast", "Cast this spell", not learned, _on_cast)
+	_add_action_button("cast", "Cast this spell", not learned or not bool(row.get("parts_met", true)), _on_cast)
 
 
 func _on_use_way() -> void:
@@ -705,6 +792,24 @@ func _on_study() -> void:
 
 func _on_practice() -> void:
 	_send("magic_practice", {"spell": _spell, "way": _way})
+
+
+func _part_source_here() -> String:
+	var way := _way_row(_way)
+	var kind := String(way.get("kind", ""))
+	if kind == "teacher":
+		return "teacher"
+	if kind == "old_text":
+		return "book"
+	return "study"
+
+
+func _on_part_here() -> void:
+	_send("magic_part", {"spell": _spell, "part": _part, "way": _way, "source": _part_source_here()})
+
+
+func _on_part_practice() -> void:
+	_send("magic_part", {"spell": _spell, "part": _part, "way": _way, "source": "practice"})
 
 
 func _on_prove() -> void:
