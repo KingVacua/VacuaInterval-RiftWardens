@@ -294,7 +294,8 @@ func _read_config() -> void:
 		"success_line", "hybrid_made_line", "no_pair_pets_line", "same_pet_line",
 		"not_owned_line", "not_at_house_line", "actor_too_far_line",
 		"hybrid_parent_line", "pet_cooldown_line", "pair_cooldown_line",
-		"bloodline_limit_line", "cost_line", "no_shop_line",
+		"bloodline_limit_line", "bloodline_depth_line", "related_line",
+		"already_paired_line", "lineage_line", "cost_line", "no_shop_line",
 	]:
 		if String(words.get(key, "")).is_empty():
 			errors.append("hybrid lines are missing " + key)
@@ -388,15 +389,66 @@ func _bloodline_key(a_species: String, b_species: String) -> String:
 	return _species_pair_key(a_species, b_species)
 
 
-func _bloodline_count(state: Dictionary, key: String) -> int:
-	var count := 0
-	for raw: Variant in state.get("list", []):
-		if typeof(raw) != TYPE_DICTIONARY:
-			continue
-		var record: Dictionary = raw
-		if bool(record.get("is_hybrid", false)) and String(record.get("bloodline", "")) == key:
-			count += 1
-	return count
+func _depth_of(record: Dictionary) -> int:
+	if not _is_hybrid(record):
+		return 0
+	return maxi(1, int(record.get("depth", 1)))
+
+
+func _parent_traits(record: Dictionary) -> Dictionary:
+	if _is_hybrid(record):
+		var out: Dictionary = {}
+		var raw_rows: Variant = record.get("traits", [])
+		if typeof(raw_rows) == TYPE_ARRAY:
+			for raw: Variant in raw_rows:
+				if typeof(raw) != TYPE_DICTIONARY:
+					continue
+				var tid := String((raw as Dictionary).get("trait", ""))
+				if trait_by_id.has(tid):
+					out[tid] = int((raw as Dictionary).get("value", 0))
+		for tid2: String in trait_by_id:
+			if not out.has(tid2):
+				out[tid2] = 0
+		return out
+	var species_id := String(record.get("species", ""))
+	if species_traits.has(species_id) and typeof(species_traits[species_id]) == TYPE_DICTIONARY:
+		return (species_traits[species_id] as Dictionary).duplicate(true)
+	return {}
+
+
+func _is_parent_child(parent: Dictionary, child: Dictionary) -> bool:
+	var child_id := String(child.get("id", ""))
+	if child_id.is_empty():
+		return false
+	var raw_parents: Variant = parent.get("parents", [])
+	if typeof(raw_parents) != TYPE_ARRAY:
+		return false
+	for raw: Variant in raw_parents:
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("pet_id", "")) == child_id:
+			return true
+	return false
+
+
+func _paired_with(record: Dictionary) -> String:
+	return String(record.get("paired_with", ""))
+
+
+func _format_line(key: String, fallback: String, values: Array) -> String:
+	var text := _line(key, fallback)
+	if not values.is_empty() and text.find("%") >= 0:
+		return text % values
+	return text
+
+
+func _lineage_line(record: Dictionary, limit: int) -> String:
+	var names := _parent_names(record)
+	var first := String(names[0]) if names.size() > 0 else "none"
+	var second := String(names[1]) if names.size() > 1 else "none"
+	return _format_line(
+		"lineage_line",
+		"Lineage: depth %d of limit %d. Parents: %s and %s.",
+		[_depth_of(record), limit, first, second]
+	)
 
 
 func _refuse(line: String) -> Dictionary:
@@ -805,8 +857,8 @@ func pair(
 	var b := _find_pet(state, pet_b_id)
 	if a.is_empty() or b.is_empty():
 		return _refuse(_line("not_owned_line", "You do not own that pet."))
-	if _is_hybrid(a) or _is_hybrid(b):
-		return _refuse(_line("hybrid_parent_line", "A created hybrid cannot be paired. Hybrids are made by craft, not by pairing hybrids."))
+	if String(a.get("owner", "")) != actor_name or String(b.get("owner", "")) != actor_name:
+		return _refuse(_line("not_owned_line", "You do not own that pet."))
 	if not _at_actor_house(map_id, tile):
 		return _refuse(_line("actor_too_far_line", "You are too far from the pet house to pair pets."))
 	if not _at_pet_house(a) or not _at_pet_house(b):
@@ -824,12 +876,17 @@ func pair(
 		return _refuse(_line("pair_cooldown_line", "A hybrid was already made from this pair too recently. Wait for the pair cooldown."))
 	var species_a := String(a.get("species", ""))
 	var species_b := String(b.get("species", ""))
-	if not species_traits.has(species_a) or not species_traits.has(species_b):
+	if _parent_traits(a).is_empty() or _parent_traits(b).is_empty():
 		return _refuse(_line("not_owned_line", "You do not own that pet."))
+	if _is_parent_child(a, b) or _is_parent_child(b, a):
+		return _refuse(_line("related_line", "A parent and its own child cannot be paired."))
+	if not _paired_with(a).is_empty() or not _paired_with(b).is_empty():
+		return _refuse(_line("already_paired_line", "That pet is already in another pairing."))
 	var bloodline := _bloodline_key(species_a, species_b)
 	var limit := int(tuning.get("bloodline_limit", 0))
-	if _bloodline_count(state, bloodline) >= limit:
-		return _refuse(_line("bloodline_limit_line", "This bloodline already holds its limit of hybrids."))
+	var depth := maxi(_depth_of(a), _depth_of(b)) + 1
+	if depth > limit:
+		return _refuse(_format_line("bloodline_depth_line", "This pairing would make bloodline depth %d, over the limit of %d.", [depth, limit]))
 	var cost := int(tuning.get("cost", 0))
 	if shop == null:
 		return _refuse(_line("no_shop_line", "The server owns the pairing cost."))
@@ -841,9 +898,11 @@ func pair(
 	if pet_b_id < pet_a_id:
 		first = b
 		second = a
-	var hybrid := _make_hybrid(state, first, second, actor_name, actor_role, now, bloodline)
+	var hybrid := _make_hybrid(state, first, second, actor_name, actor_role, now, bloodline, depth)
 	if hybrid.is_empty():
 		return _refuse(_line("not_owned_line", "You do not own that pet."))
+	first["paired_with"] = String(second.get("id", ""))
+	second["paired_with"] = String(first.get("id", ""))
 	shop.add_wallet(actor_name, -cost)
 	paired_at[pet_a_id] = now
 	paired_at[pet_b_id] = now
@@ -863,6 +922,7 @@ func pair(
 		"hybrid": hybrid,
 		"parents": hybrid.get("parents", []),
 		"bloodline": bloodline,
+		"depth": depth,
 		"cost": cost,
 		"wallet": int(wallet) - cost,
 	}
@@ -875,14 +935,15 @@ func _make_hybrid(
 	actor_name: String,
 	actor_role: String,
 	now: float,
-	bloodline: String
+	bloodline: String,
+	depth: int
 ) -> Dictionary:
 	var species_a := String(first.get("species", ""))
 	var species_b := String(second.get("species", ""))
-	if not species_traits.has(species_a) or not species_traits.has(species_b):
+	var traits_a := _parent_traits(first)
+	var traits_b := _parent_traits(second)
+	if traits_a.is_empty() or traits_b.is_empty():
 		return {}
-	var traits_a: Dictionary = species_traits[species_a]
-	var traits_b: Dictionary = species_traits[species_b]
 	var species_name_a := _species_name(species_a)
 	var species_name_b := _species_name(species_b)
 	var hybrid_name := String(name_pattern) % [species_name_a, species_name_b]
@@ -904,6 +965,7 @@ func _make_hybrid(
 	record["maker_tame_chance_bonus"] = int(tuning.get("maker_tame_chance_bonus", 0))
 	record["maker_tame_step_reduction"] = int(tuning.get("maker_tame_step_reduction", 0))
 	record["bloodline"] = bloodline
+	record["depth"] = depth
 	record["paired_at"] = now
 	var parents: Array = [
 		_parent_entry(first, species_name_a),
@@ -964,7 +1026,7 @@ func _make_hybrid(
 			"parent_pet": String(parent_pet.get("id", "")),
 			"line": line_text,
 		})
-	var new_trait := _pick_new_trait()
+	var new_trait := _pick_new_trait(first, second)
 	record["traits"] = trait_rows
 	record["new_trait"] = new_trait
 	var new_trait_line := "New trait: " + String(new_trait.get("name", "")) + " (neither parent has it). " + String(new_trait.get("line", ""))
@@ -988,6 +1050,7 @@ func _parent_entry(record: Dictionary, species_name: String) -> Dictionary:
 		"name": String(record.get("name", "")),
 		"species": String(record.get("species", "")),
 		"species_name": species_name,
+		"depth": _depth_of(record),
 	}
 
 
@@ -1003,12 +1066,19 @@ func _species_name(species_id: String) -> String:
 	return species_id
 
 
-func _pick_new_trait() -> Dictionary:
+func _pick_new_trait(first: Dictionary = {}, second: Dictionary = {}) -> Dictionary:
+	var blocked: Dictionary = {}
+	for parent: Dictionary in [first, second]:
+		var parent_new := _new_trait_id(parent)
+		if not parent_new.is_empty():
+			blocked[parent_new] = true
 	var weight_scale := int(tuning.get("trait_weight", 1))
 	var best: Dictionary = {}
 	var best_score := -1
 	for raw: Variant in new_traits:
 		var row: Dictionary = raw
+		if blocked.has(String(row.get("id", ""))):
+			continue
 		var score := int(row.get("weight", 0)) * weight_scale
 		if score > best_score or (score == best_score and String(row.get("id", "")) < String(best.get("id", "~"))):
 			best_score = score
@@ -1079,7 +1149,11 @@ func attach_view(
 				"effect_lines": (play_rows.get("trait_effect_lines", []) as Array).duplicate(),
 				"new_trait_effect_line": String(play_rows.get("new_trait_effect_line", "")),
 			}
+			var limit := int(tuning.get("bloodline_limit", 0))
 			row["parent_names"] = _parent_names(record)
+			row["depth"] = _depth_of(record)
+			row["lineage_limit"] = limit
+			row["lineage_line"] = _lineage_line(record, limit)
 	var own_lines: Array = []
 	for raw_row2: Variant in rows_raw if typeof(rows_raw) == TYPE_ARRAY else []:
 		if typeof(raw_row2) == TYPE_DICTIONARY and bool((raw_row2 as Dictionary).get("hybrid", false)):
@@ -1096,7 +1170,8 @@ func attach_view(
 		"trait_weight": int(tuning.get("trait_weight", 1)),
 		"trait_count": int(tuning.get("trait_count", 0)),
 		"bloodline_limit": int(tuning.get("bloodline_limit", 0)),
-		"hybrids_cannot_be_paired": true,
+		"hybrids_can_be_paired": true,
+		"hybrids_cannot_be_paired": false,
 		"maker_can_tame_easier": true,
 		"rule_line": "Higher parent value wins where higher helps; lower parent value wins where lower helps; one new trait comes from neither parent.",
 		"hybrid_lines": own_lines,

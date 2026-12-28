@@ -22,8 +22,10 @@ created hybrid animals in Unacceptable Online.
   and catching a stray.
 - `game/rpg/pet_panel.gd`: the Pair Pets tab. It picks two owned pets and sends
   `pet_pair` with `pet_a` and `pet_b`; it only shows the server answer. The My
-  Pets tab shows each parent line, each trait line with its plain effect line,
-  the new trait effect line and any current threat read.
+  Pets tab shows one lineage row with the pet depth, its two parent names and
+  the bloodline limit, then each parent line, each trait line with its plain
+  effect line, the new trait effect line and any current threat read. No new
+  tab is added.
 - `game/tests/hybrid_check.gd`, `game/tests/hybrid_play_check.gd` and
   `game/tests/hybrid_play_values_check.gd`: the blocking headless checks for
   pairing, trait effects in play and every value in the play block.
@@ -38,34 +40,69 @@ not changed. Created hybrids use the existing `hybrid` intelligence rank from
 ## Pairing rule
 
 - The player must be at the pet house and must own both pets. Both pets must
-  be at home at the pet house.
+  be at home at the pet house. A base pet or a created hybrid can be a parent;
+  two created hybrids can also be paired.
 - The server refuses with a plain line when: no two pets are named, the same
-  pet is named twice, a pet is not owned, the player is too far from the pet
-  house, a pet is not kept at home at the pet house, a pet is a hybrid itself,
-  a pet was paired inside `pairing_cooldown_seconds`, the pair made a hybrid
-  inside `pair_hybrid_cooldown_seconds`, the bloodline holds its
-  `bloodline_limit` hybrids, or the wallet does not hold `cost`.
-- Created hybrids cannot be paired. Hybrids are made by craft from two other
-  pets.
+  pet is named twice, a parent or child is missing or unknown, a pet is not
+  owned, the requester's pet owner does not match, the player is too far from
+  the pet house, a pet is not kept at home at the pet house (wandering, strayed
+  or captured), a parent and its own child are too closely related, a pet is
+  already in another pairing, the depth would pass `bloodline_limit`, a pet was
+  paired inside `pairing_cooldown_seconds`, the pair made a hybrid inside
+  `pair_hybrid_cooldown_seconds`, or the wallet does not hold `cost`.
+- Client payload fields for traits, new trait or depth are ignored. The server
+  decides the child, traits, rolled new trait and depth.
+- A valid pair marks both parents with `paired_with` and records each parent's
+  pet id, name, species and depth in the child. The bloodline depth of a base
+  pet is 0; a child is one deeper than its deepest parent.
 - The wallet pays `cost` only when the pairing succeeds. A refused pairing
-  changes nothing: no pet, no cost and no cooldown record.
+  changes nothing: no pet, no cost, no cooldown record and no `paired_with`
+  mark.
 
 ## Inheritance rule
 
 - Parents are ordered by pet id, so the same pair gives the same result.
 - The name uses `name_pattern` with the two parent species names.
+- Base pets read trait values from `species_traits`. Created hybrid parents
+  read the trait values saved on their own record, so inheritance carries
+  across two generations.
 - The first `trait_count` traits from `traits` are inherited. For each trait
   with `higher_is_better: true`, the higher parent value wins. For each trait
   with `higher_is_better: false`, the lower parent value wins. Each inherited
   trait records the parent species and parent pet it came from.
 - One new trait is added from `new_traits`, chosen by `weight` times
-  `trait_weight`, with ties broken by trait id. Neither parent has this trait.
+  `trait_weight`, with ties broken by trait id. The roll skips a new trait
+  already carried by either parent, so neither parent has the child's new
+  trait.
 - Every line in the hybrid record's `lines` list names its parent, or names the
   new trait as coming from neither parent. Parents are listed with pet id,
   pet name, species id and species name.
-- `bloodline_limit` is the number of created hybrids one bloodline can hold.
-  A bloodline is one owner plus one parent-species pair. The count is read from
-  the owner's living hybrid pets in saved pet state.
+
+## Bloodline
+
+- Every created hybrid stores its `depth`. A base pet has depth 0. A child has
+  depth `max(parent_a_depth, parent_b_depth) + 1`. The record's `parents` list
+  also stores each parent's depth at the time of pairing.
+- `bloodline_limit` from `game/world/hybrids.json` is the depth cap. A pairing
+  whose child depth would be greater than `bloodline_limit` is refused with
+  the plain `bloodline_depth_line`, which names both the depth and the limit.
+  With the placeholder limit of 2, two one-step hybrids pair into a depth 2
+  created hybrid, and any further step is refused.
+- The bloodline does not stop a created hybrid from being a parent under the
+  other pairing rules: both parents must be owned by the requester, kept at
+  home at the pet house, not already in another pairing, not parent and own
+  child, and inside the cooldown and cost rules.
+- Refusals cover parent and own child, same pet twice, a pet already in
+  another pairing, a wandering, strayed or captured pet, a pet owned by
+  someone else, depth over the limit, and a missing or unknown parent.
+- A pairing is server-owned. Client supplied `traits`, `new_trait` or `depth`
+  fields are ignored; the server builds the child, the traits, the rolled new
+  trait and the depth.
+- The pet panel shows one lineage row in the existing My Pets tab: the pet
+  depth, its two parent names and the bloodline limit. No new tab is added.
+- The new `bloodline_depth_line`, `related_line`, `already_paired_line` and
+  `lineage_line` entries in `game/world/hybrids.json` are PLACEHOLDER text.
+  Existing values, including `bloodline_limit`, are not changed in this work.
 
 ## Taming rule
 
@@ -179,12 +216,15 @@ restores the value and proves the check passes again. No number in
 ## View and saving
 
 Hybrid pairing records live in the character's saved pet state under
-`hybrids` (`paired_at` by pet id and `made_at` by pair key). Created hybrid pets
-save in the pet list and load again on reconnect and restart. The view carries
-static pairing numbers and hybrid parent, trait, new trait and trait effect
-lines. Threat response fields are saved on the pet record and cleared when the
-owner is online again. The view carries no raw clock field, so a refused line
-leaves the view unchanged.
+`hybrids` (`paired_at` by pet id and `made_at` by pair key). Parents that took
+part in a pairing keep a `paired_with` pet id on their pet record. Created
+hybrid pets save their depth, parents with parent depths, traits, new trait and
+maker in the pet list and load again on reconnect and restart. The view
+carries static pairing numbers, the `hybrids_can_be_paired` flag, and hybrid
+parent, lineage, trait, new trait and trait effect lines. Threat response
+fields are saved on the pet record and cleared when the owner is online again.
+The view carries no raw clock field, so a refused line leaves the view
+unchanged.
 
 ## Checks
 
@@ -200,8 +240,14 @@ The pairing check proves one valid pair makes exactly one hybrid with the
 stated inheritance, every refusal reason fires, no hybrid is made when the
 cost is not paid, the same pair inside either cooldown is refused, the maker
 tames a created hybrid more easily than anyone else, and a deliberately wrong
-expected value fails while the restored check passes. It prints
-`HYBRID CHECK OK` with the case and refusal counts.
+expected value fails while the restored check passes. Its `hybrid_bloodline`
+case set proves created hybrids can be parents, depth grows from parent depth,
+two generation inheritance follows the stated rule, client traits and depth
+are ignored, every bloodline refusal fires, the panel shows one lineage row,
+and a self-break that removes the depth cap fails then restores. It prints
+`HYBRID BLOODLINE OK` and `HYBRID CHECK OK` with case and refusal counts. The
+Hybrid check workflow step requires both lines and fails on any
+`hybrid_bloodline` case failure.
 
 The play check proves each inherited trait changes real server behaviour
 compared with a plain pet and its lower-trait parent in the same setup, each

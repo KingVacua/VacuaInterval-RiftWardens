@@ -173,6 +173,10 @@
     "pet_cooldown_line": "PLACEHOLDER: That pet was paired too recently. Wait for the pairing cooldown.",
     "pair_cooldown_line": "PLACEHOLDER: A hybrid was already made from this pair too recently. Wait for the pair cooldown.",
     "bloodline_limit_line": "PLACEHOLDER: This bloodline already holds its limit of hybrids.",
+    "bloodline_depth_line": "PLACEHOLDER: This pairing would make bloodline depth %d, over the limit of %d.",
+    "related_line": "PLACEHOLDER: A parent and its own child cannot be paired.",
+    "already_paired_line": "PLACEHOLDER: That pet is already in another pairing.",
+    "lineage_line": "PLACEHOLDER: Lineage: depth %d of limit %d. Parents: %s and %s.",
     "cost_line": "PLACEHOLDER: The pairing cost is not met.",
     "no_shop_line": "PLACEHOLDER: The server owns the pairing cost."
   }
