@@ -32,7 +32,8 @@ var wander_tile := Vector2i(-1, -1)
 var skill_id := ""
 var skill_name := ""
 var wild_map
-## Server-owned hybrid trait play rules. The world sets this after hybrids load.
+## Server-owned hybrid trait play rules. The world sets this as a WeakRef after
+## hybrids load so pets and hybrids do not hold each other forever.
 var hybrids = null
 var intelligence_by_id: Dictionary = {}
 var intelligence_order: Array = []
@@ -42,6 +43,12 @@ var strategies_by_id: Dictionary = {}
 var strategy_order: Array = []
 var words: Dictionary = {}
 var _lines: Dictionary = {}
+
+
+func _hybrid_rules():
+	if hybrids == null:
+		return null
+	return hybrids.get_ref()
 
 
 func setup(map_for_house, path := CONFIG_PATH) -> bool:
@@ -525,6 +532,7 @@ func advance_pets(
 	var max_b_hour := maxi(0, int(tt.get("max_bond_per_hour", 2)))
 	var near_tiles := maxi(0, int(tt.get("near_tiles", 3)))
 	var hour_index := int(floor(now / 3600.0))
+	var hybrid_rules = _hybrid_rules()
 	for raw_role: Variant in chars:
 		var role := String(raw_role)
 		var raw_char: Variant = (chars as Dictionary)[raw_role]
@@ -544,8 +552,8 @@ func advance_pets(
 				continue
 			var intel := _intel_of(species_id)
 			var pet_step_seconds := step_seconds
-			if hybrids != null and hybrids.is_hybrid_record(record):
-				pet_step_seconds = maxf(1.0, hybrids.speed_step_seconds(record, step_seconds))
+			if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+				pet_step_seconds = maxf(1.0, hybrid_rules.speed_step_seconds(record, step_seconds))
 			if owner_online:
 				if bool(record.get("threat_noticed", false)) or not String(record.get("threat_action", "")).is_empty():
 					_clear_threat(record)
@@ -615,8 +623,8 @@ func advance_pets(
 					record["loyalty"] = maxi(0, before_away_l - away_loss)
 					if int(record["loyalty"]) != before_away_l:
 						changed = true
-				if hybrids != null and hybrids.is_hybrid_record(record):
-					var threat: Dictionary = hybrids.focus_threat_choice(record, env_state)
+				if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+					var threat: Dictionary = hybrid_rules.focus_threat_choice(record, env_state)
 					if (
 						not threat.is_empty()
 						and not bool(record.get("threat_noticed", false))
@@ -627,7 +635,7 @@ func advance_pets(
 						record["threat_action"] = String(threat.get("action", "ignore"))
 						record["threat_chance"] = int(threat.get("chance", 0))
 						record["threat_notice_seconds"] = float(threat.get("notice_seconds", 0.0))
-						record["threat_line"] = hybrids.threat_line(threat)
+						record["threat_line"] = hybrid_rules.threat_line(threat)
 						changed = true
 						if String(record["threat_action"]) == "flee" and String(record.get("state", "home")) == "home":
 							record["state"] = "wandering"
@@ -636,8 +644,8 @@ func advance_pets(
 							record["y"] = flee_tile.y
 				var current := String(record.get("state", "home"))
 				var fighting: bool = (
-					hybrids != null
-					and hybrids.is_hybrid_record(record)
+					hybrid_rules != null
+					and hybrid_rules.is_hybrid_record(record)
 					and String(record.get("threat_action", "")) == "fight"
 				)
 				if current == "home" and float(record["away_seconds"]) >= _wander_after(record) and not fighting:
@@ -685,10 +693,11 @@ func feed_pet(character: Dictionary, pet_id: String, map_id: String, tile: Vecto
 	var intel := _intel_of(species_id)
 	var l_gain := maxi(1, int(round(float(cfg.get("loyalty_gain", 8)) * float(intel.get("loyalty_step_percent", 100)) / 100.0)))
 	var b_gain := maxi(1, int(round(float(cfg.get("bond_gain", 3)) * float(intel.get("bond_step_percent", 100)) / 100.0)))
-	if hybrids != null and hybrids.is_hybrid_record(record):
-		var gains: Dictionary = hybrids.appetite_feed_gains(record, l_gain, b_gain)
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		var gains: Dictionary = hybrid_rules.appetite_feed_gains(record, l_gain, b_gain)
 		l_gain = int(gains.get("loyalty", l_gain))
-		b_gain = int(gains.get("bond", b_gain)) + hybrids.new_trait_feed_bond_bonus(record)
+		b_gain = int(gains.get("bond", b_gain)) + hybrid_rules.new_trait_feed_bond_bonus(record)
 	record["loyalty"] = mini(_max_loyalty(), int(record.get("loyalty", 0)) + l_gain)
 	record["bond"] = mini(_max_bond(), int(record.get("bond", 0)) + b_gain)
 	var line := _line("feed_line", "You feed your pet. Its loyalty grows.")
@@ -716,8 +725,9 @@ func hit_pet(character: Dictionary, pet_id: String, now := 0.0, hits := 1) -> Di
 	var cfg: Dictionary = _tuning("loyalty")
 	var l_loss := maxi(1, int(cfg.get("hit_loyalty_loss", 10)) * count)
 	var b_loss := maxi(0, int(cfg.get("hit_bond_loss", 6)) * count)
-	if hybrids != null and hybrids.is_hybrid_record(record):
-		var losses: Dictionary = hybrids.hardiness_hit_losses(record, l_loss, b_loss)
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		var losses: Dictionary = hybrid_rules.hardiness_hit_losses(record, l_loss, b_loss)
 		l_loss = int(losses.get("loyalty", l_loss))
 		b_loss = int(losses.get("bond", b_loss))
 	var old_l := int(record.get("loyalty", 0))
@@ -791,8 +801,9 @@ func call_pet(character: Dictionary, pet_id: String, now: float, actor_role := "
 	if String(record.get("state", "home")) == "home":
 		return _refuse(_line("already_home_line", "Your pet is already at the pet house."))
 	var cost := maxi(0, int(_tuning("loyalty").get("call_loyalty_cost", 5)))
-	if hybrids != null and hybrids.is_hybrid_record(record):
-		cost = hybrids.call_loyalty_cost(record, actor_role, cost)
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		cost = hybrid_rules.call_loyalty_cost(record, actor_role, cost)
 	record["loyalty"] = maxi(0, int(record.get("loyalty", 0)) - cost)
 	record["state"] = "home"
 	record["away_seconds"] = 0.0
@@ -1059,8 +1070,9 @@ func catch_stray(
 		int(cfg.get("chance_min", 15)),
 		int(cfg.get("chance_max", 90))
 	)
-	if hybrids != null and hybrids.is_hybrid_record(record):
-		chance = hybrids.strength_catch_chance(record, chance)
+	var hybrid_rules = _hybrid_rules()
+	if hybrid_rules != null and hybrid_rules.is_hybrid_record(record):
+		chance = hybrid_rules.strength_catch_chance(record, chance)
 	if not _roll(chance):
 		return {
 			"ok": false,

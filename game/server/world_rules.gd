@@ -642,7 +642,7 @@ func start(path: String, save_path := "") -> bool:
 	hybrids = WorldHybrids.new()
 	if not hybrids.setup(pets, hybrids_path):
 		return _config_failure("hybrids.json", hybrids_path, hybrids.errors)
-	pets.hybrids = hybrids
+	pets.hybrids = weakref(hybrids)
 	magic = WorldMagic.new()
 	if not magic.setup(areas, maps, interactives, trade, items, magic_path):
 		return _config_failure("magic.json", magic_path, magic.errors)
