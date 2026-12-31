@@ -2059,6 +2059,8 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 			answer = _pet_action(name, payload, "pair")
 		"magic", "magic_view", "magic_list":
 			answer = _magic(name)
+		"magic_self", "magic_self_view":
+			answer = _magic_self(name, payload)
 		"magic_way", "magic_discover", "magic_ask_teacher", "magic_read_text":
 			answer = _magic_action(name, payload, "way")
 		"magic_study", "magic_lesson":
@@ -6368,6 +6370,18 @@ func _magic(name: String) -> Dictionary:
 	players[name]["line"] = text
 	out["line"] = text
 	return {"view": out, "changed": false, "ignored": ""}
+
+
+## Read-only route for the caller's own four part knowledge values, the failed
+## casts used today and the wait time left. Any payload asks for another
+## character or another input, so the server refuses it and returns no other
+## character's values.
+func _magic_self(name: String, payload: Dictionary) -> Dictionary:
+	if magic == null:
+		return _no_change(name, "the server owns magic")
+	if not payload.is_empty():
+		return _no_change(name, magic._line("self_only"))
+	return {"view": view(name), "changed": false, "ignored": ""}
 
 
 ## One server entrance for every magic action: use a hidden way, study, practise,

@@ -79,6 +79,7 @@ const REQUIRED_LINES := [
 	"unlock_expired",
 	"server_owns",
 	"no_starting_magic",
+	"self_only",
 ]
 
 const RpgSkills := preload("res://rpg/skills.gd")
@@ -1804,6 +1805,41 @@ func cast(
 	}
 
 
+## The viewing player's own part knowledge for every spell, the failed casts
+## used today and the wait time left before the next cast. The server sends
+## only these numbers; the panel never guesses or predicts a value.
+func build_self_knowledge(state: Dictionary, now: float) -> Dictionary:
+	var spell_rows: Array = []
+	for raw_id: Variant in spell_order:
+		var spell_id := String(raw_id)
+		var spell: Dictionary = spells_by_id[spell_id]
+		var values := _part_values(state, spell_id)
+		var part_rows: Array = []
+		for raw_pid: Variant in part_order:
+			var pid := String(raw_pid)
+			part_rows.append(
+				{
+					"id": pid,
+					"name": _part_name(pid),
+					"value": int(values.get(pid, 0)),
+					"next_threshold": _part_requirement(spell, pid),
+				}
+			)
+		spell_rows.append(
+			{
+				"id": spell_id,
+				"name": display_name(String(spell.get("name", ""))),
+				"parts": part_rows,
+			}
+		)
+	return {
+		"spells": spell_rows,
+		"daily_casts_used": _failed_today(state, now),
+		"daily_cast_limit": int(part_tuning.get("failed_cast_daily_limit", 0)),
+		"wait_seconds_left": roundf(maxf(0.0, float(state.get("cast_ready_at", 0.0)) - now) * 10.0) / 10.0,
+	}
+
+
 func _site_row(way: Dictionary, state: Dictionary, map_id: String, tile: Vector2i, minute_of_day: int) -> Dictionary:
 	var way_id := String(way.get("id", ""))
 	var gap := absi(tile.x - int(way.get("x", 0))) + absi(tile.y - int(way.get("y", 0)))
@@ -1990,6 +2026,7 @@ func build_view(
 		"ready_in": ready_in,
 		"part_ready_in": part_ready_in,
 		"cast_ready_in": cast_ready_in,
+		"self": build_self_knowledge(state, now),
 		"cast_chance": _cast_chance(state),
 		"failed_casts_today": _failed_today(state, now),
 		"failed_cast_daily_limit": int(part_tuning.get("failed_cast_daily_limit", 0)),

@@ -264,6 +264,7 @@
     "sound_default": "PLACEHOLDER: A sound rings out from your place.",
     "unlock_expired": "PLACEHOLDER: The lock closes again.",
     "server_owns": "PLACEHOLDER: The server owns every spell, roll and price.",
-    "no_starting_magic": "PLACEHOLDER: No starting character knows any magic."
+    "no_starting_magic": "PLACEHOLDER: No starting character knows any magic.",
+    "self_only": "PLACEHOLDER: You can only read your own magic knowledge."
   }
 }
