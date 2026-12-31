@@ -8,6 +8,7 @@ extends Node3D
 const RuinsTerrain := preload("res://world/ruins_terrain.gd")
 const TERRAIN_CHUNK_M := 120.0
 const WATER_SEGMENTS := 16
+const DEFAULT_VIEW_DISTANCE_M := 2000.0
 
 var terrain: RefCounted = null
 var errors: Array = []
@@ -15,6 +16,13 @@ var chunk_size_m := TERRAIN_CHUNK_M
 var chunk_budget := 0
 var terrain_chunks: Array = []
 var terrain_collision_shapes := 0
+var terrain_collision_faces := 0
+var terrain_built_chunks := 0
+var chunk_descriptors: Array = []
+var active_chunks: Dictionary = {}
+var view_distance_m := DEFAULT_VIEW_DISTANCE_M
+var chunks_loaded := 0
+var chunks_unloaded := 0
 var box_instance_count := 0
 var collision_shapes := 0
 var feature_collision: StaticBody3D = null
@@ -33,6 +41,15 @@ func _ready() -> void:
 		build()
 
 
+func _process(_delta: float) -> void:
+	if built_root == null or terrain == null:
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	update_view(camera.global_position.x, camera.global_position.z, view_distance_m)
+
+
 func build(path := RuinsTerrain.CONFIG_PATH) -> bool:
 	errors = []
 	terrain = RuinsTerrain.new()
@@ -45,6 +62,12 @@ func build(path := RuinsTerrain.CONFIG_PATH) -> bool:
 	terrain_chunks = []
 	water_mesh_instances = []
 	terrain_collision_shapes = 0
+	terrain_collision_faces = 0
+	terrain_built_chunks = 0
+	chunk_descriptors = []
+	active_chunks = {}
+	chunks_loaded = 0
+	chunks_unloaded = 0
 	box_instance_count = 0
 	collision_shapes = 0
 	built_root = Node3D.new()
@@ -161,29 +184,93 @@ func _build_terrain() -> void:
 			var mesh := ArrayMesh.new()
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			mesh.surface_set_material(0, terrain_material)
-			var origin_x := float(ix0) * cell
-			var origin_z := float(iz0) * cell
-			var mesh_instance := MeshInstance3D.new()
-			mesh_instance.name = "TerrainChunk_%d_%d" % [cx, cz]
-			mesh_instance.mesh = mesh
-			mesh_instance.position = Vector3(origin_x, 0.0, origin_z)
-			built_root.add_child(mesh_instance)
-			terrain_chunks.append(mesh_instance)
-			var body := StaticBody3D.new()
-			body.name = "TerrainBody_%d_%d" % [cx, cz]
-			body.position = Vector3(origin_x, 0.0, origin_z)
-			var shape_node := CollisionShape3D.new()
 			var shape := ConcavePolygonShape3D.new()
 			var faces := PackedVector3Array()
 			faces.resize(indices.size())
 			for f in indices.size():
 				faces[f] = verts[indices[f]]
 			shape.set_faces(faces)
-			shape_node.shape = shape
-			shape_node.name = "TerrainFaces"
-			body.add_child(shape_node)
-			built_root.add_child(body)
-			terrain_collision_shapes += 1
+			var origin_x := float(ix0) * cell
+			var origin_z := float(iz0) * cell
+			var max_x := float(ix1) * cell
+			var max_z := float(iz1) * cell
+			chunk_descriptors.append(
+				{
+					"cx": cx,
+					"cz": cz,
+					"origin_x": origin_x,
+					"origin_z": origin_z,
+					"min_x": origin_x,
+					"max_x": max_x,
+					"min_z": origin_z,
+					"max_z": max_z,
+					"mesh": mesh,
+					"shape": shape,
+				}
+			)
+			terrain_built_chunks += 1
+			terrain_collision_faces += int(indices.size() / 3)
+	terrain_chunks = []
+	active_chunks = {}
+	terrain_collision_shapes = 0
+	update_view(float(terrain.width) * 0.5, float(terrain.depth) * 0.5, DEFAULT_VIEW_DISTANCE_M)
+
+
+func _load_chunk(index: int) -> void:
+	if active_chunks.has(index):
+		return
+	var desc: Dictionary = chunk_descriptors[index]
+	var origin := Vector3(float(desc["origin_x"]), 0.0, float(desc["origin_z"]))
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "TerrainChunk_%d_%d" % [int(desc["cx"]), int(desc["cz"])]
+	mesh_instance.mesh = desc["mesh"]
+	mesh_instance.position = origin
+	built_root.add_child(mesh_instance)
+	var body := StaticBody3D.new()
+	body.name = "TerrainBody_%d_%d" % [int(desc["cx"]), int(desc["cz"])]
+	body.position = origin
+	var shape_node := CollisionShape3D.new()
+	shape_node.name = "TerrainFaces"
+	shape_node.shape = desc["shape"]
+	body.add_child(shape_node)
+	built_root.add_child(body)
+	active_chunks[index] = {"mesh": mesh_instance, "body": body}
+	terrain_chunks.append(mesh_instance)
+	terrain_collision_shapes += 1
+	chunks_loaded += 1
+
+
+func _unload_chunk(index: int) -> void:
+	if not active_chunks.has(index):
+		return
+	var entry: Dictionary = active_chunks[index]
+	var mesh_instance: MeshInstance3D = entry["mesh"]
+	var body: StaticBody3D = entry["body"]
+	terrain_chunks.erase(mesh_instance)
+	if mesh_instance.get_parent() != null:
+		mesh_instance.get_parent().remove_child(mesh_instance)
+	mesh_instance.free()
+	if body.get_parent() != null:
+		body.get_parent().remove_child(body)
+	body.free()
+	active_chunks.erase(index)
+	terrain_collision_shapes -= 1
+	chunks_unloaded += 1
+
+
+func update_view(view_x: float, view_z: float, distance_m := -1.0) -> void:
+	if distance_m >= 0.0:
+		view_distance_m = distance_m
+	for index in chunk_descriptors.size():
+		var desc: Dictionary = chunk_descriptors[index]
+		var dx := maxf(maxf(float(desc["min_x"]) - view_x, view_x - float(desc["max_x"])), 0.0)
+		var dz := maxf(maxf(float(desc["min_z"]) - view_z, view_z - float(desc["max_z"])), 0.0)
+		var should_load := sqrt(dx * dx + dz * dz) <= view_distance_m + 0.001
+		var is_active := active_chunks.has(index)
+		if should_load and not is_active:
+			_load_chunk(index)
+		elif not should_load and is_active:
+			_unload_chunk(index)
 
 
 func _segment_transform(seg: Dictionary) -> Transform3D:

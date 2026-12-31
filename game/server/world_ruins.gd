@@ -10,10 +10,18 @@ const BODY_HEIGHT_M := 1.8
 const SAMPLE_STEP_M := 0.5
 const WALL_MARGIN_M := 0.12
 const WATER_MARGIN_M := 1.5
+const BUCKET_M := 30.0
 
 var terrain: RefCounted = null
 var errors: Array = []
 var blocked_nodes := PackedByteArray()
+var blocked_right := PackedByteArray()
+var blocked_down := PackedByteArray()
+var wall_buckets: Array = []
+var box_buckets: Array = []
+var cone_buckets: Array = []
+var buckets_x := 0
+var buckets_z := 0
 var last_reason := ""
 var last_slope_degrees := 0.0
 var moved_x := 0.0
@@ -30,6 +38,8 @@ func setup(path := RuinsTerrain.CONFIG_PATH) -> bool:
 		errors = terrain.errors.duplicate()
 		return false
 	_mark_blocked_nodes()
+	_build_buckets()
+	_build_blocked_edges()
 	return true
 
 
@@ -109,16 +119,133 @@ func _cone_blocks(cone: Dictionary, x: float, z: float, feet_y: float) -> bool:
 func blocked_at_point(x: float, z: float, feet_y: float) -> bool:
 	if _is_water_blocked(x, z):
 		return true
-	for raw_seg: Variant in terrain.wall_segments:
+	if buckets_x <= 0 or buckets_z <= 0:
+		return false
+	var bx := clampi(int(x / BUCKET_M), 0, buckets_x - 1)
+	var bz := clampi(int(z / BUCKET_M), 0, buckets_z - 1)
+	var bucket := bz * buckets_x + bx
+	for raw_seg: Variant in wall_buckets[bucket]:
 		if _segment_blocks(raw_seg, x, z, feet_y):
 			return true
-	for raw_box: Variant in terrain.boxes:
+	for raw_box: Variant in box_buckets[bucket]:
 		if _box_blocks(raw_box, x, z, feet_y):
 			return true
-	for raw_cone: Variant in terrain.cones:
+	for raw_cone: Variant in cone_buckets[bucket]:
 		if _cone_blocks(raw_cone, x, z, feet_y):
 			return true
 	return false
+
+
+func _add_bucket_item(buckets: Array, item: Variant, min_x: float, max_x: float, min_z: float, max_z: float) -> void:
+	if buckets_x <= 0 or buckets_z <= 0:
+		return
+	var ix0 := clampi(int(floor(min_x / BUCKET_M)), 0, buckets_x - 1)
+	var ix1 := clampi(int(ceil(max_x / BUCKET_M)), 0, buckets_x - 1)
+	var iz0 := clampi(int(floor(min_z / BUCKET_M)), 0, buckets_z - 1)
+	var iz1 := clampi(int(ceil(max_z / BUCKET_M)), 0, buckets_z - 1)
+	for iz in range(iz0, iz1 + 1):
+		for ix in range(ix0, ix1 + 1):
+			var bucket: Array = buckets[iz * buckets_x + ix]
+			bucket.append(item)
+
+
+func _build_buckets() -> void:
+	buckets_x = int(ceil(float(terrain.width) / BUCKET_M))
+	buckets_z = int(ceil(float(terrain.depth) / BUCKET_M))
+	var count := buckets_x * buckets_z
+	wall_buckets = []
+	box_buckets = []
+	cone_buckets = []
+	wall_buckets.resize(count)
+	box_buckets.resize(count)
+	cone_buckets.resize(count)
+	for i in count:
+		wall_buckets[i] = []
+		box_buckets[i] = []
+		cone_buckets[i] = []
+	for raw_seg: Variant in terrain.wall_segments:
+		var seg: Dictionary = raw_seg
+		if String(seg.get("part", "wall")) == "gap_marker":
+			continue
+		if float(seg.get("height_m", 0.0)) <= 0.001:
+			continue
+		var pad := float(seg.get("thickness_m", 0.0)) * 0.5 + WALL_MARGIN_M
+		_add_bucket_item(
+			wall_buckets,
+			seg,
+			minf(float(seg.get("ax", 0.0)), float(seg.get("bx", 0.0))) - pad,
+			maxf(float(seg.get("ax", 0.0)), float(seg.get("bx", 0.0))) + pad,
+			minf(float(seg.get("az", 0.0)), float(seg.get("bz", 0.0))) - pad,
+			maxf(float(seg.get("az", 0.0)), float(seg.get("bz", 0.0))) + pad
+		)
+	for raw_box: Variant in terrain.boxes:
+		var box: Dictionary = raw_box
+		if not bool(box.get("blocks", false)):
+			continue
+		var hx := float(box.get("size_x", 0.0)) * 0.5 + 0.08
+		var hz := float(box.get("size_z", 0.0)) * 0.5 + 0.08
+		var cx := float(box.get("center_x", 0.0))
+		var cz := float(box.get("center_z", 0.0))
+		_add_bucket_item(box_buckets, box, cx - hx, cx + hx, cz - hz, cz + hz)
+	for raw_cone: Variant in terrain.cones:
+		var cone: Dictionary = raw_cone
+		var radius := float(cone.get("base_radius", 0.0)) + 0.08
+		var ccx := float(cone.get("center_x", 0.0))
+		var ccz := float(cone.get("center_z", 0.0))
+		_add_bucket_item(cone_buckets, cone, ccx - radius, ccx + radius, ccz - radius, ccz + radius)
+
+
+func _edge_clear(ax: float, az: float, bx: float, bz: float) -> bool:
+	var dx: float = bx - ax
+	var dz: float = bz - az
+	var length: float = sqrt(dx * dx + dz * dz)
+	if length <= 0.0001:
+		return false
+	var steps := maxi(1, int(ceil(length / SAMPLE_STEP_M)))
+	var prev_x: float = ax
+	var prev_z: float = az
+	var prev_y: float = terrain.height_at(ax, az)
+	var limit := float(terrain.slope_limit_degrees) + 0.001
+	for i in range(1, steps + 1):
+		var t := float(i) / float(steps)
+		var sx := ax + dx * t
+		var sz := az + dz * t
+		var sy: float = terrain.height_at(sx, sz)
+		var run: float = sqrt((sx - prev_x) * (sx - prev_x) + (sz - prev_z) * (sz - prev_z))
+		if run > 0.0001:
+			var slope: float = rad_to_deg(atan2(absf(sy - prev_y), run))
+			if slope > limit:
+				return false
+		if blocked_at_point(sx, sz, sy):
+			return false
+		prev_x = sx
+		prev_z = sz
+		prev_y = sy
+	return true
+
+
+func _build_blocked_edges() -> void:
+	var nx: int = terrain.nx
+	var nz: int = terrain.nz
+	var cell: float = terrain.cell
+	var count := nx * nz
+	blocked_right.resize(count)
+	blocked_right.fill(0)
+	blocked_down.resize(count)
+	blocked_down.fill(0)
+	for iz in nz:
+		var z := float(iz) * cell
+		for ix in nx:
+			var idx := iz * nx + ix
+			if blocked_nodes[idx] == 1:
+				continue
+			var x := float(ix) * cell
+			if ix + 1 < nx and blocked_nodes[idx + 1] == 0:
+				if not _edge_clear(x, z, x + cell, z):
+					blocked_right[idx] = 1
+			if iz + 1 < nz and blocked_nodes[idx + nx] == 0:
+				if not _edge_clear(x, z, x, z + cell):
+					blocked_down[idx] = 1
 
 
 func _in_bounds(x: float, z: float) -> bool:
@@ -262,59 +389,71 @@ func node_of(x: float, z: float) -> int:
 	return iz * terrain.nx + ix
 
 
-func reachable_from(start_x: float, start_z: float, target_x: float, target_z: float) -> bool:
+func reachability_tree(start_x: float, start_z: float) -> Dictionary:
 	if terrain == null or blocked_nodes.is_empty():
-		return false
+		return {}
+	var nx: int = terrain.nx
+	var nz: int = terrain.nz
 	var start_node := node_of(start_x, start_z)
-	var target_node := node_of(target_x, target_z)
-	if blocked_nodes[start_node] == 1 or blocked_nodes[target_node] == 1:
-		return false
-	if start_node == target_node:
-		return true
-	var count: int = int(terrain.nx) * int(terrain.nz)
-	var visited := PackedByteArray()
-	visited.resize(count)
-	visited.fill(0)
+	var count := nx * nz
+	var reachable := PackedByteArray()
+	reachable.resize(count)
+	reachable.fill(0)
+	var parent := PackedInt32Array()
+	parent.resize(count)
+	parent.fill(-1)
+	var order := PackedInt32Array()
+	if blocked_nodes[start_node] == 1:
+		return {"reachable": reachable, "parent": parent, "order": order, "start_node": start_node}
 	var queue := PackedInt32Array()
 	queue.resize(count)
 	var head := 0
 	var tail := 0
 	queue[tail] = start_node
 	tail += 1
-	visited[start_node] = 1
-	var nx: int = terrain.nx
-	var nz: int = terrain.nz
-	var cell: float = terrain.cell
-	var limit := float(terrain.slope_limit_degrees) + 0.001
+	reachable[start_node] = 1
+	order.append(start_node)
 	while head < tail:
 		var cur := queue[head]
 		head += 1
-		if cur == target_node:
-			return true
 		var ix: int = cur % nx
 		var iz: int = int(cur / float(nx))
-		var h1: float = terrain.heights[cur]
 		for dir in 4:
 			var nix := ix
 			var niz := iz
 			if dir == 0:
+				if ix + 1 >= nx or blocked_right[cur] == 1:
+					continue
 				nix = ix + 1
 			elif dir == 1:
+				if ix <= 0 or blocked_right[cur - 1] == 1:
+					continue
 				nix = ix - 1
 			elif dir == 2:
+				if iz + 1 >= nz or blocked_down[cur] == 1:
+					continue
 				niz = iz + 1
 			else:
+				if iz <= 0 or blocked_down[cur - nx] == 1:
+					continue
 				niz = iz - 1
-			if nix < 0 or nix >= nx or niz < 0 or niz >= nz:
-				continue
 			var nidx := niz * nx + nix
-			if visited[nidx] == 1 or blocked_nodes[nidx] == 1:
+			if reachable[nidx] == 1 or blocked_nodes[nidx] == 1:
 				continue
-			var h2: float = terrain.heights[nidx]
-			var slope := rad_to_deg(atan2(absf(h2 - h1), cell))
-			if slope > limit:
-				continue
-			visited[nidx] = 1
+			reachable[nidx] = 1
+			parent[nidx] = cur
+			order.append(nidx)
 			queue[tail] = nidx
 			tail += 1
-	return false
+	return {"reachable": reachable, "parent": parent, "order": order, "start_node": start_node}
+
+
+func reachable_from(start_x: float, start_z: float, target_x: float, target_z: float) -> bool:
+	if terrain == null or blocked_nodes.is_empty():
+		return false
+	var tree := reachability_tree(start_x, start_z)
+	if tree.is_empty():
+		return false
+	var reachable: PackedByteArray = tree["reachable"]
+	var target_node := node_of(target_x, target_z)
+	return reachable[target_node] == 1

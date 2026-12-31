@@ -493,55 +493,37 @@ func _build_wall(row: Dictionary) -> void:
 		var gate: Dictionary = row.get("gate", {})
 		var gate_angle := deg_to_rad(float(gate.get("angle_degrees", 90.0)))
 		var gate_width := float(gate.get("width_m", 0.0))
-		var circumference := TAU * radius
-		var seg_len := circumference / float(RING_SEGMENTS)
-		var skipped: Array = []
-		for i in RING_SEGMENTS:
-			var a0 := TAU * float(i) / float(RING_SEGMENTS)
-			var a1 := TAU * float(i + 1) / float(RING_SEGMENTS)
-			var am := (a0 + a1) * 0.5
+		var gate_half := 0.0
+		if gate_width > 0.0 and gate_width < radius * 2.0:
+			gate_half = asin(clampf(gate_width * 0.5 / radius, 0.0, 0.99))
+		var seg_count := RING_SEGMENTS - 1 if gate_half > 0.0 else RING_SEGMENTS
+		var start_angle := gate_angle + gate_half if gate_half > 0.0 else 0.0
+		var sweep := TAU - 2.0 * gate_half if gate_half > 0.0 else TAU
+		for i in seg_count:
+			var a0 := start_angle + sweep * float(i) / float(seg_count)
+			var a1 := start_angle + sweep * float(i + 1) / float(seg_count)
 			var p0 := Vector2(cx + cos(a0) * radius, cz + sin(a0) * radius)
 			var p1 := Vector2(cx + cos(a1) * radius, cz + sin(a1) * radius)
-			var diff := absf(wrapf(am - gate_angle, -PI, PI))
-			var gate_half_angle := (gate_width * 0.5) / radius
-			if gate_width > 0.0 and diff < gate_half_angle:
-				skipped.append([p0, p1])
-				continue
 			var mid := (p0 + p1) * 0.5
 			var base_y := _terrain_base(mid.x, mid.y)
 			_add_segment(feature_id, p0.x, p0.y, p1.x, p1.y, height, thickness, base_y)
-		if not skipped.is_empty():
-			var gate_arc := 0.0
-			for pair: Variant in skipped:
-				var pair_arr: Array = pair
-				gate_arc += (Vector2(pair_arr[1]) - Vector2(pair_arr[0])).length()
+		if gate_half > 0.0:
+			var gate_a := gate_angle - gate_half
+			var gate_b := gate_angle + gate_half
+			var gp0 := Vector2(cx + cos(gate_a) * radius, cz + sin(gate_a) * radius)
+			var gp1 := Vector2(cx + cos(gate_b) * radius, cz + sin(gate_b) * radius)
 			var gate_base := _terrain_base(cx + cos(gate_angle) * radius, cz + sin(gate_angle) * radius)
-			if gate_width > 0.0 and height > GATE_OPENING_M + 0.05:
-				var start_gate: Vector2 = skipped[0][0]
-				var end_gate: Vector2 = skipped[skipped.size() - 1][1]
+			if height > GATE_OPENING_M + 0.05:
 				_add_segment(
 					feature_id,
-					start_gate.x,
-					start_gate.y,
-					end_gate.x,
-					end_gate.y,
+					gp0.x,
+					gp0.y,
+					gp1.x,
+					gp1.y,
 					height - GATE_OPENING_M,
 					thickness,
 					gate_base + GATE_OPENING_M,
 					"lintel"
-				)
-			else:
-				# Keep the stated ring length measurable without blocking the gate.
-				_add_segment(
-					feature_id,
-					cx + cos(gate_angle) * radius,
-					cz + sin(gate_angle) * radius,
-					cx + cos(gate_angle) * radius,
-					cz + sin(gate_angle) * radius,
-					0.0,
-					0.0,
-					gate_base,
-					"gap_marker"
 				)
 
 
