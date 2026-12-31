@@ -106,7 +106,16 @@ are plain, the fight wiring and skill practice work, no input command names
 block or evade, and the server refuses block and evade lines with no state
 change.
 
-The existing check tests direction at fixed rolls and compares scores, but it
-prints only `AWARENESS OK`. Measured rate figures for low versus high
-awareness and weak versus strong attackers are added with the direction test
-follow-up.
+The check also measures direction over all 100 chance rolls with the same
+attack and environment, using lands = half-catch plus take, evade = slip and
+block = catch. It prints these measured lines on every run:
+
+```text
+AWARENESS DIRECTION: high awareness lands 31/100 (slip 44, catch 25, half 10, take 21); low awareness lands 100/100 (slip 0, catch 0, half 0, take 100)
+AWARENESS ATTACKER: weak skill lands 31/100 (evaded 44, blocked 25); strong skill lands 87/100 (evaded 0, blocked 13)
+```
+
+It fails if low awareness does not land more often than high awareness, if a
+stronger attacker does not land more often, or if the stronger attacker is not
+harder to evade. The numbers come from the placeholder values in
+`game/fight/awareness.json`; Jermont sets the final values.
