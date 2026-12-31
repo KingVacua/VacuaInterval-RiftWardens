@@ -74,9 +74,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
-        with:
-          python-version: '3.12'
       - name: Godot is on PATH (blocking)
         run: |
           command -v godot >/dev/null || { echo "::error title=No engine::godot not found on PATH"; exit 1; }
@@ -591,6 +588,11 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update >/dev/null
+            apt-get install -y --no-install-recommends python3 >/dev/null
+          fi
+          python3 --version
           set +e
           python3 tools/ruins_doc_sync.py --check > ruins_doc_sync.log 2>&1
           code=$?
