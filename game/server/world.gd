@@ -134,6 +134,10 @@ var sessions := {}
 var peer_addresses := {}
 ## Plain event lines for this run, shared with store.events when a store is open.
 var events: Array = []
+## One plain line for every refused message or account request, with one
+## lowercase reason word the checks can assert on. Kept separate from the
+## event lines so existing event counts stay unchanged.
+var refusals: Array = []
 ## Peers closed by a flood or a connection cap, kept for tests.
 var closed_peers: Array = []
 ## peer -> Callable that closes a test connection; empty in a real run.
@@ -424,6 +428,7 @@ func _receive_checked(name: String, message: Dictionary) -> Dictionary:
 			_note_event(String(raw_line))
 	var ignored := String(answer.get("ignored", ""))
 	if not ignored.is_empty() and ignored != "repeat" and ignored != "stale":
+		_note_refusal(String(message.get("action", "")), ignored)
 		_note_event("line refused")
 	var deliver: Variant = answer.get("deliver", {})
 	if typeof(deliver) == TYPE_DICTIONARY and not (deliver as Dictionary).is_empty():
@@ -1067,6 +1072,7 @@ func _refuse_peer(peer: int, line: String) -> Dictionary:
 	var name := _name_of_peer(peer)
 	var out := {"view": {}, "changed": false, "ignored": line}
 	if not name.is_empty() and rules != null and rules.players.has(name):
+		_note_refusal("", line)
 		var shown := _view_with(name, {"refused": line})
 		out["view"] = shown
 		_send_to(name, shown)
@@ -1077,12 +1083,59 @@ func _refuse_peer(peer: int, line: String) -> Dictionary:
 
 func _refuse_name(name: String, line: String) -> Dictionary:
 	_note_event("line refused")
+	_note_refusal("", line)
 	var out := {"view": {}, "changed": false, "ignored": line}
 	if rules != null and rules.players.has(name):
 		var shown := _view_with(name, {"refused": line})
 		out["view"] = shown
 		_send_to(name, shown)
 	return out
+
+
+## Logs one refusal line in one place, with a stable lowercase reason word.
+## The reason word names the rule that refused the message. Refusal logging
+## never changes game state or the existing event lines.
+func _note_refusal(action: String, line: String) -> void:
+	if line.is_empty():
+		return
+	var reason := _refusal_reason(action, line)
+	var who := "request" if action.is_empty() else action
+	var entry := "refused action=" + who + " reason=" + reason + " line=" + line
+	refusals.append(entry)
+	print(entry)
+
+
+## One stable reason word for a refusal line, shared by the server log and
+## the headless trust checks. The words stay short and lowercase.
+func _refusal_reason(action: String, line: String) -> String:
+	var lower := line.to_lower()
+	if lower.contains("not yours"):
+		return "owner"
+	if lower.contains("already in play"):
+		return "session"
+	if lower.contains("is over"):
+		return "over"
+	if lower.contains("no such target"):
+		return "target"
+	if line == "the server moves you":
+		return "move"
+	if line == WorldRules.SERVER_OWNS_AREAS:
+		return "map"
+	if line == WorldTrade.SERVER_OWNS_ITEMS:
+		return "items"
+	if line == WorldRules.SERVER_OWNS_EXPERIENCE:
+		return "experience"
+	if line == WorldRules.SERVER_OWNS_SKILL:
+		return "skill"
+	if line == "the server rolls and keeps every number":
+		return "number"
+	if lower == "no work here" or lower.contains("not at the work spot"):
+		return "work"
+	if lower == "unknown command":
+		return "unknown"
+	if not action.is_empty():
+		return action
+	return "refused"
 
 
 ## Adds one plain log line with no account name, email or private path.
@@ -1162,6 +1215,10 @@ func _with_characters(peer: int, answer: Dictionary) -> Dictionary:
 
 
 func _reply(peer: int, result: Dictionary) -> Dictionary:
+	if result.has("ok") and not bool(result.get("ok", true)):
+		var line := String(result.get("line", ""))
+		if not line.is_empty():
+			_note_refusal("", line)
 	if login_links.has(peer):
 		(login_links[peer] as Callable).call(result)
 		return result

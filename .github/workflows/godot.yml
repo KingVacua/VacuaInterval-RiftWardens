@@ -954,6 +954,44 @@ jobs:
             exit 1
           fi
           echo "One real account and character gains a stat, a small repair skill percent, item-might, a town place and a recorded fight result, stops and starts the server, returns every exact value, refuses a second sign-in at the same time, and refuses corrupt, half-written and newer-format saves with a clear reason while keeping the old save intact."
+      - name: Client trust check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/client_trust_check.gd > client_trust.log 2>&1
+          code=$?
+          set -e
+          cat client_trust.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Client trust check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "CLIENT TRUST CHECK OK" client_trust.log; then
+            echo "::error title=Client trust check failed::the log has no CLIENT TRUST CHECK OK"
+            exit 1
+          fi
+          if grep -q "CLIENT TRUST CHECK FAIL" client_trust.log; then
+            echo "::error title=Client trust check failed::a bad message check failed"
+            exit 1
+          fi
+          if ! grep -q "CLIENT TRUST BAD MESSAGE:" client_trust.log; then
+            echo "::error title=Client trust check failed::the log does not show the bad messages"
+            exit 1
+          fi
+          if ! grep -q "reason=" client_trust.log; then
+            echo "::error title=Client trust check failed::the log does not show the refusal reasons"
+            exit 1
+          fi
+          if ! grep -q "state unchanged" client_trust.log; then
+            echo "::error title=Client trust check failed::the log does not show the state checks"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" client_trust.log; then
+            echo "::error title=Client trust check found a script error::see the step log"
+            exit 1
+          fi
+          echo "One server refuses bad moves, fight claims, item and XP grants, skill gains without work, and a second character claiming the first character's save or session, logs each refusal with a reason word, keeps the character state exactly the same and stays up."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |
