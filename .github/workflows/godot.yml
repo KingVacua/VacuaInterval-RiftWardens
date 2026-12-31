@@ -607,6 +607,29 @@ jobs:
             exit 1
           fi
           echo "The ruins docs and README match the measured terrain grid, builder counts and server grid."
+      - name: Awareness doc sync check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update >/dev/null
+            apt-get install -y --no-install-recommends python3 >/dev/null
+          fi
+          python3 --version
+          set +e
+          python3 tools/awareness_doc_sync.py --check > awareness_doc_sync.log 2>&1
+          code=$?
+          set -e
+          cat awareness_doc_sync.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Awareness doc sync check failed::the tool returned $code"
+            exit 1
+          fi
+          if ! grep -q "AWARENESS DOC SYNC OK" awareness_doc_sync.log; then
+            echo "::error title=Awareness doc sync check failed::the log has no AWARENESS DOC SYNC OK"
+            exit 1
+          fi
+          echo "docs/AWARENESS.md matches the awareness data, code, placeholder list and live suppliers."
       - name: Creature ladder check (blocking)
         shell: bash
         run: |
