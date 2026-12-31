@@ -51,6 +51,7 @@ const WorldWeaponParts := preload("res://server/world_weapon_parts.gd")
 const WorldPets := preload("res://server/world_pets.gd")
 const WorldHybrids := preload("res://server/world_hybrids.gd")
 const WorldMagic := preload("res://server/world_magic.gd")
+const StoreFile := preload("res://server/store.gd")
 
 const MAX_PLAYERS := 4
 const MAX_NAME := 24
@@ -1251,6 +1252,8 @@ func _load_event_join_state() -> bool:
 		return false
 	var data: Dictionary = read.get("data", {})
 	for key: Variant in data:
+		if StoreFile.is_format_key(String(key)):
+			continue
 		if String(key) != "joins":
 			return false
 	if typeof(data.get("joins", null)) != TYPE_DICTIONARY:
@@ -2339,6 +2342,8 @@ func _load_party_state() -> bool:
 		return false
 	var data: Dictionary = read.get("data", {})
 	for key: Variant in data:
+		if StoreFile.is_format_key(String(key)):
+			continue
 		if String(key) != "parties":
 			return false
 	if typeof(data.get("parties", null)) != TYPE_DICTIONARY:

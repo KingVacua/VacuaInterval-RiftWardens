@@ -731,7 +731,14 @@ func _end_other_sessions(account_id: String, keep_peer: int) -> void:
 func _enter(peer: int, character_id: String) -> Dictionary:
 	var account := String(sessions.get(peer, {}).get("account", ""))
 	var doc := store.load_character(character_id)
-	if doc.is_empty() or String(doc.get("account", "")) != account:
+	if doc.is_empty():
+		if store != null and not store.last_refusal.is_empty():
+			return _reply(
+				peer,
+				{"ok": false, "line": "The character save was refused: " + store.last_refusal}
+			)
+		return _reply(peer, {"ok": false, "line": "That character is not yours."})
+	if String(doc.get("account", "")) != account:
 		return _reply(peer, {"ok": false, "line": "That character is not yours."})
 	if not sessions.has(peer):
 		return _reply(peer, {"ok": false, "line": "Log in first."})
