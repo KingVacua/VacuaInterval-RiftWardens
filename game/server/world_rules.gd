@@ -178,6 +178,42 @@ const SERVER_OWNS_CROWD := "the server sets the crowd"
 const SERVER_OWNS_NIGHT_OUT := "the server sets who is out"
 const SERVER_OWNS_AREAS := "the server owns the maps"
 const SERVER_OWNS_EVENTS := "the server owns the event schedule"
+const SERVER_OWNS_EXPERIENCE := "the server awards experience"
+const SERVER_OWNS_SKILL := "the server awards skill gains"
+## Actions that ask a client to set experience or xp directly instead of earning it.
+const EXPERIENCE_SET_ACTIONS := [
+	"set_experience",
+	"set_xp",
+	"set_total_experience",
+	"add_experience",
+	"add_xp",
+	"add_total_experience",
+	"give_experience",
+	"give_xp",
+	"grant_experience",
+	"grant_xp",
+	"award_experience",
+	"award_xp",
+	"experience_result",
+	"xp_result",
+]
+## Actions that ask a client to set a skill gain directly instead of doing the work.
+const SKILL_GRANT_ACTIONS := [
+	"give_skill",
+	"grant_skill",
+	"add_skill",
+	"award_skill",
+	"train_skill",
+	"skill_gain",
+	"set_skill_progress",
+	"give_skill_tiers",
+	"grant_skill_tiers",
+	"add_skill_tiers",
+	"grant_progress_skill",
+	"give_progress_skill",
+	"set_progress_skill",
+	"add_progress_skill",
+]
 const AREA_SET_ACTIONS := [
 	"set_map",
 	"set_player_map",
@@ -330,6 +366,9 @@ const TRADE_SET_ACTIONS := [
 	"set_inventory",
 	"set_items",
 	"give_item",
+	"grant_item",
+	"add_item",
+	"award_item",
 	"take_item",
 	"set_trade",
 	"force_trade",
@@ -1764,6 +1803,12 @@ func _dispatch(name: String, action: String, payload: Dictionary) -> Dictionary:
 		return _no_change(name, refusal)
 	if action in ["move", "teleport", "position", "set_position"]:
 		return _no_change(name, "the server moves you")
+	if action in EXPERIENCE_SET_ACTIONS:
+		return _no_change(name, SERVER_OWNS_EXPERIENCE)
+	if action in SKILL_GRANT_ACTIONS:
+		return _no_change(name, SERVER_OWNS_SKILL)
+	if action == "fight_result" and (not _in_fight(name) or _fight_finished(name)):
+		return _no_change(name, FIGHT_OVER_LINE)
 	if (
 		action
 		in [
