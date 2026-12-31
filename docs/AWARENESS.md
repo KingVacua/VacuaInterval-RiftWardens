@@ -77,6 +77,57 @@ manual says so to the player. The current values are:
 - The walls weight is a placeholder for an unobserved factor; it is not live
   data yet.
 
+Every literal `PLACEHOLDER:` value in `game/fight/awareness.json` is listed here for Jermont:
+
+```text
+note
+words.weather.clear
+words.weather.rain
+words.weather.wind
+words.weather.cold
+words.weather.rain_heavy
+words.weather.downpour
+words.weather.wind_gust
+words.weather.gale
+words.weather.sleet
+words.light.day
+words.light.dusk
+words.light.night
+words.light.lamp_pool
+words.light.shadow
+words.light.glare
+words.footing.dry
+words.footing.wet
+words.footing.gravel
+words.footing.mud
+words.footing.slope
+words.footing.stairs
+words.open_ground
+words.cornered
+words.cover
+words.wall
+words.balance_high
+words.balance_low
+words.distance_good
+words.distance_bad
+words.timing_good
+words.timing_bad
+words.knowledge
+words.defend
+words.attacker
+lines.slip_you
+lines.slip_other
+lines.catch_you
+lines.catch_other
+lines.half_you
+lines.half_other
+lines.take_you
+lines.take_other
+lines.reason
+lines.no_help
+lines.no_hurt
+```
+
 No number here is Jermont's final balance number. He sets the final values in
 `game/fight/awareness.json`.
 
