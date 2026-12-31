@@ -55,6 +55,27 @@ There is a limit of `failed_cast_daily_limit` failed casts per day. At the
 limit the server refuses further casts with a plain line until the next day.
 That cost and limit stop failing on purpose from being a fast path.
 
+## Network contract
+
+The magic view carries a server-owned `self` object for the viewing player. The
+read-only route `magic_self` (alias `magic_self_view`) takes an empty payload
+and returns the caller's own four part knowledge values for every spell, the
+failed casts used today and the wait time left before the next cast. Each part
+row gives `value` and `next_threshold`; `next_threshold` is that spell's
+`part_requirements` value from `game/world/magic.json`. Any payload that asks
+for another character is refused with the plain line
+`You can only read your own magic knowledge.` and returns no other character's
+values.
+
+The magic panel Study tab builds its `Your magic knowledge` block only from the
+server `self` object: the four parts for the chosen spell with value and next
+threshold, then the daily casts used of the limit and the wait time left in
+seconds. When the server sends no `self` object, the panel hides the block and
+shows no guessed or predicted number.
+
+The contract note in `docs/network-contract.json` (the `magic` section, protocol
+26 fields) lists every self view field with its type and limit.
+
 ## Data, checks and tuning
 
 All new numbers live in the `part_knowledge` block and in each spell's
@@ -67,7 +88,10 @@ changed.
   feel rule, and a self-break that fails then restores.
 - `game/tests/magic_knowledge_values_check.gd` sets every new numeric value to
   two probe levels and proves that a real server outcome moves.
-- Both checks run as blocking steps in `.github/workflows/godot.yml`.
+- `game/tests/magic_self_check.gd` covers the read-only self route, the refusal
+  of a request for another character, a refused cast that keeps the shown
+  values, the next thresholds against `magic.json`, and the panel hide rule.
+- These checks run as blocking steps in `.github/workflows/godot.yml`.
 - The magic panel Study tab shows the four parts, the missing part and its way
   to earn it, plus controls to study or learn a part at the current way and to
   practise a part without casting.

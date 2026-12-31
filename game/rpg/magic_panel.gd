@@ -541,6 +541,54 @@ func _part_row(part_id: String) -> Dictionary:
 	return {}
 
 
+func _self_spell_row(spell_id: String) -> Dictionary:
+	var raw_self: Variant = _magic_view.get("self", null)
+	if typeof(raw_self) != TYPE_DICTIONARY:
+		return {}
+	for raw: Variant in (raw_self as Dictionary).get("spells", []):
+		if typeof(raw) == TYPE_DICTIONARY and String((raw as Dictionary).get("id", "")) == spell_id:
+			return raw
+	return {}
+
+
+## Shows only the numbers the server sent in the magic view self object: the
+## four parts with their value and next threshold, the daily casts used and the
+## wait time left. When the server sends no self object, no block is built.
+func _build_self_knowledge() -> void:
+	var raw_self: Variant = _magic_view.get("self", null)
+	if typeof(raw_self) != TYPE_DICTIONARY:
+		return
+	var self_view: Dictionary = raw_self
+	if self_view.is_empty():
+		return
+	var row := _self_spell_row(_spell)
+	if row.is_empty():
+		return
+	_add_heading("Your magic knowledge", 16)
+	for raw_part: Variant in row.get("parts", []):
+		if typeof(raw_part) != TYPE_DICTIONARY:
+			continue
+		var part: Dictionary = raw_part
+		_add_line(
+			"%s: %d, next threshold %d." % [
+				String(part.get("name", "")),
+				int(part.get("value", 0)),
+				int(part.get("next_threshold", 0)),
+			],
+			14,
+			"SelfPartLine_" + String(part.get("id", ""))
+		)
+	_add_line(
+		"Daily casts used: %d of %d. Wait time left: %s seconds." % [
+			int(self_view.get("daily_casts_used", 0)),
+			int(self_view.get("daily_cast_limit", 0)),
+			str(float(self_view.get("wait_seconds_left", 0.0))),
+		],
+		14,
+		"SelfCastLine"
+	)
+
+
 func _part_entries() -> Array:
 	var out: Array = []
 	for raw: Variant in _spell_row(_spell).get("parts", []):
@@ -688,6 +736,7 @@ func _build_study_tab() -> void:
 	)
 	_add_line("Learning price: " + String(row.get("price_text", "")), 14, "LearnPriceLine")
 	_add_line("Limit when cast: " + String(row.get("limit_text", "")), 14, "SpellLimitLine")
+	_build_self_knowledge()
 	_add_heading("Four parts of this spell", 16)
 	_add_line(
 		"A spell needs theory, form, word and feel at their own level before it can be cast. Each action gives a small gain. The feel part is rare and comes only from a teacher or a real cast.",

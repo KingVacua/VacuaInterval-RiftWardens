@@ -882,6 +882,32 @@ jobs:
             exit 1
           fi
           echo "Every new numeric value in the part_knowledge block and in each spell part_requirements changes a real server outcome at two probe levels, and a disconnected value fails then restores."
+      - name: Magic self view check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/magic_self_check.gd > magic_self.log 2>&1
+          code=$?
+          set -e
+          cat magic_self.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Magic self view check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "MAGIC SELF OK" magic_self.log; then
+            echo "::error title=Magic self view check failed::the log has no MAGIC SELF OK"
+            exit 1
+          fi
+          if grep -q "MAGIC SELF CASE .*: FAIL" magic_self.log; then
+            echo "::error title=Magic self view check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" magic_self.log; then
+            echo "::error title=Magic self view check found a script error::see the step log"
+            exit 1
+          fi
+          echo "One read-only route returns only the caller's own four part knowledge values, daily cast count and wait time left, refuses requests for another character, a refused cast keeps the shown values, every next threshold matches magic.json, and the panel hides when the server sends nothing."
       - name: Art check (blocking)
         shell: bash
         run: |

@@ -447,6 +447,38 @@
     "client": "small palette bed marker on the rest tile like the bank and work markers; town hint rest spot: type rest within one tile; town marker list includes the rest tile; status line shows Health: X of Y. and Resting.",
     "tests": "game/tests/world_check.gd and game/tests/account_check.gd cover full recovery by ticks, every listed interrupt with no interrupted tick gain, refusals in every listed state and on wild, relog and restart health persistence, no skill gain, challenge while resting, and the tile drift check"
   },
+  "magic": {
+    "owner": "server",
+    "config": "game/world/magic.json",
+    "placeholders": "every name, line and tuning number in magic.json is PLACEHOLDER for Jermont to tune; the self view fields are read-only and add no game rule",
+    "route": {
+      "actions": ["magic_self", "magic_self_view"],
+      "payload": "empty object only; any key such as character, name, role, player, target or who is refused with the plain line you can only read your own magic knowledge and changes nothing",
+      "returns": "the caller's own four part knowledge values for every spell, the failed casts used today and the wait time left before the next cast; changed is false and no roll or state write happens",
+      "scope": "the viewing player's own character only; another character's part values, daily count or wait time never appear in the answer"
+    },
+    "refusals": {
+      "self_only": "you can only read your own magic knowledge"
+    },
+    "fields": {
+      "view": "top-level magic object in every view for the viewing player's own character only; the self object below was added at protocol 26 and sits beside the existing magic fields",
+      "magic.self": "object in every magic view with the viewing player's own knowledge only; absent or empty when the server sends nothing; the client hides the Your magic knowledge block when this object is empty or missing",
+      "magic.self.spells[]": "one row per spell in magic.json order: id (string), name (string) and parts (array of exactly four part rows)",
+      "magic.self.spells[].id": "spell id string from magic.json",
+      "magic.self.spells[].name": "spell display name string with PLACEHOLDER stripped",
+      "magic.self.spells[].parts[]": "four part rows in theory, form, word, feel order",
+      "magic.self.spells[].parts[].id": "part id string, one of theory, form, word, feel",
+      "magic.self.spells[].parts[].name": "part display name string with PLACEHOLDER stripped",
+      "magic.self.spells[].parts[].value": "whole number, the caller's own part knowledge value, 0 to max_part_value (100 in magic.json)",
+      "magic.self.spells[].parts[].next_threshold": "whole number, that spell's part_requirements value for this part from magic.json, 1 to max_part_value (100 in magic.json)",
+      "magic.self.daily_casts_used": "whole number, failed casts already made today, 0 to daily_cast_limit",
+      "magic.self.daily_cast_limit": "whole number, failed_cast_daily_limit from magic.json part_knowledge, at least 1 (3 in magic.json)",
+      "magic.self.wait_seconds_left": "number, seconds left before the next cast in whole tenths (rounded to 0.1), 0 to failed_cast_wait_seconds (60.0 in magic.json); never a raw server clock or cast_ready_at value",
+      "magic.self.hidden": "no other character's values or counts, no raw server clock, no client-supplied or guessed numbers"
+    },
+    "client": "the magic panel Study tab builds a Your magic knowledge block only from the server self object: the four parts for the chosen spell each show value and next threshold, then the daily casts used of limit and the wait time left in seconds; when the server sends no self object the block is not built and no number is shown",
+    "tests": "game/tests/magic_self_check.gd covers the read-only magic_self route returning the caller's own four part values for every spell, daily casts used and wait seconds left, refusal of any request for another character with no other values in the answer, a refused cast not raising the shown values or counts, every shown next threshold matching game/world/magic.json part_requirements, and the client panel hiding the self block when the server sends nothing and showing only server values when it does"
+  },
   "skills": {
     "owner": "server",
     "command": "skills",
