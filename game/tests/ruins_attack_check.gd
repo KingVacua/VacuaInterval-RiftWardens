@@ -12,8 +12,23 @@ const BODY_HEIGHT_M := 1.8
 const PLAIN_BLOCKED := "blocked by wall, building or water"
 const PLAIN_SLOPE := "slope above server limit"
 const MAX_ATTACK_DISTANCE_M := 800.0
+# Runtime memory budget. Measured on Godot 4.4 headless for the 3 m grid sweep
+# after one-time server setup: both the first and second sweep added 0 bytes to
+# OS.get_static_memory_usage() and Performance.MEMORY_STATIC, with 0 object and
+# 0 node growth (objects 1429, nodes 0). The budget is fixed at 1024 bytes
+# (1 KiB), rounded up from the measured 0 bytes as allocator or script-cache
+# headroom. It still catches any per-step leak: the 16-step leak fixture added
+# 16 objects and 23216 static bytes, and one byte per step over 108492 steps
+# would also exceed 1024 bytes.
+const SWEEP_STATIC_MEMORY_BUDGET_BYTES := 1024
+const LEAK_FIXTURE_STEPS := 16
 
 var failures: Array = []
+var sweep_total := 0
+var sweep_reachable_count := 0
+var sweep_edge_checked := 0
+var sweep_unreachable_ok := 0
+var sweep_max_slope := 0.0
 
 
 func _check(ok: bool, message: String) -> void:
@@ -28,10 +43,128 @@ func _initialize() -> void:
 		_fail("server setup failed: " + "; ".join(server.errors))
 		return
 	var terrain: RefCounted = server.terrain
+	# Runtime memory proof: one-time setup is done, then measure the grid
+	# movement and blocking sweep twice with Godot's own runtime figures.
+	var before1_os := OS.get_static_memory_usage()
+	var before1_perf := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var before1_obj := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var before1_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	_run_grid_sweep(server, terrain, "sweep 1")
+	var after1_os := OS.get_static_memory_usage()
+	var after1_perf := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var after1_obj := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var after1_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	var sweep_usec := Time.get_ticks_usec() - sweep_start  # P58 allowed: prints measured sweep time only, never a pass/fail bound
+	var s_total := sweep_total
+	var s_reachable := sweep_reachable_count
+	var s_edges := sweep_edge_checked
+	var s_unreachable := sweep_unreachable_ok
+	var s_max_slope := sweep_max_slope
+	var before2_os := OS.get_static_memory_usage()
+	var before2_perf := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var before2_obj := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var before2_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	_run_grid_sweep(server, terrain, "sweep 2")
+	var after2_os := OS.get_static_memory_usage()
+	var after2_perf := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var after2_obj := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var after2_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	print(
+		"RUINS ATTACK sweep 3 m grid: %d cells, %d reachable (%d tree edges), %d unreachable, %d direct refusals, max slope %.2f deg"
+		% [s_total, s_reachable, s_edges, s_total - s_reachable, s_unreachable, s_max_slope]
+	)
+	print("RUINS ATTACK sweep measured time %.1f ms (setup + tree + all direct refusals)" % [float(sweep_usec) / 1000.0])
+	print(
+		"RUINS ATTACK memory sweep 1 before: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [before1_os, before1_perf, before1_obj, before1_nodes]
+	)
+	print(
+		"RUINS ATTACK memory sweep 1 after: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [after1_os, after1_perf, after1_obj, after1_nodes]
+	)
+	print(
+		"RUINS ATTACK memory sweep 1 growth: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [after1_os - before1_os, after1_perf - before1_perf, after1_obj - before1_obj, after1_nodes - before1_nodes]
+	)
+	print(
+		"RUINS ATTACK memory sweep 2 before: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [before2_os, before2_perf, before2_obj, before2_nodes]
+	)
+	print(
+		"RUINS ATTACK memory sweep 2 after: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [after2_os, after2_perf, after2_obj, after2_nodes]
+	)
+	print(
+		"RUINS ATTACK memory sweep 2 growth: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [after2_os - before2_os, after2_perf - before2_perf, after2_obj - before2_obj, after2_nodes - before2_nodes]
+	)
+	var mem_violations: Array = []
+	mem_violations.append_array(
+		_memory_guard_violations(
+			"sweep 1",
+			before1_os,
+			before1_perf,
+			before1_obj,
+			before1_nodes,
+			after1_os,
+			after1_perf,
+			after1_obj,
+			after1_nodes,
+			SWEEP_STATIC_MEMORY_BUDGET_BYTES
+		)
+	)
+	mem_violations.append_array(
+		_memory_guard_violations(
+			"sweep 2",
+			before2_os,
+			before2_perf,
+			before2_obj,
+			before2_nodes,
+			after2_os,
+			after2_perf,
+			after2_obj,
+			after2_nodes,
+			SWEEP_STATIC_MEMORY_BUDGET_BYTES
+		)
+	)
+	if mem_violations.is_empty():
+		print(
+			"RUINS ATTACK runtime memory guard passed: static budget %d bytes per sweep, objects and nodes flat; growth %d and %d bytes"
+			% [SWEEP_STATIC_MEMORY_BUDGET_BYTES, after1_os - before1_os, after2_os - before2_os]
+		)
+	else:
+		print("RUINS ATTACK runtime memory guard FAIL: " + "; ".join(mem_violations))
+		for raw_violation: Variant in mem_violations:
+			failures.append(String(raw_violation))
+
+	# 2. Water: no standing point inside the river, spring, cistern or reservoir
+	# and a step from a dry approach in each of 8 directions is refused.
+	_test_water(server, terrain)
+	# 3. Walls: ring, inner, outer and hillside wall block from both sides at
+	# every part of their vertical span, and no crossing step passes.
+	_test_walls(server, terrain)
+	# 4. Front door: ramp, causeway, gorge mouth road and hill ramp are passable
+	# and the walked positions stay within one grid cell of the intended path.
+	_test_front_door(server, terrain)
+	# 5. Chunk budget and unloading, counted from the built scene.
+	_test_chunks_and_determinism()
+	# 7. Runtime memory is the primary allocation proof; source tokens stay as
+	# the second net, and a leak fixture proves the memory guard can fail.
+	_test_no_alloc_source()
+	_test_memory_leak_fixture()
+
+	if failures.is_empty():
+		print("RUINS ATTACK OK")
+		quit(0)
+	else:
+		_fail("; ".join(failures.slice(0, mini(12, failures.size()))))
+
+
+func _run_grid_sweep(server: RefCounted, terrain: RefCounted, run_label: String) -> void:
 	var start: Vector2 = terrain.start
 	var tree: Dictionary = server.reachability_tree(start.x, start.y)
 	if tree.is_empty():
-		_fail("server reachability tree is empty")
+		_check(false, run_label + " server reachability tree is empty")
 		return
 	var nx: int = terrain.nx
 	var nz: int = terrain.nz
@@ -74,8 +207,10 @@ func _initialize() -> void:
 			var slope: float = float(server.last_slope_degrees)
 			if slope > max_slope:
 				max_slope = slope
-	_check(edge_failures == 0, "reachable tree edges failed try_step: %d, first %s" % [edge_failures, first_edge])
-	_check(max_slope <= limit + 0.001, "reachable tree walk stood on %.3f deg > %.3f" % [max_slope, limit])
+	if edge_failures != 0:
+		_check(false, "%s reachable tree edges failed try_step: %d, first %s" % [run_label, edge_failures, first_edge])
+	if max_slope > limit + 0.001:
+		_check(false, "%s reachable tree walk stood on %.3f deg > %.3f" % [run_label, max_slope, limit])
 	var reachable_count := order.size()
 	var nearest := _nearest_reachable_map(nx, nz, reachable, order)
 	var unreachable_ok := 0
@@ -108,34 +243,134 @@ func _initialize() -> void:
 					first_unreachable = "cell (%d,%d) refused with '%s'" % [ix, iz, reason]
 			else:
 				unreachable_ok += 1
-	_check(unreachable_failures == 0, "unreachable direct attempts passed or lost source: %d, first %s" % [unreachable_failures, first_unreachable])
-	_check(unreachable_bad_reason == 0, "unreachable direct attempts used a non-plain refusal: %d, first %s" % [unreachable_bad_reason, first_unreachable])
-	var sweep_usec := Time.get_ticks_usec() - sweep_start  # P58 allowed: prints measured sweep time only, never a pass/fail bound
+	if unreachable_failures != 0:
+		_check(false, "%s unreachable direct attempts passed or lost source: %d, first %s" % [run_label, unreachable_failures, first_unreachable])
+	if unreachable_bad_reason != 0:
+		_check(false, "%s unreachable direct attempts used a non-plain refusal: %d, first %s" % [run_label, unreachable_bad_reason, first_unreachable])
+	sweep_total = total
+	sweep_reachable_count = reachable_count
+	sweep_edge_checked = edge_checked
+	sweep_unreachable_ok = unreachable_ok
+	sweep_max_slope = max_slope
+
+
+func _memory_guard_violations(
+	label: String,
+	os_before: int,
+	perf_before: int,
+	obj_before: int,
+	node_before: int,
+	os_after: int,
+	perf_after: int,
+	obj_after: int,
+	node_after: int,
+	budget_bytes: int
+) -> Array:
+	var out: Array = []
+	if obj_after != obj_before:
+		out.append("%s object count changed %d -> %d (must stay flat)" % [label, obj_before, obj_after])
+	if node_after != node_before:
+		out.append("%s node count changed %d -> %d (must stay flat)" % [label, node_before, node_after])
+	var os_growth: int = os_after - os_before
+	if os_growth > budget_bytes:
+		out.append("%s OS static memory grew %d bytes > budget %d" % [label, os_growth, budget_bytes])
+	var perf_growth: int = perf_after - perf_before
+	if perf_growth > budget_bytes:
+		out.append("%s Performance static memory grew %d bytes > budget %d" % [label, perf_growth, budget_bytes])
+	return out
+
+
+func _test_memory_leak_fixture() -> void:
+	var leaked: Array = []
+	var before_os := OS.get_static_memory_usage()
+	var before_perf := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var before_obj := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var before_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	for step in LEAK_FIXTURE_STEPS:
+		var leak_node := Node.new()
+		leak_node.name = "RuinsLeakFixture_%d" % step
+		get_root().add_child(leak_node)
+		leaked.append(leak_node)
+	var after_os := OS.get_static_memory_usage()
+	var after_perf := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var after_obj := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var after_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	print(
-		"RUINS ATTACK sweep 3 m grid: %d cells, %d reachable (%d tree edges), %d unreachable, %d direct refusals, max slope %.2f deg"
-		% [total, reachable_count, edge_checked, total - reachable_count, unreachable_ok, max_slope]
+		"RUINS ATTACK leak fixture before: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [before_os, before_perf, before_obj, before_nodes]
 	)
-	print("RUINS ATTACK sweep measured time %.1f ms (setup + tree + all direct refusals)" % [float(sweep_usec) / 1000.0])
-
-	# 2. Water: no standing point inside the river, spring, cistern or reservoir
-	# and a step from a dry approach in each of 8 directions is refused.
-	_test_water(server, terrain)
-	# 3. Walls: ring, inner, outer and hillside wall block from both sides at
-	# every part of their vertical span, and no crossing step passes.
-	_test_walls(server, terrain)
-	# 4. Front door: ramp, causeway, gorge mouth road and hill ramp are passable
-	# and the walked positions stay within one grid cell of the intended path.
-	_test_front_door(server, terrain)
-	# 5. Chunk budget and unloading, counted from the built scene.
-	_test_chunks_and_determinism()
-	# 7. No allocation tokens in the per-frame movement and blocking functions.
-	_test_no_alloc_source()
-
-	if failures.is_empty():
-		print("RUINS ATTACK OK")
-		quit(0)
-	else:
-		_fail("; ".join(failures.slice(0, mini(12, failures.size()))))
+	print(
+		"RUINS ATTACK leak fixture after: OS static %d bytes, Performance static %d bytes, objects %d, nodes %d"
+		% [after_os, after_perf, after_obj, after_nodes]
+	)
+	var violations: Array = _memory_guard_violations(
+		"leak fixture",
+		before_os,
+		before_perf,
+		before_obj,
+		before_nodes,
+		after_os,
+		after_perf,
+		after_obj,
+		after_nodes,
+		SWEEP_STATIC_MEMORY_BUDGET_BYTES
+	)
+	var object_flagged := false
+	for raw_violation: Variant in violations:
+		var violation := String(raw_violation)
+		if violation.contains("object count"):
+			object_flagged = true
+	var rejected: bool = not violations.is_empty()
+	_check(rejected, "leak fixture that leaks one node per step was not rejected")
+	_check(
+		object_flagged,
+		"leak fixture did not trigger the object count check: " + "; ".join(violations)
+	)
+	print(
+		"RUINS ATTACK leak fixture: %d steps, %d leaked nodes, rejected=%s (%s)"
+		% [LEAK_FIXTURE_STEPS, leaked.size(), str(rejected), "; ".join(violations)]
+	)
+	var static_before := 100000
+	var static_after := static_before + SWEEP_STATIC_MEMORY_BUDGET_BYTES + 1
+	var static_violations: Array = _memory_guard_violations(
+		"static budget fixture",
+		static_before,
+		static_before,
+		10,
+		10,
+		static_after,
+		static_after,
+		10,
+		10,
+		SWEEP_STATIC_MEMORY_BUDGET_BYTES
+	)
+	var static_rejected: bool = static_violations.size() == 2
+	_check(static_rejected, "static budget fixture over budget was not rejected: " + "; ".join(static_violations))
+	if static_rejected:
+		print(
+			"RUINS ATTACK static budget fixture: growth %d bytes over budget %d bytes rejected"
+			% [SWEEP_STATIC_MEMORY_BUDGET_BYTES + 1, SWEEP_STATIC_MEMORY_BUDGET_BYTES]
+		)
+	var node_violations: Array = _memory_guard_violations(
+		"node count fixture",
+		10,
+		10,
+		10,
+		10,
+		10,
+		10,
+		10,
+		11,
+		SWEEP_STATIC_MEMORY_BUDGET_BYTES
+	)
+	var node_rejected: bool = node_violations.size() == 1 and String(node_violations[0]).contains("node count")
+	_check(node_rejected, "node count fixture over flat limit was not rejected: " + "; ".join(node_violations))
+	if node_rejected:
+		print("RUINS ATTACK node-count fixture: node count +1 rejected")
+	for raw_node: Variant in leaked:
+		var node: Node = raw_node
+		get_root().remove_child(node)
+		node.free()
 
 
 func _nearest_reachable_map(nx: int, nz: int, reachable: PackedByteArray, order: PackedInt32Array) -> PackedInt32Array:
@@ -613,7 +848,7 @@ func _test_no_alloc_source() -> void:
 	_check_functions_no_alloc("res://world/ruins_terrain.gd", ["height_at"], alloc_errors)
 	_check(alloc_errors.is_empty(), "allocation token in movement/blocking path: " + "; ".join(alloc_errors))
 	if alloc_errors.is_empty():
-		print("RUINS ATTACK allocation guard: no allocation tokens in movement/blocking functions")
+		print("RUINS ATTACK allocation source guard (second net): no allocation tokens in movement/blocking functions")
 
 
 func _check_functions_no_alloc(path: String, names: Array, errors_out: Array) -> void:

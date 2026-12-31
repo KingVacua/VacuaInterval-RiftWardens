@@ -78,6 +78,42 @@ climb, enter or cross.
   at 0.5 m and read the shared height grid and features directly.
 - The grid is 3 m cells over 1200 x 900 m.
 
+## Runtime memory proof
+
+The allocation proof is measured at runtime, not from source text. In
+`game/tests/ruins_attack_check.gd`, after one-time server setup, the 3 m grid
+movement and blocking sweep runs twice. Before and after each run the test
+records four Godot runtime figures:
+
+- `OS.get_static_memory_usage()`
+- `Performance.get_monitor(Performance.MEMORY_STATIC)`
+- `Performance.get_monitor(Performance.OBJECT_COUNT)`
+- `Performance.get_monitor(Performance.OBJECT_NODE_COUNT)`
+
+All four before and after figures print on every run, pass or fail. The test
+requires object count and node count to stay flat (zero growth) and both static
+memory figures to grow by no more than `1024` bytes per sweep.
+
+- Measured on Godot 4.4 headless: the first sweep added `0` bytes to both
+  static figures, `0` objects and `0` nodes (objects `1429`, nodes `0`); the
+  second sweep also added `0` bytes, `0` objects and `0` nodes.
+- Budget reason: the measured growth is `0` bytes; `1024` bytes (1 KiB) is
+  rounded up from that as fixed headroom for allocator or script-cache
+  variation. It still catches any per-step leak: the 16-step leak fixture added
+  `16` objects and `23216` static bytes, well over the budget; one byte per
+  step over `108492` steps would also exceed it.
+- `Performance.OBJECT_NODE_COUNT` reads `0` before and after in this custom
+  headless `SceneTree` script: the root is not inside the tree during
+  `_initialize`, so adding fixture nodes raises `OBJECT_COUNT` but leaves the
+  node monitor at `0`. The test still records and enforces node count flat, and
+  a synthetic node-count fixture proves that check rejects `+1` node.
+- The source-token guard on the movement and blocking functions stays as a
+  second net; the runtime figures are the primary proof.
+
+The attack check also has a self-test fixture that adds one new node for each
+of 16 steps. The same memory guard must reject it; a pass prints the rejected
+fixture and the `RUINS ATTACK OK` final line.
+
 ## Blocking checks
 
 Run from `game` with Godot 4.4 headless:
@@ -86,9 +122,10 @@ Run from `game` with Godot 4.4 headless:
 godot --headless --path game --script res://tests/ruins_build_check.gd
 godot --headless --path game --script res://tests/ruins_walk_check.gd
 godot --headless --path game --script res://tests/ruins_reach_check.gd
+godot --headless --path game --script res://tests/ruins_attack_check.gd
 ```
 
-The three steps are blocking in `.github/workflows/godot.yml`.
+The four steps are blocking in `.github/workflows/godot.yml`.
 
 What they print on success:
 
@@ -115,7 +152,11 @@ ratio, mystery-hook labelling, chunk budget or instancing is outside its
 stated figure. The walk check fails if the server lets a player climb the
 50.5 degree face or refuses the ramp and causeway. The reach check fails if
 the gorge floor, spring access or cistern access is unreachable or blocked,
-or if the reservoir water is not between its basin floor and the dam top.
+or if the reservoir water is not between its basin floor and the dam top. The
+attack check fails if any grid step disagrees with `try_step`, any water, wall
+or front-door check fails, the chunk budget or determinism check fails, the
+runtime memory guard fails, the leak fixture is not rejected, or the source
+allocation guard finds a token.
 
 ## Placeholders for Jermont
 
