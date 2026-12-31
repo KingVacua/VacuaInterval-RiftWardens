@@ -17,7 +17,7 @@ conical pyramids.
 | --- | --- | --- |
 | Round hill height | 14 m | `tell_ushayer_hill`: plateau 60 m to hill top 74 m |
 | Flat top diameter | 85.7 m | `flat_top_diameter_m`; grid measurement is 84.8 m at the 3 m cell |
-| Ring wall circumference | 270 m | `ring_wall`: 64 wall segments around the hill top |
+| Ring wall circumference | 270 m | `ring_wall`: 63 wall segments around the hill top |
 | Gorge depth | 60 m | `west_gorge`, `east_gorge`: plateau 60 m to floor 0 m |
 | Main wall height | 4 m | outer, inner and ring walls; thickness 2.5 m |
 | Outer wall length | 1 km | `outer_wall`: 1000 m across the plateau with a 4 m gate |
@@ -127,13 +127,40 @@ godot --headless --path game --script res://tests/ruins_attack_check.gd
 
 The four steps are blocking in `.github/workflows/godot.yml`.
 
+## Keeping this document true
+
+`tools/ruins_doc_sync.py` measures the place from `game/world/ruins.json`,
+the shared `RuinsTerrain` grid, the 3D builder and the server grid, then checks
+every matching numeric claim in this file and the Grey Saddle ruins section in
+`README.md`. The terrain and builder are read through
+`game/tools/ruins_measure.gd`.
+
+Run from the repo root with Godot on PATH or `GODOT_BIN` set:
+
+```bash
+python3 tools/ruins_doc_sync.py --check
+python3 tools/ruins_doc_sync.py --write
+```
+
+`--check` fails on drift and prints the file, line, sentence, doc value and
+real value. If two docs disagree, both claims fail and the real value is named.
+`--write` updates only the measured number tokens in `docs/RUINS.md`; it never
+changes a sentence, a name or placeholder text. The placeholder name and the
+35 degree slope limit are allowlisted as Jermont's open choices. A phrase that
+states no matching measured number is skipped.
+
+The doc sync check is blocking next to the ruins checks in
+`.github/workflows/godot.yml`. The audit workflow has no Godot engine, so this
+check does not fit its existing step; the doc sync tests run in the audit test
+gate.
+
 What they print on success:
 
 ```text
 RUINS BUILD size 1200 x 900 m
 RUINS BUILD features 81 total, 65 manmade, 51 explained (78.5%), 14 unexplained, 16 natural/path
 RUINS BUILD hill 13.9 m, flat top 84.8 m, ring wall 269.9 m, gorges 60.0 m, outer wall 1000.0 m, pyramid 22.0 m
-RUINS BUILD chunks 80/80 at 120 m, box instances 194, collision shapes 190
+RUINS BUILD chunks 80/80 at 120 m, box instances 193, collision shapes 189
 RUINS BUILD OK
 RUINS WALK slope limit 35.0 deg (placeholder)
 RUINS WALK steep face 50.5 deg rejected (slope above server limit)
