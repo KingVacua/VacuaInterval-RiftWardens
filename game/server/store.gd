@@ -27,6 +27,11 @@ extends RefCounted
 
 const ACCOUNTS := "accounts"
 const CHARACTERS := "characters"
+## Every saved JSON file carries this one format version. Raise it when a save
+## shape changes in a way an older server cannot read. A file from a newer
+## format is refused and left on disk, never overwritten or deleted.
+const SAVE_FORMAT_VERSION := 1
+const FORMAT_FIELD := "format_version"
 ## 0700 and 0600 in decimal, so a Unix user can read and write, and no one else.
 const DIR_MODE := 448
 const FILE_MODE := 384
@@ -61,6 +66,9 @@ var fail_before_rename := false
 var fail_write := false
 ## Plain event lines for this server run, shared with world.gd.
 var events: Array = []
+## The last clear reason a save file was refused, or "" when the last read was
+## clean. A refused save keeps the old file on disk.
+var last_refusal := ""
 var _lock_held := false
 var _bad_reported: Dictionary = {}
 
@@ -245,26 +253,106 @@ func character_path(id: String) -> String:
 
 
 func read_json(path: String) -> Dictionary:
+	last_refusal = ""
 	if path.is_empty():
 		return {}
-	if FileAccess.file_exists(path):
-		var data: Variant = _parse_json_file(path)
-		if typeof(data) == TYPE_DICTIONARY:
-			return data
+	var main := _scan_save(path)
+	if String(main.get("status", "")) == "ok":
+		return main.get("data", {})
+	if String(main.get("status", "")) == "newer":
+		_report_newer(path.get_file(), int(main.get("version", 0)))
+	elif String(main.get("status", "")) == "corrupt":
 		_report_half_save(path.get_file())
+	return _read_backup(path)
+
+
+## Reads the last good backup, refusing it the same way as a main file.
+func _read_backup(path: String) -> Dictionary:
 	var old_path := path + ".bak"
-	if FileAccess.file_exists(old_path):
-		var old: Variant = _parse_json_file(old_path)
-		if typeof(old) == TYPE_DICTIONARY:
-			return old
+	if not FileAccess.file_exists(old_path):
+		return {}
+	var old := _scan_save(old_path)
+	if String(old.get("status", "")) == "ok":
+		return old.get("data", {})
+	if String(old.get("status", "")) == "newer":
+		_report_newer(old_path.get_file(), int(old.get("version", 0)))
+	else:
 		_report_half_save(old_path.get_file())
 	return {}
+
+
+## Reads one saved file and labels it ok, missing, corrupt or newer. The
+## version field is the one place the save format is checked.
+func _scan_save(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"status": "missing", "data": {}, "version": 0}
+	var parsed: Variant = _parse_json_file(path)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {"status": "corrupt", "data": {}, "version": 0}
+	var data: Dictionary = parsed
+	var version := save_version_of(data)
+	if version < 0:
+		return {"status": "corrupt", "data": {}, "version": version}
+	if version > SAVE_FORMAT_VERSION:
+		return {"status": "newer", "data": data, "version": version}
+	return {"status": "ok", "data": data, "version": version}
+
+
+## The format version of one saved file. A file written before the field
+## existed reads as version 0 and is stamped with the current version on its
+## next save. A bad version value is refused as corrupt.
+static func save_version_of(data: Dictionary) -> int:
+	if not data.has(FORMAT_FIELD):
+		return 0
+	var raw: Variant = data[FORMAT_FIELD]
+	if typeof(raw) == TYPE_INT:
+		var whole := int(raw)
+		return whole if whole >= 0 else -1
+	if typeof(raw) == TYPE_FLOAT:
+		var number := float(raw)
+		if is_finite(number) and number == floorf(number) and number >= 0.0:
+			return int(number)
+	return -1
+
+
+## True when this key is the shared save format marker, not a state field.
+static func is_format_key(key: String) -> bool:
+	return key == FORMAT_FIELD
+
+
+func _newer_line(name: String, version: int) -> String:
+	return (
+		"refused save: "
+		+ name
+		+ " is from a newer format (version "
+		+ str(version)
+		+ ", server reads version "
+		+ str(SAVE_FORMAT_VERSION)
+		+ ")"
+	)
+
+
+## One plain refusal line for a newer-format save. The file stays on disk, and
+## repeated reads do not repeat the line.
+func _report_newer(name: String, version: int) -> void:
+	if name.is_empty():
+		return
+	var line := _newer_line(name, version)
+	last_refusal = line
+	var key := "newer:" + name + ":" + str(version)
+	if _bad_reported.has(key):
+		return
+	_bad_reported[key] = true
+	event(line)
 
 
 ## One plain error line for a bad saved file, naming only the file. Repeated
 ## reads of the same bad file do not repeat the line.
 func _report_half_save(name: String) -> void:
-	if name.is_empty() or _bad_reported.has(name):
+	if name.is_empty():
+		return
+	last_refusal = "saved file is corrupt or half written: " + name
+	if _bad_reported.has(name):
 		return
 	_bad_reported[name] = true
 	event("ignored half save: " + name)
@@ -302,7 +390,11 @@ func recover_state_file(name: String) -> void:
 		_report_half_save(name + ".tmp")
 	if not FileAccess.file_exists(path):
 		return
-	if typeof(_parse_json_file(path)) != TYPE_DICTIONARY:
+	var scan := _scan_save(path)
+	if String(scan.get("status", "")) == "newer":
+		_report_newer(name, int(scan.get("version", 0)))
+		return
+	if String(scan.get("status", "")) != "ok":
 		DirAccess.remove_absolute(path)
 		_report_half_save(name)
 
@@ -332,8 +424,11 @@ func _recover_folder(folder: String) -> void:
 			continue
 		if not file.ends_with(".json"):
 			continue
-		var data: Variant = _parse_json_file(path)
-		if typeof(data) != TYPE_DICTIONARY:
+		var scan := _scan_save(path)
+		if String(scan.get("status", "")) == "newer":
+			_report_newer(file, int(scan.get("version", 0)))
+			continue
+		if String(scan.get("status", "")) != "ok":
 			DirAccess.remove_absolute(path)
 			_report_half_save(file)
 
@@ -365,13 +460,21 @@ func event(line: String) -> void:
 ## Writes one file the safe way: a temporary file first, then a rename. The old
 ## file is copied to `<path>.bak` first, so a bad read can fall back to it.
 func write_json(path: String, data: Dictionary) -> bool:
+	last_refusal = ""
 	if path.is_empty():
 		return false
+	if FileAccess.file_exists(path):
+		var existing := _scan_save(path)
+		if String(existing.get("status", "")) == "newer":
+			_report_newer(path.get_file(), int(existing.get("version", 0)))
+			return false
+	var stamped := data.duplicate(true)
+	stamped[FORMAT_FIELD] = SAVE_FORMAT_VERSION
 	var temp := path + ".tmp"
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify(data, "  "))
+	file.store_string(JSON.stringify(stamped, "  "))
 	file.flush()
 	if fail_write or file.get_error() != OK:
 		file.close()
@@ -381,7 +484,7 @@ func write_json(path: String, data: Dictionary) -> bool:
 	_restrict(temp, FILE_MODE)
 	if fail_before_rename:
 		return false
-	if FileAccess.file_exists(path) and typeof(_parse_json_file(path)) == TYPE_DICTIONARY:
+	if FileAccess.file_exists(path) and String(_scan_save(path).get("status", "")) == "ok":
 		var old := path + ".bak"
 		DirAccess.copy_absolute(path, old)
 		_restrict(old, FILE_MODE)
@@ -505,6 +608,7 @@ func character_by_name(name: String) -> Dictionary:
 ## the main file is never silently replaced by its backup, so corruption is
 ## refused plainly instead of half-loading.
 func read_strict_state(state_name: String) -> Dictionary:
+	last_refusal = ""
 	if root.is_empty() or state_name.is_empty() or state_name.get_file() != state_name:
 		return {"present": false, "ok": false, "data": {}}
 	var path := root.path_join(state_name)
@@ -514,11 +618,14 @@ func read_strict_state(state_name: String) -> Dictionary:
 		_report_half_save(temp_path.get_file())
 	if not FileAccess.file_exists(path):
 		return {"present": false, "ok": true, "data": {}}
-	var parsed: Variant = _parse_json_file(path)
-	if typeof(parsed) != TYPE_DICTIONARY:
+	var scan := _scan_save(path)
+	if String(scan.get("status", "")) == "newer":
+		_report_newer(state_name, int(scan.get("version", 0)))
+		return {"present": true, "ok": false, "data": {}}
+	if String(scan.get("status", "")) != "ok":
 		_report_half_save(state_name)
 		return {"present": true, "ok": false, "data": {}}
-	return {"present": true, "ok": true, "data": parsed}
+	return {"present": true, "ok": true, "data": scan.get("data", {})}
 
 
 ## Removes every file this store wrote. A test uses it to start clean.
@@ -559,6 +666,7 @@ func clear() -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	_bad_reported.clear()
+	last_refusal = ""
 	var backups := root.path_join(BACKUP_DIR)
 	if DirAccess.dir_exists_absolute(backups):
 		_remove_tree(backups)

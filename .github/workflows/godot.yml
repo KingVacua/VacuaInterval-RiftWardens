@@ -920,6 +920,40 @@ jobs:
             exit 1
           fi
           echo "One real session starts a server, saves a character, raises a skill by use, forges enhances hardens a weapon, feeds and disciplines a pet, caps time together, strays and catches a pet, learns a spell, fights basic versus mastery with caution, reconnects the same state, and fails on a broken expected value."
+      - name: Character restart check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/character_restart_check.gd > character_restart.log 2>&1
+          code=$?
+          set -e
+          cat character_restart.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Character restart check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "CHARACTER RESTART OK" character_restart.log; then
+            echo "::error title=Character restart check failed::the log has no CHARACTER RESTART OK"
+            exit 1
+          fi
+          if grep -q "CHARACTER RESTART FAIL" character_restart.log; then
+            echo "::error title=Character restart check failed::a restart case failed"
+            exit 1
+          fi
+          if ! grep -q "CHARACTER RESTART SAVED:" character_restart.log; then
+            echo "::error title=Character restart check failed::the log does not show what was saved"
+            exit 1
+          fi
+          if ! grep -q "CHARACTER RESTART RETURNED:" character_restart.log; then
+            echo "::error title=Character restart check failed::the log does not show what came back"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" character_restart.log; then
+            echo "::error title=Character restart check found a script error::see the step log"
+            exit 1
+          fi
+          echo "One real account and character gains a stat, a small repair skill percent, item-might, a town place and a recorded fight result, stops and starts the server, returns every exact value, refuses a second sign-in at the same time, and refuses corrupt, half-written and newer-format saves with a clear reason while keeping the old save intact."
       - name: Shore playthrough check (blocking)
         shell: bash
         run: |
