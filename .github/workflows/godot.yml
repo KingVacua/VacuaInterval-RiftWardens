@@ -908,6 +908,32 @@ jobs:
             exit 1
           fi
           echo "One read-only route returns only the caller's own four part knowledge values, daily cast count and wait time left, refuses requests for another character, a refused cast keeps the shown values, every next threshold matches magic.json, and the panel hides when the server sends nothing."
+      - name: Magic self hardened check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/magic_self_hardened_check.gd > magic_self_hardened.log 2>&1
+          code=$?
+          set -e
+          cat magic_self_hardened.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Magic self hardened check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "MAGIC SELF HARDENED OK" magic_self_hardened.log; then
+            echo "::error title=Magic self hardened check failed::the log has no MAGIC SELF HARDENED OK"
+            exit 1
+          fi
+          if grep -q "MAGIC SELF HARDENED CASE .*: FAIL" magic_self_hardened.log; then
+            echo "::error title=Magic self hardened check failed::a case failed"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" magic_self_hardened.log; then
+            echo "::error title=Magic self hardened check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The read-only self route is attacked through the real server path: other-character asks, extra and self payloads, missing and expired and ghost sessions, a one-tick burst, a huge payload, daily limit edges and midnight rollover with no backward wait, wait edges, every threshold edge, and no stored change on a refused call."
       - name: Art check (blocking)
         shell: bash
         run: |
