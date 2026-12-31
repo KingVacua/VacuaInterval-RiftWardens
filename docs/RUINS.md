@@ -1,0 +1,129 @@
+# Grey Saddle ruins (greybox terrain)
+
+`game/world/ruins.json` describes one invented place built from the shapes in
+`plans/ruins-research.md`. It is a hybrid, not a copy of any real site, and it
+is not hooked into `areas.json` or the network protocol yet. `magic.json` and
+protocol 26 are untouched.
+
+## Layout and scale
+
+The area is 1200 m east-west by 900 m north-south, with one terrain chunk size
+of 120 m (10 x 8 = 80 chunks at most). The layout is new: a 60 m high central
+plateau cut by a flood channel, two side gorges, a round flat-topped hill with
+a ring wall, a terraced east hill, and a compound with stepped platforms and
+conical pyramids.
+
+| Figure | Stated value | How the data holds it |
+| --- | --- | --- |
+| Round hill height | 14 m | `tell_ushayer_hill`: plateau 60 m to hill top 74 m |
+| Flat top diameter | 85.7 m | `flat_top_diameter_m`; grid measurement is 84.8 m at the 3 m cell |
+| Ring wall circumference | 270 m | `ring_wall`: 64 wall segments around the hill top |
+| Gorge depth | 60 m | `west_gorge`, `east_gorge`: plateau 60 m to floor 0 m |
+| Main wall height | 4 m | outer, inner and ring walls; thickness 2.5 m |
+| Outer wall length | 1 km | `outer_wall`: 1000 m across the plateau with a 4 m gate |
+| Pyramid height | 22 m | `main_pyramid`; a 14 m companion stands beside it |
+| Hillside wall height | 2 m | `hillside_wall` around the east hill terraces |
+| Lower platform | 45 x 30 x 2 m | `lower_shelf_platform` west of the compound |
+
+The shape blend is:
+
+- Dmanisis Gora: the two 60 m side gorges.
+- Tell Ushayer: the round flat-topped hill and its ring wall.
+- Casarabe: stepped platforms, conical pyramids and causeways.
+- Cerro Lescano: terraces, the 24 terrace buildings and the hillside wall.
+- Aguada Fenix: the raised plateau and the channel/causeway idea.
+
+No layout matches any one site.
+
+## Features and reasons
+
+There are 81 features:
+
+- 65 manmade structures. 51 have a plain realistic reason in the data
+  (`terrace for farming`, `wall for defence`, `causeway for floods`, `mound`
+  or platform, house and water reasons). That is 78.5 percent.
+- 14 manmade features are unexplained hooks. They have `kind: "mystery"`,
+  `mystery: true`, an empty `reason`, and no `name` or `label`. The game must
+  never label them.
+- 10 natural or water features and 6 beaten paths.
+
+Roads exist only where a road would really go: the south road ramp
+(`road_ramp`), the west gorge mouth road (`gorge_road`), the flood causeway
+(`causeway`) and the hill ramp (`hill_ramp`). Beaten paths follow where feet
+would go: the south lowland to the gorge, the hill gate, the spring, the
+cistern, the east terraces and the reservoir approach.
+
+Water exists only in the west gorge river bottom, the spring on the east hill,
+the cistern at the compound edge, and the reservoir behind the small dam. The
+flood channel between the causeway and the banks is a cut that carries flood
+water; its causeway top stays dry.
+
+Swords and simple tools are the only equipment in this world. There are no
+cars, guns or modern machines in the data.
+
+## Server ownership and budget
+
+`game/world/ruins_terrain.gd` builds the shared height grid, wall segments,
+boxes, cones, water rows and path rows. `game/server/world_ruins.gd` owns every
+movement decision: slope limit, collision, water blocking and reachability.
+The client only draws the greybox and never decides whether a player can
+climb, enter or cross.
+
+- One terrain chunk size: `120 m` (`TERRAIN_CHUNK_M`).
+- Chunk budget: `10 x 8 = 80` chunks, each with its own ArrayMesh and
+  ConcavePolygonShape3D collision faces from the same vertices.
+- Repeated walls, platforms, houses, fields and hooks use one MultiMesh of
+  box instances; pyramids use one mesh each.
+- `try_step` and `blocked_at_point` use no per-frame allocations. They sample
+  at 0.5 m and read the shared height grid and features directly.
+- The grid is 3 m cells over 1200 x 900 m.
+
+## Blocking checks
+
+Run from `game` with Godot 4.4 headless:
+
+```bash
+godot --headless --path game --script res://tests/ruins_build_check.gd
+godot --headless --path game --script res://tests/ruins_walk_check.gd
+godot --headless --path game --script res://tests/ruins_reach_check.gd
+```
+
+The three steps are blocking in `.github/workflows/godot.yml`.
+
+What they print on success:
+
+```text
+RUINS BUILD size 1200 x 900 m
+RUINS BUILD features 81 total, 65 manmade, 51 explained (78.5%), 14 unexplained, 16 natural/path
+RUINS BUILD hill 13.9 m, flat top 84.8 m, ring wall 269.9 m, gorges 60.0 m, outer wall 1000.0 m, pyramid 22.0 m
+RUINS BUILD chunks 80/80 at 120 m, box instances 194, collision shapes 190
+RUINS BUILD OK
+RUINS WALK slope limit 35.0 deg (placeholder)
+RUINS WALK steep face 50.5 deg rejected (slope above server limit)
+RUINS WALK ramp OK, max 3.6 deg; causeway OK, max 0.0 deg
+RUINS WALK OK
+RUINS REACH gorge floor OK at (55, 600) h 0.0 m
+RUINS REACH spring OK at access (955, 350) h 60.5 m
+RUINS REACH cistern OK at access (716, 455) h 60.0 m
+RUINS REACH reservoir behind dam OK, floor 30.0 m < water 33.0 m < dam top 36.0 m
+RUINS REACH OK
+```
+
+The build check fails if the hill height, flat top, ring wall length, gorge
+depth, wall length or height, pyramid height, lower platform size, explained
+ratio, mystery-hook labelling, chunk budget or instancing is outside its
+stated figure. The walk check fails if the server lets a player climb the
+50.5 degree face or refuses the ramp and causeway. The reach check fails if
+the gorge floor, spring access or cistern access is unreachable or blocked,
+or if the reservoir water is not between its basin floor and the dam top.
+
+## Placeholders for Jermont
+
+Only Jermont decides these; they stay as placeholders until he answers:
+
+- The in-game name (`PLACEHOLDER: Grey Saddle Ruins`).
+- The 35 degree server slope limit.
+- The exact greybox block sizes, terrace-building count and layout tuning.
+- Whether and where this place connects to the playable areas, doors or
+  protocol. It is standalone today and changes no existing protocol number.
+- The wording and meaning of the 14 unexplained hooks.

@@ -496,6 +496,72 @@ jobs:
             exit 1
           fi
           echo "The palette loads, the town loads, depth and light hold, a path goes around a wall, a teleport is refused."
+      - name: Ruins build check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/ruins_build_check.gd > ruins_build.log 2>&1
+          code=$?
+          set -e
+          cat ruins_build.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Ruins build check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "RUINS BUILD OK" ruins_build.log; then
+            echo "::error title=Ruins build check failed::the log has no RUINS BUILD OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" ruins_build.log; then
+            echo "::error title=Ruins build check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The Grey Saddle ruins build prints size and feature count, and scale figures, wall lengths, chunk budget and instanced boxes are inside their stated bounds."
+      - name: Ruins walk check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/ruins_walk_check.gd > ruins_walk.log 2>&1
+          code=$?
+          set -e
+          cat ruins_walk.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Ruins walk check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "RUINS WALK OK" ruins_walk.log; then
+            echo "::error title=Ruins walk check failed::the log has no RUINS WALK OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" ruins_walk.log; then
+            echo "::error title=Ruins walk check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The server refuses a face steeper than its slope limit and allows the south ramp and the causeway."
+      - name: Ruins reach check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/ruins_reach_check.gd > ruins_reach.log 2>&1
+          code=$?
+          set -e
+          cat ruins_reach.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Ruins reach check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "RUINS REACH OK" ruins_reach.log; then
+            echo "::error title=Ruins reach check failed::the log has no RUINS REACH OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" ruins_reach.log; then
+            echo "::error title=Ruins reach check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The server reachability grid reaches the gorge floor, the spring and the cistern, and the reservoir sits behind its dam."
       - name: Creature ladder check (blocking)
         shell: bash
         run: |
