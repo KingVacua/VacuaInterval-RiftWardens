@@ -562,6 +562,28 @@ jobs:
             exit 1
           fi
           echo "The server reachability grid reaches the gorge floor, the spring and the cistern, and the reservoir sits behind its dam."
+      - name: Ruins attack check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +e
+          godot --headless --path game --script res://tests/ruins_attack_check.gd > ruins_attack.log 2>&1
+          code=$?
+          set -e
+          cat ruins_attack.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Ruins attack check failed::godot returned $code"
+            exit 1
+          fi
+          if ! grep -q "RUINS ATTACK OK" ruins_attack.log; then
+            echo "::error title=Ruins attack check failed::the log has no RUINS ATTACK OK"
+            exit 1
+          fi
+          if grep -E "SCRIPT ERROR|Parse Error" ruins_attack.log; then
+            echo "::error title=Ruins attack check found a script error::see the step log"
+            exit 1
+          fi
+          echo "The full 3 m grid sweep, water and wall refusals, front-door routes, counted chunk budget and unload, two-build determinism and allocation source guard hold."
       - name: Creature ladder check (blocking)
         shell: bash
         run: |
