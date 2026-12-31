@@ -6,6 +6,16 @@ The game world is 3D in Godot 4: the main scene opens the title screen, and Play
 
 A player finds the Settings screen on the title screen or with `O` / `Start`, and the in-game manual with `F1` / `Guide` or from Settings. The defaults table and settings are in [docs/settings.md](docs/settings.md), and the manual text is in [docs/manual.md](docs/manual.md).
 
+## Grey Saddle ruins
+
+The standalone greybox ruins are described in [docs/RUINS.md](docs/RUINS.md).
+The area is 1200 m east-west by 900 m north-south, with one terrain chunk size
+of 120 m (10 x 8 = 80 chunks at most). There are 81 features: 65 manmade
+structures. 51 have a plain realistic reason in the data. That is 78.5 percent.
+14 manmade features are unexplained hooks. 10 natural or water features and 6
+beaten paths. The build has 80/80 chunks at 120 m, 193 box instances, 189
+collision shapes.
+
 In a fight, Unacceptable Online shows the percent to land your current choice and the percent to block the opponent's visible tell, with the posture triangle press beats hold, hold beats ground, ground beats press.
 
 In Unacceptable Online, the ring rules and fixed fight clock guard is in [docs/FIGHT-RULES-GUARD.md](docs/FIGHT-RULES-GUARD.md).

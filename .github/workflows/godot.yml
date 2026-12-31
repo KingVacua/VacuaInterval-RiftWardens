@@ -584,6 +584,29 @@ jobs:
             exit 1
           fi
           echo "The full 3 m grid sweep, water and wall refusals, front-door routes, counted chunk budget and unload, two-build determinism and allocation source guard hold."
+      - name: Ruins doc sync check (blocking)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update >/dev/null
+            apt-get install -y --no-install-recommends python3 >/dev/null
+          fi
+          python3 --version
+          set +e
+          python3 tools/ruins_doc_sync.py --check > ruins_doc_sync.log 2>&1
+          code=$?
+          set -e
+          cat ruins_doc_sync.log
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Ruins doc sync check failed::the tool returned $code"
+            exit 1
+          fi
+          if ! grep -q "RUINS DOC SYNC OK" ruins_doc_sync.log; then
+            echo "::error title=Ruins doc sync check failed::the log has no RUINS DOC SYNC OK"
+            exit 1
+          fi
+          echo "The ruins docs and README match the measured terrain grid, builder counts and server grid."
       - name: Creature ladder check (blocking)
         shell: bash
         run: |
