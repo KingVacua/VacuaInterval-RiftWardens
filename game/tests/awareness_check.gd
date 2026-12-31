@@ -44,6 +44,7 @@ func _run() -> void:
 	_test_good_footing_clear_weather_slips()
 	_test_mud_and_dark_takes_even_weak()
 	_test_strong_attacker_lowers_read()
+	_test_direction_rates()
 	_test_plain_log_lines()
 	_test_fight_wiring_and_skill_use()
 	_test_no_input_commands_block_or_evade()
@@ -341,6 +342,74 @@ func _test_strong_attacker_lowers_read() -> void:
 	)
 	var strong_reasons := JSON.stringify(strong.get("reasons", []))
 	_check(strong_reasons.contains("attacker skill"), "the strong read does not name the attacker skill: " + strong_reasons)
+
+
+func _outcome_counts(defender: Dictionary, attacker: Dictionary, env: Dictionary) -> Dictionary:
+	var counts := {"slip": 0, "catch": 0, "half": 0, "take": 0, "lands": 0, "avoided": 0}
+	for roll in range(1, 101):
+		var read := Awareness.read(defender, attacker, env, roll, awareness)
+		var outcome := String(read.get("outcome", ""))
+		counts[outcome] = int(counts.get(outcome, 0)) + 1
+		if outcome == "half" or outcome == "take":
+			counts["lands"] = int(counts["lands"]) + 1
+		if outcome == "slip" or outcome == "catch":
+			counts["avoided"] = int(counts["avoided"]) + 1
+	return counts
+
+
+## The direction Jermont asked for, measured over all 100 chance rolls with
+## the same attack and environment: low awareness takes more blows than high
+## awareness, and a stronger attacker is harder to evade and block.
+func _test_direction_rates() -> void:
+	var high := _outcome_counts(_high_defender(), _weak_attacker(), _good_env())
+	var low := _outcome_counts(_low_defender(), _weak_attacker(), _good_env())
+	var strong := _outcome_counts(_high_defender(), _strong_attacker(), _good_env())
+	print(
+		(
+			"AWARENESS DIRECTION: high awareness lands %d/100 (slip %d, catch %d, half %d, take %d); low awareness lands %d/100 (slip %d, catch %d, half %d, take %d)"
+			% [
+				int(high["lands"]),
+				int(high["slip"]),
+				int(high["catch"]),
+				int(high["half"]),
+				int(high["take"]),
+				int(low["lands"]),
+				int(low["slip"]),
+				int(low["catch"]),
+				int(low["half"]),
+				int(low["take"]),
+			]
+		)
+	)
+	print(
+		(
+			"AWARENESS ATTACKER: weak skill lands %d/100 (evaded %d, blocked %d); strong skill lands %d/100 (evaded %d, blocked %d)"
+			% [
+				int(high["lands"]),
+				int(high["slip"]),
+				int(high["catch"]),
+				int(strong["lands"]),
+				int(strong["slip"]),
+				int(strong["catch"]),
+			]
+		)
+	)
+	_check(
+		int(low["lands"]) > int(high["lands"]),
+		"low awareness did not land more often than high awareness: %d vs %d"
+		% [int(low["lands"]), int(high["lands"])]
+	)
+	_check(
+		int(strong["slip"]) < int(high["slip"])
+		or int(strong["avoided"]) < int(high["avoided"]),
+		"a stronger attacker was not harder to evade: %d vs %d avoided"
+		% [int(strong["avoided"]), int(high["avoided"])]
+	)
+	_check(
+		int(strong["lands"]) > int(high["lands"]),
+		"a stronger attacker did not land more often: %d vs %d"
+		% [int(strong["lands"]), int(high["lands"])]
+	)
 
 
 func _test_plain_log_lines() -> void:
