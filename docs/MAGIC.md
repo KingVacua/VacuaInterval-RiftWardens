@@ -65,7 +65,8 @@ row gives `value` and `next_threshold`; `next_threshold` is that spell's
 `part_requirements` value from `game/world/magic.json`. Any payload that asks
 for another character is refused with the plain line
 `You can only read your own magic knowledge.` and returns no other character's
-values.
+values. A stored daily count above the limit is shown capped at the limit, and
+the stored state is not changed by the read.
 
 The magic panel Study tab builds its `Your magic knowledge` block only from the
 server `self` object: the four parts for the chosen spell with value and next
@@ -91,6 +92,11 @@ changed.
 - `game/tests/magic_self_check.gd` covers the read-only self route, the refusal
   of a request for another character, a refused cast that keeps the shown
   values, the next thresholds against `magic.json`, and the panel hide rule.
+- `game/tests/magic_self_hardened_check.gd` attacks the route through the real
+  request path with forged payloads, missing, expired and ghost sessions, a
+  one-tick burst, a huge payload, daily limit edges and midnight rollover, wait
+  edges, every threshold edge, and a raw stored-state check before and after
+  refused calls.
 - These checks run as blocking steps in `.github/workflows/godot.yml`.
 - The magic panel Study tab shows the four parts, the missing part and its way
   to earn it, plus controls to study or learn a part at the current way and to

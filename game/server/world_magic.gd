@@ -1832,10 +1832,11 @@ func build_self_knowledge(state: Dictionary, now: float) -> Dictionary:
 				"parts": part_rows,
 			}
 		)
+	var limit := maxi(0, int(part_tuning.get("failed_cast_daily_limit", 0)))
 	return {
 		"spells": spell_rows,
-		"daily_casts_used": _failed_today(state, now),
-		"daily_cast_limit": int(part_tuning.get("failed_cast_daily_limit", 0)),
+		"daily_casts_used": clampi(_failed_today(state, now), 0, limit),
+		"daily_cast_limit": limit,
 		"wait_seconds_left": roundf(maxf(0.0, float(state.get("cast_ready_at", 0.0)) - now) * 10.0) / 10.0,
 	}
 
