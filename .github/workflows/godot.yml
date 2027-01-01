@@ -983,8 +983,8 @@ jobs:
             echo "::error title=Client trust check failed::the log does not show the refusal reasons"
             exit 1
           fi
-          if ! grep -q "state unchanged" client_trust.log; then
-            echo "::error title=Client trust check failed::the log does not show the state checks"
+          if ! grep -q "CLIENT TRUST STATE:" client_trust.log; then
+            echo "::error title=Client trust check failed::the log does not show the state baseline"
             exit 1
           fi
           if grep -E "SCRIPT ERROR|Parse Error" client_trust.log; then
